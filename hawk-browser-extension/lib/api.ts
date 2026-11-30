@@ -193,7 +193,8 @@ export function createFolder(name: string) {
 // 收集来源网页对应 hawk 的 Item.url 字段（与 Eagle 的 website 参数同义）：
 // 图片内容由扩展下载后以 base64 提交，website 即素材的「来源网址」，入库时记录到 Item.url。
 
-/** 按 base64 导入（浏览器下载后的图片内容）；website 为来源网页（可选） */
+/** 按 base64 导入（浏览器下载后的图片内容）；website 为来源网页。
+ *  不传 name：服务端以内容哈希命名，同一张图永远同名同路径（重复收藏只会刷新时间）。 */
 export function addItemByBase64(imgBase64: string, website?: string, folderPath?: string) {
   return request(
     'POST',

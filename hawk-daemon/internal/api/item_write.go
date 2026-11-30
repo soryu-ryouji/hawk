@@ -75,7 +75,9 @@ func (s *Server) handleItemAdd(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, CodeUnsupportedFormat, "不支持的图像格式")
 			return
 		}
-		name = "image"
+		// 无语义文件名（插件保存场景）：以内容哈希命名，同一张图永远同名同路径，
+		// 不同图天然不会撞名
+		name = library.HashBytes(data)
 		if body.Name != nil && strings.TrimSpace(*body.Name) != "" {
 			name = strings.TrimSpace(*body.Name)
 		}
@@ -94,10 +96,6 @@ func (s *Server) handleItemAdd(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeUnsupportedFormat, "目标路径被 ignore 规则或扩展名白名单排除")
 		return
 	}
-	if _, err := os.Stat(targetAbs); err == nil {
-		writeError(w, http.StatusBadRequest, CodeFileExists, "目标文件已存在")
-		return
-	}
 	hash := library.HashBytes(data)
 	alreadyExisted := s.Lib.Index.HasLibraryLocation(hash)
 	if body.SkipExisting && alreadyExisted {
@@ -105,13 +103,32 @@ func (s *Server) handleItemAdd(w http.ResponseWriter, r *http.Request) {
 		writeOK(w, itemAddResponse{Item: dto, AlreadyExisted: true, Skipped: true})
 		return
 	}
-	library.EnsureParentDir(targetAbs)
-	if err := os.WriteFile(targetAbs, data, 0o644); err != nil {
-		writeError(w, http.StatusInternalServerError, CodeInternal, "写入文件失败: "+err.Error())
-		return
+	// 目标路径已被占用：
+	//   - 内容相同 = 同一张图又收了一次 → 不动文件，只把时间刷到最新（收藏夹里浮到前面）；
+	//   - 内容不同 = 同名文件被别的图占了 → 加序号另存，不让整次收藏因为重名失败。
+	writeData := true
+	if _, statErr := os.Stat(targetAbs); statErr == nil {
+		if sameContentAt(targetAbs, hash) {
+			writeData = false
+			library.SetFileTimes(targetAbs, time.Now().UnixMilli())
+		} else {
+			suffixedAbs, suffixedRel, ok := s.uniqueTargetPath(body.FolderPath, name, ext)
+			if !ok {
+				writeError(w, http.StatusBadRequest, CodeFileExists, "同名文件过多，无法生成新的文件名")
+				return
+			}
+			targetAbs, targetRel = suffixedAbs, suffixedRel
+		}
 	}
-	if srcMtime > 0 {
-		library.SetFileTimes(targetAbs, srcMtime)
+	if writeData {
+		library.EnsureParentDir(targetAbs)
+		if err := os.WriteFile(targetAbs, data, 0o644); err != nil {
+			writeError(w, http.StatusInternalServerError, CodeInternal, "写入文件失败: "+err.Error())
+			return
+		}
+		if srcMtime > 0 {
+			library.SetFileTimes(targetAbs, srcMtime)
+		}
 	}
 	result, err := s.Lib.UpsertFile(targetAbs, hash, false)
 	if err != nil {
@@ -174,10 +191,6 @@ func (s *Server) handleItemUpload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeUnsupportedFormat, "目标路径被 ignore 规则或扩展名白名单排除")
 		return
 	}
-	if _, err := os.Stat(targetAbs); err == nil {
-		writeError(w, http.StatusBadRequest, CodeFileExists, "目标文件已存在")
-		return
-	}
 	hash := library.HashBytes(data)
 	alreadyExisted := s.Lib.Index.HasLibraryLocation(hash)
 	skipExisting := strings.EqualFold(r.FormValue("skip_existing"), "true")
@@ -186,10 +199,27 @@ func (s *Server) handleItemUpload(w http.ResponseWriter, r *http.Request) {
 		writeOK(w, itemAddResponse{Item: dto, AlreadyExisted: true, Skipped: true})
 		return
 	}
-	library.EnsureParentDir(targetAbs)
-	if err := os.WriteFile(targetAbs, data, 0o644); err != nil {
-		writeError(w, http.StatusInternalServerError, CodeInternal, "写入文件失败: "+err.Error())
-		return
+	// 与 item/add 同规则：同内容只刷时间，同名不同内容加序号另存
+	writeData := true
+	if _, statErr := os.Stat(targetAbs); statErr == nil {
+		if sameContentAt(targetAbs, hash) {
+			writeData = false
+			library.SetFileTimes(targetAbs, time.Now().UnixMilli())
+		} else {
+			suffixedAbs, suffixedRel, ok := s.uniqueTargetPath(&folder, name, ext)
+			if !ok {
+				writeError(w, http.StatusBadRequest, CodeFileExists, "同名文件过多，无法生成新的文件名")
+				return
+			}
+			targetAbs, targetRel = suffixedAbs, suffixedRel
+		}
+	}
+	if writeData {
+		library.EnsureParentDir(targetAbs)
+		if err := os.WriteFile(targetAbs, data, 0o644); err != nil {
+			writeError(w, http.StatusInternalServerError, CodeInternal, "写入文件失败: "+err.Error())
+			return
+		}
 	}
 	result, err := s.Lib.UpsertFile(targetAbs, hash, false)
 	if err != nil {
@@ -561,6 +591,26 @@ func (s *Server) targetPath(folder *string, name, ext string) (string, string, e
 	}
 	abs := filepath.Join(folderAbs, filename)
 	return abs, rel, nil
+}
+
+// sameContentAt 判断磁盘上的目标文件与待写入内容是否一致（只在重名冲突时调用，读一次文件可接受）。
+func sameContentAt(abs, hash string) bool {
+	existing, err := os.ReadFile(abs)
+	return err == nil && library.HashBytes(existing) == hash
+}
+
+// uniqueTargetPath 给「同名不同内容」的文件找空闲文件名：`name 2.ext`、`name 3.ext`…（沿用旧版命名习惯）
+func (s *Server) uniqueTargetPath(folder *string, name, ext string) (string, string, bool) {
+	for i := 2; i <= 9999; i++ {
+		abs, rel, err := s.targetPath(folder, fmt.Sprintf("%s %d", name, i), ext)
+		if err != nil {
+			return "", "", false
+		}
+		if _, statErr := os.Stat(abs); statErr != nil {
+			return abs, rel, true
+		}
+	}
+	return "", "", false
 }
 
 func (s *Server) renamedRel(currentRel string, newName, newFolder *string) (string, error) {

@@ -339,6 +339,11 @@ describe('shouldReloadOnUpdate', () => {
     expect(shouldReloadOnUpdate({ ...base, locationSetChanged: true })).toBe(true);
   });
 
+  it('排序键变化必重载（按修改时间排序时 mtime 变了）', () => {
+    expect(shouldReloadOnUpdate({ ...base, orderKeyChanged: true })).toBe(true);
+    expect(shouldReloadOnUpdate({ ...base, orderKeyChanged: false })).toBe(false);
+  });
+
   it('隐藏排除激活时分类维度变化重载', () => {
     expect(shouldReloadOnUpdate({ ...base, taxonomyChanged: true, exclusionActive: true })).toBe(true);
     expect(shouldReloadOnUpdate({ ...base, taxonomyChanged: true })).toBe(false);

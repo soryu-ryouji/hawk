@@ -353,3 +353,117 @@ func TestAppConnectionTargetHTTP(t *testing.T) {
 		t.Fatalf("integration put status=%d", status)
 	}
 }
+
+// listItems 返回总数与 id→modification_time 映射（重复入库用例核对时间用）。
+func listItems(t *testing.T, base, token string) (float64, map[string]float64) {
+	t.Helper()
+	status, envelope := request(t, base, http.MethodPost, "/api/v1/item/list", token, map[string]any{})
+	if status != 200 {
+		t.Fatalf("item/list status=%d body=%v", status, envelope)
+	}
+	data := envelope["data"].(map[string]any)
+	mtimes := map[string]float64{}
+	for _, raw := range data["items"].([]any) {
+		item := raw.(map[string]any)
+		mtimes[item["id"].(string)] = item["modification_time"].(float64)
+	}
+	return data["total"].(float64), mtimes
+}
+
+func TestItemAddDuplicateHTTP(t *testing.T) {
+	server, _, token := setupAPI(t)
+	httpServer := httptest.NewServer(server.Handler())
+	defer httpServer.Close()
+
+	first := map[string]any{
+		"img_base64":  base64.StdEncoding.EncodeToString(makePNG(t, color.RGBA{R: 10, G: 20, B: 30, A: 255})),
+		"name":        "shot",
+		"folder_path": "web",
+	}
+	status, envelope := request(t, httpServer.URL, http.MethodPost, "/api/v1/item/add", token, first)
+	if status != 200 {
+		t.Fatalf("首次入库 status=%d body=%v", status, envelope)
+	}
+	item := envelope["data"].(map[string]any)["item"].(map[string]any)
+	id := item["id"].(string)
+	if item["path"] != "web/shot.png" {
+		t.Fatalf("path = %v", item["path"])
+	}
+	firstMtime := item["modification_time"].(float64)
+
+	// 同一张图再收一次：不报 FILE_EXISTS，同一条素材，时间刷到最新，不产生第二个文件
+	time.Sleep(20 * time.Millisecond)
+	status, envelope = request(t, httpServer.URL, http.MethodPost, "/api/v1/item/add", token, first)
+	if status != 200 {
+		t.Fatalf("重复入库 status=%d body=%v", status, envelope)
+	}
+	data := envelope["data"].(map[string]any)
+	if data["already_existed"] != true || data["skipped"] != false {
+		t.Fatalf("重复入库响应 = %v", data)
+	}
+	item = data["item"].(map[string]any)
+	if item["id"] != id || item["path"] != "web/shot.png" {
+		t.Fatalf("重复入库后素材 = %v", item)
+	}
+	if item["modification_time"].(float64) <= firstMtime {
+		t.Fatalf("时间未刷新：before=%v after=%v", firstMtime, item["modification_time"])
+	}
+	if total, _ := listItems(t, httpServer.URL, token); total != 1 {
+		t.Fatalf("同内容重复入库后 total = %v", total)
+	}
+
+	// 同名不同内容：加序号另存，不覆盖、不报错
+	second := map[string]any{
+		"img_base64":  base64.StdEncoding.EncodeToString(makePNG(t, color.RGBA{R: 200, G: 1, B: 1, A: 255})),
+		"name":        "shot",
+		"folder_path": "web",
+	}
+	status, envelope = request(t, httpServer.URL, http.MethodPost, "/api/v1/item/add", token, second)
+	if status != 200 {
+		t.Fatalf("同名不同内容入库 status=%d body=%v", status, envelope)
+	}
+	if path := envelope["data"].(map[string]any)["item"].(map[string]any)["path"]; path != "web/shot 2.png" {
+		t.Fatalf("同名不同内容 path = %v", path)
+	}
+	if total, _ := listItems(t, httpServer.URL, token); total != 2 {
+		t.Fatalf("同名不同内容入库后 total = %v", total)
+	}
+
+	// skip_existing：命中库内内容直接跳过，不刷新时间
+	_, before := listItems(t, httpServer.URL, token)
+	time.Sleep(20 * time.Millisecond)
+	skipBody := map[string]any{
+		"img_base64":    first["img_base64"],
+		"name":          "shot",
+		"folder_path":   "web",
+		"skip_existing": true,
+	}
+	status, envelope = request(t, httpServer.URL, http.MethodPost, "/api/v1/item/add", token, skipBody)
+	if status != 200 || envelope["data"].(map[string]any)["skipped"] != true {
+		t.Fatalf("skip_existing status=%d body=%v", status, envelope)
+	}
+	if _, after := listItems(t, httpServer.URL, token); after[id] != before[id] {
+		t.Fatalf("skip_existing 不应刷新时间：before=%v after=%v", before[id], after[id])
+	}
+
+	// base64 未给 name：以内容哈希命名，同一张图重复收藏稳定命中同一路径
+	nameless := map[string]any{
+		"img_base64": base64.StdEncoding.EncodeToString(makePNG(t, color.RGBA{R: 3, G: 4, B: 5, A: 255})),
+	}
+	status, envelope = request(t, httpServer.URL, http.MethodPost, "/api/v1/item/add", token, nameless)
+	if status != 200 {
+		t.Fatalf("缺省命名入库 status=%d body=%v", status, envelope)
+	}
+	item = envelope["data"].(map[string]any)["item"].(map[string]any)
+	if want := item["id"].(string) + ".png"; item["path"] != want {
+		t.Fatalf("缺省命名 path = %v，want %v", item["path"], want)
+	}
+	time.Sleep(20 * time.Millisecond)
+	status, envelope = request(t, httpServer.URL, http.MethodPost, "/api/v1/item/add", token, nameless)
+	if status != 200 || envelope["data"].(map[string]any)["already_existed"] != true {
+		t.Fatalf("缺省命名重复入库 status=%d body=%v", status, envelope)
+	}
+	if again := envelope["data"].(map[string]any)["item"].(map[string]any); again["path"] != item["path"] {
+		t.Fatalf("缺省命名重复入库 path = %v，want %v", again["path"], item["path"])
+	}
+}

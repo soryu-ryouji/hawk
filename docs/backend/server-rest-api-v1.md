@@ -755,13 +755,21 @@ palette 项：`{ "color": "#344441", "percentage": 3.1 }`——color 为 # 前�
 | ----------- | -------- | ------ | -------------------------------------- |
 | path        | string   | 二选一 | 本地文件路径，导入该文件               |
 | img_base64  | string   | 二选一 | Base64 编码的图像数据                  |
-| name        | string   | 否     | 文件名（不含扩展名），缺省取来源文件名 |
+| name        | string   | 否     | 文件名（不含扩展名）。缺省：`path` 导入取来源文件名，`img_base64` 取内容哈希 |
 | folder_path | string   | 否     | 目标文件夹路径，缺省为库根目录         |
 | tags        | string[] | 否     | 标签                                   |
 | categories  | string[] | 否     | 分类（扁平名称校验；浏览器拖拽收集用）   |
 | annotation  | string   | 否     | 备注                                   |
 | website     | string   | 否     | 来源网页（Eagle `website` 同义），记录为 Item.url |
 | skip_existing | boolean | 否     | 内容已存在于库内（不含回收站）时跳过：不写文件、不追加路径，响应 `skipped: true`（默认 false，即始终写入） |
+
+#### 重名与重复
+
+- **目标路径已存在且内容相同**（同一张图又收了一次）：不重复写文件，把该文件的修改时间刷成当前时间（按 `modification_time` 排序即浮到最新），返回该 item，`already_existed: true`
+- **目标路径已存在但内容不同**（同名文件被别的图占了）：自动加序号另存为 `name 2.ext`、`name 3.ext`…，不再返回 `FILE_EXISTS`（序号到 9999 仍占满才报错）
+- **`skip_existing: true` 且内容已在库内**：直接跳过，既不写文件也不刷新时间
+
+`img_base64` 且未给 `name` 时，缺省名即内容哈希（插件保存场景）：同一张图永远同名同路径，重名只可能是同一内容。
 
 #### 响应
 
@@ -788,7 +796,7 @@ Item 对象，并附带 `already_existed` / `skipped` 标志：
 
 `POST /api/v1/item/upload`
 
-multipart/form-data 上传新 item（web 端 / iOS 分享扩展用）：客户端无本地文件路径可引用（拿到的是文件内容），经本端点以内容入库。写权限：admin 恒可用；viewer 需对应访问密钥 `write=true`（否则 403 `READ_ONLY`）。分类/标签可在同一个请求里带上，省去上传后再 `item/update` 的一次往返。
+multipart/form-data 上传新 item（web 端 / iOS 分享扩展用）：客户端无本地文件路径可引用（拿到的是文件内容），经本端点以内容入库。写权限：admin 恒可用；viewer 需对应访问密钥 `write=true`（否则 403 `READ_ONLY`）。分类/标签可在同一个请求里带上，省去上传后再 `item/update` 的一次往返。重名与重复规则同 `item/add`：同内容只刷新时间，同名不同内容加序号另存。
 
 #### 请求（multipart/form-data）
 

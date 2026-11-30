@@ -531,6 +531,9 @@ export const useLibraryStore = defineStore('library', () => {
     const locationSetChanged = locationSetChangedOf(skelPaths, updated);
     const keysOfHash = [...details.value.keys()].filter((k) => splitKey(k).id === updated.id);
     let taxChanged = false;
+    /** 按修改时间排序时 mtime 变化会改次序（重复收藏把时间刷到最新）：骨架需按服务端查询重拉 */
+    let orderKeyChanged = false;
+    const sortByMtime = query.value.orderBy === 'modification_time';
     if (keysOfHash.length > 0) {
       const map = new Map(details.value);
       const updatedKey = itemKey(updated.id, updated.path);
@@ -538,6 +541,9 @@ export const useLibraryStore = defineStore('library', () => {
         const prev = map.get(key)!;
         if (taxonomyChanged(prev, updated)) {
           taxChanged = true;
+        }
+        if (sortByMtime && prev.modification_time !== updated.modification_time) {
+          orderKeyChanged = true;
         }
         map.set(key, mergeDetailOnUpdate(prev, updated, key === updatedKey));
       }
@@ -559,6 +565,7 @@ export const useLibraryStore = defineStore('library', () => {
         inSkeleton: indices.length > 0,
         skeletonChanged,
         taxonomyChanged: taxChanged,
+        orderKeyChanged,
         unfiltered: isUnfilteredView(view.value, query.value),
         exclusionActive: exclusionActive(),
         single,

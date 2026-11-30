@@ -489,10 +489,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * 路径导入 / base64 入库（二选一取内容）。目标已存在报 FILE_EXISTS；
-         *     skip_existing 时内容已在库内则跳过（不写文件、不追加路径，skipped=true）
-         */
+        /** 路径导入 / base64 入库（二选一取内容）。base64 缺省以内容哈希命名（同一张图永远同名同路径）。目标路径已存在且内容相同：不重复写文件，只把修改时间刷到最新并返回该 item（already_existed=true）；同名但内容不同：自动加序号另存（name 2.ext）。skip_existing 时内容已在库内则跳过（不写文件、不追加路径、不刷新时间，skipped=true） */
         post: operations["item_add"];
         delete?: never;
         options?: never;

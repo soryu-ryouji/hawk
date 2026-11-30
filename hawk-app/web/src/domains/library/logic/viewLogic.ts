@@ -197,13 +197,16 @@ export function patchSkeletonOnUpdate(
 }
 
 /** item.updated 后是否需要重载骨架（成员/次序以服务端查询为准的兜底时机）。
- *  三种重载理由：位置集变化（新位置卡片出现/消失）；隐藏排除激活时的分类维度变化
+ *  重载理由：排序键变化（按修改时间排序时 mtime 变了，例如重复收藏把时间刷到最新）；
+ *  位置集变化（新位置卡片出现/消失）；隐藏排除激活时的分类维度变化
  * （挂上/摘掉隐藏维度即进出全局视图）；不属于当前骨架且视图可能漏新成员（过滤视图或单条事件） */
 export function shouldReloadOnUpdate(args: {
   locationSetChanged: boolean;
   inSkeleton: boolean;
   skeletonChanged: boolean;
   taxonomyChanged: boolean;
+  /** 排序键变化：次序只能以服务端查询为准 */
+  orderKeyChanged?: boolean;
   /** 无过滤视图（全部素材 + 无关键词/评分/颜色）：item.updated 不可能改变成员资格 */
   unfiltered: boolean;
   /** 隐藏排除激活（全局类视图且隐藏集非空）：分类/标签变化可能改变成员资格 */
@@ -211,7 +214,7 @@ export function shouldReloadOnUpdate(args: {
   /** 单条事件（用户操作规模）才为非成员重拉；批量事件（调色板回写）不重拉，避免风暴 */
   single: boolean;
 }): boolean {
-  if (args.locationSetChanged) {
+  if (args.locationSetChanged || args.orderKeyChanged) {
     return true;
   }
   if (args.taxonomyChanged && args.exclusionActive) {
