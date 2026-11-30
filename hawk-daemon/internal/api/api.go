@@ -127,7 +127,6 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/v1/app/lan/peers", s.handleLanPeers)
 	mux.HandleFunc("GET /api/v1/app/lan/clients", s.handleLanClients)
 	mux.HandleFunc("POST /api/v1/app/lan/device-keys", s.handleDeviceKeyCreate)
-	mux.HandleFunc("PATCH /api/v1/app/lan/device-keys/{key_id}", s.handleDeviceKeyUpdate)
 	mux.HandleFunc("DELETE /api/v1/app/lan/device-keys/{key_id}", s.handleDeviceKeyDelete)
 	mux.HandleFunc("POST /api/v1/app/lan/pair-requests", s.handlePairRequestCreate)
 	mux.HandleFunc("GET /api/v1/app/lan/pair-requests", s.handlePairRequestList)

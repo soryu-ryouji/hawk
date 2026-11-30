@@ -18,21 +18,22 @@ import (
 	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/library"
 )
 
-// KeyEntry 是一把局域网访问密钥（明文只在签发时返回一次）。
+// KeyEntry 是一把局域网访问密钥（明文存于 keys.json，供管理面展示二维码/复制）。
+// 局域网访问一律可读可写，权限只有“能否管理 daemon”这一层，由 admin 凭证独占。
 type KeyEntry struct {
-	ID          string       `json:"id"`
-	LibraryID   string       `json:"library_id"`
-	Label       string       `json:"label"`
-	Hash        string       `json:"hash"`
-	Prefix      string       `json:"prefix"`
-	Role        library.Role `json:"role"`
-	CreatedAtMS int64        `json:"created_at_ms"`
-	PeerID      string       `json:"peer_id,omitempty"`
-	LibraryName string       `json:"library_name,omitempty"`
-	URL         string       `json:"url,omitempty"`
+	ID        string `json:"id"`
+	LibraryID string `json:"library_id"`
+	Label     string `json:"label"`
+	Hash      string `json:"hash"`
+	// Secret 是密钥明文，仅供本机 admin 管理面展示二维码/复制；校验仍走 Hash。
+	Secret      string `json:"secret,omitempty"`
+	CreatedAtMS int64  `json:"created_at_ms"`
+	PeerID      string `json:"peer_id,omitempty"`
+	LibraryName string `json:"library_name,omitempty"`
+	URL         string `json:"url,omitempty"`
 }
 
-// KeyStore 持久化 keys.json；只存 sha256 验证子。
+// KeyStore 持久化 keys.json；保存明文与 sha256 验证子（明文仅供本机 admin 管理面）。
 type KeyStore struct {
 	file string
 
@@ -76,22 +77,13 @@ func (s *KeyStore) Get(id string) (KeyEntry, bool) {
 	return KeyEntry{}, false
 }
 
-// Create 签发密钥；custom 为空时生成随机 key。返回条目与明文。
-func (s *KeyStore) Create(libraryID, label string, role library.Role, custom string, peerID, libraryName, rawURL string) (KeyEntry, string, error) {
-	if role != library.RoleViewer && role != library.RoleImporter && role != library.RoleEditor {
-		return KeyEntry{}, "", fmt.Errorf("访问密钥仅支持 viewer/importer/editor")
-	}
+// Create 签发一把局域网访问密钥；custom 为空时自动生成。返回条目与明文。
+func (s *KeyStore) Create(libraryID, label, custom, peerID, libraryName, rawURL string) (KeyEntry, string, error) {
 	key := strings.TrimSpace(custom)
 	if key == "" {
 		key = GenerateKey()
-	} else {
-		minLen := 4
-		if role == library.RoleImporter || role == library.RoleEditor {
-			minLen = 12
-		}
-		if len([]rune(key)) < minLen {
-			return KeyEntry{}, "", fmt.Errorf("自定义密钥至少 %d 个字符", minLen)
-		}
+	} else if len([]rune(key)) < 12 {
+		return KeyEntry{}, "", fmt.Errorf("自定义密钥至少 12 个字符")
 	}
 	hash := HashKey(key)
 	s.mu.Lock()
@@ -106,8 +98,7 @@ func (s *KeyStore) Create(libraryID, label string, role library.Role, custom str
 		LibraryID:   libraryID,
 		Label:       strings.TrimSpace(label),
 		Hash:        hash,
-		Prefix:      key[:min(4, len(key))],
-		Role:        role,
+		Secret:      key,
 		CreatedAtMS: time.Now().UnixMilli(),
 		PeerID:      strings.TrimSpace(peerID),
 		LibraryName: strings.TrimSpace(libraryName),
@@ -118,31 +109,6 @@ func (s *KeyStore) Create(libraryID, label string, role library.Role, custom str
 		return KeyEntry{}, "", err
 	}
 	return entry, key, nil
-}
-
-func (s *KeyStore) Patch(id, label string, role *library.Role) (KeyEntry, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.entries {
-		if s.entries[i].ID != id {
-			continue
-		}
-		if label != "" {
-			s.entries[i].Label = strings.TrimSpace(label)
-		}
-		if role != nil {
-			if *role != library.RoleViewer && *role != library.RoleImporter && *role != library.RoleEditor {
-				return KeyEntry{}, false, fmt.Errorf("访问密钥仅支持 viewer/importer/editor")
-			}
-			s.entries[i].Role = *role
-		}
-		updated := s.entries[i]
-		if err := s.saveLocked(); err != nil {
-			return KeyEntry{}, false, err
-		}
-		return updated, true, nil
-	}
-	return KeyEntry{}, false, nil
 }
 
 func (s *KeyStore) Remove(id string) (bool, error) {
@@ -361,7 +327,7 @@ func (s *Service) ResolveCredential(credential string, channel library.Channel) 
 		}
 	}
 	if key, ok := s.Keys.Resolve(s.Identity.LibraryID, credential); ok {
-		return AccessContext{Principal: PrincipalAccessKey, KeyID: key.ID, Role: key.Role, Channel: channel}, true
+		return AccessContext{Principal: PrincipalAccessKey, KeyID: key.ID, Role: library.RoleEditor, Channel: channel}, true
 	}
 	return AccessContext{}, false
 }
@@ -375,7 +341,7 @@ func (s *Service) SessionAccess(keyID string, channel library.Channel) (AccessCo
 	if !ok {
 		return AccessContext{}, false
 	}
-	return AccessContext{Principal: PrincipalAccessKey, KeyID: key.ID, Role: key.Role, Channel: channel}, true
+	return AccessContext{Principal: PrincipalAccessKey, KeyID: key.ID, Role: library.RoleEditor, Channel: channel}, true
 }
 
 func (s *Service) CreateWebSession(key KeyEntry) string {

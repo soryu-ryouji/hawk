@@ -230,7 +230,7 @@ func (s *Server) handleAppSession(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   int((30 * 24 * time.Hour).Seconds()),
 	})
 	writeOK(w, map[string]any{
-		"role":       key.Role,
+		"role":       library.RoleEditor,
 		"channel":    library.ChannelLanWeb,
 		"expires_in": int64((30 * 24 * time.Hour).Seconds()),
 	})

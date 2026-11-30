@@ -53,25 +53,22 @@ type LANSupervisor struct {
 }
 
 type pairTicket struct {
-	ID          string
-	ClientName  string
-	Role        library.Role
-	CreatedAt   time.Time
-	ExpiresAt   time.Time
-	State       string // pending / approved / denied
-	AccessKey   string
-	GrantedRole library.Role
-	Reverse     *reversePeerDTO
+	ID         string
+	ClientName string
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	State      string // pending / approved / denied
+	AccessKey  string
+	Reverse    *reversePeerDTO
 }
 
 type reversePeerDTO struct {
-	PeerID          string       `json:"peer_id"`
-	Name            string       `json:"name"`
-	LibraryName     string       `json:"library_name"`
-	URLs            []string     `json:"urls"`
-	PeerKey         string       `json:"peer_key"`
-	Role            library.Role `json:"role"`
-	TargetLibraryID string       `json:"target_library_id,omitempty"`
+	PeerID          string   `json:"peer_id"`
+	Name            string   `json:"name"`
+	LibraryName     string   `json:"library_name"`
+	URLs            []string `json:"urls"`
+	PeerKey         string   `json:"peer_key"`
+	TargetLibraryID string   `json:"target_library_id,omitempty"`
 }
 
 func NewLANSupervisor(base *Server) *LANSupervisor {
@@ -142,7 +139,6 @@ func (s *LANSupervisor) Clients() []lanClientDTO {
 			Label:      key.Label,
 			LastSeenMS: lastSeen,
 			Online:     now-lastSeen <= int64(onlineWindow/time.Millisecond),
-			Role:       key.Role,
 		}
 		if key.PeerID != "" {
 			client.PeerID = &key.PeerID
@@ -257,7 +253,6 @@ type discoveryMessage struct {
 	Name        string `json:"name"`
 	LibraryName string `json:"library_name"`
 	PeerPort    int    `json:"peer_port"`
-	Writable    bool   `json:"writable"`
 	TargetLibID string `json:"target_library_id"`
 }
 
@@ -298,13 +293,6 @@ func (s *LANSupervisor) discoveryResponder() {
 func (s *LANSupervisor) announce() discoveryMessage {
 	status := s.Status()
 	identity := s.base.Auth.Identity
-	writable := false
-	for _, key := range s.base.Auth.Keys.List(identity.LibraryID) {
-		if key.Role == library.RoleEditor {
-			writable = true
-			break
-		}
-	}
 	port := status.Peer.Port
 	return discoveryMessage{
 		Hawk:        1,
@@ -313,7 +301,6 @@ func (s *LANSupervisor) announce() discoveryMessage {
 		Name:        identity.Name,
 		LibraryName: s.base.Lib.LibraryName(),
 		PeerPort:    port,
-		Writable:    writable,
 		TargetLibID: identity.LibraryID,
 	}
 }
@@ -357,7 +344,6 @@ func (s *LANSupervisor) Discover() ([]lanPeerDTO, error) {
 			Name:            message.Name,
 			LibraryName:     message.LibraryName,
 			URL:             url,
-			Writable:        message.Writable,
 			RequiresPairing: true,
 			TargetLibraryID: message.TargetLibID,
 		}
@@ -406,14 +392,13 @@ func broadcastAddresses() []net.IP {
 // ---------- DTO ----------
 
 type lanAccessKeyDTO struct {
-	ID          string       `json:"id"`
-	Label       string       `json:"label"`
-	AccessKey   string       `json:"access_key"`
-	Role        library.Role `json:"role"`
-	CreatedAtMS int64        `json:"created_at_ms"`
-	PeerID      *string      `json:"peer_id,omitempty"`
-	LibraryName *string      `json:"library_name,omitempty"`
-	URL         *string      `json:"url,omitempty"`
+	ID          string  `json:"id"`
+	Label       string  `json:"label"`
+	AccessKey   string  `json:"access_key"`
+	CreatedAtMS int64   `json:"created_at_ms"`
+	PeerID      *string `json:"peer_id,omitempty"`
+	LibraryName *string `json:"library_name,omitempty"`
+	URL         *string `json:"url,omitempty"`
 }
 
 type lanSettingsDTO struct {
@@ -433,14 +418,13 @@ type lanSettingsDTO struct {
 }
 
 type lanClientDTO struct {
-	KeyID       string       `json:"key_id"`
-	Label       string       `json:"label"`
-	LastSeenMS  int64        `json:"last_seen_ms"`
-	Online      bool         `json:"online"`
-	Role        library.Role `json:"role"`
-	PeerID      *string      `json:"peer_id,omitempty"`
-	LibraryName *string      `json:"library_name,omitempty"`
-	URL         *string      `json:"url,omitempty"`
+	KeyID       string  `json:"key_id"`
+	Label       string  `json:"label"`
+	LastSeenMS  int64   `json:"last_seen_ms"`
+	Online      bool    `json:"online"`
+	PeerID      *string `json:"peer_id,omitempty"`
+	LibraryName *string `json:"library_name,omitempty"`
+	URL         *string `json:"url,omitempty"`
 }
 
 type lanPeerDTO struct {
@@ -448,7 +432,6 @@ type lanPeerDTO struct {
 	Name            string `json:"name"`
 	LibraryName     string `json:"library_name"`
 	URL             string `json:"url"`
-	Writable        bool   `json:"writable"`
 	RequiresPairing bool   `json:"requires_pairing"`
 	TargetLibraryID string `json:"target_library_id"`
 }
@@ -468,7 +451,7 @@ func (s *LANSupervisor) settingsDTO() lanSettingsDTO {
 		dto := lanAccessKeyDTO{
 			ID:          key.ID,
 			Label:       key.Label,
-			Role:        key.Role,
+			AccessKey:   key.Secret,
 			CreatedAtMS: key.CreatedAtMS,
 		}
 		if key.PeerID != "" {
@@ -583,11 +566,11 @@ func (s *Server) handleDeviceKeyCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Label       string       `json:"label"`
-		Role        library.Role `json:"role"`
-		PeerID      string       `json:"peer_id"`
-		LibraryName string       `json:"library_name"`
-		URL         string       `json:"url"`
+		Label       string `json:"label"`
+		AccessKey   string `json:"access_key"`
+		PeerID      string `json:"peer_id"`
+		LibraryName string `json:"library_name"`
+		URL         string `json:"url"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
@@ -597,10 +580,7 @@ func (s *Server) handleDeviceKeyCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "设备密钥名称不能为空")
 		return
 	}
-	if body.Role == "" {
-		body.Role = library.RoleViewer
-	}
-	entry, secret, err := s.Auth.Keys.Create(s.Auth.Identity.LibraryID, body.Label, body.Role, "", body.PeerID, body.LibraryName, body.URL)
+	entry, secret, err := s.Auth.Keys.Create(s.Auth.Identity.LibraryID, body.Label, body.AccessKey, body.PeerID, body.LibraryName, body.URL)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
 		return
@@ -610,30 +590,6 @@ func (s *Server) handleDeviceKeyCreate(w http.ResponseWriter, r *http.Request) {
 		s.LAN.Rebind()
 	}
 	writeOK(w, accessKeyDTO(entry, secret))
-}
-
-func (s *Server) handleDeviceKeyUpdate(w http.ResponseWriter, r *http.Request) {
-	if !requireAdmin(w, r) {
-		return
-	}
-	var body struct {
-		Role library.Role `json:"role"`
-	}
-	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
-		return
-	}
-	entry, ok, err := s.Auth.Keys.Patch(r.PathValue("key_id"), "", &body.Role)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
-		return
-	}
-	if !ok {
-		writeError(w, http.StatusNotFound, CodeInvalidParam, "设备密钥不存在")
-		return
-	}
-	s.Lib.Bus.Publish(library.EventLanAccessChanged, map[string]bool{"changed": true})
-	writeOK(w, accessKeyDTO(entry, ""))
 }
 
 func (s *Server) handleDeviceKeyDelete(w http.ResponseWriter, r *http.Request) {
@@ -661,7 +617,6 @@ func accessKeyDTO(entry auth.KeyEntry, secret string) lanAccessKeyDTO {
 		ID:          entry.ID,
 		Label:       entry.Label,
 		AccessKey:   secret,
-		Role:        entry.Role,
 		CreatedAtMS: entry.CreatedAtMS,
 	}
 	if entry.PeerID != "" {
@@ -684,7 +639,6 @@ func accessKeyDTO(entry auth.KeyEntry, secret string) lanAccessKeyDTO {
 func (s *Server) handlePairRequestCreate(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ClientName string          `json:"client_name"`
-		Role       library.Role    `json:"role"`
 		Reverse    *reversePeerDTO `json:"reverse"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
@@ -695,10 +649,7 @@ func (s *Server) handlePairRequestCreate(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "client_name 不能为空")
 		return
 	}
-	if body.Role != library.RoleViewer && body.Role != library.RoleEditor {
-		body.Role = library.RoleViewer
-	}
-	ticket, err := s.LAN.createPair(body.ClientName, body.Role, body.Reverse)
+	ticket, err := s.LAN.createPair(body.ClientName, body.Reverse)
 	if err != nil {
 		writeError(w, http.StatusTooManyRequests, CodeInvalidParam, err.Error())
 		return
@@ -706,7 +657,7 @@ func (s *Server) handlePairRequestCreate(w http.ResponseWriter, r *http.Request)
 	writeOK(w, map[string]any{"request_id": ticket.ID, "expires_in_seconds": int(pairTTL.Seconds())})
 }
 
-func (s *LANSupervisor) createPair(clientName string, role library.Role, reverse *reversePeerDTO) (*pairTicket, error) {
+func (s *LANSupervisor) createPair(clientName string, reverse *reversePeerDTO) (*pairTicket, error) {
 	s.pairMu.Lock()
 	defer s.pairMu.Unlock()
 	now := time.Now()
@@ -723,7 +674,6 @@ func (s *LANSupervisor) createPair(clientName string, role library.Role, reverse
 	ticket := &pairTicket{
 		ID:         randomRequestID(),
 		ClientName: clientName,
-		Role:       role,
 		CreatedAt:  now,
 		ExpiresAt:  now.Add(pairTTL),
 		State:      "pending",
@@ -763,7 +713,6 @@ func (s *Server) handlePairRequestStatus(w http.ResponseWriter, r *http.Request)
 	}
 	if ticket.State == "approved" {
 		payload["access_key"] = ticket.AccessKey
-		payload["role"] = ticket.GrantedRole
 		payload["peer_id"] = s.Auth.Identity.PeerID
 		payload["name"] = s.Auth.Identity.Name
 		payload["library_name"] = s.Lib.LibraryName()
@@ -791,7 +740,6 @@ func (s *Server) handlePairRequestList(w http.ResponseWriter, r *http.Request) {
 		payload := map[string]any{
 			"id":            ticket.ID,
 			"client_name":   ticket.ClientName,
-			"role":          ticket.Role,
 			"created_at_ms": ticket.CreatedAt.UnixMilli(),
 			"expires_at_ms": ticket.ExpiresAt.UnixMilli(),
 		}
@@ -808,8 +756,7 @@ func (s *Server) handlePairRequestDecision(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var body struct {
-		Allow bool         `json:"allow"`
-		Role  library.Role `json:"role"`
+		Allow bool `json:"allow"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
@@ -831,9 +778,6 @@ func (s *Server) handlePairRequestDecision(w http.ResponseWriter, r *http.Reques
 		writeOK(w, map[string]any{"status": "denied", "peer": nil})
 		return
 	}
-	if body.Role != library.RoleViewer && body.Role != library.RoleEditor {
-		body.Role = library.RoleViewer
-	}
 	if len(s.Auth.Keys.List(s.Auth.Identity.LibraryID)) >= 32 {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "直连访问密钥已达上限")
 		return
@@ -841,7 +785,6 @@ func (s *Server) handlePairRequestDecision(w http.ResponseWriter, r *http.Reques
 	_, secret, err := s.Auth.Keys.Create(
 		s.Auth.Identity.LibraryID,
 		ticket.ClientName,
-		body.Role,
 		"",
 		reversePeerID(ticket.Reverse),
 		reverseLibraryName(ticket.Reverse),
@@ -853,7 +796,6 @@ func (s *Server) handlePairRequestDecision(w http.ResponseWriter, r *http.Reques
 	}
 	ticket.State = "approved"
 	ticket.AccessKey = secret
-	ticket.GrantedRole = body.Role
 	s.Lib.Bus.Publish(library.EventLanAccessChanged, map[string]bool{"changed": true})
 	var peer *lanPairedPeerDTO
 	if ticket.Reverse != nil {
@@ -862,7 +804,6 @@ func (s *Server) handlePairRequestDecision(w http.ResponseWriter, r *http.Reques
 			Name:            ticket.Reverse.Name,
 			LibraryName:     ticket.Reverse.LibraryName,
 			URL:             firstURL(ticket.Reverse),
-			Role:            ticket.Reverse.Role,
 			PeerKey:         ticket.Reverse.PeerKey,
 			TargetLibraryID: ticket.Reverse.TargetLibraryID,
 		}
@@ -871,13 +812,12 @@ func (s *Server) handlePairRequestDecision(w http.ResponseWriter, r *http.Reques
 }
 
 type lanPairedPeerDTO struct {
-	ID              string       `json:"id"`
-	Name            string       `json:"name"`
-	LibraryName     string       `json:"library_name"`
-	URL             string       `json:"url"`
-	Role            library.Role `json:"role"`
-	PeerKey         string       `json:"peer_key"`
-	TargetLibraryID string       `json:"target_library_id"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	LibraryName     string `json:"library_name"`
+	URL             string `json:"url"`
+	PeerKey         string `json:"peer_key"`
+	TargetLibraryID string `json:"target_library_id"`
 }
 
 func reversePeerID(reverse *reversePeerDTO) string {

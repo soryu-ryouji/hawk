@@ -161,16 +161,34 @@ func TestLanKeySessionAndPeer(t *testing.T) {
 	defer local.Close()
 
 	status, envelope := request(t, local.URL, http.MethodPost, "/api/v1/app/lan/device-keys", token, map[string]any{
-		"label": "phone",
-		"role":  "editor",
+		"label":      "phone",
+		"access_key": "custom-key-123456",
 	})
 	if status != 200 {
 		t.Fatalf("create key status=%d body=%v", status, envelope)
 	}
-	secret := envelope["data"].(map[string]any)["access_key"].(string)
+	keyData := envelope["data"].(map[string]any)
+	if _, ok := keyData["role"]; ok {
+		t.Fatalf("设备密钥不应再携带 role: %v", keyData)
+	}
+	secret := keyData["access_key"].(string)
+	if secret != "custom-key-123456" {
+		t.Fatalf("自定义密钥未生效: %q", secret)
+	}
 
 	lan := NewLANSupervisor(server)
 	lib.OnWebChanged = lan.Rebind
+
+	// 管理面列表返回完整明文，供设置面板随时展示二维码/复制。
+	status, envelope = request(t, local.URL, http.MethodGet, "/api/v1/app/lan", token, nil)
+	if status != 200 {
+		t.Fatalf("lan settings status=%d body=%v", status, envelope)
+	}
+	keys := envelope["data"].(map[string]any)["keys"].([]any)
+	if len(keys) != 1 || keys[0].(map[string]any)["access_key"] != secret {
+		t.Fatalf("密钥列表应返回完整明文: %v", keys)
+	}
+
 	lan.Start()
 	defer lan.Close()
 
@@ -217,21 +235,24 @@ func TestLanKeySessionAndPeer(t *testing.T) {
 
 	// Peer 端口 Bearer
 	status, envelope = request(t, peerBase, http.MethodGet, "/api/v1/app/info", secret, nil)
-	if status != 200 || envelope["data"].(map[string]any)["channel"] != "lan_peer" {
+	peerInfo := envelope["data"].(map[string]any)
+	if status != 200 || peerInfo["channel"] != "lan_peer" {
 		t.Fatalf("peer info status=%d body=%v", status, envelope)
+	}
+	if peerInfo["role"] != "editor" {
+		t.Fatalf("局域网凭证应为 editor，实际 %v", peerInfo["role"])
 	}
 
 	// 配对请求走 Peer（免 Bearer），管理员在本地端口审批
 	status, envelope = request(t, peerBase, http.MethodPost, "/api/v1/app/lan/pair-requests", "", map[string]any{
 		"client_name": "other",
-		"role":        "viewer",
 	})
 	if status != 200 {
 		t.Fatalf("pair create status=%d body=%v", status, envelope)
 	}
 	requestID := envelope["data"].(map[string]any)["request_id"].(string)
 	status, envelope = request(t, local.URL, http.MethodPost,
-		"/api/v1/app/lan/pair-requests/"+requestID+"/decision", token, map[string]any{"allow": true, "role": "viewer"})
+		"/api/v1/app/lan/pair-requests/"+requestID+"/decision", token, map[string]any{"allow": true})
 	if status != 200 {
 		t.Fatalf("pair decision status=%d body=%v", status, envelope)
 	}

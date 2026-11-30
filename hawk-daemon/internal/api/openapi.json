@@ -38,7 +38,7 @@
           },
           "role": {
             "$ref": "#/components/schemas/Role",
-            "description": "本地库的连接角色（admin）；局域网库不返回，目标上的角色由目标端按设备密钥判定"
+            "description": "本地库的连接角色（admin）；局域网库不返回，局域网凭证统一可读写"
           }
         },
         "required": [
@@ -66,7 +66,7 @@
             "type": "string"
           },
           "role": {
-            "description": "当前凭证的角色（viewer/importer/editor/admin）",
+            "description": "当前凭证的角色（importer/editor/admin）",
             "type": "string"
           },
           "version": {
@@ -285,7 +285,7 @@
               },
               "role": {
                 "$ref": "#/components/schemas/Role",
-                "description": "当前连接角色（本地库 admin；远端库为会话角色）"
+                "description": "当前连接角色（本地库 admin；局域网库统一 editor）"
               }
             },
             "required": [
@@ -326,7 +326,7 @@
                 "type": "string"
               },
               "role": {
-                "description": "当前凭证的角色（viewer/importer/editor/admin）",
+                "description": "当前凭证的角色（importer/editor/admin）",
                 "type": "string"
               },
               "version": {
@@ -893,7 +893,7 @@
           "data": {
             "properties": {
               "access_key": {
-                "description": "完整访问密钥仅 admin 可读；设置面板负责打码展示与复制",
+                "description": "完整访问密钥；仅本机 admin 可读，设置面板据此展示二维码与复制",
                 "type": "string"
               },
               "created_at_ms": {
@@ -919,9 +919,6 @@
                   "null"
                 ]
               },
-              "role": {
-                "$ref": "#/components/schemas/Role"
-              },
               "url": {
                 "type": [
                   "string",
@@ -933,7 +930,6 @@
               "id",
               "label",
               "access_key",
-              "role",
               "created_at_ms"
             ],
             "type": "object"
@@ -1140,16 +1136,6 @@
                 "format": "int32",
                 "minimum": 0,
                 "type": "integer"
-              },
-              "role": {
-                "oneOf": [
-                  {
-                    "type": "null"
-                  },
-                  {
-                    "$ref": "#/components/schemas/Role"
-                  }
-                ]
               },
               "status": {
                 "description": "pending / approved / denied / expired",
@@ -1416,7 +1402,7 @@
                   },
                   "role": {
                     "$ref": "#/components/schemas/Role",
-                    "description": "会话角色：viewer 只读，importer 允许导入（目标设备仍逐请求执法）"
+                    "description": "会话角色：局域网访问密钥统一为 editor（目标设备仍逐请求执法）"
                   },
                   "session_id": {
                     "type": "string"
@@ -2673,7 +2659,7 @@
       "LanAccessKeyDto": {
         "properties": {
           "access_key": {
-            "description": "明文只在创建/配对成功时返回一次；列表接口为空字符串",
+            "description": "完整访问密钥；创建与列表接口都返回，供设置面板随时展示二维码/复制",
             "type": "string"
           },
           "created_at_ms": {
@@ -2699,9 +2685,6 @@
               "null"
             ]
           },
-          "role": {
-            "$ref": "#/components/schemas/Role"
-          },
           "url": {
             "type": [
               "string",
@@ -2713,7 +2696,6 @@
           "id",
           "label",
           "access_key",
-          "role",
           "created_at_ms"
         ],
         "type": "object"
@@ -2746,9 +2728,6 @@
               "null"
             ]
           },
-          "role": {
-            "$ref": "#/components/schemas/Role"
-          },
           "url": {
             "type": [
               "string",
@@ -2760,8 +2739,7 @@
           "key_id",
           "label",
           "last_seen_ms",
-          "online",
-          "role"
+          "online"
         ],
         "type": "object"
       },
@@ -2817,11 +2795,12 @@
       },
       "LanDeviceKeyCreateBody": {
         "properties": {
-          "label": {
+          "access_key": {
+            "description": "自定义密钥；留空自动生成，至少 12 个字符",
             "type": "string"
           },
-          "role": {
-            "$ref": "#/components/schemas/Role"
+          "label": {
+            "type": "string"
           }
         },
         "required": [
@@ -2837,17 +2816,6 @@
         },
         "required": [
           "deleted"
-        ],
-        "type": "object"
-      },
-      "LanDeviceKeyUpdateBody": {
-        "properties": {
-          "role": {
-            "$ref": "#/components/schemas/Role"
-          }
-        },
-        "required": [
-          "role"
         ],
         "type": "object"
       },
@@ -2900,9 +2868,6 @@
         "properties": {
           "allow": {
             "type": "boolean"
-          },
-          "role": {
-            "$ref": "#/components/schemas/Role"
           }
         },
         "required": [
@@ -2947,10 +2912,6 @@
                 "description": "源端回连 profile：有本地库时携带；无本地库查看方省略，表示单向配对。"
               }
             ]
-          },
-          "role": {
-            "$ref": "#/components/schemas/Role",
-            "description": "源端希望获得的角色；最终由目标端用户决定"
           }
         },
         "required": [
@@ -2987,15 +2948,11 @@
           },
           "id": {
             "type": "string"
-          },
-          "requested_role": {
-            "$ref": "#/components/schemas/Role"
           }
         },
         "required": [
           "id",
           "client_name",
-          "requested_role",
           "created_at_ms"
         ],
         "type": "object"
@@ -3031,16 +2988,6 @@
             "format": "int32",
             "minimum": 0,
             "type": "integer"
-          },
-          "role": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/Role"
-              }
-            ]
           },
           "status": {
             "description": "pending / approved / denied / expired",
@@ -3087,9 +3034,6 @@
           "peer_key": {
             "type": "string"
           },
-          "role": {
-            "$ref": "#/components/schemas/Role"
-          },
           "target_library_id": {
             "type": "string"
           },
@@ -3102,7 +3046,6 @@
           "name",
           "library_name",
           "url",
-          "role",
           "peer_key",
           "target_library_id"
         ],
@@ -3128,9 +3071,6 @@
           },
           "url": {
             "type": "string"
-          },
-          "writable": {
-            "type": "boolean"
           }
         },
         "required": [
@@ -3138,7 +3078,6 @@
           "name",
           "library_name",
           "url",
-          "writable",
           "requires_pairing",
           "target_library_id"
         ],
@@ -3173,9 +3112,6 @@
           "peer_key": {
             "type": "string"
           },
-          "role": {
-            "$ref": "#/components/schemas/Role"
-          },
           "target_library_id": {
             "type": "string"
           },
@@ -3193,7 +3129,6 @@
           "library_name",
           "urls",
           "peer_key",
-          "role",
           "target_library_id"
         ],
         "type": "object"
@@ -3529,9 +3464,6 @@
               "null"
             ]
           },
-          "role": {
-            "$ref": "#/components/schemas/Role"
-          },
           "url": {
             "type": [
               "string",
@@ -3717,7 +3649,7 @@
           },
           "lan.access.changed": {
             "$ref": "#/components/schemas/LanAccessChangedPayload",
-            "description": "局域网访问权限变化；客户端收到后重新请求 app/info 刷新 viewerMode"
+            "description": "局域网访问密钥创建/删除；客户端收到后刷新设备与访问信息"
           },
           "library.updated": {
             "$ref": "#/components/schemas/LibraryInfo",
@@ -4179,7 +4111,7 @@
             "description": "OK"
           }
         },
-        "summary": "创建一把设备访问密钥（仅 peer_keys，不触碰网站访问密钥与网站开关）。",
+        "summary": "创建一把设备访问密钥（局域网 Web 与 Peer 共用同一密钥注册表）。",
         "tags": [
           "app"
         ]
@@ -4212,46 +4144,6 @@
           }
         },
         "summary": "删除一把设备访问密钥（撤销该设备共享）。",
-        "tags": [
-          "app"
-        ]
-      },
-      "patch": {
-        "operationId": "update_lan_device_key",
-        "parameters": [
-          {
-            "description": "设备密钥 id",
-            "in": "path",
-            "name": "key_id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LanDeviceKeyUpdateBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope_LanAccessKeyDto"
-                }
-              }
-            },
-            "description": "OK"
-          }
-        },
-        "summary": "调整一把设备访问密钥的读写权限。",
         "tags": [
           "app"
         ]
@@ -5367,7 +5259,7 @@
             "description": "OK"
           }
         },
-        "summary": "multipart/form-data 上传：浏览器/iOS 分享扩展无文件路径可引用（拿到的是内容），\n经本端点以内容入库。字段：file（二进制，必需）/ folder_path / name（可选，默认取 file 文件名）/\nskip_existing（可选，内容已在库内时跳过）/ tags、categories（可选，可重复出现多次）。\n写权限：admin 恒可用；viewer 需 [web].writable（auth 中间件统一拦截）",
+        "summary": "multipart/form-data 上传：浏览器/iOS 分享扩展无文件路径可引用（拿到的是内容），\n经本端点以内容入库。字段：file（二进制，必需）/ folder_path / name（可选，默认取 file 文件名）/\nskip_existing（可选，内容已在库内时跳过）/ tags、categories（可选，可重复出现多次）。\n写权限：admin 或局域网 AccessKey（auth 中间件统一拦截）",
         "tags": [
           "item"
         ]
@@ -5438,7 +5330,7 @@
             "description": "OK"
           }
         },
-        "summary": "改库显示名：写库内 .hawk/config.toml 的 name 键（toml_edit 保注释，保存即热更）；\n只读 viewer 在 auth 层被拒（非 GET 且不在查询白名单）",
+        "summary": "改库显示名：写库内 .hawk/config.toml 的 name 键（toml_edit 保注释，保存即热更）；\n非 admin 凭证在 auth 层被拒（非 GET 且不在查询白名单）",
         "tags": [
           "library"
         ]
@@ -5675,7 +5567,7 @@
             "description": "失败次数过多，冷却中"
           }
         },
-        "summary": "解锁（任何有效 token，含只读 viewer）：校验密码发放票据，票据由各客户端独立持有",
+        "summary": "解锁（任何有效 token，含局域网 AccessKey）：校验密码发放票据，票据由各客户端独立持有",
         "tags": [
           "lock"
         ]
