@@ -8,11 +8,12 @@ hawk 是纯局域网产品：所有访问都从局域网明文 HTTP 进入 daemo
 | 入口 | 凭证 | 角色上限 | 用途 |
 | ---- | ---- | -------- | ---- |
 | 本地环回（Electron / CLI） | `HAWK_ADMIN_TOKEN` | admin | 本机桌面 UI、管理设置 |
-| 本地环回（浏览器插件） | 集成 Session（`app/admin-token` 发现）；桌面端在浏览局域网库时改用该库的设备 AccessKey | importer（本地库）/ 设备密钥角色（局域网库） | 插件读写桌面端当前展示的库 |
+| 本地环回（浏览器插件） | 集成 Session（`app/admin-token` 发现）；桌面端在浏览局域网库时改用该库的设备 AccessKey | importer（本地库）/ editor（局域网库） | 插件读写桌面端当前展示的库 |
 | 局域网 Web 端口 | AccessKey 换 HttpOnly Session Cookie，或直接 Bearer | editor | 手机/平板浏览器 |
 | 局域网 Peer 端口 | Bearer AccessKey | editor | hawk-app / iOS / Android |
 
 `admin` 不能通过任何局域网凭证获得；局域网最高为 editor（可读、导入、编辑、删除，不能修改 daemon 配置或密钥）。
+局域网 AccessKey 不再区分只读/读写：所有密钥统一为 editor，配对审批只决定允许或拒绝。
 
 ## 角色与能力
 
@@ -25,16 +26,15 @@ hawk 是纯局域网产品：所有访问都从局域网明文 HTTP 进入 daemo
 
 | 角色 | 能力 |
 | ---- | ---- |
-| viewer | Read |
-| importer | Read + Import |
-| editor | Read + Import + Edit |
-| admin | 全部 |
+| importer | Read + Import（仅本机插件集成 token） |
+| editor | Read + Import + Edit（所有局域网 AccessKey） |
+| admin | 全部（仅本机环回） |
 
 ## AccessKey
 
 - 由目标 daemon 签发，绑定当前素材库（`library_id`）。
-- 明文只在创建/配对成功时返回一次；`keys.json` 只存 sha256 验证子与前缀，列表接口不回传明文。
-- 每把密钥有独立角色（默认 viewer）；可在「已授权设备」中调整或删除，下一请求立即生效。
+- 明文保存于应用身份目录的 `keys.json`（Unix 0600），管理面列表返回明文，便于随时展示二维码或复制；请求校验仍走 sha256 哈希。
+- 所有密钥统一可读写；没有只读密钥。可在「连接密钥」中删除，下一请求立即失效。
 - 桌面配对由目标端用户现场确认；目标端为源端签发专用密钥。源端可同时签发反向密钥，一次审批双向连接。
 - 手机端通过二维码（`access_key` + `lan_endpoints`）或手动输入「地址 + 密钥」连接。
 

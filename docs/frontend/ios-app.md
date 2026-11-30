@@ -96,10 +96,10 @@ iPhone / iPad 原生客户端使用 SwiftUI 与 Swift 6。本文记录当前协�
 - 网格使用骨架和齐行布局，按视口加载 48 条详情窗口；同内容多位置以 `id + path` 区分。
 - 支持名称/备注关键词、评分、短边、颜色、八种排序和文件夹/分类/标签/回收站视图。
 - `ScanInfo.interval` 单位是**秒**，不是分钟。
-- 只有 editor/admin 可写 `view/preference`；viewer、importer 不发起写请求。
+- 只有 editor/admin 可写 `view/preference`；局域网 AccessKey 恒为 editor。
 - 全屏预览支持翻页、双击/双指缩放、平移、下拉关闭、保存原图、系统分享和素材信息。
 
-`ItemListRequest` 与 daemon 共用 snake_case 字段，包括 `categories_match`、尺寸区间和隐藏集排除字段。解码允许新增可选字段，但不保留已删除的 gate/login/viewer DTO。
+`ItemListRequest` 与 daemon 共用 snake_case 字段，包括 `categories_match`、尺寸区间和隐藏集排除字段。解码允许新增可选字段，但不保留已删除的 gate/login 等旧 DTO。
 
 ## SSE 实时同步
 
@@ -113,7 +113,7 @@ iPhone / iPad 原生客户端使用 SwiftUI 与 Swift 6。本文记录当前协�
 | `folder.changed` / `locks.changed` / `global_filter.changed` | 应用快照或重查分类，并推进结构版本 |
 | `library.updated` | 更新库信息 |
 | `task.progress` | 更新后台任务提示 |
-| `lan.access.changed` | 重新请求 `app/info`，刷新角色与写权限 |
+| `lan.access.changed` | 刷新 `app/info` 权限快照；局域网 AccessKey 恒为 editor |
 
 每个条目还有媒体版本：缩略图尚未生成时的 404 不会被当作永久失败；对应 `item.updated` 到达后，网格和预览会重新加载相同 URL。媒体版本同时进入内存/in-flight cache key，非零版本绕过旧 URLSession 磁盘缓存，因此强制重建后不会继续显示旧图。
 
@@ -128,7 +128,7 @@ Share Extension 与主 App 通过 App Group `group.com.soryu-ryouji.hawk` 共享
 - 同名不同内容：daemon 返回 `FILE_EXISTS`，明确失败，不能静默算作重复成功。
 - 最多 20 张，逐张读取与串行上传；JPEG/PNG/GIF/WebP 原样上传，HEIC/HEIF 转 PNG。
 - 关闭扩展时清理临时文件后调用 `completeRequest`。
-- viewer 无导入权限；importer/editor/admin 的实际能力仍由 daemon 的角色与导入权限决定。
+- 局域网 AccessKey 恒为 editor（可读写）；目标端删除设备后凭证立即失效。
 
 ## 本地检查
 
@@ -141,7 +141,7 @@ xcodebuild -scheme hawk-ios -destination 'generic/platform=iOS Simulator' build
 xcodebuild test -scheme hawk-ios -destination 'platform=iOS Simulator,name=iPhone 17'
 ```
 
-涉及连接/网络时还需真机冒烟：局域网扫码与手填、候选地址回退、分享扩展、锁定视图、权限降级、后台恢复各跑通一次。模拟器不能替代本地网络权限与后台恢复验证。
+涉及连接/网络时还需真机冒烟：局域网扫码与手填、候选地址回退、分享扩展、锁定视图、删除设备撤销访问、后台恢复各跑通一次。模拟器不能替代本地网络权限与后台恢复验证。
 
 ## 后续路线
 
@@ -152,7 +152,7 @@ xcodebuild test -scheme hawk-ios -destination 'platform=iOS Simulator,name=iPhon
 | M3 | Foundation Models 自然语言查询、Vision / 图片理解 | 未开始；只生成结构化查询，不直接拼 URL |
 | M4 | 按明确安全边界评估标签/备注写回 | 未开始 |
 
-客户端只支持局域网直连；离线索引、AI 和写回不得反向扩大现有 AccessKey 权限边界。
+客户端只支持局域网直连；离线索引、AI 和写回不得反向扩大现有 AccessKey 的能力边界。
 
 ## 相关文档
 

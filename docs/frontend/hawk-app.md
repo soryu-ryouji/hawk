@@ -76,8 +76,8 @@ web/src/
 - 发现：`GET /api/v1/app/lan/peers`（本机 daemon 发 UDP probe）。
 - 配对：本机创建反向设备密钥 → `POST 目标 /app/lan/pair-requests` → 轮询结果 → 保存目标 profile → 直连。
 - 手动：目标地址 + 预创建 AccessKey，读取目标 `connection-info` 与 `app/info` 后保存直连。
-- 目标端确认：`LanPairRequestPrompt` 轮询本机 daemon 的待确认请求，调用 decision。
-- 设备管理：`SettingsLanDevices` 列出已配对设备与目标端签发的密钥，可调权限/删除/生成移动端二维码。
+- 目标端确认：`LanPairRequestPrompt` 轮询本机 daemon 的待确认请求，只选择允许或拒绝；局域网钥匙统一可读写。
+- 设备管理：`SettingsLanKeys` 是唯一的连接密钥列表，标题右侧创建密钥；创建弹窗可填名称与密钥（筛子随机生成），确认后切到二维码视图，列表二维码图标打开同一视图；`SettingsLanDevices` 仅列出已配对设备，可连接或忘记。
 
 ## 应用自动更新
 

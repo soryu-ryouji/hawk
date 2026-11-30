@@ -60,7 +60,7 @@ Android 手机 / 平板原生客户端。约束来源：[architecture.md](../arc
 - 扫码（CameraX + ZXing）为主路径，手动输入地址 + 访问密钥兜底
 - 凭证存应用私有 SharedPreferences（`ConnectionStore`），`allowBackup=false` 且 `dataExtractionRules` / `fullBackupContent` 排除全部应用数据，凭证不离开设备
   - 与 iOS Keychain 的差异：未做 Keystore 加密。Android 应用沙箱已隔离其他应用，备份通道也已关闭；Root 设备上的读取风险与桌面端密钥文件同级，暂不引入 EncryptedSharedPreferences（库已废弃、增加 Tink 依赖）
-- 访问密钥明文只在桌面端创建时显示；断开连接只做本地清理，不再请求 `/api/v1/remote/session`
+- 访问密钥明文由桌面端管理面随时展示（`keys.json` 仅 admin 可读）；断开连接只做本地清理，不再请求 `/api/v1/remote/session`
 
 ## 在线首屏（不依赖本地索引）
 

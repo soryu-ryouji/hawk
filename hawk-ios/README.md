@@ -48,15 +48,15 @@ iPhone / iPad 原生客户端（SwiftUI）。设计文档见 [../docs/frontend/i
 - 在线首屏不建索引：库信息 + 隐藏集 + 锁集到了就进主界面，`item/list` 首页与 `item/skeleton` 并发，分类/标签与计数后台补齐
 - 齐行网格 + `LazyVStack` 懒渲染；滚动位置按视图记忆（切走再回来仍在原处）
 - 全屏预览（相册式手势）：横向翻页跟手（首尾页橡皮筋）、双击/双指缩放、放大后单指平移（越界回弹）、未放大时下拉关闭；卡片到预览的缩放转场；保存到相册、系统分享、素材信息
-- 相册分享到素材库（Share Extension）：照片 App → 分享 → hawk → 选分类/标签（均可多选、可不选）→ 按当前连接的地址与 AccessKey 直连 daemon 存入素材库；HEIC 自动转 PNG（无损，JPEG/PNG 原样不重编码），最多 20 张，串行上传带进度；同内容重复跳过，同名不同内容明确报错，缺导入权限/凭证失效/网络不通都有提示
+- 相册分享到素材库（Share Extension）：照片 App → 分享 → hawk → 选分类/标签（均可多选、可不选）→ 按当前连接的地址与 AccessKey 直连 daemon 存入素材库；HEIC 自动转 PNG（无损，JPEG/PNG 原样不重编码），最多 20 张，串行上传带进度；同内容重复跳过，同名不同内容明确报错，凭证失效/网络不通都有提示
 - 搜索（名称/备注）、排序、筛选（评分、短边像素区间、调色板颜色）、下拉刷新
-- 排序偏好按视图（文件夹/分类/标签 scope）存服务端 `.hawk/view.toml`，与桌面端同步；viewer/importer 不写回
+- 排序偏好按视图（文件夹/分类/标签 scope）存服务端 `.hawk/view.toml`，与桌面端同步；局域网 AccessKey 恒为可读写
 
 ### 锁与实时性
 
 - 锁集 `lock/list` 进 bootstrap；锁定视图展示解锁界面（密码 → 票据），票据以 `X-Hawk-Unlock` 头与媒体 URL 的 `?unlock=` 附带
 - 侧栏对锁定条目显示锁图标，解锁后可长按「重新锁定」；工具栏也可「重新锁定此视图」
-- SSE `/api/v1/events` 使用 Bearer：`item.*` / `items.*` 更新详情与媒体版本，成员变化刷新骨架与计数，`locks.changed` / `global_filter.changed` / `library.updated` / `task.progress` / `lan.access.changed` 就地应用；断线按退避重连并对齐权限、锁、隐藏集、分类与计数；前后台切换自动停/启订阅
+- SSE `/api/v1/events` 使用 Bearer：`item.*` / `items.*` 更新详情与媒体版本，成员变化刷新骨架与计数，`locks.changed` / `global_filter.changed` / `library.updated` / `task.progress` / `lan.access.changed` 就地应用；断线按退避重连并对齐访问信息、锁、隐藏集、分类与计数；前后台切换自动停/启订阅
 
 ## 未实现 / 后续里程碑
 
@@ -104,7 +104,7 @@ SIMCTL_CHILD_HAWK_IOS_DEBUG_PROFILE='{"id":"11111111-1111-1111-1111-111111111111
 1. 局域网：扫码或手填 `http://<IP>:27375` + AccessKey，浏览缩略图、原图与 SSE；验证错误 AccessKey、daemon 未启动与多候选地址回退
 2. 相册保存与分享：主 App 保存的是原图；Share Extension 验证局域网导入、同内容跳过与同名冲突报错
 3. 锁定视图：输入密码解锁、错误密码保留服务端提示、退出重进需重新解锁
-4. 权限与前台：运行中降级 AccessKey 后界面角色更新；切后台再回来，列表、锁集和隐藏集刷新且不白屏
+4. 凭证与前台：目标端删除设备后凭证失效并回到连接页；切后台再回来，列表、锁集和隐藏集刷新且不白屏
 
 `ATS` 保持默认（不加 `NSAllowsArbitraryLoads`）。局域网请填 IP 字面量（如 `192.168.1.5:27375`）；若将来用 `.local` 主机名或 mDNS 发现，需要另行补 `NSAppTransportSecurity` / `NSBonjourServices`。
 

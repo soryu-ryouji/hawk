@@ -16,8 +16,7 @@ hawk 浏览器图片收集插件：右键或拖拽网页图片，保存到 hawk 
 - 直连 hawk-daemon，`Authorization: Bearer <token>` 鉴权，接口见 [server-rest-api-v1.md](../docs/backend/server-rest-api-v1.md)
 - **端口自动发现**：hawk app 的本地 API 端口默认 27371，被占用时在 `27371–27400` 段内换一个；插件按同一段顺序探活免鉴权的 `GET /api/v1/app/admin-token` 找到实际端口，结果缓存 60 秒，app 重启后 401 会立即重新探活
 - 本机 daemon 的 token 每次启动随机生成；插件通过 `GET /api/v1/app/admin-token` 自动发现（仅环回地址可读），「高级选项」里的 Token 仅作手动覆盖
-- 每次请求前查 `GET /api/v1/app/connection` 决定目标：`mode=local` 用本机集成 token；`mode=lan` 时响应带目标 daemon 地址与设备 AccessKey，插件直连那台设备（与桌面端同一条 `api_base + token` 路径）
-- 目标只读时（目标端授予的是只读设备密钥）写入返回 403 `READ_ONLY`，插件提示在目标设备上改为可读写
+- 每次请求前查 `GET /api/v1/app/connection` 决定目标：`mode=local` 用本机集成 token；`mode=lan` 时响应带目标 daemon 地址与设备 AccessKey，插件直连那台设备（与桌面端同一条 `api_base + token` 路径）；局域网 AccessKey 统一可读写
 - **面板首屏不走网络**：拖拽面板先用 `storage.local` 里的目录快照（`cacheOnly` 消息）画出来，实时结果回来再替换。MV3 后台空闲 30 秒就被回收，内存缓存活不过一次间隔，落盘快照让每次拖拽都不必再等一轮「探活 → 取 token → 查目标 → 拉目录」
 - 请求一律从 background 发起（`host_permissions` 覆盖本机地址与 http(s) 图片源，不受页面 CORS 限制）
 

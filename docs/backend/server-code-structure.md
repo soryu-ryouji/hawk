@@ -72,7 +72,7 @@ main.go（CLI / 启动 / 信号）
 
 | 文件 | 职责 |
 | ---- | ---- |
-| `internal/auth/auth.go` | AccessKey（`keys.json`，只存 sha256）、Web Session、本机集成 Session、角色/通道能力交集、本机身份 |
+| `internal/auth/auth.go` | AccessKey（`keys.json`，存明文 + sha256 验证子；明文仅 admin 管理面读取）、Web Session、本机集成 Session、角色/通道能力交集、本机身份 |
 
 ## 关键流程
 

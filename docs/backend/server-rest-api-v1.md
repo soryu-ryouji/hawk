@@ -21,7 +21,7 @@
 }
 ```
 
-错误码：`INVALID_PARAM`、`ITEM_NOT_FOUND`、`FOLDER_NOT_FOUND`、`FILE_EXISTS`、`UNSUPPORTED_FORMAT`、`CATEGORY_NOT_FOUND`、`CATEGORY_EXISTS`、`TAG_NOT_FOUND`、`INTERNAL`、`READ_ONLY`（viewer/importer 访问未授权写端点，403）、`UNAUTHORIZED`（token 缺失或无效，401）、`NOT_READY`（初始索引构建中，503；唯一放行端点为 `app/startup`）、`LOCKED`（未解锁锁覆盖，403）、`THROTTLED`（解锁失败冷却，429）
+错误码：`INVALID_PARAM`、`ITEM_NOT_FOUND`、`FOLDER_NOT_FOUND`、`FILE_EXISTS`、`UNSUPPORTED_FORMAT`、`CATEGORY_NOT_FOUND`、`CATEGORY_EXISTS`、`TAG_NOT_FOUND`、`INTERNAL`、`READ_ONLY`（凭证能力不足，403）、`UNAUTHORIZED`（token 缺失或无效，401）、`NOT_READY`（初始索引构建中，503；唯一放行端点为 `app/startup`）、`LOCKED`（未解锁锁覆盖，403）、`THROTTLED`（解锁失败冷却，429）
 
 ### ID 规范
 
@@ -53,7 +53,6 @@
 | GET  | `/api/v1/app/lan/peers` | 探测同网段可配对的 hawk-app（admin 限定） |
 | GET  | `/api/v1/app/lan/clients` | 目标端查看当前活跃的 hawk-app 直连设备（admin 限定） |
 | POST | /api/v1/app/lan/device-keys | 创建一把设备访问密钥（admin；不触碰网站密钥/开关） |
-| PATCH | /api/v1/app/lan/device-keys/{key_id} | 调整设备密钥读写权限（admin） |
 | DELETE | /api/v1/app/lan/device-keys/{key_id} | 删除设备密钥并撤销共享（admin） |
 | POST | `/api/v1/app/lan/pair-requests` | 源端发起双向配对请求（免 Bearer，仅直连端口） |
 | GET  | `/api/v1/app/lan/pair-requests` | 目标端待确认配对请求列表（admin 限定） |
@@ -158,7 +157,7 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
 | version   | string | 后端版本号                    |
 | platform  | string | `windows` / `macos` / `linux` |
 | exec_path | string | 后端可执行文件路径            |
-| role | string | 当前凭证角色：`viewer` / `importer` / `editor` / `admin` |
+| role | string | 当前凭证角色：`importer` / `editor` / `admin`；所有局域网 AccessKey 恒为 `editor` |
 | channel | string | 当前请求通道：`loopback` / `lan_web` / `lan_peer` |
 | has_library | boolean | 当前 daemon 是否打开本地素材库（Go 版恒为 true） |
 | lan       | object | 局域网监听实况：`active`（是否在监听）、`port`（active 时存在）、`error`（绑定失败原因，如端口被占用）。配置读写走 `app/lan`（PUT 内置收敛等待），此字段供状态展示 |
@@ -195,7 +194,7 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
 | 字段 | 类型 | 说明 |
 | ---- | ---- | ---- |
 | mode | string | `local`（本地素材库） / `lan`（局域网直连的目标库） |
-| role | string | 本机连接角色，仅 `mode=local` 返回（恒为 `admin`）；局域网库的角色由目标端按设备密钥判定 |
+| role | string | 本机连接角色，仅 `mode=local` 返回（恒为 `admin`）；局域网库不返回，局域网凭证统一为 `editor` |
 | api_base | string | 仅 `mode=lan`：目标 daemon 的 Peer 端口地址（`http://<ip>:27375`） |
 | credential | string | 仅 `mode=lan`：本机被目标端授权的设备 AccessKey |
 | label | string | 仅 `mode=lan`：目标设备展示名（`设备名（库名）`） |
@@ -241,7 +240,7 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
 
 `GET /api/v1/app/lan`
 
-读取局域网配置与监听状态。**仅 admin 可用**；响应的密钥列表不回传明文（明文只在创建/配对成功时出现一次）。
+读取局域网配置与监听状态。**仅 admin 可用**；响应里的密钥列表返回完整明文，供设置面板展示二维码或复制。
 
 #### 响应
 
@@ -257,7 +256,7 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
     "name": "studio-mac",
     "library_name": "我的素材库",
     "keys": [
-      { "id": "key_a1b2", "label": "我的手机", "access_key": "", "role": "viewer", "created_at_ms": 1760000000000 }
+      { "id": "key_a1b2", "label": "我的手机", "access_key": "hk_...", "created_at_ms": 1760000000000 }
     ],
     "peer_keys": [ /* 与 keys 同源 */ ],
     "active": true,
@@ -285,18 +284,18 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
 
 ### 局域网互联
 
-daemon 常驻 UDP 发现响应器（`0.0.0.0:27374`，广播），Peer 端口就绪即应答，不依赖网站开关或已有密钥。公告只含设备名、库名、端口与写能力提示，**不含任何 token**。
+daemon 常驻 UDP 发现响应器（`0.0.0.0:27374`，广播），Peer 端口就绪即应答，不依赖网站开关或已有密钥。公告只含设备名、库名与端口，**不含任何 token**。
 
 - `GET /api/v1/app/lan/connection-info`：Peer 端口免鉴权公开信息 `{protocol:3,peer_id,name,library_name,peer_port,target_library_id}`。
 - `GET /api/v1/app/lan/peers`：admin 发起 UDP probe，返回同网段设备列表。
-- `POST /api/v1/app/lan/pair-requests`：源端创建配对请求；可携带 `reverse`（本机 peer_id/name/library_name/urls/peer_key/role/target_library_id），请求 id 随机、90 秒过期。
+- `POST /api/v1/app/lan/pair-requests`：源端创建配对请求；可携带 `reverse`（本机 peer_id/name/library_name/urls/peer_key/target_library_id），请求 id 随机、90 秒过期。
 - `GET /api/v1/app/lan/pair-requests`：目标端 admin 查看待确认列表。
-- `GET /api/v1/app/lan/pair-requests/{id}`：源端轮询结果，`protocol=3`；批准后返回目标 `access_key`、`peer_id`、`name`、`library_name`、`role`。
-- `POST /api/v1/app/lan/pair-requests/{id}/decision`：目标端批准/拒绝；批准时创建专用 AccessKey，双向请求返回 `peer`（源端回连 profile），单向请求 `peer=null`。
-- `GET /api/v1/app/lan/clients`：admin 查看当前活跃直连设备（key_id/label/last_seen_ms/online/role/peer_id/library_name/url），30 秒窗口内视为在线。
-- `POST/PATCH/DELETE /api/v1/app/lan/device-keys`：访问密钥的独立管理面；创建返回一次明文，列表不回传明文。
+- `GET /api/v1/app/lan/pair-requests/{id}`：源端轮询结果，`protocol=3`；批准后返回目标 `access_key`、`peer_id`、`name`、`library_name`。
+- `POST /api/v1/app/lan/pair-requests/{id}/decision`：目标端批准/拒绝（`{allow: bool}`）；批准时创建专用 AccessKey（统一可读写），双向请求返回 `peer`（源端回连 profile），单向请求 `peer=null`。
+- `GET /api/v1/app/lan/clients`：admin 查看当前活跃直连设备（key_id/label/last_seen_ms/online/peer_id/library_name/url），30 秒窗口内视为在线。
+- `POST/DELETE /api/v1/app/lan/device-keys`：访问密钥的独立管理面；创建体 `{label, access_key?}`（`access_key` 留空自动生成，自定义至少 12 字符），创建与列表都返回完整明文（admin 限定）。
 
-权限变化广播 SSE `lan.access.changed`；客户端重拉 `app/lan`。
+密钥创建/删除广播 SSE `lan.access.changed`；客户端重拉 `app/lan`。
 
 ## library
 
@@ -796,7 +795,7 @@ Item 对象，并附带 `already_existed` / `skipped` 标志：
 
 `POST /api/v1/item/upload`
 
-multipart/form-data 上传新 item（web 端 / iOS 分享扩展用）：客户端无本地文件路径可引用（拿到的是文件内容），经本端点以内容入库。写权限：admin 恒可用；viewer 需对应访问密钥 `write=true`（否则 403 `READ_ONLY`）。分类/标签可在同一个请求里带上，省去上传后再 `item/update` 的一次往返。重名与重复规则同 `item/add`：同内容只刷新时间，同名不同内容加序号另存。
+multipart/form-data 上传新 item（web 端 / iOS 分享扩展用）：客户端无本地文件路径可引用（拿到的是文件内容），经本端点以内容入库。写权限：admin 或任意局域网 AccessKey（统一可读写）。分类/标签可在同一个请求里带上，省去上传后再 `item/update` 的一次往返。重名与重复规则同 `item/add`：同内容只刷新时间，同名不同内容加序号另存。
 
 #### 请求（multipart/form-data）
 
@@ -1059,7 +1058,7 @@ multipart/form-data 上传新 item（web 端 / iOS 分享扩展用）：客户�
 | GET | `/api/v1/lock/list` | 全部锁（仅名称，不含密码哈希）：`{ "folders": [...], "categories": [...], "tags": [...] }` |
 | POST | `/api/v1/lock/set` | `{ "dimension": "folder" \| "category" \| "tag", "name", "password", "old_password"? }`；已锁条目改密必须带正确旧密码（否则 `403 OLD_PASSWORD_REQUIRED`）。admin 限定 |
 | POST | `/api/v1/lock/remove` | `{ "dimension", "name", "password" }`，解除锁需密码。admin 限定 |
-| POST | `/api/v1/lock/unlock` | `{ "dimension", "name", "password" }` → `{ "unlock_token": "..." }`；任何有效 token（含只读 viewer）可解锁；锁不存在 `404 LOCK_NOT_FOUND`、密码错误 `401` |
+| POST | `/api/v1/lock/unlock` | `{ "dimension", "name", "password" }` → `{ "unlock_token": "..." }`；任何有效 token（含局域网 AccessKey）可解锁；锁不存在 `404 LOCK_NOT_FOUND`、密码错误 `401` |
 
 ## trash
 
@@ -1102,7 +1101,7 @@ Server-Sent Events 订阅素材库变更,前端据此增量刷新界面。`Event
 | `library.updated` | LibraryInfo 对象 | 库显示名变更（`PATCH library/info`）；负载为完整库信息，客户端就地替换 |
 | `global_filter.changed` | `{ "folders": [...], "categories": [...], "tags": [...] }` | 全局列表隐藏集变更（标记/取消、级联跟随、外部同步重载）；负载为完整快照，客户端就地替换并重查列表 |
 | `locks.changed` | `{ "folders": [...], "categories": [...], "tags": [...] }` | 锁集变更（设锁/解除/改密、级联跟随、外部同步重载）；负载为名称快照，客户端重拉锁标记并重查列表。锁覆盖内的素材不发 `item.*` 事件（保守过滤，已解锁客户端可能漏收，靠解锁后的重查兕底） |
-| `lan.access.changed` | `{ "changed": true }` | 局域网访问密钥创建/权限变更/删除 |
+| `lan.access.changed` | `{ "changed": true }` | 局域网访问密钥创建/删除 |
 | `task.progress`   | `{ "task": "thumbnail", "pending": 236, "active": 4 }` | 后台任务积压变化(缩略图/调色板队列与索引管道;服务端 500ms 节流,积压倒零后补发一帧清零帧) |
 
 事件名与负载即持久契约；后端以常量集中定义（`internal/library/events.go`），客户端不许凭代码反推。

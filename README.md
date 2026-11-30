@@ -65,7 +65,7 @@ hawk 只面向局域网：桌面端之间、手机与桌面端之间都直接走
 - [hawk-daemon](docs/backend/server-go.md)：Go 实现、调试与压测方法
 - [hawk-daemon 代码导读](docs/backend/server-code-structure.md)：逐文件职责与关键流程串联
 - [REST API V1](docs/backend/server-rest-api-v1.md)：接口定义
-- [权限与凭证设计](docs/backend/access-control.md)：Capability、角色与局域网访问密钥
+- [权限与凭证设计](docs/backend/access-control.md)：Capability 与局域网访问密钥
 - [Category 虚拟分类维度](docs/backend/category.md)：三维组织模型、注册表与批量迁移
 - [颜色检索](docs/backend/color-search.md)：调色板提炼与 ΔE 颜色匹配
 - [内容重复扫描](docs/backend/duplicates.md)：按内容 hash 聚合同一文件的多个位置
