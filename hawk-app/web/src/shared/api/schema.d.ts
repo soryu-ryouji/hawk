@@ -32,9 +32,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 当前连接 */
+        /** 当前连接：本机本地库（mode=local），或本机 app 正在浏览的局域网库（mode=lan，带目标地址与设备 AccessKey）；生态客户端据此跟随目标 */
         get: operations["connection"];
-        put?: never;
+        /** 本机 app 推送当前展示的目标库（admin 限定）：mode=local 清空回落本地库，mode=lan 记录目标 daemon 地址与设备 AccessKey；只存内存，daemon 重启后由 app 重新推送 */
+        put: operations["put_connection"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1110,12 +1111,18 @@ export interface components {
             data: string;
             status: string;
         };
-        /** @description 当前连接描述符：纯局域网版本只有本地素材库（mode=local）。 */
+        /** @description 当前连接描述符：本机本地库（mode=local），或本机 app 正在浏览的局域网库（mode=lan，由 app 推送）。 */
         AppConnectionDto: {
-            /** @description local（本地素材库） */
+            /** @description mode=lan 时目标 daemon 的 Peer 端口地址（http://<ip>:27375） */
+            api_base?: string;
+            /** @description mode=lan 时本机被目标端授权的设备 AccessKey（直连目标库用） */
+            credential?: string;
+            /** @description mode=lan 时目标设备展示名（设备名（库名）） */
+            label?: string;
+            /** @description local（本地素材库）| lan（局域网直连的目标库） */
             mode: string;
-            /** @description 当前连接角色（本地库 admin；远端库为会话角色） */
-            role: components["schemas"]["Role"];
+            /** @description 本地库的连接角色（admin）；局域网库不返回，目标上的角色由目标端按设备密钥判定 */
+            role?: components["schemas"]["Role"];
         };
         AppInfo: {
             /** @description 当前请求进入 daemon 的通道（loopback/lan_web/lan_peer） */
@@ -2063,6 +2070,17 @@ export interface components {
              */
             percentage: number;
         };
+        /** @description app 推送当前展示的目标库；mode=local 清空（回落本地库） */
+        PutAppConnectionBody: {
+            /** @description mode=lan 时目标 daemon 的 Peer 端口地址 */
+            api_base?: string;
+            /** @description mode=lan 时本机被目标端授权的设备 AccessKey */
+            credential?: string;
+            /** @description mode=lan 时目标设备展示名 */
+            label?: string;
+            /** @description local（本地库）| lan（局域网直连的目标库） */
+            mode: string;
+        };
         PutLanBody: {
             enabled: boolean;
             keys?: components["schemas"]["PutLanKey"][];
@@ -2275,6 +2293,30 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_AppConnectionDto"];
+                };
+            };
+        };
+    };
+    put_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutAppConnectionBody"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {

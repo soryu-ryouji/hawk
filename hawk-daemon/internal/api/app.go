@@ -1,8 +1,10 @@
 package api
 
 import (
+	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"runtime"
 	"strings"
@@ -12,6 +14,31 @@ import (
 )
 
 const daemonVersion = "0.1.0"
+
+// 当前连接描述符的 mode：本机本地库 / 本机 app 正在浏览的局域网库。
+const (
+	connModeLocal = "local"
+	connModeLan   = "lan"
+)
+
+// appTarget 是 app 经 PUT /api/v1/app/connection 推送的当前目标库。
+// 只存在内存里：daemon 重启后回落本地库，由 app 重新推送。
+type appTarget struct {
+	mode       string
+	apiBase    string
+	credential string
+	label      string
+}
+
+// appConnectionDto 是 GET/PUT /api/v1/app/connection 的响应体。
+// lan 时携带目标 daemon 地址与设备 AccessKey，供插件直连目标库；目标上的角色由目标端自行判定。
+type appConnectionDto struct {
+	Mode       string       `json:"mode"`
+	Role       library.Role `json:"role,omitempty"`
+	APIBase    string       `json:"api_base,omitempty"`
+	Credential string       `json:"credential,omitempty"`
+	Label      string       `json:"label,omitempty"`
+}
 
 type lanInfo struct {
 	Active     bool   `json:"active"`
@@ -210,10 +237,72 @@ func (s *Server) handleAppSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleConnection(w http.ResponseWriter, r *http.Request) {
-	writeOK(w, map[string]any{
-		"mode": "local",
-		"role": library.RoleAdmin,
+	target := s.currentTarget()
+	if target == nil {
+		writeOK(w, appConnectionDto{Mode: connModeLocal, Role: library.RoleAdmin})
+		return
+	}
+	writeOK(w, appConnectionDto{
+		Mode:       target.mode,
+		APIBase:    target.apiBase,
+		Credential: target.credential,
+		Label:      target.label,
 	})
+}
+
+// handleConnectionPut 由本机 app 推送「当前展示的库」（admin 限定，仅环回）。
+// mode=local 清空；mode=lan 记录对端 daemon 地址与本机设备 AccessKey，浏览器插件等生态客户端据此跟随目标。
+func (s *Server) handleConnectionPut(w http.ResponseWriter, r *http.Request) {
+	if !requireAdmin(w, r) {
+		return
+	}
+	var body struct {
+		Mode       string `json:"mode"`
+		APIBase    string `json:"api_base"`
+		Credential string `json:"credential"`
+		Label      string `json:"label"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
+		return
+	}
+	target, err := parseAppTarget(body.Mode, body.APIBase, body.Credential, body.Label)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
+		return
+	}
+	s.targetMu.Lock()
+	s.target = target
+	s.targetMu.Unlock()
+	s.handleConnection(w, r)
+}
+
+// currentTarget 返回 app 推送的当前目标；nil 表示本机本地库。
+func (s *Server) currentTarget() *appTarget {
+	s.targetMu.Lock()
+	defer s.targetMu.Unlock()
+	return s.target
+}
+
+// parseAppTarget 校验推送的目标描述符；mode=local 返回 nil（回落本地库）。
+func parseAppTarget(mode, apiBase, credential, label string) (*appTarget, error) {
+	switch strings.TrimSpace(mode) {
+	case connModeLocal:
+		return nil, nil
+	case connModeLan:
+	default:
+		return nil, fmt.Errorf("mode 只能是 local 或 lan")
+	}
+	base := strings.TrimRight(strings.TrimSpace(apiBase), "/")
+	parsed, err := url.Parse(base)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return nil, fmt.Errorf("api_base 必须是 http(s) 地址")
+	}
+	key := strings.TrimSpace(credential)
+	if key == "" {
+		return nil, fmt.Errorf("credential 不能为空")
+	}
+	return &appTarget{mode: connModeLan, apiBase: base, credential: key, label: strings.TrimSpace(label)}, nil
 }
 
 // currentAccess 返回请求上下文中的授权信息（测试辅助）。

@@ -8,7 +8,7 @@ hawk 是纯局域网产品：所有访问都从局域网明文 HTTP 进入 daemo
 | 入口 | 凭证 | 角色上限 | 用途 |
 | ---- | ---- | -------- | ---- |
 | 本地环回（Electron / CLI） | `HAWK_ADMIN_TOKEN` | admin | 本机桌面 UI、管理设置 |
-| 本地环回（浏览器插件） | 集成 Session（`app/admin-token` 发现） | importer | 插件读写当前库 |
+| 本地环回（浏览器插件） | 集成 Session（`app/admin-token` 发现）；桌面端在浏览局域网库时改用该库的设备 AccessKey | importer（本地库）/ 设备密钥角色（局域网库） | 插件读写桌面端当前展示的库 |
 | 局域网 Web 端口 | AccessKey 换 HttpOnly Session Cookie，或直接 Bearer | editor | 手机/平板浏览器 |
 | 局域网 Peer 端口 | Bearer AccessKey | editor | hawk-app / iOS / Android |
 

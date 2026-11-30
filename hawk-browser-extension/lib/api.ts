@@ -21,38 +21,39 @@ export interface FolderNode {
   children: FolderNode[];
 }
 
-/** 从错误信封提取 “CODE：message” 形式的详情；无法解析时返回空串 */
-function errorDetail(body: unknown): string {
+/** 从错误信封提取 code 与 message；无法解析时均为空串 */
+function errorInfo(body: unknown): { code: string; message: string } {
   const err = typeof body === 'object' && body !== null ? (body as { error?: unknown }).error : null;
   if (typeof err !== 'object' || err === null) {
-    return '';
+    return { code: '', message: '' };
   }
   const { code, message } = err as { code?: unknown; message?: unknown };
-  return [typeof code === 'string' ? code : '', typeof message === 'string' ? message : '']
-    .filter(Boolean)
-    .join('：');
+  return { code: typeof code === 'string' ? code : '', message: typeof message === 'string' ? message : '' };
 }
 
-/** 带 HTTP 状态码的 API 错误：调用方据此判断是否重登/重试 */
+/** 带 HTTP 状态码与错误码的 API 错误：调用方据此判断是否重登/重试/只读 */
 export class HttpError extends Error {
   readonly status: number;
+  readonly code?: string;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
 
 /** 非 2xx 响应转异常：解析错误信封把服务端原因带进消息，否则通知里只有裸状态码 */
 async function responseError(res: Response): Promise<Error> {
-  let detail = '';
+  let info = { code: '', message: '' };
   try {
-    detail = errorDetail(await res.json());
+    info = errorInfo(await res.json());
   } catch {
     // 响应体不是 JSON（网关错误页等），退回仅状态码
   }
+  const detail = [info.code, info.message].filter(Boolean).join('：');
   const message = detail ? `服务端响应 ${res.status}（${detail}）` : `服务端响应 ${res.status}`;
-  return new HttpError(res.status, message);
+  return new HttpError(res.status, message, info.code || undefined);
 }
 
 interface CallOptions {
@@ -76,7 +77,8 @@ async function call<T>(base: string, path: string, opts: CallOptions): Promise<T
   }
   const envelope = (await res.json()) as Envelope<T>;
   if (envelope.status !== 'success') {
-    const detail = errorDetail(envelope);
+    const info = errorInfo(envelope);
+    const detail = [info.code, info.message].filter(Boolean).join('：');
     throw new Error(detail ? `服务端返回错误（${detail}）` : '服务端返回错误');
   }
   return envelope.data;
@@ -102,21 +104,28 @@ async function discoverToken(serverUrl: string): Promise<string> {
   }
 }
 
-/** 当前目标：本机 daemon 与 admin/integration token。 */
+/** 当前目标：本机 daemon（local），或本机 hawk app 正在浏览的局域网库（lan）。 */
 export interface ResolvedTarget {
+  kind: 'local' | 'lan';
   base: string;
   token: string;
+  /** 局域网库取目标设备展示名，本地库为空串 */
+  label: string;
 }
 
-/** daemon 的当前连接描述符（GET /api/v1/app/connection，admin 鉴权） */
+/** daemon 的当前连接描述符（GET /api/v1/app/connection，admin 鉴权下发现） */
 interface AppConnection {
-  mode: 'local' | 'none';
-  role: 'viewer' | 'importer' | 'editor' | 'admin';
+  mode: 'local' | 'lan';
+  role?: 'viewer' | 'importer' | 'editor' | 'admin';
+  api_base?: string;
+  credential?: string;
+  label?: string;
 }
 
 /**
- * 目标解析：本机 daemon。端口由 app 决定（默认 27371，自动选择限 27371–27400），
- * 插件按同一段探活；高级选项里的端口覆盖优先（见 local-discovery.ts）。
+ * 目标解析：先找到本机 daemon（端口由 app 决定，默认 27371，自动选择限 27371–27400，
+ * 高级选项里的端口覆盖优先，见 local-discovery.ts），再看 app 当前展示的是哪个库——
+ * 本地库就用自己的集成 token；局域网库用 app 推给 daemon 的目标地址与设备 AccessKey 直连。
  */
 export async function resolveLocalTarget(): Promise<ResolvedTarget> {
   const s = await getSettings();
@@ -126,10 +135,13 @@ export async function resolveLocalTarget(): Promise<ResolvedTarget> {
     method: 'GET',
     token: adminToken,
   });
-  if (conn.mode !== 'local') {
-    throw new Error('本地 hawk 未连接任何素材库');
+  if (conn.mode === 'lan') {
+    if (!conn.api_base || !conn.credential) {
+      throw new Error('本机 hawk 的局域网目标信息不完整，请重新连接该设备');
+    }
+    return { kind: 'lan', base: conn.api_base, token: conn.credential, label: conn.label || conn.api_base };
   }
-  return { base, token: adminToken };
+  return { kind: 'local', base, token: adminToken, label: '' };
 }
 
 /** 高级选项里的端口（留空/非法 → 不用覆盖，走自动发现） */
@@ -149,6 +161,15 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       resetLocalBase(); // app 重启可能换了端口，重试时重新探活
       const retry = await resolveLocalTarget();
       return call<T>(retry.base, path, { method, token: retry.token, body });
+    }
+    if (target.kind === 'lan') {
+      // 局域网目标：把「连不上」与「目标只读」说清楚，而不是抛裸 fetch 错误 / 403
+      if (e instanceof HttpError && e.status === 403 && e.code === 'READ_ONLY') {
+        throw new Error(`「${target.label}」只读：在目标设备 hawk 的局域网设备列表里改为可读写后重试`);
+      }
+      if (!(e instanceof HttpError)) {
+        throw new Error(`无法连接局域网库「${target.label}」：${e instanceof Error ? e.message : String(e)}`);
+      }
     }
     throw e;
   }

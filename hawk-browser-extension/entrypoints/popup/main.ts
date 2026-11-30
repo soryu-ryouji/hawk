@@ -1,4 +1,5 @@
-// 弹窗：本机 hawk 与当前连接。公网 viewer 已删除，远程保存统一经本机 hawk。
+// 弹窗：本机 hawk 与当前连接。插件跟随本机 hawk app 当前展示的库：
+// 本地库走本机 daemon，局域网直连时用 app 下发的目标地址与设备密钥直连目标库。
 import { fetchLibraryInfo, resolveLocalTarget } from '../../lib/api';
 import { resetLocalBase } from '../../lib/local-discovery';
 import { getSettings, saveSettings, type HawkSettings } from '../../lib/settings';
@@ -23,14 +24,16 @@ function setStatus(text: string, kind: 'ok' | 'err' | 'wait' | 'warn') {
 async function refreshStatus() {
   setStatus('检查连接中…', 'wait');
   try {
+    const target = await resolveLocalTarget();
     const info = await fetchLibraryInfo();
-    await resolveLocalTarget();
-    setStatus(`已连接 · ${info.name}`, 'ok');
+    setStatus(target.kind === 'lan' ? `已连接 · 跟随 ${target.label}` : `已连接 · ${info.name}`, 'ok');
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    const hint = /fetch|network/i.test(message)
-      ? '连不上本机 hawk（未运行，或端口被其他程序占用）。端口在 hawk 设置 → 网络 → 本地服务里；若改到了 27371–27400 之外，请在下方「高级选项」里填上端口'
-      : message;
+    // 局域网目标的失败原因（连不上/只读）已经说清楚，只有本机 daemon 连不上才补端口提示
+    const hint =
+      /fetch|network/i.test(message) && !message.includes('局域网库')
+        ? '连不上本机 hawk（未运行，或端口被其他程序占用）。端口在 hawk 设置 → 网络 → 本地服务里；若改到了 27371–27400 之外，请在下方「高级选项」里填上端口'
+        : message;
     setStatus(`未连接 · ${hint}`, 'err');
   }
 }

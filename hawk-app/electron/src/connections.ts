@@ -53,6 +53,52 @@ function emitConnectionNotice(channel: string): void {
 function emitConnection(descriptor: ConnectionDescriptor): void {
   setResourceAuth(descriptor.api_base, descriptor.credential);
   getMainWindow()?.webContents.send(IPC.connectionChanged, descriptor);
+  void publishTarget(descriptor);
+}
+
+/** 串行推送：冷启动恢复局域网目标时，「本地库」与「局域网库」两次推送不能乱序落库 */
+let targetPublish: Promise<void> = Promise.resolve();
+
+/** PUT /api/v1/app/connection 的请求体：daemon 里只有内存态，不落盘 */
+interface AppTargetBody {
+  mode: 'local' | 'lan';
+  api_base?: string;
+  credential?: string;
+  label?: string;
+}
+
+/**
+ * 把当前目标同步给本机 daemon：浏览器插件读 GET /api/v1/app/connection 跟随目标保存素材。
+ * 只存 daemon 内存，daemon 重启后为空（回落本地库），由 onServerReady 重推。
+ */
+function publishTarget(descriptor: ConnectionDescriptor | null): Promise<void> {
+  const body: AppTargetBody =
+    descriptor && descriptor.kind === 'lan'
+      ? { mode: 'lan', api_base: descriptor.api_base, credential: descriptor.credential, label: descriptor.label }
+      : { mode: 'local' };
+  targetPublish = targetPublish.then(() => sendTarget(body));
+  return targetPublish;
+}
+
+async function sendTarget(body: AppTargetBody): Promise<void> {
+  const conn = getStartedConn();
+  if (!conn) {
+    return; // 本地服务未就绪：就绪后 onServerReady 会重推
+  }
+  try {
+    const res = await fetch(`${conn.address}/api/v1/app/connection`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${conn.admin_token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) {
+      console.warn(`同步当前目标到本机 daemon 失败：HTTP ${res.status}`);
+    }
+  } catch (error) {
+    // 目标切换本身已生效，推送失败只影响插件跟随；下次连接切换或服务就绪会重推
+    console.warn('同步当前目标到本机 daemon 失败', error);
+  }
 }
 
 function switchToLocal(): void {
@@ -68,8 +114,17 @@ function switchToLocal(): void {
   }
 }
 
+/** 用户显式打开本地库（换库/选库）：丢掉内存中的局域网连接与上次目标。
+ *  不发 connection-changed——当前 daemon 马上要被换掉，就绪后 serverStarted 会带新连接。 */
+export function forgetLanConnection(): void {
+  lanConn = null;
+  setLanTarget(null);
+  stopLanMonitor();
+}
+
 export function onServerReady(): void {
-  // 本地 daemon 就绪不需要额外订阅；冷启动恢复由 server.ts 的 notifyReady 处理。
+  // 本机 daemon 就绪（含重启/换库）：重推当前目标，让插件跟随（daemon 内存态已清空）。
+  void publishTarget(currentDescriptor());
 }
 
 export function onServerStopped(): void {

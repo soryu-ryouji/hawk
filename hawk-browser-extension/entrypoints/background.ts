@@ -10,7 +10,6 @@ import {
   type FolderNode,
 } from '../lib/api';
 import { notify } from '../lib/notify';
-import { getSettings, type HawkSettings } from '../lib/settings';
 
 const MENU_ID = 'hawk-save-image';
 const SAVE_MESSAGE = 'hawk:save-image';
@@ -30,11 +29,11 @@ type FoldersResult = { folders: FolderNode; targetLabel: string };
 let foldersPending: { key: string; promise: Promise<FoldersResult> } | null = null;
 
 /** 目标标识 + 展示名：最近使用统计与文件夹树缓存按目标隔离（本机切库/切到远端库不串用），
- *  展示名同时给拖拽面板标题用（跟随远端库时告诉用户存进的是哪台设备） */
-async function targetInfo(settings: HawkSettings): Promise<{ key: string; label: string }> {
+ *  展示名同时给拖拽面板标题与保存通知用（跟随远端库时告诉用户存进的是哪台设备） */
+async function targetInfo(): Promise<{ key: string; label: string }> {
   const target = await resolveLocalTarget();
-  return target.kind === 'remote'
-    ? { key: `follow:${target.label}`, label: `跟随本地 hawk · ${target.label}` }
+  return target.kind === 'lan'
+    ? { key: `lan:${target.base}`, label: target.label }
     : { key: `local:${target.base}`, label: '本地库' };
 }
 
@@ -46,7 +45,7 @@ async function getUsage(key: string): Promise<FolderUsage> {
 
 /** 保存成功后记录时间戳，并作废缓存让下次面板拿到新排序 */
 async function recordUsage(path: string) {
-  const info = await targetInfo(await getSettings());
+  const info = await targetInfo();
   const key = `${USAGE_KEY}:${info.key}`;
   const usage = await getUsage(info.key);
   usage[path] = Date.now();
@@ -63,8 +62,7 @@ function sortByLastUse(nodes: FolderNode[], usage: FolderUsage): FolderNode[] {
 
 /** 按最近使用排序后的文件夹树（拖拽保存面板展示用） */
 async function getFolders(force = false): Promise<FoldersResult> {
-  const settings = await getSettings();
-  const info = await targetInfo(settings);
+  const info = await targetInfo();
   if (!force && foldersCache && foldersCache.key === info.key && Date.now() - foldersCache.at < FOLDERS_CACHE_TTL) {
     return { folders: foldersCache.folders, targetLabel: info.label };
   }
@@ -176,8 +174,8 @@ async function saveImage(srcUrl: string, pageUrl?: string, folderPath?: string) 
     if (folderPath) {
       void recordUsage(folderPath).catch(() => {}); // 计入常用统计，失败不影响保存结果
     }
-    const label = (await targetInfo(await getSettings())).label;
-    await notify(label ? `已保存到 ${label}` : '已保存到 hawk');
+    const { label } = await targetInfo();
+    await notify(`已保存到 ${label}`);
   } catch (e) {
     await notify(`保存失败：${e instanceof Error ? e.message : String(e)}`);
   }

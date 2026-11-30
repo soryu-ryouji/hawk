@@ -278,3 +278,78 @@ func waitHTTP(t *testing.T, url string) {
 		time.Sleep(100 * time.Millisecond)
 	}
 }
+
+func TestAppConnectionTargetHTTP(t *testing.T) {
+	server, _, token := setupAPI(t)
+	httpServer := httptest.NewServer(server.Handler())
+	defer httpServer.Close()
+
+	// 默认：本地库
+	status, envelope := request(t, httpServer.URL, http.MethodGet, "/api/v1/app/connection", token, nil)
+	if status != 200 || envelope["status"] != "success" {
+		t.Fatalf("connection status=%d body=%v", status, envelope)
+	}
+	data := envelope["data"].(map[string]any)
+	if data["mode"] != "local" || data["role"] != "admin" {
+		t.Fatalf("default connection = %v", data)
+	}
+
+	// app 推送局域网目标
+	body := map[string]any{
+		"mode":       "lan",
+		"api_base":   "http://192.168.1.10:27375/",
+		"credential": "hk_test_key",
+		"label":      "书房（设计库）",
+	}
+	status, envelope = request(t, httpServer.URL, http.MethodPut, "/api/v1/app/connection", token, body)
+	if status != 200 {
+		t.Fatalf("put status=%d body=%v", status, envelope)
+	}
+	data = envelope["data"].(map[string]any)
+	if data["mode"] != "lan" || data["api_base"] != "http://192.168.1.10:27375" || data["credential"] != "hk_test_key" || data["label"] != body["label"] {
+		t.Fatalf("lan connection = %v", data)
+	}
+	if _, ok := data["role"]; ok {
+		t.Fatalf("lan connection 不应带 role: %v", data)
+	}
+	// 插件的取值路径：GET 回读同一目标
+	status, envelope = request(t, httpServer.URL, http.MethodGet, "/api/v1/app/connection", token, nil)
+	if status != 200 || envelope["data"].(map[string]any)["credential"] != "hk_test_key" {
+		t.Fatalf("get after put status=%d body=%v", status, envelope)
+	}
+
+	// 切回本地库：目标清空
+	status, envelope = request(t, httpServer.URL, http.MethodPut, "/api/v1/app/connection", token, map[string]any{"mode": "local"})
+	if status != 200 || envelope["data"].(map[string]any)["mode"] != "local" {
+		t.Fatalf("reset status=%d body=%v", status, envelope)
+	}
+	if server.currentTarget() != nil {
+		t.Fatalf("target 未清空")
+	}
+
+	// 校验：空 credential / 非法地址 / 未知 mode
+	for _, bad := range []map[string]any{
+		{"mode": "lan", "api_base": "http://192.168.1.10:27375", "credential": ""},
+		{"mode": "lan", "api_base": "192.168.1.10:27375", "credential": "hk_key"},
+		{"mode": "remote", "api_base": "http://192.168.1.10:27375", "credential": "hk_key"},
+	} {
+		status, envelope = request(t, httpServer.URL, http.MethodPut, "/api/v1/app/connection", token, bad)
+		if status != http.StatusBadRequest || envelope["status"] != "error" {
+			t.Fatalf("bad body %v => status=%d body=%v", bad, status, envelope)
+		}
+	}
+	if server.currentTarget() != nil {
+		t.Fatalf("非法推送不应改变目标")
+	}
+
+	// 插件用的是集成 token：可读目标，不可写
+	integration := server.Auth.CreateIntegrationToken()
+	status, envelope = request(t, httpServer.URL, http.MethodGet, "/api/v1/app/connection", integration, nil)
+	if status != 200 || envelope["data"].(map[string]any)["mode"] != "local" {
+		t.Fatalf("integration get status=%d body=%v", status, envelope)
+	}
+	status, _ = request(t, httpServer.URL, http.MethodPut, "/api/v1/app/connection", integration, body)
+	if status != http.StatusForbidden {
+		t.Fatalf("integration put status=%d", status)
+	}
+}

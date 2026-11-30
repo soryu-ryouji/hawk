@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/auth"
@@ -73,6 +74,10 @@ type Server struct {
 	Mode    ListenerMode
 	WebDist string
 	LAN     *LANSupervisor
+
+	// target 是 app 推送的当前展示目标（见 app.go 的 appTarget）；nil 即本地库。
+	targetMu sync.Mutex
+	target   *appTarget
 }
 
 func NewServer(lib *library.Library, svc *auth.Service, mode ListenerMode, webDist string) *Server {
@@ -115,6 +120,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/v1/app/admin-token", s.handleAdminToken)
 	mux.HandleFunc("POST /api/v1/app/session", s.handleAppSession)
 	mux.HandleFunc("GET /api/v1/app/connection", s.handleConnection)
+	mux.HandleFunc("PUT /api/v1/app/connection", s.handleConnectionPut)
 	mux.HandleFunc("GET /api/v1/app/lan", s.handleLanGet)
 	mux.HandleFunc("PUT /api/v1/app/lan", s.handleLanPut)
 	mux.HandleFunc("GET /api/v1/app/lan/connection-info", s.handleLanConnectionInfo)
@@ -339,6 +345,9 @@ func (s *Server) resolveAccess(r *http.Request) (auth.AccessContext, bool) {
 // requiredCapability 是路由能力表；未声明的端点默认拒绝。
 func requiredCapability(method, path string) library.Capability {
 	if path == "/api/v1/app/connection" {
+		if method == http.MethodPut {
+			return library.CapManage
+		}
 		return library.CapImport
 	}
 	if path == "/api/v1/library/info" {

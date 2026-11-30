@@ -45,7 +45,8 @@
 | GET  | `/api/v1/app/status` | 后台任务积压（缩略图队列 + 索引管道；SSE 的 `task.progress` 事件为同一快照的推送版） |
 | POST | `/api/v1/app/session` | LAN Web：AccessKey 换有期 Session，以 HttpOnly Cookie 下发（无 Secure） |
 | GET  | `/api/v1/app/admin-token` | 发现本机 LocalIntegration Session（免鉴权，仅限扩展类客户端） |
-| GET  | `/api/v1/app/connection` | 当前连接描述符（纯局域网版本只有本地库），生态客户端跟随目标用 |
+| GET  | `/api/v1/app/connection` | 当前连接描述符：本地库，或桌面端正在浏览的局域网库（带目标地址与设备密钥），生态客户端跟随目标用 |
+| PUT  | `/api/v1/app/connection` | 桌面主进程推送当前展示的库（admin 限定；只存内存） |
 | GET  | `/api/v1/app/lan` | 读取局域网网站与 hawk-app 直连配置、本机身份及运行状态（admin 限定；无库返回禁用配置与身份） |
 | GET  | `/api/v1/app/lan/connection-info` | 目标端公开连接信息：本机身份、设备名、库名与直连端口（仅 Peer 端口免 Bearer；不含密钥） |
 | PUT  | `/api/v1/app/lan` | 写回 `[web]` 配置并热重绑局域网监听（admin 限定，失败自动回滚） |
@@ -164,24 +165,52 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
 
 ### connection
 
-`GET /api/v1/app/connection`（admin 限定）
+`GET /api/v1/app/connection`（集成 Session 可读；PUT 仅 admin）
 
-当前连接描述符。纯局域网版本只有本地库形态：返回 `mode=local` 与当前角色，浏览器插件据此确认「跟随本地 hawk」。
-局域网浏览由桌面主进程直接把前端 API base 指向目标 daemon，不经过本机 daemon。
+当前连接描述符，也就是桌面端此刻展示的是哪个库：
+
+- `mode=local`：本地素材库，浏览器插件用本地集成 token 读写；
+- `mode=lan`：桌面端局域网直连了另一台 hawk，响应带目标 daemon 的 Peer 地址与该设备的 AccessKey，插件据此直连目标库（与桌面端同一条 `api_base + token` 路径，不经本机 daemon 代理）。
+
+目标由桌面主进程在切换连接时 `PUT` 推给本机 daemon，daemon 只存内存：重启后回落 `mode=local`，由 app 就绪后重推。
 
 #### 响应
 
 ```json
+{ "status": "success", "data": { "mode": "local", "role": "admin" } }
+```
+
+```json
 {
   "status": "success",
-  "data": { "mode": "local", "role": "admin" }
+  "data": {
+    "mode": "lan",
+    "api_base": "http://192.168.1.10:27375",
+    "credential": "hk_...",
+    "label": "studio-mac（设计库）"
+  }
 }
 ```
 
 | 字段 | 类型 | 说明 |
 | ---- | ---- | ---- |
-| mode | string | `local`（本地素材库） |
-| role | string | 当前连接角色：viewer / importer / editor / admin |
+| mode | string | `local`（本地素材库） / `lan`（局域网直连的目标库） |
+| role | string | 本机连接角色，仅 `mode=local` 返回（恒为 `admin`）；局域网库的角色由目标端按设备密钥判定 |
+| api_base | string | 仅 `mode=lan`：目标 daemon 的 Peer 端口地址（`http://<ip>:27375`） |
+| credential | string | 仅 `mode=lan`：本机被目标端授权的设备 AccessKey |
+| label | string | 仅 `mode=lan`：目标设备展示名（`设备名（库名）`） |
+
+`credential` 会经本机环回接口下发，因此仅限本机可信客户端使用：`admin-token` 发现端点本身限定环回 Host，本机同权限进程本来也可直接读 `config.toml` 里的同一把密钥。
+
+#### 请求（PUT，admin 限定）
+
+桌面主进程推送当前展示的库。
+
+```json
+{ "mode": "lan", "api_base": "http://192.168.1.10:27375", "credential": "hk_...", "label": "studio-mac（设计库）" }
+```
+
+`{ "mode": "local" }` 清空目标、回落本地库。`mode=lan` 时 `api_base` 必须是 http(s) 地址、`credential` 不能为空；响应体与 `GET` 一致。
 
 ### health
 

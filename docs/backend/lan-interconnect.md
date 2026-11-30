@@ -89,6 +89,7 @@ UDP 明文可被同网段伪造，因此不能作为授权依据；真正的授�
 
 - 源端 `lanConn` 直接指向 `http://<目标>:<peer_port>`，Bearer 目标 AccessKey。
 - 主进程连接优先级：`lanConn` > 本地库；`kind` 区分 `local | lan`。
+- 切换连接时主进程把当前目标 `PUT` 到本机 daemon 的 `app/connection`（内存态）：浏览器插件读它跟随保存素材——本地库用自身集成 token，局域网库用目标地址 + 设备 AccessKey 直连，与桌面端走同一条 `api_base + token`，不经本机 daemon 代理。目标只读时插件写入返回 403 `READ_ONLY`。
 - 切换时前端收到 `connection-changed`，执行统一的 abort 请求/SSE → 清 store → `GET /app/info` → 重注水。
 - 已配对设备保存在 `~/.config/hawk/config.toml` 的 `lanPeers`（含 URL 与 token，渲染层只拿脱敏 profile）。
 - 同一目标换网段/换 IP 后，源端先用已保存 AccessKey 探测 UDP 发现到的同一 `peer_id` 新地址；验证通过就只更新 URL，不重新生成 key、不要求目标端重复确认。只有 key 失效或地址不可达时才回退到完整配对。

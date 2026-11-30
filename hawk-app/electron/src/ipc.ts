@@ -4,13 +4,14 @@ import { app, clipboard, dialog, ipcMain, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getMainWindow, setQuitting } from './window';
-import { getCloseAction, getLibraryRoot, listLibraries, removeLibraryHistory, setCloseAction, setLanTarget } from './app-config';
+import { getCloseAction, getLibraryRoot, listLibraries, removeLibraryHistory, setCloseAction } from './app-config';
 import { openLibraryAt, pickLibrary, getStartedConn, getServerFailure, restartCurrent, retryServerPort } from './server';
 import { API_PORT_RANGE, getApiPort, setApiPort } from './app-config';
 import {
   connectionState,
   currentDescriptor,
   disconnectCurrent,
+  forgetLanConnection,
   lanDiscover,
   lanPair,
   lanConnect,
@@ -65,8 +66,8 @@ export function registerIpc(): void {
     if (!selected) {
       return false;
     }
-    // 用户显式选本地库：忘记上次的局域网目标，下次启动不再自动恢复浏览会话
-    setLanTarget(null);
+    // 用户显式选本地库：丢掉内存中的局域网连接与上次目标，下次启动不再自动恢复浏览会话
+    forgetLanConnection();
     try {
       // 端口/token 即选即生成；页面切应用内启动屏，就绪经 hawk:server-started 通知
       await openLibraryAt(selected);
@@ -85,8 +86,8 @@ export function registerIpc(): void {
     if (typeof libPath !== 'string' || !listLibraries().libraries.some((l) => l.path === libPath)) {
       return false;
     }
-    // 同 selectLibrary：切到本地库即忘记上次的局域网目标
-    setLanTarget(null);
+    // 同 selectLibrary：切到本地库即丢掉局域网连接与上次目标
+    forgetLanConnection();
     try {
       await openLibraryAt(libPath);
       return true;
