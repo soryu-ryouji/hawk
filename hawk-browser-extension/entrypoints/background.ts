@@ -25,8 +25,29 @@ let foldersCache: { key: string; folders: FolderNode; at: number } | null = null
 const FOLDERS_CACHE_TTL = 30_000;
 
 type FoldersResult = { folders: FolderNode; targetLabel: string };
+
 /** 同一目标的进行中加载：远程冷启动较慢，重复打开面板不能并发建立/替换会话 */
 let foldersPending: { key: string; promise: Promise<FoldersResult> } | null = null;
+
+/** 面板首屏快照：MV3 后台空闲 30 秒就被回收，内存缓存随之消失——
+ *  落一份到 storage.local，面板一打开就能拿旧树先画，再等这次的实际请求替换。
+ *  只做首屏、不承担正确性：放一天以上就不再拿来画，避免展示远古目录 */
+interface FoldersSnapshot extends FoldersResult {
+  key: string;
+  at: number;
+}
+
+const SNAPSHOT_KEY = 'foldersSnapshot';
+const SNAPSHOT_MAX_AGE = 24 * 60 * 60 * 1000;
+
+async function readSnapshot(): Promise<FoldersSnapshot | null> {
+  const stored = await browser.storage.local.get(SNAPSHOT_KEY);
+  const snapshot = stored[SNAPSHOT_KEY] as FoldersSnapshot | undefined;
+  if (!snapshot || typeof snapshot.at !== 'number' || Date.now() - snapshot.at > SNAPSHOT_MAX_AGE) {
+    return null;
+  }
+  return snapshot;
+}
 
 /** 目标标识 + 展示名：最近使用统计与文件夹树缓存按目标隔离（本机切库/切到远端库不串用），
  *  展示名同时给拖拽面板标题与保存通知用（跟随远端库时告诉用户存进的是哪台设备） */
@@ -72,7 +93,12 @@ async function getFolders(force = false): Promise<FoldersResult> {
   const promise = (async () => {
     const root = await fetchFolderList();
     const folders = { ...root, children: sortByLastUse(root.children, await getUsage(info.key)) };
-    foldersCache = { key: info.key, folders, at: Date.now() };
+    const at = Date.now();
+    foldersCache = { key: info.key, folders, at };
+    // 首屏快照顺带更新；写失败不影响本次结果（storage 配额/隐私模式）
+    void browser.storage.local
+      .set({ [SNAPSHOT_KEY]: { key: info.key, folders, targetLabel: info.label, at } satisfies FoldersSnapshot })
+      .catch(() => {});
     return { folders, targetLabel: info.label };
   })();
   if (force) {
@@ -126,7 +152,8 @@ export default defineBackground(() => {
       return;
     }
     if (isMessageOfType(message, GET_FOLDERS_MESSAGE)) {
-      return getFolders();
+      // cacheOnly：面板首屏，只回上次的快照，不做网络请求
+      return (message as { cacheOnly?: unknown }).cacheOnly === true ? readSnapshot() : getFolders();
     }
     if (isCreateMessage(message, CREATE_FOLDER_MESSAGE)) {
       return createFolder(message.value).then(() => getFolders(true));

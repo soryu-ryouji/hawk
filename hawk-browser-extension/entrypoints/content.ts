@@ -8,6 +8,8 @@
 // 原生拖拽残影是大图的不透明拷贝，会盖住面板文字 → dragstart 时用 setDragImage 换成小尺寸、半透明轻虚化的缩略图。
 // 缩略图从原图同步绘制到 canvas：新建 <img> 再去加载同一 URL 在 dragstart 时往往还没解码，元素只有边框大小（残影只剩几个像素）。
 // content script 只负责交互与转发，实际保存/查询/新建经消息交给 background（content script 直连 hawk-daemon 会受 CORS 限制）。
+// 面板首屏用 background 存在 storage.local 的目录快照先画，再等实时请求替换：
+// MV3 后台空闲 30 秒即被回收，内存缓存活不过一次间隔，落盘的快照避免了每次拖拽都要等一轮网络。
 import { browser } from 'wxt/browser';
 
 const SAVE_MESSAGE = 'hawk:save-image';
@@ -47,6 +49,8 @@ let dragging = false;
 let cancelled = false;
 /** 投到「新建文件夹」区块后待保存的图片（命名模式期间面板保留） */
 let pendingSave: { url: string; pageUrl: string } | null = null;
+/** 本次面板的实时目录是否已到：到了之后首屏快照不再回填，避免旧数据盖掉新数据 */
+let foldersLoaded = false;
 
 export default defineContentScript({
   matches: ['http://*/*', 'https://*/*'],
@@ -164,6 +168,7 @@ function positionPanel(x: number, y: number, w: number, h: number): { left: stri
 }
 
 function showPanel(x: number, y: number) {
+  foldersLoaded = false;
   panel = document.createElement('div');
   panel.className = 'hawk-drop-panel';
   panel.style.visibility = 'hidden'; // 先渲染量尺寸，定位后再显示，避免闪烁
@@ -200,7 +205,35 @@ function showPanel(x: number, y: number) {
   panel.style.top = pos.top;
   panel.style.visibility = '';
 
+  // 先画上次的目录占位，再拉这次的实时目录替换
+  if (lastFolders) {
+    applyFolders(lastFolders.folders, lastFolders.targetLabel); // 本页上次的目录：同步画，连后台唤醒都不用等
+  } else {
+    void paintCachedFolders(); // 本页头一回：拿 background 存的快照
+  }
   void loadFolders();
+}
+
+/** 本页上次画出来的目录：同一页里再拖同步就能画出来，不必等后台（service worker 可能已休眠） */
+let lastFolders: { folders: TreeNode; targetLabel?: string } | null = null;
+
+/** 首屏快照：MV3 后台被回收后内存缓存也没了，但 storage.local 里的快照还在，
+ *  新页面头一次拖拽先把旧目录画出来，避免盯着「加载中…」等一轮网络请求。
+ *  快照只做首屏，实时请求一回来（foldersLoaded）就不再回填。 */
+async function paintCachedFolders() {
+  let cached: { folders: TreeNode; targetLabel?: string } | null;
+  try {
+    cached = (await browser.runtime.sendMessage({ type: GET_FOLDERS_MESSAGE, cacheOnly: true })) as {
+      folders: TreeNode;
+      targetLabel?: string;
+    } | null;
+  } catch {
+    return; // 没有快照：保持「加载中…」，等实时请求
+  }
+  if (!cached || foldersLoaded) {
+    return;
+  }
+  applyFolders(cached.folders, cached.targetLabel);
 }
 
 async function loadFolders() {
@@ -222,12 +255,21 @@ async function loadFolders() {
   if (!panel) {
     return; // 等待响应期间面板可能已被关闭
   }
+  foldersLoaded = true; // 实时结果已到，快照不再回填
+  applyFolders(data.folders, data.targetLabel);
+}
+
+function applyFolders(folders: TreeNode | null | undefined, targetLabel?: string) {
+  if (!panel) {
+    return;
+  }
   const target = panel.querySelector<HTMLElement>('.hawk-drop-target');
   if (target) {
-    target.textContent = data.targetLabel ? `${data.targetLabel} · 根目录` : '根目录';
+    target.textContent = targetLabel ? `${targetLabel} · 根目录` : '根目录';
   }
-  const tree = data && Array.isArray(data.folders?.children) ? data.folders : { path: '', name: '', children: [] };
+  const tree = folders && Array.isArray(folders.children) ? folders : { path: '', name: '', children: [] };
   renderFolders(tree);
+  lastFolders = { folders: tree, targetLabel }; // 留一份给本页下一次拖拽首屏
 }
 
 /** 渲染文件夹列表：只显示根目录下的直接子文件夹（不做层级展开，见文件头注释；已按最近使用排序） */
