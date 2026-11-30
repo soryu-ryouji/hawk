@@ -126,7 +126,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 创建一把设备访问密钥（仅 peer_keys，不触碰网站访问密钥与网站开关）。 */
+        /** 创建一把设备访问密钥（局域网 Web 与 Peer 共用同一密钥注册表）。 */
         post: operations["create_lan_device_key"];
         delete?: never;
         options?: never;
@@ -148,8 +148,7 @@ export interface paths {
         delete: operations["delete_lan_device_key"];
         options?: never;
         head?: never;
-        /** 调整一把设备访问密钥的读写权限。 */
-        patch: operations["update_lan_device_key"];
+        patch?: never;
         trace?: never;
     };
     "/api/v1/app/lan/pair-requests": {
@@ -762,7 +761,7 @@ export interface paths {
          * multipart/form-data 上传：浏览器/iOS 分享扩展无文件路径可引用（拿到的是内容），
          *     经本端点以内容入库。字段：file（二进制，必需）/ folder_path / name（可选，默认取 file 文件名）/
          *     skip_existing（可选，内容已在库内时跳过）/ tags、categories（可选，可重复出现多次）。
-         *     写权限：admin 恒可用；viewer 需 [web].writable（auth 中间件统一拦截）
+         *     写权限：admin 或局域网 AccessKey（auth 中间件统一拦截）
          */
         post: operations["item_upload"];
         delete?: never;
@@ -810,7 +809,7 @@ export interface paths {
         head?: never;
         /**
          * 改库显示名：写库内 .hawk/config.toml 的 name 键（toml_edit 保注释，保存即热更）；
-         *     只读 viewer 在 auth 层被拒（非 GET 且不在查询白名单）
+         *     非 admin 凭证在 auth 层被拒（非 GET 且不在查询白名单）
          */
         patch: operations["library_update"];
         trace?: never;
@@ -954,7 +953,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 解锁（任何有效 token，含只读 viewer）：校验密码发放票据，票据由各客户端独立持有 */
+        /** 解锁（任何有效 token，含局域网 AccessKey）：校验密码发放票据，票据由各客户端独立持有 */
         post: operations["lock_unlock"];
         delete?: never;
         options?: never;
@@ -1118,7 +1117,7 @@ export interface components {
             label?: string;
             /** @description local（本地素材库）| lan（局域网直连的目标库） */
             mode: string;
-            /** @description 本地库的连接角色（admin）；局域网库不返回，目标上的角色由目标端按设备密钥判定 */
+            /** @description 本地库的连接角色（admin）；局域网库不返回，局域网凭证统一可读写 */
             role?: components["schemas"]["Role"];
         };
         AppInfo: {
@@ -1129,7 +1128,7 @@ export interface components {
             has_library: boolean;
             lan: components["schemas"]["LanInfo"];
             platform: string;
-            /** @description 当前凭证的角色（viewer/importer/editor/admin） */
+            /** @description 当前凭证的角色（importer/editor/admin） */
             role: string;
             version: string;
         };
@@ -1197,7 +1196,7 @@ export interface components {
             data?: {
                 /** @description local（本地素材库） */
                 mode: string;
-                /** @description 当前连接角色（本地库 admin；远端库为会话角色） */
+                /** @description 当前连接角色（本地库 admin；局域网库统一 editor） */
                 role: components["schemas"]["Role"];
             };
             status: string;
@@ -1212,7 +1211,7 @@ export interface components {
                 has_library: boolean;
                 lan: components["schemas"]["LanInfo"];
                 platform: string;
-                /** @description 当前凭证的角色（viewer/importer/editor/admin） */
+                /** @description 当前凭证的角色（importer/editor/admin） */
                 role: string;
                 version: string;
             };
@@ -1377,7 +1376,7 @@ export interface components {
         /** @description 统一成功信封；data 为空时省略该字段 */
         Envelope_LanAccessKeyDto: {
             data?: {
-                /** @description 完整访问密钥仅 admin 可读；设置面板负责打码展示与复制 */
+                /** @description 完整访问密钥；仅本机 admin 可读，设置面板据此展示二维码与复制 */
                 access_key: string;
                 /** Format: int64 */
                 created_at_ms: number;
@@ -1385,7 +1384,6 @@ export interface components {
                 label: string;
                 library_name?: string | null;
                 peer_id?: string | null;
-                role: components["schemas"]["Role"];
                 url?: string | null;
             };
             status: string;
@@ -1448,7 +1446,6 @@ export interface components {
                  * @description 桌面配对协议版本；客户端必须校验，避免与旧版本发生单向降级。
                  */
                 protocol: number;
-                role?: null | components["schemas"]["Role"];
                 /** @description pending / approved / denied / expired */
                 status: string;
                 target_library_id?: string | null;
@@ -1523,7 +1520,7 @@ export interface components {
                  * @description 会话代理端口（环回）：app 连接描述符的 api_base = http://127.0.0.1:<port>
                  */
                 proxy_port: number;
-                /** @description 会话角色：viewer 只读，importer 允许导入（目标设备仍逐请求执法） */
+                /** @description 会话角色：局域网访问密钥统一为 editor（目标设备仍逐请求执法） */
                 role: components["schemas"]["Role"];
                 session_id: string;
                 /** @description 会话代理临时凭证：仅以 Authorization Bearer 使用 */
@@ -1865,7 +1862,7 @@ export interface components {
             changed: boolean;
         };
         LanAccessKeyDto: {
-            /** @description 明文只在创建/配对成功时返回一次；列表接口为空字符串 */
+            /** @description 完整访问密钥；创建与列表接口都返回，供设置面板随时展示二维码/复制 */
             access_key: string;
             /** Format: int64 */
             created_at_ms: number;
@@ -1873,7 +1870,6 @@ export interface components {
             label: string;
             library_name?: string | null;
             peer_id?: string | null;
-            role: components["schemas"]["Role"];
             url?: string | null;
         };
         LanClientDto: {
@@ -1884,7 +1880,6 @@ export interface components {
             library_name?: string | null;
             online: boolean;
             peer_id?: string | null;
-            role: components["schemas"]["Role"];
             url?: string | null;
         };
         LanClientsDto: {
@@ -1902,14 +1897,12 @@ export interface components {
             target_library_id: string;
         };
         LanDeviceKeyCreateBody: {
+            /** @description 自定义密钥；留空自动生成，至少 12 个字符 */
+            access_key?: string;
             label: string;
-            role?: components["schemas"]["Role"];
         };
         LanDeviceKeyDeletedDto: {
             deleted: boolean;
-        };
-        LanDeviceKeyUpdateBody: {
-            role: components["schemas"]["Role"];
         };
         LanInfo: {
             /** @description 网站端口监听状态 */
@@ -1925,7 +1918,6 @@ export interface components {
         };
         LanPairDecisionBody: {
             allow: boolean;
-            role?: components["schemas"]["Role"];
         };
         LanPairDecisionDto: {
             peer?: null | components["schemas"]["LanPairedPeerDto"];
@@ -1935,8 +1927,6 @@ export interface components {
             /** @description 源端设备名（仅用于目标端确认提示） */
             client_name: string;
             reverse?: null | components["schemas"]["LanReversePeerDto"];
-            /** @description 源端希望获得的角色；最终由目标端用户决定 */
-            role?: components["schemas"]["Role"];
         };
         LanPairRequestCreatedDto: {
             /** Format: int64 */
@@ -1948,7 +1938,6 @@ export interface components {
             /** Format: int64 */
             created_at_ms: number;
             id: string;
-            requested_role: components["schemas"]["Role"];
         };
         LanPairRequestStatusDto: {
             access_key?: string | null;
@@ -1960,7 +1949,6 @@ export interface components {
              * @description 桌面配对协议版本；客户端必须校验，避免与旧版本发生单向降级。
              */
             protocol: number;
-            role?: null | components["schemas"]["Role"];
             /** @description pending / approved / denied / expired */
             status: string;
             target_library_id?: string | null;
@@ -1973,7 +1961,6 @@ export interface components {
             library_name: string;
             name: string;
             peer_key: string;
-            role: components["schemas"]["Role"];
             target_library_id: string;
             url: string;
         };
@@ -1985,7 +1972,6 @@ export interface components {
             requires_pairing: boolean;
             target_library_id: string;
             url: string;
-            writable: boolean;
         };
         LanPeersDto: {
             peers: components["schemas"]["LanPeerDto"][];
@@ -1996,7 +1982,6 @@ export interface components {
             name: string;
             peer_id: string;
             peer_key: string;
-            role: components["schemas"]["Role"];
             target_library_id: string;
             /** @description 源端候选局域网地址（http://ip:peer_port） */
             urls: string[];
@@ -2095,7 +2080,6 @@ export interface components {
             label: string;
             library_name?: string | null;
             peer_id?: string | null;
-            role?: components["schemas"]["Role"];
             url?: string | null;
         };
         RefreshCacheRequest: {
@@ -2176,7 +2160,7 @@ export interface components {
             "items.added": components["schemas"]["ItemsAddedPayload"];
             /** @description item.updated 的批量变体（调色板批量回写等） */
             "items.updated": components["schemas"]["ItemsUpdatedPayload"];
-            /** @description 局域网访问权限变化；客户端收到后重新请求 app/info 刷新 viewerMode */
+            /** @description 局域网访问密钥创建/删除；客户端收到后刷新设备与访问信息 */
             "lan.access.changed": components["schemas"]["LanAccessChangedPayload"];
             /** @description 改库显示名广播，负载为完整 LibraryInfo（含新显示名） */
             "library.updated": components["schemas"]["LibraryInfo"];
@@ -2473,33 +2457,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Envelope_LanDeviceKeyDeletedDto"];
-                };
-            };
-        };
-    };
-    update_lan_device_key: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description 设备密钥 id */
-                key_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LanDeviceKeyUpdateBody"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Envelope_LanAccessKeyDto"];
                 };
             };
         };

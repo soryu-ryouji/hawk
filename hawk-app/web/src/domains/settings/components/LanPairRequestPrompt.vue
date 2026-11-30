@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 目标端全局配对请求提示：轮询本机 daemon，收到请求后由用户选择只读/读写或拒绝。
+// 目标端全局配对请求提示：轮询本机 daemon，收到请求后由用户允许或拒绝。
 import { onMounted, onUnmounted, ref } from 'vue';
 import { hasShell, shell } from '@/shared/lib/platform';
 import { useLanStore } from '@/domains/lan';
@@ -32,14 +32,14 @@ onMounted(() => {
 });
 onUnmounted(() => window.clearInterval(timer));
 
-async function decide(allow: boolean, write: boolean): Promise<void> {
+async function decide(allow: boolean): Promise<void> {
   if (!current.value || busy.value) {
     return;
   }
   busy.value = true;
   error.value = '';
   try {
-    await shell.lanDecidePairRequest(current.value.id, { allow, role: write ? 'editor' : 'viewer' });
+    await shell.lanDecidePairRequest(current.value.id, { allow });
     await lanStore.refreshSaved();
     current.value = null;
   } catch (e) {
@@ -61,9 +61,8 @@ async function decide(allow: boolean, write: boolean): Promise<void> {
         </p>
         <p v-if="error" class="pair-request-error">{{ error }}</p>
         <div class="pair-request-actions">
-          <button :disabled="busy" @click="decide(false, false)">拒绝</button>
-          <button :disabled="busy" @click="decide(true, false)">仅读取</button>
-          <button class="primary" :disabled="busy" @click="decide(true, true)">可读写</button>
+          <button :disabled="busy" @click="decide(false)">拒绝</button>
+          <button class="primary" :disabled="busy" @click="decide(true)">允许</button>
         </div>
       </div>
     </div>

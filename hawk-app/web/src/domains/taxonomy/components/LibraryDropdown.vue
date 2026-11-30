@@ -105,12 +105,9 @@ function unbindOutside(): void {
   document.removeEventListener('keydown', onKeydown, true);
 }
 
-/** 当前远端浏览的写能力（徽标悬停提示；只读/仅导入/可读写对应 store 的两道门禁） */
-const remoteMode = computed(() => (store.viewerMode ? '只读' : store.limitedWrite ? '仅导入' : '可读写'));
-
-/** 触发器悬停提示：局域网浏览时给来源、设备名与写能力。 */
+/** 触发器悬停提示：局域网浏览时给来源与设备名。 */
 const triggerTitle = computed(() =>
-  connection.isPeer.value ? `局域网直连：${connection.label.value}（${remoteMode.value}）· 点击切换素材库` : `${store.library?.path ?? ''}（点击切换素材库）`,
+  connection.isPeer.value ? `局域网直连：${connection.label.value} · 点击切换素材库` : `${store.library?.path ?? ''}（点击切换素材库）`,
 );
 
 /** 断开远程会话回本地库：徽标取代了原顶栏标识，断开入口收进浮层顶部（同点当前本地库的效果） */
@@ -251,7 +248,7 @@ onBeforeUnmount(() => {
       <div v-if="open" ref="panelRef" class="lib-panel" :style="{ left: pos.x + 'px', top: pos.y + 'px', width: pos.width + 'px' }">
         <!-- 远程浏览中：显式断开入口（回到本地库，徽标随之消失） -->
         <template v-if="connection.isPeer.value">
-          <button type="button" class="lib-item" :title="`当前浏览：${connection.label.value}（${remoteMode}）`" @click="disconnectRemote">
+          <button type="button" class="lib-item" :title="`当前浏览：${connection.label.value}`" @click="disconnectRemote">
             <span class="check" />
             <span class="label">断开局域网连接 · 回到我的库</span>
             <Icon name="close" :size="12" />

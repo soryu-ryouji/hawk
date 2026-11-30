@@ -63,15 +63,8 @@ export const api = {
   appLanClients: () => request<components['schemas']['LanClientsDto']>('GET', '/api/v1/app/lan/clients'),
   createLanDeviceKey: (body: components['schemas']['LanDeviceKeyCreateBody']) =>
     request<components['schemas']['LanAccessKeyDto']>('POST', '/api/v1/app/lan/device-keys', { body }),
-  patchLanDeviceKey: (keyId: string, body: components['schemas']['LanDeviceKeyUpdateBody']) =>
-    request<components['schemas']['LanAccessKeyDto']>('PATCH', '/api/v1/app/lan/device-keys/' + encodeURIComponent(keyId), { body }),
   deleteLanDeviceKey: (keyId: string) =>
     request<components['schemas']['LanDeviceKeyDeletedDto']>('DELETE', '/api/v1/app/lan/device-keys/' + encodeURIComponent(keyId)),
-  /** 目标端用户确认/拒绝自动配对请求并选择权限 */
-  decideLanPairRequest: (requestId: string, body: { allow: boolean; write: boolean }) =>
-    request<components['schemas']['LanPairDecisionDto']>('POST', `/api/v1/app/lan/pair-requests/${encodeURIComponent(requestId)}/decision`, {
-      body,
-    }),
   libraryInfo: () => request<LibraryInfo>('GET', '/api/v1/library/info'),
   /** 改库显示名（写库内 config.toml 的 name，daemon 热更并广播 library.updated 事件）；返回更新后的库信息 */
   libraryRename: (name: string) => request<LibraryInfo>('PATCH', '/api/v1/library/info', { body: { name } }),
@@ -109,7 +102,7 @@ export const api = {
     request<{ item: Item; already_existed: boolean; skipped: boolean }>('POST', '/api/v1/item/add', {
       body: { path, name: opts?.name, folder_path: opts?.folder_path, tags: opts?.tags, skip_existing: opts?.skip_existing },
     }),
-  /** multipart 上传（浏览器端无文件路径，拖拽/文件选择器的内容入库）；写权限需 viewer+writable 或 admin；
+  /** multipart 上传（浏览器端无文件路径，拖拽/文件选择器的内容入库）；写权限由 admin 或局域网 AccessKey 提供；
    * skip_existing：内容已在库内时跳过（不写文件不追加路径），响应 skipped=true */
   itemUpload: (file: File, opts?: { folder_path?: string; name?: string; skip_existing?: boolean }) => {
     const form = new FormData();

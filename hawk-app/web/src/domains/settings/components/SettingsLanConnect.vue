@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 局域网互联（仅 Electron）：发现同网段其他 hawk-app，发起配对请求后等待目标端确认。
-// 目标端决定只读/可写权限，源端不经过 hawk-server；token 由主进程保存，本组件只见设备展示信息。
+// 局域网访问统一可读写，源端不经过 hawk-server；token 由主进程保存，本组件只见设备展示信息。
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useLanStore } from '@/domains/lan';
 import { useLanSettingsStore } from '../lanSettings';
@@ -14,8 +14,6 @@ const lanSettings = useLanSettingsStore();
 const connection = useConnectionLabel();
 const incomingClients = ref<LanClient[]>([]);
 let clientTimer: ReturnType<typeof setInterval> | null = null;
-const pairPermission = ref<LanPeer | null>(null);
-const pairWrite = ref(false);
 const savedMessage = ref<string | null>(null);
 /** 手动配对兜底：广播/组播被访客网络隔离时，直接输入目标 hawk-app 直连地址。 */
 const manualOpen = ref(false);
@@ -80,15 +78,9 @@ onUnmounted(() => {
   }
 });
 
-function openPairPermission(peer: LanPeer): void {
+async function requestPair(peer: LanPeer): Promise<boolean> {
   store.error = null;
-  pairWrite.value = false;
-  pairPermission.value = peer;
-}
-
-async function requestPair(peer: LanPeer, reverseWrite: boolean): Promise<boolean> {
-  store.error = null;
-  const ok = await store.pair(peer, true, reverseWrite);
+  const ok = await store.pair(peer);
   if (ok) {
     savedMessage.value = '已连接到 ' + peer.name + '（' + peer.library_name + '）';
     window.setTimeout(() => (savedMessage.value = null), 3000);
@@ -96,20 +88,6 @@ async function requestPair(peer: LanPeer, reverseWrite: boolean): Promise<boolea
   return ok;
 }
 
-async function confirmPairPermission(): Promise<void> {
-  const peer = pairPermission.value;
-  if (!peer) {
-    return;
-  }
-  pairPermission.value = null;
-  const manual = peer.id.startsWith('manual-');
-  const ok = await requestPair(peer, pairWrite.value);
-  if (ok && manual) {
-    manualOpen.value = false;
-    manualUrl.value = '';
-    manualAccessKey.value = '';
-  }
-}
 async function submitManualPair(): Promise<void> {
   const url = manualUrl.value.trim();
   if (!url) {
@@ -120,11 +98,15 @@ async function submitManualPair(): Promise<void> {
     name: '局域网设备',
     library_name: '',
     url,
-    writable: true,
     requires_pairing: true,
     target_library_id: '',
   };
-  openPairPermission(peer);
+  const ok = await requestPair(peer);
+  if (ok) {
+    manualOpen.value = false;
+    manualUrl.value = '';
+    manualAccessKey.value = '';
+  }
 }
 
 async function connectWithKey(): Promise<void> {
@@ -197,18 +179,14 @@ async function testSpeed(): Promise<void> {
           <span v-if="client.library_name" class="lib">（{{ client.library_name }}）</span>
           <span class="current-badge">在线</span>
         </div>
-        <div v-if="client.url || client.role === 'editor'" class="peer-meta">
-          <span v-if="client.url">{{ client.url }}</span>
-          <span v-if="client.url"> · </span>
-          <span>本机权限：{{ client.role === 'editor' ? '可读写' : '仅读取' }}</span>
-        </div>
+        <div v-if="client.url" class="peer-meta">{{ client.url }}</div>
       </div>
     </div>
     <div v-if="store.error" class="error">{{ store.error }}</div>
     <div v-if="savedMessage" class="ok">{{ savedMessage }}</div>
 
     <div v-if="connectablePeers.length > 0" class="group">
-      <div class="group-title">可连接的已授权设备</div>
+      <div class="group-title">可连接的已配对设备</div>
       <div v-for="peer in connectablePeers" :key="peer.id" class="peer-row">
         <div class="peer-main">
           <div class="peer-name">
@@ -233,7 +211,7 @@ async function testSpeed(): Promise<void> {
           </div>
           <div class="peer-meta">{{ peer.url }}</div>
         </div>
-        <button class="primary" :disabled="store.connectingId !== null" @click="openPairPermission(peer)">
+        <button class="primary" :disabled="store.connectingId !== null" @click="requestPair(peer)">
           {{ store.connectingId === peer.id ? '等待对方确认…' : '申请配对' }}
         </button>
       </div>
@@ -259,29 +237,6 @@ async function testSpeed(): Promise<void> {
         </button>
       </div>
     </div>
-
-    <Teleport to="body">
-      <div v-if="pairPermission" class="pair-perm-mask" @click.self="pairPermission = null">
-        <div class="pair-perm-dialog" role="dialog" aria-modal="true" aria-labelledby="pair-perm-title">
-          <div id="pair-perm-title" class="pair-perm-title">设备密钥权限</div>
-          <p class="pair-perm-copy">将为本机创建「{{ pairPermission.name }}」的设备密钥，用于对方反向访问此素材库。</p>
-          <div class="pair-perm-options">
-            <label class="pair-perm-option" :class="{ active: !pairWrite }">
-              <input v-model="pairWrite" type="radio" :value="false" />
-              <span><strong>仅读取</strong></span>
-            </label>
-            <label class="pair-perm-option" :class="{ active: pairWrite }">
-              <input v-model="pairWrite" type="radio" :value="true" />
-              <span><strong>可读写</strong></span>
-            </label>
-          </div>
-          <div class="pair-perm-actions">
-            <button @click="pairPermission = null">取消</button>
-            <button class="primary" @click="confirmPairPermission">申请配对</button>
-          </div>
-        </div>
-      </div>
-    </Teleport>
   </div>
 </template>
 
@@ -292,65 +247,6 @@ async function testSpeed(): Promise<void> {
   color: var(--accent);
   font-size: 10px;
   font-weight: 500;
-}
-.pair-perm-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 230;
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  background: rgba(0, 0, 0, 0.52);
-}
-.pair-perm-dialog {
-  width: min(380px, 100%);
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--bg-1);
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.35);
-}
-.pair-perm-title {
-  margin-bottom: 6px;
-  font-size: 14px;
-  font-weight: 600;
-}
-.pair-perm-copy {
-  margin: 0 0 12px;
-  color: var(--fg-1);
-  font-size: 12px;
-  line-height: 1.5;
-}
-.pair-perm-options {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-.pair-perm-option {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  cursor: pointer;
-}
-.pair-perm-option.active {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-}
-.pair-perm-option input {
-  accent-color: var(--accent);
-}
-.pair-perm-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 16px;
-}
-.pair-perm-actions button {
-  padding: 5px 10px;
-  font-size: 12px;
 }
 </style>
 
@@ -542,64 +438,5 @@ async function testSpeed(): Promise<void> {
   color: var(--accent);
   font-size: 10px;
   font-weight: 500;
-}
-.pair-perm-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 230;
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  background: rgba(0, 0, 0, 0.52);
-}
-.pair-perm-dialog {
-  width: min(380px, 100%);
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--bg-1);
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.35);
-}
-.pair-perm-title {
-  margin-bottom: 6px;
-  font-size: 14px;
-  font-weight: 600;
-}
-.pair-perm-copy {
-  margin: 0 0 12px;
-  color: var(--fg-1);
-  font-size: 12px;
-  line-height: 1.5;
-}
-.pair-perm-options {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-.pair-perm-option {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  cursor: pointer;
-}
-.pair-perm-option.active {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-}
-.pair-perm-option input {
-  accent-color: var(--accent);
-}
-.pair-perm-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 16px;
-}
-.pair-perm-actions button {
-  padding: 5px 10px;
-  font-size: 12px;
 }
 </style>

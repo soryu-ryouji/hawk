@@ -13,7 +13,6 @@ function ipcPeer(peer: LanPeer): LanPeer {
     name: String(peer.name),
     library_name: String(peer.library_name),
     url: String(peer.url),
-    writable: Boolean(peer.writable),
     requires_pairing: Boolean(peer.requires_pairing),
     target_library_id: String(peer.target_library_id),
   };
@@ -50,14 +49,14 @@ export const useLanStore = defineStore('lan', () => {
   }
 
   /** 发起自动配对并等待目标端确认；成功后新连接由主进程推送，前端 boot 自动重注水 */
-  async function pair(peer: LanPeer, writable: boolean, reverseWritable = false): Promise<boolean> {
+  async function pair(peer: LanPeer): Promise<boolean> {
     if (connectingId.value) {
       return false;
     }
     connectingId.value = peer.id;
     error.value = null;
     try {
-      await shell.lanPair({ peer: ipcPeer(peer), writable: Boolean(writable), reverseWritable: Boolean(reverseWritable) });
+      await shell.lanPair({ peer: ipcPeer(peer) });
       await refreshSaved();
       return true;
     } catch (e) {

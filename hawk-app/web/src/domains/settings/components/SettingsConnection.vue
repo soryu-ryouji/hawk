@@ -1,17 +1,10 @@
 <script setup lang="ts">
-// 连接分区（仅局域网 web 端）：当前访问级别 + token 注销（换身份重新输入）。
-import { useLibraryStore } from '@/domains/library';
-
-const store = useLibraryStore();
+// 连接分区（仅局域网 web 端）：token 注销（换身份重新输入）。局域网访问统一可读写。
 const emit = defineEmits<{ logout: [] }>();
 </script>
 
 <template>
   <div class="pane">
-    <div class="field">
-      <span class="field-label">访问级别</span>
-      <span>{{ store.viewerMode ? '只读' : store.limitedWrite ? '仅导入（远端受限写）' : '可读写' }}</span>
-    </div>
     <div class="actions-left">
       <button class="danger" @click="emit('logout')">注销 token</button>
     </div>

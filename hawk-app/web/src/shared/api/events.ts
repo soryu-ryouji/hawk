@@ -25,7 +25,7 @@ export interface EventHandlers {
   onGlobalFilterChanged(filter: GlobalFilter): void;
   /** 锁集变更（设锁/解除/改密、级联跟随、外部同步重载）：负载为名称快照 */
   onLocksChanged(locks: Locks): void;
-  /** 当前连接的局域网/远端访问权限变化：重新请求 app/info 刷新 viewerMode */
+  /** 局域网访问密钥创建/删除：本机设置页刷新缓存 */
   onLanAccessChanged(): void;
   onReconnect(): void;
 }

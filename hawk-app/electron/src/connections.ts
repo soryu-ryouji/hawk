@@ -9,7 +9,6 @@ import { setResourceAuth } from './resource-auth';
 import { getLanTarget, getStoredLanPeer, listLanPeers, removeStoredLanPeer, setLanTarget, upsertLanPeer } from './app-config';
 import {
   IPC,
-  type AccessRole,
   type ConnectionDescriptor,
   type ConnectionNotice,
   type ConnectionState,
@@ -186,8 +185,6 @@ async function directCall<T>(base: string, path: string, token: string, method =
 
 interface TargetAppInfo {
   has_library: boolean;
-  role: AccessRole;
-  channel: 'loopback' | 'lan_web' | 'lan_peer';
 }
 
 function normalizeLanURL(url: string): string {
@@ -239,7 +236,6 @@ interface ReversePeerProfile {
   library_name: string;
   urls: string[];
   peer_key: string;
-  role: AccessRole;
   target_library_id: string;
 }
 
@@ -248,15 +244,13 @@ interface LanPairedPeer {
   name: string;
   library_name: string;
   url: string;
-  role: AccessRole;
   peer_key: string;
   target_library_id: string;
 }
 
-async function addReversePeerKey(target: LanPeer, writable: boolean): Promise<{ keyId: string; profile: ReversePeerProfile }> {
+async function addReversePeerKey(target: LanPeer): Promise<{ keyId: string; profile: ReversePeerProfile }> {
   const key = await daemonCall<LanAccessKey>('POST', '/api/v1/app/lan/device-keys', {
     label: target.name,
-    role: writable ? 'editor' : 'viewer',
     peer_id: target.id,
     library_name: target.library_name,
     url: target.url,
@@ -271,7 +265,6 @@ async function addReversePeerKey(target: LanPeer, writable: boolean): Promise<{ 
         library_name: settings.library_name,
         urls: lanAddresses().map((ip) => 'http://' + ip + ':' + settings.peer_port),
         peer_key: key.access_key,
-        role: key.role,
         target_library_id: settings.target_library_id,
       },
     };
@@ -293,7 +286,7 @@ export async function lanClients(): Promise<{ clients: LanClient[] }> {
   return daemonCall<{ clients: LanClient[] }>('GET', '/api/v1/app/lan/clients');
 }
 
-export async function lanDecidePairRequest(requestId: string, body: { allow: boolean; role: AccessRole }): Promise<{ status: string }> {
+export async function lanDecidePairRequest(requestId: string, body: { allow: boolean }): Promise<{ status: string }> {
   const result = await daemonCall<{ status: string; peer?: LanPairedPeer }>(
     'POST',
     '/api/v1/app/lan/pair-requests/' + encodeURIComponent(requestId) + '/decision',
@@ -305,7 +298,6 @@ export async function lanDecidePairRequest(requestId: string, body: { allow: boo
       name: result.peer.name,
       library_name: result.peer.library_name,
       url: normalizeLanURL(result.peer.url),
-      writable: result.peer.role === 'editor',
       peer_key: result.peer.peer_key,
       last_connected_at_ms: 0,
     });
@@ -321,39 +313,35 @@ export async function lanForget(peerId: string): Promise<void> {
   removeStoredLanPeer(peerId);
 }
 
-export async function lanPair(input: { peer: LanPeer; writable: boolean; reverseWritable: boolean }): Promise<ConnectionDescriptor> {
+export async function lanPair(input: { peer: LanPeer }): Promise<ConnectionDescriptor> {
   const base = normalizeLanURL(input.peer.url);
 
   // 同一目标换网段后重新点击“配对”时，先用已保存的 AccessKey 探测新地址：
   // 目标仍认可该 key 就直接更新 URL 连接，不再生成新 key、不再让目标端重复确认。
-  if (!input.reverseWritable) {
-    const existing = getStoredLanPeer(input.peer.id);
-    if (existing && existing.writable === input.writable) {
-      try {
-        const info = await directCall<TargetAppInfo>(base, '/api/v1/app/info', existing.peer_key);
-        if (info.has_library && (info.role === 'editor') === input.writable) {
-          upsertLanPeer({
-            ...existing,
-            name: input.peer.name,
-            library_name: input.peer.library_name,
-            url: base,
-            writable: info.role === 'editor',
-            last_connected_at_ms: Date.now(),
-          });
-          return connectLanPeer(existing.id);
-        }
-      } catch {
-        // key 失效或新地址不可用：回退到完整配对流程。
+  const existing = getStoredLanPeer(input.peer.id);
+  if (existing) {
+    try {
+      const info = await directCall<TargetAppInfo>(base, '/api/v1/app/info', existing.peer_key);
+      if (info.has_library) {
+        upsertLanPeer({
+          ...existing,
+          name: input.peer.name,
+          library_name: input.peer.library_name,
+          url: base,
+          last_connected_at_ms: Date.now(),
+        });
+        return connectLanPeer(existing.id);
       }
+    } catch {
+      // key 失效或新地址不可用：回退到完整配对流程。
     }
   }
 
-  const reverse = await addReversePeerKey(input.peer, input.reverseWritable);
+  const reverse = await addReversePeerKey(input.peer);
   let approved = false;
   try {
     const created = await directCall<{ request_id: string; expires_in_seconds: number }>(base, '/api/v1/app/lan/pair-requests', '', 'POST', {
       client_name: os.hostname(),
-      role: input.writable ? 'editor' : 'viewer',
       reverse: reverse.profile,
     });
     const requestId = created.request_id;
@@ -364,7 +352,6 @@ export async function lanPair(input: { peer: LanPeer; writable: boolean; reverse
         protocol: number;
         status: 'pending' | 'approved' | 'denied' | 'expired';
         access_key?: string;
-        role?: AccessRole;
         peer_id?: string;
         name?: string;
         library_name?: string;
@@ -396,7 +383,6 @@ export async function lanPair(input: { peer: LanPeer; writable: boolean; reverse
         name: status.name || input.peer.name,
         library_name: status.library_name || input.peer.library_name,
         url: base,
-        writable: status.role === 'editor',
         peer_key: status.access_key,
         last_connected_at_ms: Date.now(),
       });
@@ -418,8 +404,8 @@ export async function lanConnect(peerId: string): Promise<ConnectionDescriptor> 
 
   // 先探原地址；成功就保持原连接流程。
   try {
-    const info = await directCall<TargetAppInfo>(profile.url, '/api/v1/app/info', profile.peer_key);
-    upsertLanPeer({ ...profile, writable: info.role === 'editor', last_connected_at_ms: Date.now() });
+    await directCall<TargetAppInfo>(profile.url, '/api/v1/app/info', profile.peer_key);
+    upsertLanPeer({ ...profile, last_connected_at_ms: Date.now() });
     return connectLanPeer(peerId);
   } catch {
     // 换局域网后目标 IP 可能变化：用 UDP 发现同一 peer id 的新地址，
@@ -444,7 +430,6 @@ export async function lanConnect(peerId: string): Promise<ConnectionDescriptor> 
         name: peer.name,
         library_name: peer.library_name,
         url: base,
-        writable: info.role === 'editor',
         last_connected_at_ms: Date.now(),
       });
       return connectLanPeer(peerId);
@@ -485,7 +470,6 @@ export async function lanConnectWithKey(input: { url: string; accessKey: string 
     name: info.name,
     library_name: info.library_name,
     url: base,
-    writable: appInfo.role === 'editor',
     peer_key: accessKey,
     last_connected_at_ms: Date.now(),
   });

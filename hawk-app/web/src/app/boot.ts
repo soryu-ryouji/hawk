@@ -100,7 +100,6 @@ export function useBoot() {
         onGlobalFilterChanged: (filter) => store.applyEvent('global_filter.changed', filter),
         onLocksChanged: (locks) => store.applyEvent('locks.changed', locks),
         onLanAccessChanged: () => {
-          void store.refreshAccess();
           // AccessKey 设置页由本机 admin 读取。
           if (hasShell && store.role === 'admin') {
             void lanSettings.load(true);

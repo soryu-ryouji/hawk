@@ -270,16 +270,11 @@ export const useLibraryStore = defineStore('library', () => {
   /** 当前连接角色（app/info.role），设置面板的 admin 限定分区据此门禁。 */
   const role = ref<'viewer' | 'importer' | 'editor' | 'admin'>('admin');
 
-  /** app/info 的权限快照就地应用：密钥权限热更新时无需重新 boot。 */
+  /** app/info 的权限快照就地应用。 */
   function applyAccessInfo(info: Pick<AppInfo, 'role' | 'channel'>): void {
     role.value = info.role;
     viewerMode.value = info.role === 'viewer';
     limitedWrite.value = info.role === 'importer';
-  }
-
-  /** 重新读取当前角色与通道（SSE lan.access.changed 触发）。 */
-  async function refreshAccess(): Promise<void> {
-    applyAccessInfo(await api.appInfo());
   }
 
   async function init(validators: ViewValidators, info: AppInfo) {
@@ -713,7 +708,6 @@ export const useLibraryStore = defineStore('library', () => {
     limitedWrite,
     editLocked,
     role,
-    refreshAccess,
     viewPrefs,
     lockedView,
     setLockedView,

@@ -28,7 +28,6 @@ const dto = {
       id: 'key_local',
       label: '配对设备',
       access_key: '',
-      role: 'editor' as const,
       created_at_ms: 1,
       peer_id: 'peer_remote',
     },

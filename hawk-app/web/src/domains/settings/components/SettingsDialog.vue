@@ -20,6 +20,7 @@ import SettingsAppearance from './SettingsAppearance.vue';
 import SettingsHiding from './SettingsHiding.vue';
 import SettingsLan from './SettingsLan.vue';
 import SettingsLanConnect from './SettingsLanConnect.vue';
+import SettingsLanKeys from './SettingsLanKeys.vue';
 import SettingsLanDevices from './SettingsLanDevices.vue';
 import SettingsAdvanced from './SettingsAdvanced.vue';
 import SettingsStorage from './SettingsStorage.vue';
@@ -95,7 +96,7 @@ useEventListener(
   'keydown',
   (e) => {
     // 配对二维码 / 重复图片弹窗在上层自己处理 Esc；不能同时关掉底层设置面板
-    if (document.body.classList.contains('pairing-open') || document.body.classList.contains('duplicate-dialog-open')) {
+    if (document.body.classList.contains('lan-key-open') || document.body.classList.contains('duplicate-dialog-open')) {
       return;
     }
     if (e.key === 'Escape') {
@@ -172,9 +173,13 @@ async function saveAdvanced(): Promise<void> {
               </button>
             </div>
             <div v-show="networkTab === 'lan-access'" class="tab-content lan-access" role="tabpanel">
+              <template v-if="isAdmin">
+                <SettingsLanKeys />
+                <SettingsLanDevices />
+              </template>
+              <p v-else class="hint">当前浏览的是其他设备的素材库；切回本地素材库后可管理连接密钥与已配对设备。</p>
               <SettingsLanConnect />
               <template v-if="isAdmin">
-                <SettingsLanDevices />
                 <h3 class="section-title">局域网网站访问</h3>
                 <SettingsLan ref="lanPane" v-model:error="error" embedded />
               </template>

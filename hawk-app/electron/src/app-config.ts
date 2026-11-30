@@ -141,12 +141,11 @@ export function setApiPort(port: number): void {
 /** 已配对局域网设备（最近连接在前；只返回展示字段，token 不出主进程） */
 export function listLanPeers(): LanPeerProfile[] {
   return storedLanPeers()
-    .map(({ id, name, library_name, url, writable, last_connected_at_ms }) => ({
+    .map(({ id, name, library_name, url, last_connected_at_ms }) => ({
       id,
       name,
       library_name,
       url,
-      writable,
       last_connected_at_ms,
     }))
     .sort((a, b) => b.last_connected_at_ms - a.last_connected_at_ms);
@@ -157,14 +156,16 @@ function storedLanPeers(): StoredLanPeer[] {
   if (!Array.isArray(peers)) {
     return [];
   }
-  return peers.filter(
-    (peer): peer is StoredLanPeer =>
-      !!peer &&
-      typeof peer === 'object' &&
-      typeof (peer as StoredLanPeer).id === 'string' &&
-      typeof (peer as StoredLanPeer).url === 'string' &&
-      typeof (peer as StoredLanPeer).peer_key === 'string',
-  );
+  return peers
+    .filter(
+      (peer): peer is StoredLanPeer =>
+        !!peer &&
+        typeof peer === 'object' &&
+        typeof (peer as StoredLanPeer).id === 'string' &&
+        typeof (peer as StoredLanPeer).url === 'string' &&
+        typeof (peer as StoredLanPeer).peer_key === 'string',
+    )
+    .map(({ id, name, library_name, url, peer_key, last_connected_at_ms }) => ({ id, name, library_name, url, peer_key, last_connected_at_ms }));
 }
 
 /** 按 id 取完整连接凭证（仅主进程连接/恢复时使用） */

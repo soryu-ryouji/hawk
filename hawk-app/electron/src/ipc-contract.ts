@@ -130,7 +130,6 @@ export interface ApiPortInfo {
 
 /** 连接形态：local=本机库；lan=局域网直连的另一台 hawk-app */
 export type ConnectionKind = 'local' | 'lan';
-export type AccessRole = 'viewer' | 'importer' | 'editor' | 'admin';
 
 /** 局域网连接断开/恢复通知（仅展示字段；token 仍只在主进程）。 */
 export interface ConnectionNotice {
@@ -165,8 +164,6 @@ export interface LanPeer {
   library_name: string;
   /** http://<局域网 IP>:<peer_port> */
   url: string;
-  /** 目标设备是否允许局域网写操作 */
-  writable: boolean;
   requires_pairing: boolean;
   target_library_id: string;
 }
@@ -175,7 +172,6 @@ export interface LanPeer {
 export interface LanPairRequest {
   id: string;
   client_name: string;
-  role: AccessRole;
   created_at_ms: number;
   expires_at_ms: number;
 }
@@ -186,7 +182,6 @@ export interface LanClient {
   label: string;
   last_seen_ms: number;
   online: boolean;
-  role: AccessRole;
   peer_id?: string | null;
   library_name?: string | null;
   url?: string | null;
@@ -196,7 +191,6 @@ export interface LanAccessKey {
   id: string;
   label: string;
   access_key: string;
-  role: AccessRole;
   created_at_ms: number;
   peer_id?: string | null;
   library_name?: string | null;
@@ -225,7 +219,6 @@ export interface LanPeerProfile {
   name: string;
   library_name: string;
   url: string;
-  writable: boolean;
   /** 最近成功连接时间（Unix ms；仅展示排序用） */
   last_connected_at_ms: number;
 }
@@ -329,7 +322,7 @@ export interface HawkShell {
   /** 探测同网段可配对的 hawk 设备（经本机 daemon 的 UDP 发现） */
   lanDiscover(): Promise<{ peers: LanPeer[] }>;
   /** 向目标设备发起自动配对请求，等待目标端用户确认后保存连接并切换 */
-  lanPair(input: { peer: LanPeer; writable: boolean; reverseWritable: boolean }): Promise<ConnectionDescriptor>;
+  lanPair(input: { peer: LanPeer }): Promise<ConnectionDescriptor>;
   /** 连接已保存的局域网设备（刷新目标 app/info 后切换连接） */
   lanConnect(peerId: string): Promise<ConnectionDescriptor>;
   /** 用目标地址 + 目标端预创建的设备访问密钥直接连接；若已有同设备记录会覆盖密钥后重连 */
@@ -344,8 +337,8 @@ export interface HawkShell {
   lanPairRequests(): Promise<{ requests: LanPairRequest[] }>;
   /** 本机 daemon 当前活跃的局域网直连设备（目标端展示） */
   lanClients(): Promise<{ clients: LanClient[] }>;
-  /** 允许/拒绝自动配对请求，并决定只读或读写 */
-  lanDecidePairRequest(requestId: string, body: { allow: boolean; role: AccessRole }): Promise<{ status: string }>;
+  /** 允许/拒绝自动配对请求 */
+  lanDecidePairRequest(requestId: string, body: { allow: boolean }): Promise<{ status: string }>;
   /** 订阅连接变更（显式切换本地/局域网时推送），返回退订函数。
    *  事件与拉取双通道去重同 onServerStarted 惯例：页面晚加载时经 getConnection 拉取兜底 */
   onConnectionChanged(cb: (conn: ConnectionDescriptor) => void): () => void;

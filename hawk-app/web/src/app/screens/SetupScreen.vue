@@ -57,7 +57,7 @@ async function openLibrary() {
         <button :disabled="busy || !lanUrl.trim() || !lanKey.trim()" @click="connectLan">连接</button>
         <p v-if="lanError" class="error">{{ lanError }}</p>
       </div>
-      <p class="hint">hawk 不会把素材导入专有仓库；打开已有的素材文件夹即可开始。没有本地库时可直接连接局域网内已授权设备。</p>
+      <p class="hint">hawk 不会把素材导入专有仓库；打开已有的素材文件夹即可开始。没有本地库时可直接连接局域网内已配对设备。</p>
     </div>
   </div>
 </template>

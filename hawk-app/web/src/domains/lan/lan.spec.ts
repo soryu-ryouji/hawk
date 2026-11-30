@@ -5,7 +5,7 @@ import { reactive } from 'vue';
 import type { LanPeer } from '@/shared/types';
 
 const shellMock = vi.hoisted(() => ({
-  lanPair: vi.fn((_input: { peer: LanPeer; writable: boolean; reverseWritable: boolean }) =>
+  lanPair: vi.fn((_input: { peer: LanPeer }) =>
     Promise.resolve({ api_base: 'http://192.168.1.2:27375', credential: 't', label: '目标', remote: true, kind: 'lan', peer_id: 'peer' }),
   ),
   lanPeers: vi.fn(() => Promise.resolve({ peers: [] })),
@@ -40,13 +40,12 @@ describe('useLanStore', () => {
       name: '目标',
       library_name: '库',
       url: 'http://192.168.1.2:27375',
-      writable: true,
       requires_pairing: true,
       target_library_id: 'lib_target',
     });
 
     const store = useLanStore();
-    await store.pair(peer, true, false);
+    await store.pair(peer);
 
     const payload = shellMock.lanPair.mock.calls[0][0];
     expect(() => structuredClone(payload)).not.toThrow();
@@ -56,11 +55,8 @@ describe('useLanStore', () => {
       name: '目标',
       library_name: '库',
       url: 'http://192.168.1.2:27375',
-      writable: true,
       requires_pairing: true,
       target_library_id: 'lib_target',
     });
-    expect(payload.writable).toBe(true);
-    expect(payload.reverseWritable).toBe(false);
   });
 });
