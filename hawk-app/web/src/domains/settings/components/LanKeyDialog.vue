@@ -29,6 +29,21 @@ const copied = ref('');
 const nameInput = ref<HTMLInputElement | null>(null);
 const { copy } = useClipboard({ legacy: true });
 
+// 只有按下与抬起都落在遮罩上才关闭：在输入框里选文本、拖到窗口外松手时
+// 浏览器会把 click 目标归到共同祖先（遮罩），用 click.self 会误关弹窗。
+let downOnMask = false;
+
+function onMaskDown(e: PointerEvent): void {
+  downOnMask = e.target === e.currentTarget;
+}
+
+function onMaskUp(e: PointerEvent): void {
+  if (downOnMask && e.target === e.currentTarget) {
+    emit('close');
+  }
+  downOnMask = false;
+}
+
 const secretValid = computed(() => secret.value.trim().length >= 12);
 const canCreate = computed(() => name.value.trim().length > 0 && secretValid.value && !busy.value);
 
@@ -136,7 +151,7 @@ useEventListener(
 
 <template>
   <Teleport to="body">
-    <div class="key-mask" @click.self="emit('close')">
+    <div class="key-mask" @pointerdown="onMaskDown" @pointerup="onMaskUp">
       <div class="key-dialog" role="dialog" aria-modal="true" :aria-label="result ? '连接密钥' : '创建连接密钥'">
         <header class="key-head">
           <span class="key-title">{{ result ? '连接密钥' : '创建连接密钥' }}</span>
