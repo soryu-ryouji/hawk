@@ -1,13 +1,12 @@
 <script setup lang="ts">
 // 局域网 web 查看的连接门页：浏览器直连 hawk-daemon 时无 Electron 注入的 token，
 // 先输入访问 token，验证通过后经 client.storeCredential 记住（localStorage 按 api host 隔离），
-// 之后访问同一地址自动免输入直连。
+// 之后访问同一地址自动免输入直连。Electron 不走此页（token 由主进程持有）。
 import { ref } from 'vue';
 import { apiConfig, setApiCredential, storeCredential, ApiError } from '@/shared/api/client';
 import { api } from '@/shared/api/endpoints';
-import { hasShell } from '@/shared/lib/platform';
 
-const emit = defineEmits<{ connect: []; setup: [] }>();
+const emit = defineEmits<{ connect: [] }>();
 
 const token = ref('');
 const busy = ref(false);
@@ -47,7 +46,6 @@ async function submit() {
       <button class="primary" :disabled="busy || !token.trim()" @click="submit">
         {{ busy ? '连接中…' : '连接' }}
       </button>
-      <button v-if="hasShell" class="secondary" type="button" @click="emit('setup')">连接局域网设备</button>
     </div>
   </div>
 </template>
@@ -103,11 +101,5 @@ async function submit() {
 .primary:disabled {
   opacity: 0.4;
   cursor: default;
-}
-
-.secondary {
-  background: transparent;
-  border-color: var(--border);
-  color: var(--fg-1);
 }
 </style>

@@ -137,14 +137,14 @@ describe('启动相位机', () => {
     expect(apiMocks.startupStatus).not.toHaveBeenCalled(); // 不对 error 相位发起注定失败的轮询
   });
 
-  it('runBoot 数据拉取 UNAUTHORIZED：清 token 转门页 connect', async () => {
+  it('runBoot 数据拉取 UNAUTHORIZED：Electron 清 token 回引导页 setup', async () => {
     apiMocks.appInfo.mockImplementationOnce(() => Promise.reject(new ApiError('UNAUTHORIZED', '未授权', 401)));
     const boot = mountBoot();
     expect(boot.phase.value).toBe('starting');
 
     await boot.runBoot();
 
-    expect(boot.phase.value).toBe('connect');
+    expect(boot.phase.value).toBe('setup');
     expect(env.clearStoredCredential).toHaveBeenCalledWith('http://127.0.0.1:1');
   });
 

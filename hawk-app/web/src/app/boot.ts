@@ -133,9 +133,10 @@ export function useBoot() {
         return;
       }
       if (e instanceof ApiError && e.code === 'UNAUTHORIZED') {
-        // token 缺失/失效：清掉本地残留，进门页重新输入
+        // 浏览器：token 缺失/失效，回门页重新输入。
+        // Electron：token 由主进程持有，用户不该手输；回引导页重新打开库或连接局域网设备。
         clearStoredCredential(apiConfig().api);
-        phase.value = 'connect';
+        phase.value = hasShell ? 'setup' : 'connect';
       } else {
         bootError.value = e instanceof Error ? e.message : String(e);
         phase.value = 'error';
@@ -159,7 +160,7 @@ export function useBoot() {
     }
     if (message === 'UNAUTHORIZED') {
       clearStoredCredential(apiConfig().api);
-      phase.value = 'connect';
+      phase.value = hasShell ? 'setup' : 'connect';
     } else {
       bootError.value = message;
       bootFailure.value = failure.value;

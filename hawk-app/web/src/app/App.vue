@@ -13,7 +13,7 @@ import { useBoot } from './boot';
 import { usePanelResize } from './panelResize';
 import { initConnectionLabel } from '@/shared/connection';
 import { startupAutoCheck } from '@/domains/settings';
-import { hasShell, shell } from '@/shared/lib/platform';
+import { shell } from '@/shared/lib/platform';
 import { Sidebar } from '@/domains/taxonomy';
 import TitleBar from './chrome/TitleBar.vue';
 import WindowControls from './chrome/WindowControls.vue';
@@ -31,7 +31,7 @@ const store = useLibraryStore();
 const importer = useImporterStore();
 const preview = usePreviewStore();
 const { narrow, touch } = useLayout();
-const { phase, bootError, bootFailure, progress, recoveryLabel, runBoot } = useBoot();
+const { phase, bootError, bootFailure, progress, recoveryLabel } = useBoot();
 const { sidebarWidth, inspectorWidth, dragSide, startResize } = usePanelResize();
 initConnectionLabel();
 // 窄屏下侧栏为抽屉式：进入窄屏默认收起（抽屉关闭），回宽屏恢复双栏
@@ -58,13 +58,9 @@ watch(
   { immediate: true },
 );
 
-// ConnectScreen 验证通过：token 已注入，重回 starting。浏览器靠轮询就绪后 runBoot；
-// Electron 的 server 必已就绪（token 由主进程持有，401 场景实际不可达），直接 boot
+// ConnectScreen 验证通过（仅浏览器局域网查看）：token 已注入，重回 starting 等轮询就绪。
 function onConnected() {
   phase.value = 'starting';
-  if (hasShell) {
-    void runBoot();
-  }
 }
 
 function quitApp() {
