@@ -109,7 +109,6 @@ onMounted(async () => {
   if (!result.value) {
     await nextTick();
     nameInput.value?.focus();
-    nameInput.value?.select();
   }
 });
 onUnmounted(() => document.body.classList.remove('lan-key-open'));
@@ -141,19 +140,28 @@ useEventListener(
         </header>
 
         <div v-if="!result" class="key-body">
-          <label class="key-field">
-            <span class="key-label">名称</span>
-            <input ref="nameInput" v-model="name" type="text" autocomplete="off" spellcheck="false" placeholder="例如：我的手机" />
-          </label>
-          <label class="key-field">
-            <span class="key-label">密钥</span>
-            <span class="secret-row">
-              <input v-model="secret" type="text" autocomplete="off" spellcheck="false" placeholder="至少 12 个字符" />
+          <div class="key-field">
+            <label class="key-label" for="lan-key-name">名称</label>
+            <input
+              id="lan-key-name"
+              ref="nameInput"
+              v-model="name"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="例如：我的手机"
+              @pointerdown.stop
+            />
+          </div>
+          <div class="key-field">
+            <label class="key-label" for="lan-key-secret">密钥</label>
+            <div class="secret-row">
+              <input id="lan-key-secret" v-model="secret" type="text" autocomplete="off" spellcheck="false" placeholder="至少 12 个字符" @pointerdown.stop />
               <button class="dice-btn" type="button" title="随机生成密钥" @click="generateSecret">
                 <Icon name="dice" :size="16" />
               </button>
-            </span>
-          </label>
+            </div>
+          </div>
           <p class="key-hint">自定义密钥至少 12 个字符；点右侧筛子按钮随机生成。</p>
           <p v-if="error" class="key-error">{{ error }}</p>
         </div>
