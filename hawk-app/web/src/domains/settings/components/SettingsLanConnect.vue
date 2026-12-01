@@ -1,35 +1,27 @@
 <script setup lang="ts">
-// 局域网互联（仅 Electron）：发现同网段其他 hawk-app，发起配对请求后等待目标端确认。
-// 局域网访问统一可读写，源端不经过 hawk-server；token 由主进程保存，本组件只见设备展示信息。
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+// 局域网互联（仅 Electron）：手动地址+密钥连接，或扫描同网段设备后申请配对。
+// 局域网访问统一可读写；token 由主进程保存，本组件只见设备展示信息。
+import { computed, onMounted, ref, watch } from 'vue';
 import { useLanStore } from '@/domains/lan';
 import { useLanSettingsStore } from '../lanSettings';
 import { ipcMessage, useConnectionLabel } from '@/shared/connection';
 import { shell } from '@/shared/lib/platform';
 import Icon from '@/shared/ui/Icon.vue';
-import type { LanClient, LanPeer, LanPeerProfile } from '@/shared/types';
+import type { LanPeer } from '@/shared/types';
 
 const store = useLanStore();
 const lanSettings = useLanSettingsStore();
 const connection = useConnectionLabel();
-const incomingClients = ref<LanClient[]>([]);
-let clientTimer: ReturnType<typeof setInterval> | null = null;
 const savedMessage = ref<string | null>(null);
-/** 手动配对兜底：广播/组播被访客网络隔离时，直接输入目标 hawk-app 直连地址。 */
-const manualOpen = ref(false);
-const manualUrl = ref('');
-const manualAccessKey = ref('');
+const url = ref('');
+const accessKey = ref('');
+const hasScanned = ref(false);
 /** 局域网测速（当前实现为 app/info 往返延迟中位数） */
 const testingSpeed = ref(false);
 const speedMs = ref<number | null>(null);
 const isLanConnected = computed(() => connection.isLan.value);
 const currentPeer = computed(() => store.saved.find((peer) => peer.id === connection.peerId.value) ?? null);
 /** 当前已连接的设备不再出现在发现列表里，避免重复显示和误点申请。 */
-const connectablePeers = computed(() =>
-  store.saved.filter(
-    (profile) => !(connection.isLan.value && connection.peerId.value === profile.id) && store.discovered.some((peer) => peer.id === profile.id),
-  ),
-);
 const visibleDiscovered = computed(() =>
   store.discovered.filter((peer) => {
     const current = connection.isLan.value && peer.id === connection.peerId.value;
@@ -45,89 +37,59 @@ watch(
   },
 );
 
-async function refreshClients(): Promise<void> {
-  try {
-    const { clients } = await shell.lanClients();
-    const profiles = new Map(store.saved.map((profile) => [profile.id, profile]));
-    incomingClients.value = clients
-      .filter((client) => client.online)
-      .map((client) => {
-        const profile = client.peer_id ? profiles.get(client.peer_id) : undefined;
-        return {
-          ...client,
-          library_name: client.library_name || profile?.library_name || null,
-          url: client.url || profile?.url || null,
-        };
-      });
-  } catch {
-    // 本机 daemon 尚未就绪/正在重绑时静默；下一轮继续。
-  }
-}
-
 onMounted(() => {
   void lanSettings.load();
   void store.refreshSaved();
-  void store.scan();
-  void refreshClients();
-  clientTimer = setInterval(() => void refreshClients(), 4000);
 });
 
-onUnmounted(() => {
-  if (clientTimer) {
-    clearInterval(clientTimer);
-  }
-});
+async function scan(): Promise<void> {
+  hasScanned.value = true;
+  await store.scan();
+}
 
-async function requestPair(peer: LanPeer): Promise<boolean> {
+async function requestPair(peer: LanPeer): Promise<void> {
   store.error = null;
   const ok = await store.pair(peer);
   if (ok) {
     savedMessage.value = '已连接到 ' + peer.name + '（' + peer.library_name + '）';
     window.setTimeout(() => (savedMessage.value = null), 3000);
   }
-  return ok;
 }
 
-async function submitManualPair(): Promise<void> {
-  const url = manualUrl.value.trim();
-  if (!url) {
+/** 没有密钥时走目标端现场确认。 */
+async function requestPairByAddress(): Promise<void> {
+  const target = url.value.trim();
+  if (!target) {
     return;
   }
-  const peer: LanPeer = {
+  await requestPair({
     id: `manual-${Date.now()}`,
     name: '局域网设备',
     library_name: '',
-    url,
+    url: target,
     requires_pairing: true,
     target_library_id: '',
-  };
-  const ok = await requestPair(peer);
-  if (ok) {
-    manualOpen.value = false;
-    manualUrl.value = '';
-    manualAccessKey.value = '';
+  });
+  if (!store.error) {
+    url.value = '';
+    accessKey.value = '';
   }
 }
 
 async function connectWithKey(): Promise<void> {
-  const url = manualUrl.value.trim();
-  const accessKey = manualAccessKey.value.trim();
-  if (!url || !accessKey) {
+  const target = url.value.trim();
+  const key = accessKey.value.trim();
+  if (!target || !key) {
     return;
   }
   store.error = null;
-  const ok = await store.connectWithKey(url, accessKey);
+  const ok = await store.connectWithKey(target, key);
   if (ok) {
     savedMessage.value = '已使用访问密钥连接';
-    manualOpen.value = false;
-    manualUrl.value = '';
-    manualAccessKey.value = '';
+    url.value = '';
+    accessKey.value = '';
     window.setTimeout(() => (savedMessage.value = null), 3000);
   }
-}
-
-async function connectSaved(peer: LanPeerProfile): Promise<void> {
-  await store.connect(peer.id);
 }
 
 async function testSpeed(): Promise<void> {
@@ -149,17 +111,18 @@ async function testSpeed(): Promise<void> {
 <template>
   <div class="lan-connect">
     <div class="section-head">
-      <h3 class="lan-connect-title">局域网互联</h3>
+      <h3 class="lan-connect-title">连接其他设备</h3>
       <div class="status-actions">
         <button v-if="isLanConnected" class="action-btn" :disabled="testingSpeed || store.scanning" @click="testSpeed">
           {{ testingSpeed ? '测速中…' : speedMs === null ? '测速' : speedMs + ' ms' }}
         </button>
-        <button class="action-btn" :disabled="store.scanning" @click="store.scan">
+        <button class="action-btn" :disabled="store.scanning" @click="scan">
           <Icon name="refresh" :size="12" />
-          {{ store.scanning ? '扫描中…' : '扫描' }}
+          {{ store.scanning ? '扫描中…' : '扫描局域网' }}
         </button>
       </div>
     </div>
+
     <div v-if="currentPeer" class="current-peer">
       <div class="peer-main">
         <div class="peer-name">
@@ -172,35 +135,22 @@ async function testSpeed(): Promise<void> {
       <button :disabled="store.connectingId !== null" @click="connection.disconnect()">断开</button>
     </div>
 
-    <div v-for="client in incomingClients" :key="client.key_id" class="current-peer incoming-peer">
-      <div class="peer-main">
-        <div class="peer-name">
-          {{ client.label }}
-          <span v-if="client.library_name" class="lib">（{{ client.library_name }}）</span>
-          <span class="current-badge">在线</span>
-        </div>
-        <div v-if="client.url" class="peer-meta">{{ client.url }}</div>
-      </div>
-    </div>
-    <div v-if="store.error" class="error">{{ store.error }}</div>
-    <div v-if="savedMessage" class="ok">{{ savedMessage }}</div>
-
-    <div v-if="connectablePeers.length > 0" class="group">
-      <div class="group-title">可连接的已配对设备</div>
-      <div v-for="peer in connectablePeers" :key="peer.id" class="peer-row">
-        <div class="peer-main">
-          <div class="peer-name">
-            {{ peer.name }}
-            <span class="lib">（{{ peer.library_name }}）</span>
-            <span class="online-badge">同一局域网</span>
-          </div>
-          <div class="peer-meta">{{ peer.url }}</div>
-        </div>
-        <button class="primary" :disabled="store.connectingId !== null" @click="connectSaved(peer)">
-          {{ store.connectingId === peer.id ? '连接中…' : '连接' }}
+    <div class="connect-box">
+      <input v-model="url" placeholder="地址，例如 100.64.0.2:27375" autocomplete="off" spellcheck="false" />
+      <input v-model="accessKey" type="password" placeholder="目标设备的访问密钥" autocomplete="off" spellcheck="false" />
+      <div class="connect-actions">
+        <button class="secondary" :disabled="!url.trim() || store.connectingId !== null" @click="requestPairByAddress">
+          {{ store.connectingId ? '处理中…' : '没有密钥，申请授权' }}
+        </button>
+        <button class="primary" :disabled="!url.trim() || !accessKey.trim() || store.connectingId !== null" @click="connectWithKey">
+          {{ store.connectingId === 'manual' ? '连接中…' : '连接' }}
         </button>
       </div>
     </div>
+
+    <div v-if="store.error" class="error">{{ store.error }}</div>
+    <div v-if="savedMessage" class="ok">{{ savedMessage }}</div>
+
     <div v-if="visibleDiscovered.length > 0" class="group">
       <div class="group-title">发现的设备</div>
       <div v-for="peer in visibleDiscovered" :key="peer.id" class="peer-row">
@@ -216,39 +166,11 @@ async function testSpeed(): Promise<void> {
         </button>
       </div>
     </div>
-    <div v-else-if="!store.scanning" class="empty-state">{{ store.saved.length > 0 ? '未发现其他设备' : '未发现设备' }}</div>
-
-    <div class="manual-row">
-      <button class="link-btn" @click="manualOpen = !manualOpen">
-        <Icon name="chevronDown" :size="12" :class="{ open: manualOpen }" />
-        手动输入地址连接
-      </button>
-    </div>
-    <div v-if="manualOpen" class="pair-box">
-      <div class="pair-title">目标设备地址与访问密钥</div>
-      <input v-model="manualUrl" placeholder="100.64.0.1:27375 或 http://hawk-pc:27375" autocomplete="off" spellcheck="false" />
-      <input v-model="manualAccessKey" placeholder="访问密钥（在目标端设备列表中创建并复制）" autocomplete="off" spellcheck="false" />
-      <div class="pair-actions">
-        <button class="secondary" :disabled="!manualUrl.trim() || store.connectingId !== null" @click="submitManualPair">
-          {{ store.connectingId ? '处理中…' : '申请对方授权' }}
-        </button>
-        <button class="primary" :disabled="!manualUrl.trim() || !manualAccessKey.trim() || store.connectingId !== null" @click="connectWithKey">
-          {{ store.connectingId === 'manual' ? '连接中…' : '使用密钥连接' }}
-        </button>
-      </div>
-    </div>
+    <div v-else-if="hasScanned && !store.scanning" class="empty-state">未发现其他设备</div>
   </div>
 </template>
 
 <style src="./settings-shared.css"></style>
-<style scoped>
-.online-badge {
-  margin-left: 6px;
-  color: var(--accent);
-  font-size: 10px;
-  font-weight: 500;
-}
-</style>
 
 <style scoped>
 .lan-connect {
@@ -380,63 +302,41 @@ async function testSpeed(): Promise<void> {
   font-size: 12px;
   padding: 5px 10px;
 }
-.pair-box {
+.connect-box {
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--bg-2);
 }
-.pair-title {
-  font-size: 13px;
-  font-weight: 600;
-}
-.pair-box > input:not([type='checkbox']) {
+.connect-box input {
   width: 100%;
   padding: 7px 9px;
   border: 1px solid var(--border);
   border-radius: 5px;
   background: var(--bg-1);
 }
-.pair-actions {
+.connect-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
 }
-.pair-actions button {
-  font-size: 12px;
+.connect-actions button {
   padding: 5px 12px;
+  font-size: 12px;
 }
-.manual-row {
-  display: flex;
-  justify-content: flex-start;
+.connect-actions .primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
 }
-.link-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 0;
-  border: 0;
+.connect-actions .primary:disabled {
+  opacity: 0.5;
+}
+.connect-actions .secondary {
   background: transparent;
   color: var(--fg-1);
-  font-size: 12px;
-  cursor: pointer;
-}
-.link-btn:hover {
-  color: var(--accent);
-}
-.link-btn :deep(svg) {
-  transition: transform 0.15s;
-}
-.link-btn :deep(svg.open) {
-  transform: rotate(180deg);
-}
-.online-badge {
-  margin-left: 6px;
-  color: var(--accent);
-  font-size: 10px;
-  font-weight: 500;
 }
 </style>
