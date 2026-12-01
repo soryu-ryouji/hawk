@@ -320,8 +320,8 @@ func (s *Server) isPairingPath(path, method string) bool {
 
 func (s *Server) resolveAccess(r *http.Request) (auth.AccessContext, bool) {
 	channel := s.Mode.Channel()
-	if header := r.Header.Get("Authorization"); strings.HasPrefix(header, "Bearer ") {
-		if access, ok := s.Auth.ResolveCredential(strings.TrimPrefix(header, "Bearer "), channel); ok {
+	if token, ok := bearerToken(r.Header.Get("Authorization")); ok {
+		if access, ok := s.Auth.ResolveCredential(token, channel); ok {
 			return access, true
 		}
 	}
@@ -333,12 +333,21 @@ func (s *Server) resolveAccess(r *http.Request) (auth.AccessContext, bool) {
 		}
 	}
 	// 图片/SSE 直链无法设头，保留 ?token= 兼容。
-	if token := r.URL.Query().Get("token"); token != "" {
+	if token := strings.TrimSpace(r.URL.Query().Get("token")); token != "" {
 		if access, ok := s.Auth.ResolveCredential(token, channel); ok {
 			return access, true
 		}
 	}
 	return auth.AccessContext{}, false
+}
+
+// bearerToken 解析 Authorization；按 RFC 允许 scheme 大小写与多余空白。
+func bearerToken(header string) (string, bool) {
+	parts := strings.Fields(header)
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+		return "", false
+	}
+	return parts[1], true
 }
 
 // requiredCapability 是路由能力表；未声明的端点默认拒绝。

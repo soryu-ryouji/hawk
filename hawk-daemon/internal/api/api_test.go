@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -300,12 +301,64 @@ func waitHTTP(t *testing.T, url string) {
 	}
 }
 
+func TestAuthHeaderVariants(t *testing.T) {
+	server, _, admin := setupAPI(t)
+	local := httptest.NewServer(server.Handler())
+	defer local.Close()
+
+	status, envelope := request(t, local.URL, http.MethodPost, "/api/v1/app/lan/device-keys", admin, map[string]any{
+		"label":      "smoke",
+		"access_key": "smoke-key-123456",
+	})
+	if status != 200 {
+		t.Fatalf("create key status=%d body=%v", status, envelope)
+	}
+	key := envelope["data"].(map[string]any)["access_key"].(string)
+
+	cases := []struct {
+		name   string
+		header string
+		want   int
+	}{
+		{"canonical", "Bearer " + key, 200},
+		{"lowercase", "bearer " + key, 200},
+		{"uppercase", "BEARER " + key, 200},
+		{"extra spaces", "  Bearer   " + key + "  ", 200},
+		{"raw token", key, 401},
+		{"wrong scheme", "Token " + key, 401},
+	}
+	for _, tc := range cases {
+		req, err := http.NewRequest(http.MethodGet, local.URL+"/api/v1/app/info", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", tc.header)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != tc.want {
+			t.Fatalf("%s: status=%d want=%d", tc.name, resp.StatusCode, tc.want)
+		}
+	}
+
+	// 查询参数 token 同样去除首尾空白。
+	resp, err := http.Get(local.URL + "/api/v1/app/info?token=" + url.QueryEscape("  "+key+"  "))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("query token status=%d", resp.StatusCode)
+	}
+}
+
 func TestAppConnectionTargetHTTP(t *testing.T) {
 	server, _, token := setupAPI(t)
 	httpServer := httptest.NewServer(server.Handler())
 	defer httpServer.Close()
 
-	// 默认：本地库
 	status, envelope := request(t, httpServer.URL, http.MethodGet, "/api/v1/app/connection", token, nil)
 	if status != 200 || envelope["status"] != "success" {
 		t.Fatalf("connection status=%d body=%v", status, envelope)
