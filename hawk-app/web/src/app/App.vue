@@ -112,7 +112,7 @@ useDragImport();
     />
     <RecoveryScreen v-else-if="phase === 'reconnecting'" :label="recoveryLabel" @local="phase = 'setup'" @quit="quitApp" />
     <SetupScreen v-else-if="phase === 'setup'" @selected="phase = 'starting'" />
-    <ConnectScreen v-else-if="phase === 'connect'" @connect="onConnected" />
+    <ConnectScreen v-else-if="phase === 'connect'" @connect="onConnected" @setup="phase = 'setup'" />
   </div>
 
   <!-- Eagle 式布局：侧栏/检查器通高，标题栏只覆盖中栏；窗口控制 fixed 于窗口右上角（Windows/Linux） -->

@@ -5,8 +5,9 @@
 import { ref } from 'vue';
 import { apiConfig, setApiCredential, storeCredential, ApiError } from '@/shared/api/client';
 import { api } from '@/shared/api/endpoints';
+import { hasShell } from '@/shared/lib/platform';
 
-const emit = defineEmits<{ connect: [] }>();
+const emit = defineEmits<{ connect: []; setup: [] }>();
 
 const token = ref('');
 const busy = ref(false);
@@ -46,6 +47,7 @@ async function submit() {
       <button class="primary" :disabled="busy || !token.trim()" @click="submit">
         {{ busy ? '连接中…' : '连接' }}
       </button>
+      <button v-if="hasShell" class="secondary" type="button" @click="emit('setup')">连接局域网设备</button>
     </div>
   </div>
 </template>
@@ -101,5 +103,11 @@ async function submit() {
 .primary:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+.secondary {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--fg-1);
 }
 </style>
