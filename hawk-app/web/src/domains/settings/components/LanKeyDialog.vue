@@ -35,7 +35,7 @@ const canCreate = computed(() => name.value.trim().length > 0 && secretValid.val
 function randomSecret(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
-  return 'hk_' + [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return 'hk-' + [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 function generateSecret(): void {

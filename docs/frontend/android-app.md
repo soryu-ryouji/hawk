@@ -54,7 +54,7 @@ Android 手机 / 平板原生客户端。约束来源：[architecture.md](../arc
 ## 鉴权与配对
 
 - 配对载荷（V3，与 iOS 及桌面端 `pairing.ts` 一致）：
-  - `{ "v": 3, "target_library_id": "...", "access_key": "hk_...", "lan_endpoints": ["http://192.168.1.5:27375"] }`
+  - `{ "v": 3, "target_library_id": "...", "access_key": "hk-...", "lan_endpoints": ["http://192.168.1.5:27375"] }`
   - 字段都可选，但 `access_key` 与至少一个 `lan_endpoints` 必填；多个地址按顺序逐个尝试
 - `v` 不等于 3 时提示升级，不静默失败
 - 扫码（CameraX + ZXing）为主路径，手动输入地址 + 访问密钥兜底

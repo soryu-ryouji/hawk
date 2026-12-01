@@ -185,7 +185,7 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
   "data": {
     "mode": "lan",
     "api_base": "http://192.168.1.10:27375",
-    "credential": "hk_...",
+    "credential": "hk-...",
     "label": "studio-mac（设计库）"
   }
 }
@@ -206,7 +206,7 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
 桌面主进程推送当前展示的库。
 
 ```json
-{ "mode": "lan", "api_base": "http://192.168.1.10:27375", "credential": "hk_...", "label": "studio-mac（设计库）" }
+{ "mode": "lan", "api_base": "http://192.168.1.10:27375", "credential": "hk-...", "label": "studio-mac（设计库）" }
 ```
 
 `{ "mode": "local" }` 清空目标、回落本地库。`mode=lan` 时 `api_base` 必须是 http(s) 地址、`credential` 不能为空；响应体与 `GET` 一致。
@@ -256,7 +256,7 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
     "name": "studio-mac",
     "library_name": "我的素材库",
     "keys": [
-      { "id": "key_a1b2", "label": "我的手机", "access_key": "hk_...", "created_at_ms": 1760000000000 }
+      { "id": "key_a1b2", "label": "我的手机", "access_key": "hk-...", "created_at_ms": 1760000000000 }
     ],
     "peer_keys": [ /* 与 keys 同源 */ ],
     "active": true,

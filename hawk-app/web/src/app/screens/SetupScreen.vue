@@ -53,7 +53,7 @@ async function openLibrary() {
       <button v-if="hasShell" class="open secondary" :disabled="busy" @click="lanOpen = !lanOpen">连接局域网设备</button>
       <div v-if="hasShell && lanOpen" class="lan-form">
         <input v-model="lanUrl" type="text" placeholder="192.168.1.5:27375" autocomplete="off" spellcheck="false" />
-        <input v-model="lanKey" type="password" placeholder="访问密钥 hk_..." autocomplete="off" spellcheck="false" />
+        <input v-model="lanKey" type="password" placeholder="访问密钥 hk-..." autocomplete="off" spellcheck="false" />
         <button :disabled="busy || !lanUrl.trim() || !lanKey.trim()" @click="connectLan">连接</button>
         <p v-if="lanError" class="error">{{ lanError }}</p>
       </div>

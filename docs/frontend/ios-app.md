@@ -37,7 +37,7 @@ iPhone / iPad 原生客户端使用 SwiftUI 与 Swift 6。本文记录当前协�
 {
   "v": 3,
   "target_library_id": "library-id",
-  "access_key": "hk_...",
+  "access_key": "hk-...",
   "lan_endpoints": ["http://192.168.1.5:27375"]
 }
 ```

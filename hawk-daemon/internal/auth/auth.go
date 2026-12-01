@@ -164,9 +164,9 @@ func HashKey(key string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// GenerateKey 生成 hk_ 前缀的 256 位随机密钥。
+// GenerateKey 生成 hk- 前缀的 256 位随机密钥。
 func GenerateKey() string {
-	return "hk_" + randomHex(32)
+	return "hk-" + randomHex(32)
 }
 
 func randomHex(nBytes int) string {
