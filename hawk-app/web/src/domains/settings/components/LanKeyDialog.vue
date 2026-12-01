@@ -109,6 +109,12 @@ onMounted(async () => {
   if (!result.value) {
     await nextTick();
     nameInput.value?.focus();
+    // 弹窗刚插入时按钮点击的焦点收尾可能晚于 onMounted，补一次延迟聚焦。
+    window.setTimeout(() => {
+      if (!result.value) {
+        nameInput.value?.focus();
+      }
+    }, 50);
   }
 });
 onUnmounted(() => document.body.classList.remove('lan-key-open'));
@@ -149,6 +155,7 @@ useEventListener(
               type="text"
               autocomplete="off"
               spellcheck="false"
+              autofocus
               placeholder="例如：我的手机"
               @pointerdown.stop
             />
@@ -255,9 +262,16 @@ useEventListener(
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   cursor: text;
+  pointer-events: auto;
+  caret-color: var(--fg-0);
   -webkit-user-select: text;
   user-select: text;
   -webkit-app-region: no-drag;
+}
+.key-field input:focus {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 .secret-row {
   display: flex;
