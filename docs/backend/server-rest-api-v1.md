@@ -722,9 +722,9 @@ palette 项：`{ "color": "#344441", "percentage": 3.1 }`——color 为 # 前�
 
 ### detail
 
-`GET /api/v1/item/detail?id=<hash>`
+`GET /api/v1/item/detail?id=<hash>&path=<位置路径>`
 
-返回单个 Item 对象；不存在时返回 `ITEM_NOT_FOUND`。
+返回单个 Item 对象；`path` 可选，用于同内容多位置时返回指定位置的详情，缺省取主位置。`id` 不存在或指定 `path` 不属于该内容时返回 `ITEM_NOT_FOUND`；锁可见性按最终返回位置的请求级解锁票据判定。
 
 ### count
 
@@ -935,13 +935,14 @@ multipart/form-data 上传新 item（web 端 / iOS 分享扩展用）：客户�
 
 - **命中请求尺寸** → 200，返回对应 `image/webp`，带 `Cache-Control: public, max-age=31536000, immutable`
 - **未命中** → 后台入队生成全部缺失档并返回 404；完成后经 `item.updated` 通知客户端重建 `<img>` 重试
+- **错误不缓存**：403、404 等错误响应带 `Cache-Control: no-store`，避免缩略图生成完成后仍读到旧失败响应
 - **不回源原图**：缩略图端点只返回 WebP，避免低带宽下按卡片下载整份原图，也避免 immutable 缓存永久钉住原图回退响应
 
 ### file
 
 `GET /api/v1/item/file?id=<hash>`
 
-返回原图文件二进制，Content-Type 按扩展名推断（无法识别时为 `application/octet-stream`）。本地/局域网预览浮层直接用它。文件位置取 item 主位置（优先非回收站位置）；文件已缺失时返回 404。与缩略图同理带 `Cache-Control: immutable`。`<img>` 直链无法设置请求头，与 thumbnail 一样放行查询参数 `?token=`。
+返回原图文件二进制，Content-Type 按扩展名推断（无法识别时为 `application/octet-stream`）。本地/局域网预览浮层直接用它。文件位置取 item 主位置（优先非回收站位置）；文件已缺失时返回 404。成功响应与缩略图同理带 `Cache-Control: immutable`，403、404 等错误响应带 `Cache-Control: no-store`。`<img>` 直链无法设置请求头，与 thumbnail 一样放行查询参数 `?token=`。
 
 ### refresh_thumbnail
 

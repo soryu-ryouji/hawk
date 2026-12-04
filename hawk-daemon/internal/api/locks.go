@@ -33,12 +33,12 @@ func (s *Server) unlockTickets(r *http.Request) []string {
 	return tickets
 }
 
-func (s *Server) itemVisible(hash string) bool {
+func (s *Server) itemVisible(r *http.Request, hash string) bool {
 	paths, categories, tags, ok := s.Lib.Index.LockProjection(hash)
 	if !ok {
 		return false
 	}
-	return s.Lib.Locks.ZeroGuard().ItemVisible(paths, categories, tags)
+	return s.lockGuard(r).ItemVisible(paths, categories, tags)
 }
 
 func (s *Server) handleLockList(w http.ResponseWriter, r *http.Request) {

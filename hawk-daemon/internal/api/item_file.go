@@ -11,6 +11,7 @@ import (
 )
 
 func (s *Server) handleItemThumbnail(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
 	if id == "" {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "缺少 id")
@@ -24,7 +25,7 @@ func (s *Server) handleItemThumbnail(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "size 仅支持 512/1024")
 		return
 	}
-	if !s.itemVisible(id) {
+	if !s.itemVisible(r, id) {
 		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
 		return
 	}
@@ -37,12 +38,13 @@ func (s *Server) handleItemThumbnail(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleItemFile(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
 	if id == "" {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "缺少 id")
 		return
 	}
-	if !s.itemVisible(id) {
+	if !s.itemVisible(r, id) {
 		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
 		return
 	}
@@ -70,7 +72,7 @@ func (s *Server) handleRefreshThumbnail(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, CodeItemNotFound, "item 不存在")
 		return
 	}
-	if !s.itemVisible(body.ID) {
+	if !s.itemVisible(r, body.ID) {
 		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
 		return
 	}
@@ -84,17 +86,17 @@ func serveFile(w http.ResponseWriter, r *http.Request, path, contentType string,
 		http.NotFound(w, r)
 		return
 	}
-	if immutable {
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	}
-	if contentType != "" {
-		w.Header().Set("Content-Type", contentType)
-	}
 	f, err := os.Open(path)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	defer f.Close()
+	if immutable {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	}
+	if contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	}
 	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 }

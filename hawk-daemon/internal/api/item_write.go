@@ -271,7 +271,7 @@ func (s *Server) handleItemUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeItemNotFound, "item 不存在")
 		return
 	}
-	if !s.itemVisible(body.ID) {
+	if !s.itemVisible(r, body.ID) {
 		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
 		return
 	}
@@ -439,7 +439,7 @@ func (s *Server) handleItemDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "缺少 id")
 		return
 	}
-	if !s.itemVisible(body.ID) {
+	if !s.itemVisible(r, body.ID) {
 		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
 		return
 	}

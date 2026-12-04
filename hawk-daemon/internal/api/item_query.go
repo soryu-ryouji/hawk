@@ -160,22 +160,24 @@ func (s *Server) handleItemSkeleton(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleItemDetail(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	query := r.URL.Query()
+	id := strings.TrimSpace(query.Get("id"))
 	if id == "" {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "缺少 id")
 		return
 	}
-	if _, ok := s.Lib.Index.GetDTO(id); !ok {
-		writeError(w, http.StatusBadRequest, CodeItemNotFound, "item 不存在")
-		return
+	var path *string
+	if query.Has("path") {
+		value := query.Get("path")
+		path = &value
 	}
-	if !s.itemVisible(id) {
-		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
-		return
-	}
-	dto, ok := s.Lib.Index.GetDTO(id)
+	dto, ok := s.Lib.Index.GetDTOAt(id, path)
 	if !ok {
 		writeError(w, http.StatusBadRequest, CodeItemNotFound, "item 不存在")
+		return
+	}
+	if !s.lockGuard(r).EntryVisible(dto.Path, dto.Categories, dto.Tags) {
+		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
 		return
 	}
 	writeOK(w, dto)
