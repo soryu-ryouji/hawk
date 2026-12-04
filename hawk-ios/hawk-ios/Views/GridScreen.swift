@@ -79,7 +79,9 @@ struct GridScreen: View {
             }
         }
         .background(HawkTheme.bg0)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.width
+        } action: { width in
             availableWidth = width
         }
         .navigationTitle(store.viewTitle)

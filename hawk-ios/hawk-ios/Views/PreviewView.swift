@@ -142,7 +142,9 @@ struct PreviewView: View {
             prefetchNeighbours(index)
         }
         .statusBarHidden(!showsChrome)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .global)
+        } action: { frame in
             viewport = frame
         }
         .task(
@@ -229,9 +231,10 @@ struct PreviewView: View {
         zoomed = false
         // 当前图的格子不在可视区：先让网格滚过去，等布局把帧表填好再开始 hero
         let key = closingKey
-        let needsScroll = key.map { key in
-            coordinator.cellFrames[key].map { !viewport.intersects($0) } ?? true
-        } ?? false
+        let needsScroll =
+            key.map { key in
+                coordinator.cellFrames[key].map { !viewport.intersects($0) } ?? true
+            } ?? false
         if needsScroll, let key { coordinator.requestCenterScroll(key) }
         Task { @MainActor in
             if needsScroll, let key { await waitForVisibleCell(key) }

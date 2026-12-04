@@ -53,7 +53,7 @@ struct ConnectView: View {
                     }
                 }
 
-                Section("已保存的连接") {
+                Section {
                     if app.connections.profiles.isEmpty {
                         Text("还没有连接。")
                             .font(.footnote)
@@ -81,6 +81,8 @@ struct ConnectView: View {
                             }
                         }
                     }
+                } header: {
+                    Text("已保存的连接")
                 } footer: {
                     if !app.connections.profiles.isEmpty {
                         Text("点按即可连接；向左滑动可编辑或删除。")
