@@ -44,17 +44,18 @@ iPhone / iPad 原生客户端（SwiftUI）。设计文档见 [../docs/frontend/i
 ### 浏览
 
 - iPhone：底部 Tab（素材 / 浏览）：素材页是网格 + 搜索，浏览页是智能分组/文件夹树/分类/标签的推入式列表
-- iPad：`NavigationSplitView`；横屏常驻侧栏，竖屏收起（detail 工具栏的系统按钮可随时拉出）；单栏（Split View / 窄窗口）自动退化为 Tab
+- iPad：`NavigationSplitView`；横屏常驻侧栏，竖屏收起（detail 工具栏的系统按钮可随时拉出）；单栏（Split View / 窄窗口）自动退化为 Tab，两种导航切换保留当前视图
 - 在线首屏不建索引：库信息 + 隐藏集 + 锁集到了就进主界面，`item/list` 首页与 `item/skeleton` 并发，分类/标签与计数后台补齐
-- 齐行网格 + `LazyVStack` 懒渲染；滚动位置按视图记忆（切走再回来仍在原处）
-- 全屏预览（相册式手势）：横向翻页跟手（首尾页橡皮筋）、双击/双指缩放、放大后单指平移（越界回弹）、未放大时下拉关闭；卡片到预览的缩放转场；保存到相册、系统分享、素材信息
+- 齐行网格 + `LazyVStack` 懒渲染；默认行高按实际宽度调整，长文件名单行截断；滚动位置按视图记忆（切走再回来仍在原处）
+- 全屏预览（相册式手势）：横向翻页跟手（首尾页橡皮筋）、双击/双指缩放、放大后单指平移（越界回弹）、未放大时下拉关闭；卡片到预览的缩放转场；保存到相册、系统分享、带图片与完整元数据的素材信息
+- 图片请求按凭证隔离内存与磁盘缓存；404、网络及服务端错误自动重试并绕过旧缓存，401/403 直接展示原因；全屏原图与详情图支持手动重新加载
 - 相册分享到素材库（Share Extension）：照片 App → 分享 → hawk → 选分类/标签（均可多选、可不选）→ 按当前连接的地址与 AccessKey 直连 daemon 存入素材库；HEIC 自动转 PNG（无损，JPEG/PNG 原样不重编码），最多 20 张，串行上传带进度；同内容重复跳过，同名不同内容明确报错，凭证失效/网络不通都有提示
-- 搜索（名称/备注）、排序、筛选（评分、短边像素区间、调色板颜色）、下拉刷新
+- 搜索（名称/备注）、排序、筛选（评分、短边像素区间、调色板颜色）、下拉刷新；筛选选项使用可换行布局，连接、设置与锁定页适配动态字体、键盘和 44pt 点击区域
 - 排序偏好按视图（文件夹/分类/标签 scope）存服务端 `.hawk/view.toml`，与桌面端同步；局域网 AccessKey 恒为可读写
 
 ### 锁与实时性
 
-- 锁集 `lock/list` 进 bootstrap；锁定视图展示解锁界面（密码 → 票据），票据以 `X-Hawk-Unlock` 头与媒体 URL 的 `?unlock=` 附带
+- 锁集 `lock/list` 进 bootstrap；锁定视图展示解锁界面（密码 → 票据），票据以 `X-Hawk-Unlock` 头与媒体 URL 的 `?unlock=` 附带；列表、详情、缩略图与原图在 daemon 使用同一请求级票据判定
 - 侧栏对锁定条目显示锁图标，解锁后可长按「重新锁定」；工具栏也可「重新锁定此视图」
 - SSE `/api/v1/events` 使用 Bearer：`item.*` / `items.*` 更新详情与媒体版本，成员变化刷新骨架与计数，`locks.changed` / `global_filter.changed` / `library.updated` / `task.progress` / `lan.access.changed` 就地应用；断线按退避重连并对齐访问信息、锁、隐藏集、分类与计数；前后台切换自动停/启订阅
 
@@ -134,7 +135,7 @@ hawk-ios/hawk-ios/
 │   ├── GridStore.swift      单个网格页的视图、查询、骨架与分页详情
 │   └── JustifiedLayout.swift 齐行布局纯函数
 ├── Support/
-│   ├── ImageStore.swift     缩略图/原图降采样与 NSCache、相邻页预取
+│   ├── ImageStore.swift     缩略图/原图降采样、凭证隔离缓存、错误重试与相邻页预取
 │   ├── MediaExporter.swift  保存到相册 / 分享原图
 │   ├── PhotoSaver.swift
 │   └── Format.swift

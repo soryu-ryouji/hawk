@@ -3,9 +3,6 @@ import CoreGraphics
 /// 齐行网格布局，算法与 hawk-app/web/src/domains/library/logic/layout.ts 一致：
 /// 贪心装行，非末行按容器宽反推行高并夹紧到目标高度的 0.5×–1.75×；末行保持目标高度。
 nonisolated enum GridLayout {
-    static let gap: CGFloat = 10
-    static let metaHeight: CGFloat = 48
-
     struct Cell: Identifiable, Hashable, Sendable {
         let index: Int
         let item: SkeletonItem
@@ -25,7 +22,10 @@ nonisolated enum GridLayout {
         var indexRange: Range<Int> { startIndex..<endIndex }
     }
 
-    static func rows(_ items: [SkeletonItem], width: CGFloat, targetHeight: CGFloat) -> [Row] {
+    static func rows(
+        _ items: [SkeletonItem], width: CGFloat, targetHeight: CGFloat, gap: CGFloat,
+        metaHeight: CGFloat
+    ) -> [Row] {
         guard width > 0, !items.isEmpty else { return [] }
         var rows: [Row] = []
         var pending: [(index: Int, item: SkeletonItem, ratio: CGFloat)] = []

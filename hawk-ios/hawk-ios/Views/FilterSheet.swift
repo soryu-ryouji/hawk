@@ -11,6 +11,8 @@ struct FilterSheet: View {
     @State private var sizeError: String?
 
     private static let tiers = [480, 720, 1080, 1440, 2160, 4320]
+    @ScaledMetric(relativeTo: .subheadline) private var optionColumnWidth: CGFloat = 76
+    @ScaledMetric(relativeTo: .footnote) private var tierColumnWidth: CGFloat = 64
 
     init(store: GridStore) {
         self.store = store
@@ -29,22 +31,19 @@ struct FilterSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 8) {
-                            StarChip(label: "全部", selected: star == nil) { star = nil }
-                            StarChip(label: "未评分", selected: star == 0) { star = 0 }
-                            ForEach(1...5, id: \.self) { value in
-                                StarChip(
-                                    label: String(repeating: "★", count: value),
-                                    selected: star == value
-                                ) {
-                                    star = value
-                                }
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: optionColumnWidth), spacing: 8)],
+                        spacing: 8
+                    ) {
+                        StarChip(label: "全部", selected: star == nil) { star = nil }
+                        StarChip(label: "未评分", selected: star == 0) { star = 0 }
+                        ForEach(1...5, id: \.self) { value in
+                            StarChip(label: "\(value) 星", selected: star == value) {
+                                star = value
                             }
                         }
-                        .padding(.vertical, 2)
                     }
-                    .scrollIndicators(.hidden)
+                    .padding(.vertical, 2)
                 } header: {
                     Text("评分")
                 }
@@ -72,8 +71,9 @@ struct FilterSheet: View {
                 }
 
                 Section {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 52), spacing: 14)], spacing: 14)
-                    {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 52), spacing: 14)], spacing: 14
+                    ) {
                         ForEach(HawkTheme.filterColors, id: \.self) { hex in
                             Button {
                                 color = color == hex ? nil : hex
@@ -86,6 +86,8 @@ struct FilterSheet: View {
                                             color == hex ? HawkTheme.accent : .white.opacity(0.16),
                                             lineWidth: color == hex ? 3 : 1)
                                     )
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Circle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("颜色 \(hex)")
@@ -104,14 +106,12 @@ struct FilterSheet: View {
                 }
 
                 Section {
-                    Button("重置全部筛选", role: .destructive) {
+                    Button("重置全部筛选") {
                         star = nil
                         minSide = ""
                         maxSide = ""
                         color = nil
                         sizeError = nil
-                        store.applyFilters(star: nil, color: nil, size: nil)
-                        dismiss()
                     }
                 }
             }
@@ -128,26 +128,30 @@ struct FilterSheet: View {
                 }
             }
         }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 
     private func tierRow(fill: @escaping (Int) -> Void) -> some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 6) {
-                ForEach(Self.tiers, id: \.self) { value in
-                    Button {
-                        fill(value)
-                    } label: {
-                        Text(verbatim: "\(value)p")
-                            .font(.footnote)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(HawkTheme.bg3, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: tierColumnWidth), spacing: 6)],
+            spacing: 6
+        ) {
+            ForEach(Self.tiers, id: \.self) { value in
+                Button {
+                    fill(value)
+                } label: {
+                    Text(verbatim: "\(value)p")
+                        .font(.footnote)
+                        .foregroundStyle(HawkTheme.fg0)
+                        .padding(.horizontal, 4)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(HawkTheme.bg3, in: Capsule())
+                        .contentShape(Capsule())
                 }
+                .buttonStyle(.plain)
             }
         }
-        .scrollIndicators(.hidden)
     }
 
     private func apply() {
@@ -186,8 +190,9 @@ private struct StarChip: View {
             Text(label)
                 .font(.subheadline.weight(selected ? .semibold : .regular))
                 .foregroundStyle(selected ? HawkTheme.accent : HawkTheme.fg1)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 6)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .background(
                     selected ? HawkTheme.accent.opacity(0.15) : HawkTheme.bg3, in: Capsule()
                 )
@@ -195,6 +200,7 @@ private struct StarChip: View {
                     Capsule().stroke(
                         selected ? HawkTheme.accent.opacity(0.6) : .clear, lineWidth: 1)
                 )
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -211,6 +217,7 @@ private struct SizeField: View {
             .foregroundStyle(HawkTheme.fg0)
             .multilineTextAlignment(.center)
             .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .background(HawkTheme.bg2, in: RoundedRectangle(cornerRadius: 9))
             .overlay(
                 RoundedRectangle(cornerRadius: 9).stroke(HawkTheme.border, lineWidth: 1)

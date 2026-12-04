@@ -93,14 +93,16 @@ struct FilterChip: View {
             Button(action: clear) {
                 Image(systemName: "xmark")
                     .font(.system(size: 9, weight: .bold))
-                    .padding(2)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("清除\(label)筛选")
         }
         .foregroundStyle(HawkTheme.fg0)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.leading, 10)
+        .padding(.trailing, 2)
+        .frame(minHeight: 44)
         .background(HawkTheme.bg3, in: Capsule())
     }
 }
@@ -144,12 +146,14 @@ struct SectionCaption: View {
 
 extension View {
     /// 底部一次性提示；`text` 变化时自动消失
-    func hawkToast(_ text: Binding<String?>, symbol: String = "checkmark.circle.fill") -> some View
-    {
+    func hawkToast(
+        _ text: Binding<String?>, symbol: String = "checkmark.circle.fill",
+        bottomPadding: CGFloat = 24
+    ) -> some View {
         overlay(alignment: .bottom) {
             if let value = text.wrappedValue {
                 HawkToast(text: value, symbol: symbol)
-                    .padding(.bottom, 24)
+                    .padding(.bottom, bottomPadding)
                     .onAppear {
                         Task { @MainActor in
                             try? await Task.sleep(nanoseconds: 1_800_000_000)

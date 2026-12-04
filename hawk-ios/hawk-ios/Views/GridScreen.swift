@@ -2,7 +2,6 @@ import SwiftUI
 import UIKit
 
 struct GridScreen: View {
-    @Environment(AppModel.self) private var app
     let context: LibraryContext
     private let isRoot: Bool
 
@@ -13,12 +12,18 @@ struct GridScreen: View {
     @FocusState private var searchFocused: Bool
     @State private var showSettings = false
     @State private var exporter = MediaExporter()
+    @State private var availableWidth: CGFloat = 0
     @AppStorage("hawk.ios.thumbSize") private var thumbSize = 0.0
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    /// 未手工调过（0）时按设备给默认目标行高：手机约三列，iPad 更宽松
+    /// 未手工调过（0）时按实际可用宽度选择行高，分屏时不沿用整台 iPad 的密度。
     private var targetHeight: CGFloat {
-        thumbSize > 0 ? thumbSize : (horizontalSizeClass == .regular ? 240 : 130)
+        if thumbSize > 0 { return thumbSize }
+        switch availableWidth {
+        case 900...: return 240
+        case 600..<900: return 200
+        case 420..<600: return 160
+        default: return 130
+        }
     }
 
     init(context: LibraryContext, view: LibraryView, isRoot: Bool) {
@@ -74,6 +79,9 @@ struct GridScreen: View {
             }
         }
         .background(HawkTheme.bg0)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            availableWidth = width
+        }
         .navigationTitle(store.viewTitle)
         .navigationBarTitleDisplayMode(isRoot ? .large : .inline)
         // 搜索用得少：默认不占位，点右上角放大镜才展开自绘搜索行（系统 searchable 会常驻一行）
@@ -148,7 +156,7 @@ struct GridScreen: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             Button("取消") {
-                store.setSearchText("")
+                store.setSearchText(store.query.keywords.joined(separator: " "))
                 searchFocused = false
                 showSearch = false
             }
@@ -217,14 +225,8 @@ struct GridScreen: View {
                     }
                 }
                 Divider()
-                Button("连接信息", systemImage: "info.circle") {
+                Button("设置", systemImage: "gearshape") {
                     showSettings = true
-                }
-                Button("切换素材库", systemImage: "rectangle.2.swap") {
-                    app.showConnectScreen()
-                }
-                Button("断开连接", systemImage: "xmark.circle", role: .destructive) {
-                    app.disconnect()
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")

@@ -78,6 +78,8 @@ final class ZoomableScrollView: UIScrollView, UIScrollViewDelegate {
     private let imageView = UIImageView()
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let failureIcon = UIImageView()
+    private let failureLabel = UILabel()
+    private let retryButton = UIButton(type: .system)
     private var aspectRatio: CGFloat = 1
     private var fittedSize: CGSize = .zero
     private var loadedURL: URL?
@@ -85,6 +87,7 @@ final class ZoomableScrollView: UIScrollView, UIScrollViewDelegate {
     private var loadedRevision = 0
     private var didStartLoad = false
     private var loadTask: Task<Void, Never>?
+    private var loadID = UUID()
     private var reportedZoomed = false
 
     override init(frame: CGRect) {
@@ -119,6 +122,20 @@ final class ZoomableScrollView: UIScrollView, UIScrollViewDelegate {
         failureIcon.isHidden = true
         addSubview(failureIcon)
 
+        failureLabel.font = .preferredFont(forTextStyle: .footnote)
+        failureLabel.textColor = UIColor(HawkTheme.fg1)
+        failureLabel.textAlignment = .center
+        failureLabel.numberOfLines = 0
+        failureLabel.isHidden = true
+        addSubview(failureLabel)
+
+        retryButton.setTitle("重新加载", for: .normal)
+        retryButton.setTitleColor(UIColor(HawkTheme.accent), for: .normal)
+        retryButton.titleLabel?.font = .preferredFont(forTextStyle: .body)
+        retryButton.addTarget(self, action: #selector(handleRetry), for: .touchUpInside)
+        retryButton.isHidden = true
+        addSubview(retryButton)
+
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
         doubleTap.numberOfTapsRequired = 2
         addGestureRecognizer(doubleTap)
@@ -133,13 +150,16 @@ final class ZoomableScrollView: UIScrollView, UIScrollViewDelegate {
     }
 
     func configure(url: URL?, aspectRatio: Double, sessionToken: String, mediaRevision: Int) {
+        let credentialChanged = self.sessionToken != sessionToken
         self.sessionToken = sessionToken
         let ratio = aspectRatio > 0 ? CGFloat(aspectRatio) : 1
         if ratio != self.aspectRatio {
             self.aspectRatio = ratio
             setNeedsLayout()
         }
-        if !didStartLoad || url != loadedURL || mediaRevision != loadedRevision {
+        if !didStartLoad || credentialChanged || url != loadedURL
+            || mediaRevision != loadedRevision
+        {
             didStartLoad = true
             loadedURL = url
             loadedRevision = mediaRevision
@@ -148,6 +168,7 @@ final class ZoomableScrollView: UIScrollView, UIScrollViewDelegate {
     }
 
     func cancelLoading() {
+        loadID = UUID()
         loadTask?.cancel()
         loadTask = nil
     }
@@ -176,8 +197,16 @@ final class ZoomableScrollView: UIScrollView, UIScrollViewDelegate {
             contentSize = fitted
         }
         spinner.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let failureWidth = min(320, max(0, bounds.width - 48))
+        let labelSize = failureLabel.sizeThatFits(
+            CGSize(width: failureWidth, height: .greatestFiniteMagnitude))
         failureIcon.frame = CGRect(
-            x: bounds.midX - 16, y: bounds.midY - 16, width: 32, height: 32)
+            x: bounds.midX - 16, y: bounds.midY - 76, width: 32, height: 32)
+        failureLabel.frame = CGRect(
+            x: bounds.midX - failureWidth / 2, y: failureIcon.frame.maxY + 10,
+            width: failureWidth, height: labelSize.height)
+        retryButton.frame = CGRect(
+            x: bounds.midX - 70, y: failureLabel.frame.maxY + 8, width: 140, height: 44)
         updateCentering()
     }
 
@@ -204,30 +233,51 @@ final class ZoomableScrollView: UIScrollView, UIScrollViewDelegate {
 
     // MARK: - 加载
 
-    private func load(_ url: URL?) {
+    private func load(_ url: URL?, ignoringCache: Bool = false) {
         loadTask?.cancel()
+        let requestID = UUID()
+        loadID = requestID
         imageView.image = nil
-        failureIcon.isHidden = true
+        showFailure(nil)
         guard let url else {
             spinner.stopAnimating()
-            failureIcon.isHidden = false
+            showFailure("图片地址无效")
             return
         }
         spinner.startAnimating()
         let credential = sessionToken
         let revision = loadedRevision
         loadTask = Task { [weak self] in
-            let image = await ImageStore.shared.loadWithRetry(
-                for: url, maxPixelSize: 4096, sessionToken: credential,
-                mediaRevision: revision)
-            guard !Task.isCancelled, let self else { return }
-            self.spinner.stopAnimating()
-            if let image {
+            do {
+                let image = try await ImageStore.shared.loadWithRetry(
+                    for: url, maxPixelSize: 4096, sessionToken: credential,
+                    mediaRevision: revision, ignoringCache: ignoringCache)
+                guard !Task.isCancelled, let self, self.loadID == requestID else { return }
+                self.spinner.stopAnimating()
                 self.imageView.image = image
-            } else {
-                self.failureIcon.isHidden = false
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, let self, self.loadID == requestID else { return }
+                self.spinner.stopAnimating()
+                let message =
+                    (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                self.showFailure(message)
             }
         }
+    }
+
+    private func showFailure(_ message: String?) {
+        failureIcon.isHidden = message == nil
+        failureLabel.isHidden = message == nil
+        failureLabel.text = message
+        retryButton.isHidden = message == nil || loadedURL == nil
+        setNeedsLayout()
+    }
+
+    @objc private func handleRetry() {
+        Haptics.tap()
+        load(loadedURL, ignoringCache: true)
     }
 
     // MARK: - 缩放 / 手势

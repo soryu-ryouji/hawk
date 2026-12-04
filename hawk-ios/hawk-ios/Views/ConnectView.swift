@@ -30,13 +30,16 @@ struct ConnectView: View {
                     } label: {
                         Label("扫描配对二维码", systemImage: "qrcode.viewfinder")
                             .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, minHeight: 44)
                     }
                     .buttonStyle(.borderedProminent)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+                    .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
                     .listRowBackground(Color.clear)
+                } footer: {
+                    Text("桌面端「设置 → 局域网」可生成配对二维码，扫码即可完成连接。")
+                }
 
+                Section("其他连接方式") {
                     Button {
                         pastePairingCode()
                     } label: {
@@ -48,8 +51,6 @@ struct ConnectView: View {
                     } label: {
                         Label("手动填写局域网地址", systemImage: "square.and.pencil")
                     }
-                } footer: {
-                    Text("桌面端「设置 → 局域网」可生成配对二维码，扫码即可完成连接。")
                 }
 
                 Section("已保存的连接") {
@@ -80,23 +81,17 @@ struct ConnectView: View {
                             }
                         }
                     }
+                } footer: {
+                    if !app.connections.profiles.isEmpty {
+                        Text("点按即可连接；向左滑动可编辑或删除。")
+                    }
                 }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .background(HawkTheme.bg0)
-            .navigationTitle("hawk")
+            .navigationTitle("连接")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showScanner = true
-                    } label: {
-                        Image(systemName: "qrcode.viewfinder")
-                    }
-                    .accessibilityLabel("扫描配对二维码")
-                }
-            }
             .sheet(item: $formTarget) { target in
                 ProfileFormView(existing: target.profile) { profile in
                     app.saveAndConnect(profile)
@@ -197,6 +192,7 @@ private struct ProfileRow: View {
                         .font(.caption)
                         .foregroundStyle(HawkTheme.fg1)
                         .lineLimit(1)
+                        .truncationMode(.middle)
                 }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right")

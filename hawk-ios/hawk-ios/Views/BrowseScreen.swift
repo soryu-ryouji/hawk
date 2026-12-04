@@ -103,11 +103,6 @@ struct BrowseScreen: View {
             }
 
             Section {
-                Button {
-                    showSettings = true
-                } label: {
-                    Label("连接信息", systemImage: "info.circle")
-                }
                 if let label = context.scanningLabel {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
@@ -125,7 +120,7 @@ struct BrowseScreen: View {
             }
         }
         .listStyle(.insetGrouped)
-        .contentMargins(.bottom, 52, for: .scrollContent)
+        .contentMargins(.bottom, 16, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(HawkTheme.bg0)
         .navigationTitle("素材库")
@@ -135,9 +130,9 @@ struct BrowseScreen: View {
                 Button {
                     showSettings = true
                 } label: {
-                    Image(systemName: "info.circle")
+                    Image(systemName: "gearshape")
                 }
-                .accessibilityLabel("连接信息")
+                .accessibilityLabel("设置")
             }
         }
         .sheet(isPresented: $showSettings) {
@@ -262,7 +257,7 @@ private struct FolderRow: View {
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(HawkTheme.fg1)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .frame(width: 26, height: 32)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

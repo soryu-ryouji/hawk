@@ -254,7 +254,7 @@ nonisolated final class APIClient: @unchecked Sendable {
         }
     }
 
-    nonisolated private static func networkMessage(for error: URLError) -> String {
+    nonisolated static func networkMessage(for error: URLError) -> String {
         switch error.code {
         case .notConnectedToInternet:
             return "设备当前没有网络连接"

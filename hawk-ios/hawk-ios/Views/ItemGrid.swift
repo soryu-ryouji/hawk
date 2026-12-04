@@ -9,19 +9,43 @@ struct NetworkImage: View {
     var mediaRevision: Int = 0
     var maxPixelSize: Int = 1024
     var contentMode: ContentMode = .fill
+    var showsErrorDetails = false
 
     @State private var image: UIImage?
-    @State private var failed = false
+    @State private var failure: String?
+    @State private var retryID = 0
+
+    private struct LoadKey: Hashable {
+        let url: String
+        let sessionToken: String
+        let mediaRevision: Int
+        let maxPixelSize: Int
+        let retryID: Int
+    }
 
     var body: some View {
         ZStack {
             Rectangle()
                 .fill(HawkTheme.bg2)
                 .overlay {
-                    if failed {
-                        Image(systemName: "photo")
-                            .font(.title3)
-                            .foregroundStyle(HawkTheme.fg1.opacity(0.5))
+                    if let failure {
+                        VStack(spacing: 6) {
+                            Image(systemName: "photo")
+                                .font(.title3)
+                            if showsErrorDetails {
+                                Text("图片加载失败")
+                                    .font(.footnote.weight(.medium))
+                                Text(failure)
+                                    .font(.caption)
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(3)
+                                Button("重新加载") { retryID += 1 }
+                                    .font(.footnote.weight(.medium))
+                                    .frame(minWidth: 96, minHeight: 44)
+                            }
+                        }
+                        .foregroundStyle(HawkTheme.fg1.opacity(0.65))
+                        .padding(8)
                     } else if image == nil {
                         ProgressView()
                             .controlSize(.small)
@@ -35,21 +59,29 @@ struct NetworkImage: View {
             }
         }
         .clipped()
-        .task(id: "\(url?.absoluteString ?? "")#\(mediaRevision)") {
+        .task(
+            id: LoadKey(
+                url: url?.absoluteString ?? "", sessionToken: sessionToken,
+                mediaRevision: mediaRevision, maxPixelSize: maxPixelSize, retryID: retryID)
+        ) {
             image = nil
-            failed = false
+            failure = nil
             guard let url else {
-                failed = true
+                failure = "图片地址无效"
                 return
             }
-            let loaded = await ImageStore.shared.loadWithRetry(
-                for: url, maxPixelSize: maxPixelSize, sessionToken: sessionToken,
-                mediaRevision: mediaRevision)
-            guard !Task.isCancelled else { return }
-            if let loaded {
+            do {
+                let loaded = try await ImageStore.shared.loadWithRetry(
+                    for: url, maxPixelSize: maxPixelSize, sessionToken: sessionToken,
+                    mediaRevision: mediaRevision, ignoringCache: retryID > 0)
+                guard !Task.isCancelled else { return }
                 withAnimation(.easeOut(duration: 0.15)) { image = loaded }
-            } else {
-                failed = true
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                failure =
+                    (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             }
         }
     }
@@ -143,7 +175,7 @@ struct ItemCard: View {
                 Text(title)
                     .font(.caption)
                     .foregroundStyle(HawkTheme.fg0)
-                    .lineLimit(2)
+                    .lineLimit(1)
                     .truncationMode(.middle)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -235,7 +267,7 @@ struct ItemGridView: View {
                     .scrollTargetLayout()
                 }
                 .scrollIndicators(.hidden)
-                .contentMargins(.bottom, 56, for: .scrollContent)
+                .contentMargins(.bottom, 16, for: .scrollContent)
                 .scrollPosition(
                     id: Binding(
                         get: { store.scrollAnchor },
@@ -262,9 +294,9 @@ struct ItemGridView: View {
                     let width = contentWidth
                     let target = targetHeight
                     let meta = metaHeight
-                    rows = GridLayout.rows(items, width: width, targetHeight: target)
-                    // 首屏内容到达后把记住的位置还回去
-                    _ = meta
+                    rows = GridLayout.rows(
+                        items, width: width, targetHeight: target, gap: HawkTheme.gridGap,
+                        metaHeight: meta)
                 }
                 .overlay(alignment: .top) {
                     if store.loading, !store.displayItems.isEmpty {

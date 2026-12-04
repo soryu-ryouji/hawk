@@ -301,24 +301,26 @@ final class GridStore {
     }
 
     /// 预览需要单条完整元数据（标签/分类/备注）：优先窗口缓存，否则按 id + path 拉一次。
-    func detail(at index: Int) async -> Item? {
+    func detail(at index: Int) async throws -> Item {
         let items = displayItems
-        guard items.indices.contains(index) else { return nil }
+        guard items.indices.contains(index) else {
+            throw APIError(code: "ITEM_NOT_FOUND", message: "素材已不在当前视图中", status: 0)
+        }
         let item = items[index]
         if let cached = detail(for: item) { return cached }
-        do {
-            let detail: Item = try await context.api.get(
-                "/api/v1/item/detail",
-                query: [
-                    URLQueryItem(name: "id", value: item.id),
-                    URLQueryItem(name: "path", value: item.path),
-                ]
-            )
-            details[item.key] = detail
-            return detail
-        } catch {
-            return nil
+        let requestedVersion = skeletonVersion
+        let detail: Item = try await context.api.get(
+            "/api/v1/item/detail",
+            query: [
+                URLQueryItem(name: "id", value: item.id),
+                URLQueryItem(name: "path", value: item.path),
+            ]
+        )
+        guard skeletonVersion == requestedVersion, self.item(at: index)?.key == item.key else {
+            throw CancellationError()
         }
+        details[item.key] = detail
+        return detail
     }
 
     func star(for item: SkeletonItem) -> Int {

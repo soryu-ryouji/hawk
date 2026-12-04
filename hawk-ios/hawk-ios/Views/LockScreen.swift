@@ -13,70 +13,82 @@ struct LockScreen: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "lock.fill")
-                .font(.system(size: 42, weight: .regular))
-                .foregroundStyle(HawkTheme.fg1)
-                .padding(.bottom, 2)
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(spacing: 14) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 42, weight: .regular))
+                        .foregroundStyle(HawkTheme.fg1)
+                        .padding(.bottom, 2)
 
-            VStack(spacing: 6) {
-                Text("此\(target.dimension.title)已锁定")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(HawkTheme.fg0)
-                Text("「\(target.displayName)」的内容需要密码解锁后查看")
-                    .font(.subheadline)
-                    .foregroundStyle(HawkTheme.fg1)
-                    .multilineTextAlignment(.center)
-            }
-
-            VStack(spacing: 10) {
-                SecureField("密码", text: $password)
-                    .textFieldStyle(.plain)
-                    .foregroundStyle(HawkTheme.fg0)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 11)
-                    .background(HawkTheme.bg2, in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10)
-                            .stroke(HawkTheme.border, lineWidth: 1)
-                    )
-                    .submitLabel(.go)
-                    .focused($focused)
-                    .onSubmit { Task { await unlock() } }
-                    .frame(maxWidth: 320)
-
-                if let error {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(HawkTheme.danger)
-                        .multilineTextAlignment(.center)
-                        .transition(.opacity)
-                }
-
-                Button {
-                    Task { await unlock() }
-                } label: {
-                    Group {
-                        if busy {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text("解锁")
-                        }
+                    VStack(spacing: 6) {
+                        Text("此\(target.dimension.title)已锁定")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(HawkTheme.fg0)
+                        Text("「\(target.displayName)」的内容需要密码解锁后查看")
+                            .font(.subheadline)
+                            .foregroundStyle(HawkTheme.fg1)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .frame(maxWidth: 320)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(password.isEmpty || busy)
-            }
-            .padding(.top, 6)
 
-            Text("解锁仅对当前设备生效，可在浏览页重新锁定")
-                .font(.caption)
-                .foregroundStyle(HawkTheme.fg1)
-                .padding(.top, 4)
+                    VStack(spacing: 10) {
+                        SecureField("密码", text: $password)
+                            .textFieldStyle(.plain)
+                            .foregroundStyle(HawkTheme.fg0)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 11)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(HawkTheme.bg2, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(HawkTheme.border, lineWidth: 1)
+                            )
+                            .submitLabel(.go)
+                            .focused($focused)
+                            .onSubmit { Task { await unlock() } }
+
+                        if let error {
+                            Text(error)
+                                .font(.footnote)
+                                .foregroundStyle(HawkTheme.danger)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .transition(.opacity)
+                        }
+
+                        Button {
+                            Task { await unlock() }
+                        } label: {
+                            Group {
+                                if busy {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Text("解锁")
+                                }
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(password.isEmpty || busy)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 6)
+
+                    Text("解锁仅对当前设备生效，可在浏览页重新锁定")
+                        .font(.caption)
+                        .foregroundStyle(HawkTheme.fg1)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 4)
+                }
+                .padding(28)
+                .frame(maxWidth: 420)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: proxy.size.height)
+            }
+            .scrollDismissesKeyboard(.interactively)
         }
-        .padding(28)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear { focused = true }
         .task { await debugAutoUnlock() }
         .animation(.easeOut(duration: 0.15), value: error)

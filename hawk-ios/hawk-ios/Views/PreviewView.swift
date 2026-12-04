@@ -20,6 +20,7 @@ struct PreviewView: View {
     @State private var showsChrome = true
     @State private var showsInfo: Bool
     @State private var detail: Item?
+    @State private var detailError: String?
     /// hero 进度：0 = 停在源格子，1 = 全屏（入场/回场都由它驱动）
     @State private var present: CGFloat = 0
     @State private var exporter = MediaExporter()
@@ -33,9 +34,17 @@ struct PreviewView: View {
     @State private var pageDrag: CGFloat = 0
     @State private var dismissTranslation: CGFloat = 0
     @State private var pageAnimating = false
+    @State private var viewport: CGRect = .zero
+    @State private var isClosing = false
 
     /// 拖动模式：拖动开始时按主轴锁定
     private enum DragMode { case idle, page, dismiss }
+
+    private struct DetailRequest: Hashable {
+        let index: Int
+        let skeletonVersion: Int
+        let key: String
+    }
 
     /// 轮播翻页阈值（视口宽度比例）；下拉关闭阈值：位移到这条线即判定关闭（scrim 同时刚好完全透明）
     private static let dismissDistance: CGFloat = 160
@@ -117,7 +126,7 @@ struct PreviewView: View {
             }
             .contentShape(Rectangle())
             // 放大时整体让出单指手势：平移与缩放交给当前页的 UIScrollView
-            .gesture(dragGesture(size: size), including: zoomed ? .none : .all)
+            .gesture(dragGesture(size: size), including: zoomed || isClosing ? .none : .all)
         }
         .onAppear {
             coordinator.setActiveKey(store.item(at: index)?.key)
@@ -133,7 +142,16 @@ struct PreviewView: View {
             prefetchNeighbours(index)
         }
         .statusBarHidden(!showsChrome)
-        .task(id: index) { await loadDetail(for: index) }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+            viewport = frame
+        }
+        .task(
+            id: DetailRequest(
+                index: index, skeletonVersion: store.skeletonVersion,
+                key: currentItem?.key ?? "")
+        ) {
+            await loadDetail(for: index)
+        }
         .task {
             guard showsInfo else { return }
             if detail == nil { await loadDetail(for: index) }
@@ -142,12 +160,16 @@ struct PreviewView: View {
             showsInfo = true
         }
         .sheet(isPresented: $showsInfo) {
-            ItemInfoSheet(item: detail, fallback: currentItem, context: context)
+            ItemInfoSheet(
+                item: detail, fallback: currentItem, context: context, error: detailError
+            ) {
+                Task { await loadDetail(for: index) }
+            }
         }
         .sheet(item: Binding(get: { exporter.shareFile }, set: { exporter.shareFile = $0 })) {
             ShareSheet(url: $0.url)
         }
-        .hawkToast($exporter.toast)
+        .hawkToast($exporter.toast, bottomPadding: 104)
         .alert(
             "操作失败",
             isPresented: Binding(
@@ -169,8 +191,11 @@ struct PreviewView: View {
         -> (scaleX: CGFloat, scaleY: CGFloat, offset: CGSize)
     {
         let currentKey = store.item(at: index)?.key
-        let frame = currentKey.flatMap { coordinator.cellFrames[$0] } ?? session.sourceFrame
-        guard let frame, frame.width > 1, size.width > 1,
+        let frame =
+            currentKey.flatMap { coordinator.cellFrames[$0] }
+            ?? (currentKey == session.key ? session.sourceFrame : nil)
+        let viewport = CGRect(origin: origin, size: size)
+        guard let frame, frame.width > 1, size.width > 1, viewport.intersects(frame),
             let item = store.item(at: index)
         else {
             let shrink = 1 - 0.08 * (1 - present)
@@ -192,16 +217,29 @@ struct PreviewView: View {
     /// releaseSpeed：松手时的竖向预测位移（pt）。折算成弹簧初速度，
     /// 让回场动画延续手指的速度，而不是从 0 起步（这是「丝滑」的关键）
     private func close(releaseSpeed: CGFloat = 0) {
+        guard !isClosing, !pageAnimating else { return }
+        isClosing = true
+        let sessionID = session.id
+        let closingIndex = index
+        let closingKey = store.item(at: index)?.key
+        coordinator.beginClosing()
         // 先把缩放层归零（无动画）：hero 只做「全屏 → 源格子」这一层变换，
         // 否则内层缩放/平移会与外层 hero 叠乘，落点对不上。
         zoom.reset()
         zoomed = false
         // 当前图的格子不在可视区：先让网格滚过去，等布局把帧表填好再开始 hero
-        let key = store.item(at: index)?.key
-        let needsScroll = key.map { coordinator.cellFrames[$0] == nil } ?? false
+        let key = closingKey
+        let needsScroll = key.map { key in
+            coordinator.cellFrames[key].map { !viewport.intersects($0) } ?? true
+        } ?? false
         if needsScroll, let key { coordinator.requestCenterScroll(key) }
         Task { @MainActor in
-            if needsScroll { try? await Task.sleep(nanoseconds: 250_000_000) }
+            if needsScroll, let key { await waitForVisibleCell(key) }
+            guard coordinator.session?.id == sessionID else { return }
+            guard index == closingIndex, store.item(at: index)?.key == closingKey else {
+                isClosing = false
+                return
+            }
             let velocity = max(
                 -2.5, min(2.5, (releaseSpeed - dismissTranslation) / Self.dismissDistance))
             withAnimation(
@@ -211,8 +249,19 @@ struct PreviewView: View {
                 present = 0
                 dismissTranslation = 0
             } completion: {
+                guard coordinator.session?.id == sessionID else { return }
                 coordinator.close()
             }
+        }
+    }
+
+    /// 离屏回场先等网格上报当前 key 的有效坐标；超时后由 heroTransform 居中淡出，
+    /// 绝不退回首张图片的 sourceFrame。
+    private func waitForVisibleCell(_ key: String) async {
+        for _ in 0..<6 {
+            if let frame = coordinator.cellFrames[key], viewport.intersects(frame) { return }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            if Task.isCancelled { return }
         }
     }
 
@@ -399,10 +448,11 @@ struct PreviewView: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.body.weight(.semibold))
-                    .frame(width: 36, height: 36)
+                    .frame(width: 44, height: 44)
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
+            .disabled(pageAnimating || isClosing)
             .accessibilityLabel("关闭预览")
 
             VStack(alignment: .leading, spacing: 2) {
@@ -498,13 +548,33 @@ struct PreviewView: View {
     }
 
     private func loadDetail(for index: Int) async {
-        detail = await store.detail(at: index)
+        let requestedKey = store.item(at: index)?.key
+        detail = nil
+        detailError = nil
+        do {
+            let loaded = try await store.detail(at: index)
+            guard !Task.isCancelled, self.index == index,
+                store.item(at: index)?.key == requestedKey
+            else { return }
+            detail = loaded
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled, self.index == index,
+                store.item(at: index)?.key == requestedKey
+            else { return }
+            detailError =
+                (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
     }
 
     private func prefetchNeighbours(_ value: Int) {
-        let neighbours = [value - 1, value + 1].compactMap { store.item(at: $0) }
-        let urls = neighbours.compactMap { context.api.fileURL(id: $0.id) }
-        ImageStore.shared.prefetchOriginals(urls, sessionToken: context.api.sessionToken)
+        let requests = [value - 1, value + 1].compactMap { store.item(at: $0) }.compactMap {
+            item -> (url: URL, mediaRevision: Int)? in
+            guard let url = context.api.fileURL(id: item.id) else { return nil }
+            return (url, context.mediaRevision(for: item))
+        }
+        ImageStore.shared.prefetchOriginals(requests, sessionToken: context.api.sessionToken)
     }
 }
 
@@ -515,11 +585,24 @@ struct ItemInfoSheet: View {
     let item: Item?
     let fallback: SkeletonItem?
     let context: LibraryContext
+    let error: String?
+    let retry: () -> Void
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if let fallback {
+                        NetworkImage(
+                            url: context.api.thumbnailURL(id: fallback.id),
+                            sessionToken: context.api.sessionToken,
+                            mediaRevision: context.mediaRevision(for: fallback),
+                            contentMode: .fit, showsErrorDetails: true
+                        )
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 200)
+                        .clipShape(RoundedRectangle(cornerRadius: HawkTheme.cardRadius))
+                    }
                     if let item {
                         header(item)
                         if !item.tags.isEmpty {
@@ -568,11 +651,17 @@ struct ItemInfoSheet: View {
                             )
                             .font(.footnote)
                             .foregroundStyle(HawkTheme.fg1)
-                            Text("正在读取完整信息…")
-                                .font(.caption)
-                                .foregroundStyle(HawkTheme.fg1)
                         }
-                        ProgressView()
+                        if let error {
+                            ErrorBanner(message: error, retry: retry)
+                        } else {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text("正在读取完整信息…")
+                                    .font(.caption)
+                                    .foregroundStyle(HawkTheme.fg1)
+                            }
+                        }
                     }
                 }
                 .padding(HawkTheme.screenPadding)
@@ -596,7 +685,10 @@ struct ItemInfoSheet: View {
                 .font(.headline)
                 .foregroundStyle(HawkTheme.fg0)
                 .textSelection(.enabled)
-            HStack(spacing: 8) {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 88), alignment: .leading)],
+                alignment: .leading, spacing: 6
+            ) {
                 pill(Format.dimensions(width: item.width, height: item.height))
                 pill(Format.bytes(item.size))
                 if item.star > 0 {
@@ -639,7 +731,9 @@ struct ItemInfoSheet: View {
     private func paletteSection(_ palette: [PaletteColor]) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             SectionCaption(text: "调色板")
-            HStack(spacing: 8) {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 24), spacing: 8)], spacing: 8
+            ) {
                 ForEach(Array(palette.prefix(10).enumerated()), id: \.offset) { _, entry in
                     Circle()
                         .fill(Color(hex: entry.color))
@@ -657,7 +751,7 @@ private struct FlowChips: View {
 
     var body: some View {
         LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 56), alignment: .leading)], alignment: .leading,
+            columns: [GridItem(.adaptive(minimum: 88), alignment: .leading)], alignment: .leading,
             spacing: 6
         ) {
             ForEach(values, id: \.self) { value in
@@ -667,7 +761,8 @@ private struct FlowChips: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(tint.opacity(0.12), in: Capsule())
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
             }
         }
     }

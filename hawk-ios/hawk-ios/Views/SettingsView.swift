@@ -18,10 +18,19 @@ struct SettingsView: View {
                     LabeledContent("素材库", value: context.library?.name ?? context.title)
                     LabeledContent("连接方式", value: "局域网直连")
                     LabeledContent("访问级别", value: context.accessLabel)
-                    LabeledContent("服务地址", value: context.profile.url)
+                    stackedValueRow(title: "服务地址", value: context.profile.url)
                     LabeledContent(
                         "素材数量",
                         value: context.countsLoading ? "…" : "\(context.counts.all) 项")
+                    if let mode = context.library?.storageMode {
+                        stackedValueRow(title: "元数据存储", value: storageLabel(mode))
+                    }
+                    if let scan = context.library?.scan {
+                        LabeledContent(
+                            "周期扫描",
+                            value: scan.periodic
+                                ? "开启\(scan.interval.map { "（\($0) 秒）" } ?? "")" : "关闭")
+                    }
                     if let label = context.scanningLabel {
                         LabeledContent("后台任务", value: label)
                     }
@@ -53,14 +62,19 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent("缩略图尺寸", value: "\(Int(thumbSize))")
-                    Slider(
-                        value: Binding(
-                            get: { thumbSize },
-                            set: { storedThumbSize = $0 }
-                        ), in: 90...300, step: 5
-                    )
-                    .tint(HawkTheme.accent)
+                    VStack(spacing: 12) {
+                        LabeledContent(
+                            "缩略图尺寸",
+                            value: storedThumbSize > 0 ? "\(Int(thumbSize))" : "自动")
+                        Slider(
+                            value: Binding(
+                                get: { thumbSize },
+                                set: { storedThumbSize = $0 }
+                            ), in: 90...300, step: 5
+                        )
+                        .tint(HawkTheme.accent)
+                    }
+                    .padding(.vertical, 4)
                     if storedThumbSize > 0 {
                         Button("恢复默认尺寸") { storedThumbSize = 0 }
                             .font(.footnote)
@@ -68,7 +82,7 @@ struct SettingsView: View {
                 } header: {
                     Text("外观")
                 } footer: {
-                    Text("数值是每行目标高度：网格按图片比例齐行，越大看得越清楚，越小一屏放得越多。")
+                    Text("自动模式按窗口宽度调整。拖动后可指定每行目标高度：越大看得越清楚，越小一屏放得越多。")
                 }
 
                 Section("关于") {
@@ -76,20 +90,11 @@ struct SettingsView: View {
                     if let version = context.library?.applicationVersion {
                         LabeledContent("桌面端版本", value: version)
                     }
-                    if let mode = context.library?.storageMode {
-                        LabeledContent("元数据存储", value: storageLabel(mode))
-                    }
-                    if let scan = context.library?.scan {
-                        LabeledContent(
-                            "周期扫描",
-                            value: scan.periodic
-                                ? "开启\(scan.interval.map { "（\($0) 秒）" } ?? "")" : "关闭")
-                    }
                 }
             }
             .scrollContentBackground(.hidden)
             .background(HawkTheme.bg0)
-            .navigationTitle("连接信息")
+            .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -97,6 +102,19 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    private func stackedValueRow(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .foregroundStyle(HawkTheme.fg0)
+            Text(value)
+                .font(.footnote)
+                .foregroundStyle(HawkTheme.fg1)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 2)
     }
 
     private func storageLabel(_ mode: String) -> String {

@@ -4,11 +4,54 @@ struct AdaptiveLibraryView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     let context: LibraryContext
 
+    // 导航状态提升到容器，iPad 分栏与单栏 Tab 切换时不再回到默认首页。
+    @State private var tab: LibraryTab
+    @State private var selection: LibraryView
+    @State private var browsePath: [LibraryView]
+
+    init(context: LibraryContext) {
+        self.context = context
+        var initialTab: LibraryTab = .library
+        var initialSelection: LibraryView = .all
+        var initialPath: [LibraryView] = []
+        #if DEBUG
+            // 本地冒烟：直接落到指定 Tab / 文件夹，省去手动点击
+            let env = ProcessInfo.processInfo.environment
+            if let folder = env["HAWK_IOS_DEBUG_FOLDER"], !folder.isEmpty {
+                initialTab = .browse
+                initialSelection = .folder(folder)
+                initialPath = [initialSelection]
+            } else if env["HAWK_IOS_DEBUG_TAB"] == "browse" {
+                initialTab = .browse
+            }
+        #endif
+        _tab = State(initialValue: initialTab)
+        _selection = State(initialValue: initialSelection)
+        _browsePath = State(initialValue: initialPath)
+    }
+
     var body: some View {
-        if horizontalSizeClass == .regular {
-            PadLibraryView(context: context)
-        } else {
-            PhoneLibraryView(context: context)
+        Group {
+            if horizontalSizeClass == .regular {
+                PadLibraryView(context: context, selection: $selection)
+            } else {
+                PhoneLibraryView(
+                    context: context, tab: $tab, browsePath: $browsePath, selection: $selection)
+            }
+        }
+        .onChange(of: horizontalSizeClass) { _, sizeClass in
+            let phoneSelection: LibraryView = tab == .library ? .all : (browsePath.last ?? .all)
+            if sizeClass == .regular {
+                selection = phoneSelection
+            } else if selection != phoneSelection {
+                // 只有 regular 侧栏实际改变了选择才重建路径；浏览根页和 .all 路径原样保留。
+                if selection == .all, tab == .library {
+                    browsePath = []
+                } else {
+                    tab = .browse
+                    browsePath = [selection]
+                }
+            }
         }
     }
 }
@@ -22,25 +65,9 @@ private enum LibraryTab: Hashable {
 
 private struct PhoneLibraryView: View {
     let context: LibraryContext
-    @State private var tab: LibraryTab
-    @State private var browsePath: [LibraryView]
-
-    init(context: LibraryContext) {
-        self.context = context
-        #if DEBUG
-            // 本地冒烟：直接落到指定 Tab / 文件夹，省去手动点击
-            let env = ProcessInfo.processInfo.environment
-            _tab = State(initialValue: env["HAWK_IOS_DEBUG_TAB"] == "browse" ? .browse : .library)
-            if let folder = env["HAWK_IOS_DEBUG_FOLDER"], !folder.isEmpty {
-                _browsePath = State(initialValue: [.folder(folder)])
-            } else {
-                _browsePath = State(initialValue: [])
-            }
-        #else
-            _tab = State(initialValue: .library)
-            _browsePath = State(initialValue: [])
-        #endif
-    }
+    @Binding var tab: LibraryTab
+    @Binding var browsePath: [LibraryView]
+    @Binding var selection: LibraryView
 
     var body: some View {
         TabView(selection: $tab) {
@@ -52,6 +79,7 @@ private struct PhoneLibraryView: View {
             Tab("浏览", systemImage: "folder", value: LibraryTab.browse) {
                 NavigationStack(path: $browsePath) {
                     BrowseScreen(context: context, active: nil) { view in
+                        selection = view
                         browsePath.append(view)
                     }
                     .navigationDestination(for: LibraryView.self) { view in
@@ -61,6 +89,12 @@ private struct PhoneLibraryView: View {
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
+        .onChange(of: tab) { _, tab in
+            selection = tab == .library ? .all : (browsePath.last ?? .all)
+        }
+        .onChange(of: browsePath) { _, path in
+            selection = path.last ?? .all
+        }
     }
 }
 
@@ -68,24 +102,8 @@ private struct PhoneLibraryView: View {
 
 private struct PadLibraryView: View {
     let context: LibraryContext
-
-    @State private var selection: LibraryView
+    @Binding var selection: LibraryView
     @State private var columnVisibility: NavigationSplitViewVisibility = .detailOnly
-
-    init(context: LibraryContext) {
-        self.context = context
-        #if DEBUG
-            if let folder = ProcessInfo.processInfo.environment["HAWK_IOS_DEBUG_FOLDER"],
-                !folder.isEmpty
-            {
-                _selection = State(initialValue: .folder(folder))
-            } else {
-                _selection = State(initialValue: .all)
-            }
-        #else
-            _selection = State(initialValue: .all)
-        #endif
-    }
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {

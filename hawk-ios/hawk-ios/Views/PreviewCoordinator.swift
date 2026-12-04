@@ -50,6 +50,10 @@ final class PreviewCoordinator {
     /// 是否隐藏源格子缩略图：回场一开始就置 false，让缩略图在图片飞回期间提前重新就位
     private(set) var hidesSource = true
 
+    func beginClosing() {
+        hidesSource = false
+    }
+
     func open(
         context: LibraryContext, store: GridStore, index: Int, showsInfo: Bool,
         sourceFrame: CGRect?
