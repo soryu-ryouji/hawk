@@ -26,16 +26,8 @@
 # Windows 产物为 zip（解压即用，全 64 位，无 NSIS 启动壳）；macOS 只产 Apple Silicon（arm64）。
 name: ci
 
+# 临时停用 push 触发；恢复时还原 main 分支的 push 配置。
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - '.assets/**'
-      - 'LICENSE'
-      - '.editorconfig'
-      - 'TODO.stanza'
   pull_request:
     paths-ignore:
       - '**.md'
