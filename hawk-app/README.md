@@ -59,10 +59,9 @@ export ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-b
 
 ## CI 发版
 
-`.github/workflows/ci.yml`（门禁与三平台构建并行起跑，`publish` 汇流 job 全部成功后发布；打包统一 mx=5 压缩）：
+- `.github/workflows/ci.yml`：push main / PR 按变更范围运行 daemon、桌面端或浏览器插件门禁；普通提交不自动发布。
+- `.github/workflows/release.yml`：桌面专用发布流水线，完整门禁与三平台构建并行，`publish` 全部成功后统一发布。
+- Actions 手动运行 `release`：`publish=none` 只传 Artifacts，`nightly` 重建滚动预发布，`stable` 按 package.json 创建版本 tag 与正式 Release。
+- 推送 `v*` tag：校验与 package.json 一致后构建正式 Release。提交首行的 `feat` / `fix` / `release` 前缀不再触发发布。
 
-- main 分支提交信息以 `release` 开头：正式 Release（版本号取自 package.json，同名 tag 已存在则失败）
-- main 分支提交首行以 `release` 开头：正式 Release（版本号取自 package.json，同名 tag 已存在则失败）
-- main 分支提交首行是 conventional 的 `feat`/`fix`（`feat:` / `feat(app):` / `fix!:`）：滚动覆盖 `nightly` 预发布（PR 合并想触发请用 squash merge）
-- main 分支其他前缀（`docs`/`chore`/`refactor`/`test`/`ci`…）与 PR：只跑门禁，不上传产物、不动 Release
-- Actions 页手动触发：`publish=none` 只传 Artifacts，`nightly`/`stable` 等价于对应 push 触发
+详细规则见 [../docs/release.md](../docs/release.md)。

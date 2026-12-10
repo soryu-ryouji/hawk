@@ -1,92 +1,111 @@
-# 发布流程
+# CI 与发布流程
 
-hawk 的桌面端发布全部由 CI（[ci.yml](../.github/workflows/ci.yml)）驱动，双通道分发：**stable**（正式 `v*` Release）与 **nightly**（main 分支滚动预发布）。门禁（`go` / `app`）与三平台构建在流水线里**并行**跑（`classify` 先花几秒判定本次要不要出产物、走哪条通道），由 `publish` 汇流 job 统一收口：任何一项失败都不发布，发布物永远来自通过测试的代码。客户端内置自动更新（见 [hawk-app 设计 → 应用自动更新](frontend/hawk-app.md)），发布即对存量用户可见。
+hawk 将日常质量检查与桌面发布拆成两条流水线：
 
-## 触发条件一览
+- [ci.yml](../.github/workflows/ci.yml)：push main、PR 与手动检查，按变更范围运行门禁，不创建安装包 Release。
+- [release.yml](../.github/workflows/release.yml)：手动构建/发布，或由 `v*` tag 触发正式版；包含完整门禁、三平台构建与统一 `publish`。
+- [docs.yml](../.github/workflows/docs.yml)：文档、文档检查脚本及其工作流变更时检查相对链接。
 
-| 事件 | 动作 |
+客户端内置自动更新（见 [hawk-app 设计 → 应用自动更新](frontend/hawk-app.md)），stable 与 nightly 仍共用现有更新通道。
+
+## 日常 CI
+
+| 变更范围 | 执行的检查 |
 | ---- | ---- |
-| push main 且提交首行以 `release` 开头 | 构建全平台产物（Windows / macOS arm64 / Linux）+ sha256 边车，创建 tag + **正式 Release**（tag 版本号取自 `hawk-app/package.json`；发布动作 = 一次 push） |
-| push main 且提交首行是 conventional 的 `feat` / `fix`（`feat:` / `feat(app):` / `fix!:` 等；`feature:` / `fixup!` 不算） | 删除并重建 `nightly` Release（prerelease），滚动覆盖 |
-| push main 且提交首行是其他前缀（`docs` / `chore` / `refactor` / `test` / `ci` …） | 只跑门禁（`go` / `app` + `linux` 全链复现），不上传 Artifacts、不建/改 Release |
-| PR（任意分支） | 只跑门禁，不产出发版产物 |
-| `workflow_dispatch`，`publish=none`（默认） | 只构建上传 Artifacts，**不**创建/修改任何 Release |
-| `workflow_dispatch`，`publish=nightly` / `stable` | 等价于对应的 push 触发（补发、重跑用） |
-| 只改文档（`**.md` / `docs/**` / `.assets/**`） | 不进 ci 流水线，只跑 [docs.yml](../.github/workflows/docs.yml) 的相对链接检查 |
+| `hawk-daemon/**` | gofmt、go vet、Go 测试、HTTP smoke；同时运行桌面全链 |
+| `hawk-app/**` | 文档链接、lint、格式、Web/Electron 单测、Linux 全链 |
+| `hawk-browser-extension/**` | TypeScript、Chrome 构建、Firefox 构建 |
+| `hawk-daemon/openapi.json` / 嵌入副本 / `tools/sync-openapi.mjs` | daemon、桌面端、浏览器插件全部相关检查 |
+| `hawk-ios/**` / `hawk-android/**` | 当前不执行构建或测试 |
+| 文档 / `.assets` | 仅文档相对链接检查 |
+| 手动运行 `ci` | 不区分路径，运行 daemon、桌面端、浏览器插件全部门禁 |
 
-通道判定集中在 ci.yml 的 `classify` job（**唯一来源**）：它看事件类型与提交首行，输出 `channel`（`none` / `nightly` / `stable`）与 `build`（本次是否出产物），下游 job 一律读这两个值，不再各自解析提交信息。`linux` job 的打包步骤在任何 run 都跑（打包配置的回归冒烟），但只有 `build` 为真时才上传产物。
+桌面 Linux 全链包括：daemon 构建、Web/主进程构建、OpenAPI → TypeScript 同步校验、Electron UI E2E、AppImage 打包与内嵌 daemon 检查。它只在 daemon 或桌面相关文件变化时运行，不再让移动端或插件改动白跑一遍桌面流程。
 
-手动推 `v*` tag **不再触发**任何构建（tag 触发已移除）——不要用 `git push origin v0.x.0` 或 `gh release create` 发版，会产生无资产的空 Release 并占住版本号（后续同名发版会被守卫拦下；处理见文末常见问题）
+PR 与 push main 使用 `dorny/paths-filter` 判断范围；CI 工作流自身变化时运行相关组件检查。手动运行 `release` 不依赖最近一次提交的路径范围，始终执行完整发布门禁。
+
+## Release 触发条件
+
+| 事件 | 行为 |
+| ---- | ---- |
+| `workflow_dispatch`，`publish=none`（默认） | 完整门禁 + 三平台构建，上传 Artifacts，不创建或修改 Release |
+| `workflow_dispatch`，`publish=nightly` | 完整门禁 + 三平台构建，删除并重建滚动 `nightly` 预发布 |
+| `workflow_dispatch`，`publish=stable` | 按 `hawk-app/package.json` 创建 `v<version>` tag 与正式 Release；tag 已存在则失败 |
+| push `v*` tag | 校验 tag 与 `hawk-app/package.json` 一致，全部检查与构建成功后为该 tag 创建正式 Release |
+| push main 的 `feat` / `fix` / `release` 等提交 | 只按变更范围跑日常 CI，**不自动发布** |
+
+`classify` 只决定本次 Release 工作流的通道（`none` / `nightly` / `stable`）。每次 Release 运行都会构建并上传三平台 Artifacts，便于 `publish=none` 时检查产物。
 
 ## 版本号规则
 
-- **唯一来源**：`hawk-app/package.json` 的 `version`（semver，首版 `0.1.0`）。electron-builder 打进 app，`app.getVersion()` 读取，设置面板「更新」分区显示；CI 的 tag 也直接取自这里，提交信息里不再重复写版本号
-- **发版提交格式**：`release: v<version>`——`release` 前缀是发版开关，后面写版本号只为可读，CI 不解析。忘了 bump 就提交 `release:` 时，同名 tag 已存在 → 守卫失败并提示先 bump
-- **nightly 版本覆写**：CI 构建时经 `--config.extraMetadata.version` 覆写为 `0.0.0-nightly.<sha7>`——只改打进 asar 的 package.json，**不改仓库文件**。作用：元数据不冒充稳定版；nightly 用户切 stable 通道检查时 `0.0.0` 低于任何正式版，可随时切回
-- **开发态不追加 dev 后缀**：package.json 始终保持「下一个发布版本」（改后缀发版前要记得改回，易忘）；开发/无 git 构建由 `build-info.json` 的 `sha='dev'` 识别，设置面板显示「开发版」
-- **自动更新新旧判定与版本号的关系**：stable 通道比 semver（tag vs `app.getVersion()`）；nightly 通道**不走版本号**，比 Release body 末尾的 `<!-- hawk-nightly-sha: <sha> -->` 注释与本机构建 sha（Release 的 `target_commitish` 是分支名，不可用作比较）
-- **daemon 版本**：Go 二进制不单独维护版本号，设置面板与契约使用 app 的构建版本。
+- **唯一来源**：`hawk-app/package.json` 的 `version`。electron-builder 将它打进应用，`app.getVersion()` 读取，stable tag 也必须与它一致。
+- **tag 格式**：`v<version>`，例如 package.json 为 `2.5.0` 时只能使用 `v2.5.0`。不一致会在 Windows 构建的 `Resolve release` 守卫处失败，不创建 Release。
+- **手动 stable 防重**：同名 tag 已存在即失败，避免无意覆盖正式版。
+- **nightly 版本覆写**：通过 `--config.extraMetadata.version=0.0.0-nightly.<sha7>` 只修改打进 asar 的元数据，不改仓库文件。nightly 更新比较 Release body 中的 `<!-- hawk-nightly-sha: <sha> -->` 与本机构建 sha，不比较 semver。
+- **daemon 版本**：Go 二进制不单独维护版本号，设置面板与契约使用 app 构建版本。
 
 ## 发布正式版
 
-一次 push 即发版：
+### 方式一：推送版本 tag
 
 ```bash
-# 1. bump 版本（package.json 与 package-lock.json 一起改）
+# 1. 修改 package.json 与 package-lock.json 的版本
 node tools/bump.mjs 2.5.0
 
-# 2. 提交并推送。release 前缀 = 发版指令，提交信息去掉首行即发布说明正文
+# 2. 提交并推送 main；提交前缀不再具有发布语义
 git commit -am "release: v2.5.0
-
-实现基础版功能
 
 - 新功能 A
 - 修复 B"
-git push   # ← 到这里就结束了，CI 自动建 tag + Release + 全平台产物
+git push
+
+# 3. 推送匹配 package.json 的 tag，Release 工作流自动接管
+git tag v2.5.0
+git push origin v2.5.0
 ```
 
-**push 后 CI 自动接管**（门禁与三平台构建并行起跑，publish 收口）：
+tag 本身不是空 Release：只有完整门禁与三平台构建全部成功后，`publish` 才创建 Release 并上传资产。失败时在 Actions 修复问题并重跑同一个 run，无需反复删除 tag。
 
-0. 门禁并行：`go`（gofmt → vet → test）+ `app`（lint / 格式 / 单测）
-1. 构建同时起跑，不等门禁：
-   - `windows`：先过发版守卫（版本号取自 package.json，同名 tag 已存在则失败）→ web 与 daemon 构建并行 → `hawk-windows-x64.zip` + 边车（mx=5 压缩）
-   - `macos`：只产 Apple Silicon，`hawk-mac-arm64.zip` + 边车
-   - `linux`：兼作全链复现门禁——Go daemon 构建 → OpenAPI 类型同步校验 → UI 端到端自检 → `hawk-linux-x64.AppImage` + 边车
-2. `publish` 汇流 job（ubuntu，门禁与三平台构建**全部成功**后才跑）：下载全部 Artifacts → 以 `tag_name: v2.5.0` 在当前 commit 上创建 tag + Release（发布说明取提交信息正文）；nightly 则轮转重建。任一检查/构建失败则不发布（全有或全无，不会出现只有部分平台产物的半成品 Release）
+### 方式二：Actions 手动发布
 
-**发布后验证**：
+先 bump 版本、提交并推送 main，然后打开 **Actions → release → Run workflow**，选择 `publish=stable`。工作流会从当前提交创建匹配版本的 tag；若远端已有同名 tag，守卫会拒绝发布。
 
-- Release 资产齐全：上述 6 个文件（3 产物 + 3 边车；缺边车则存量客户端无法自动更新到该版本，只能手动下载）
-- Windows zip 内含 `resources/hawk-daemon/hawk-daemon.exe` 与 `resources/update.ps1`（Windows 段 `extraResources` 与顶层追加合并；CI 的 `Verify packaged daemon` 会拦住 daemon 缺失，`npm run test:resources` 会拦住更新脚本缺失，Linux 产物同理检查 `dist/linux-unpacked`）
-- stable 通道：任一客户端 → 设置 → 更新 → 检查更新，应发现新版本并完成下载/安装
-- nightly 客户端：切 stable 通道检查，应能拿到本次发布
+发布说明取当前提交信息去掉首行。发布资产固定为：
 
-**发布之后**：无需立即改版本号——下次开发中决定下个版本时再 bump（package.json 始终代表「下一个发布版本」）。
+- `hawk-windows-x64.zip` + `.sha256`
+- `hawk-mac-arm64.zip` + `.sha256`
+- `hawk-linux-x64.AppImage` + `.sha256`
 
-## nightly（全自动，无需操作）
+`publish` 汇流等待 `go`、`app`、Linux 全链、Windows 与 macOS 构建全部成功，任一失败都不会发布部分平台产物。
 
-main 分支出现 conventional 的 `feat` / `fix` 开头的提交即触发（其他前缀的提交只跑门禁、不出 nightly；同分支 `concurrency` 互斥，新推送会取消在跑的旧 run，nightly 永远取最新 commit）。
+## 发布 nightly
 
-门禁与三平台构建并行产出 Artifacts，publish 汇流 job 删除旧 `nightly` Release 与 tag → 重建（name = `Nightly <sha7>`，body = 触发提交信息 + 末尾注入完整 sha 注释，prerelease）→ 附全部平台产物
+打开 **Actions → release → Run workflow**，选择 `publish=nightly`。门禁与三平台构建并行执行，`publish` 汇总成功后：
 
-特性与边界：
+1. 删除旧 `nightly` Release 与 tag。
+2. 以当前提交重建 `nightly`（prerelease，name = `Nightly <sha7>`）。
+3. 上传全部桌面产物与 sha256 边车。
+4. 在 Release body 末尾写入完整提交 sha，供客户端自动更新比较。
 
-- **滚动覆盖，无历史**：旧 nightly 即删，要看历史版本用正式 Release；打包统一 mx=5 快速出包（mx=9 只省 10-20MB，Windows 上多花 ~2.5 分钟）
-- prerelease 不出现在 `releases/latest`，stable 通道查询天然隔离
-- nightly 通道客户端（含局域网 web 端刷新）自动拿到最新构建
-- 版本覆写与 sha 注入见上文「版本号规则」
+普通功能提交不再自动重建 nightly；只有手动触发才滚动覆盖。正式发布仍保留完整历史，nightly 不保留历史副本。
 
 ## 手动构建（不经 CI）
 
-`tools/build-app.sh` / `tools/install.sh`（以及 `npm run pack`）在本机构建：产物**没有** sha256 边车、不上传 Release，仅本机使用；`build-info.json` 写入本机 git HEAD—— nightly 通道检查时会与本机 sha 比较，无实际意义。自动更新链路（含边车校验）只对 GitHub Release 上的产物生效。
+`tools/build-app.sh` / `tools/install.sh`（以及 `npm run pack`）只在本机生成产物，没有 Release sha256 边车，也不上传 Release。`build-info.json` 写入本机 git HEAD，自动更新链路仍只对 GitHub Release 产物生效。
 
-需要 CI 的未发布副本（调试打包配置）时用 `workflow_dispatch` + `publish=none`，或本地 `npm run pack:dir`。
+需要 CI 的未发布副本时，运行 `release` 并选择 `publish=none`；本地调试打包配置可用 `npm run pack:dir`。
+
+## 发布后验证
+
+- 三个桌面产物与三个 sha256 边车齐全，缺少边车时存量客户端无法自动更新。
+- Windows zip 包含 `resources/hawk-daemon/hawk-daemon.exe` 与 `resources/update.ps1`；Linux 产物包含对应 daemon。
+- stable 客户端在「设置 → 更新」能发现并完成新版本安装。
+- nightly 客户端切到 stable 后，可按正式版 semver 获取更新。
 
 ## 常见问题
 
-- **发错了/想重发同一版本**：删除对应 Release 与 tag（网页或 `gh release delete vX --cleanup-tag`），bump 到新版本后重新提交 `release:`（同一 commit 重发不推荐，重推新提交更干净）
-- **release 提交被守卫拦下（tag 已存在）**：说明版本号没 bump，`node tools/bump.mjs <新版本>` 后重新提交
-- **误推了 `v*` tag / 用了 `gh release create`**：产生空 Release 且阻塞同名正式版发版，删除该 Release + tag 即可恢复；构建不受影响（tag 触发已移除）
-- **手动 dispatch 的 Artifacts 是什么**：各平台产物的未发布副本（含边车），用于调试打包配置，不会进入任何 Release（`publish=none` 时）
-- **推了 `feat`/`fix` 提交却没出 nightly**：前缀判定看**提交首行**且必须是 conventional 形式（`feat:` / `feat(app):` / `fix!:`）；`feature:`、`fixup!`、`修改 xxx` 都不算，squash merge 时以 PR 标题为准（带 `(#12)` 不影响）
-- **客户端检查更新失败提示限速**：GitHub API 未认证限速 60 次/时/IP，仅影响极端频繁的手动检查；默认启动后静默检查一次 + 手动按钮的频率远低于限额
+- **tag 与 package.json 不一致**：修正版本或重新打匹配 tag；流水线不会猜测应该使用哪一个版本。
+- **手动 stable 提示 tag 已存在**：该版本已经存在，先确认是要重跑原 run，还是 bump 到新版本；不要默认覆盖正式版。
+- **推了 `feat` / `fix` 却没有 nightly**：这是当前预期行为，需要手动运行 `release` 并选择 `publish=nightly`。
+- **直接用 `gh release create` 创建了空 Release**：删除空 Release 后改用 release 工作流，确保资产来自完整检查与构建。
+- **iOS / Android 没有 CI 构建**：当前明确不纳入持续集成和桌面 Release；后续若恢复，应分别新增独立工作流，不混入桌面 `publish`。

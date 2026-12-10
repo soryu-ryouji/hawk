@@ -1,16 +1,25 @@
 # 文档改动单独成线：ci.yml 用 paths-ignore 跳过了纯文档/元数据提交（否则每次改 md 都要
 # 跑一遍完整的 go 门禁 + 桌面全链，白等 5 分钟），链接检查不能跟着丢。
-# 与 ci.yml 的 paths-ignore 列表保持一致：只改 md 时本流水线跑、ci 不跑；只改代码时相反；
-# 两者都改则一起跑（链接检查只要 1 秒）。
+# 纯文档改动由本流水线覆盖，ci.yml 不再白跑桌面全链；检查脚本和本工作流自身也纳入。
+# 代码与文档同时变更时两条流水线可一起运行（链接检查只要 1 秒）。
 name: docs
 
-# 临时停用 push 触发；恢复时还原 main 分支的 push 配置。
 on:
+  push:
+    branches: [main]
+    paths:
+      - "**.md"
+      - "docs/**"
+      - ".assets/**"
+      - "tools/check-docs.py"
+      - ".github/workflows/docs.yml"
   pull_request:
     paths:
-      - '**.md'
-      - 'docs/**'
-      - '.assets/**'
+      - "**.md"
+      - "docs/**"
+      - ".assets/**"
+      - "tools/check-docs.py"
+      - ".github/workflows/docs.yml"
 
 permissions:
   contents: read

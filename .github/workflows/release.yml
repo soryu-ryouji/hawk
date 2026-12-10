@@ -1,0 +1,550 @@
+# 桌面 Release 独立流水线：日常检查在 ci.yml，这里只在明确发布/构建请求时运行。
+# - workflow_dispatch publish=none：三平台构建并上传 Artifacts，不修改 Release。
+# - workflow_dispatch publish=nightly：重建滚动 nightly 预发布。
+# - workflow_dispatch publish=stable：按 hawk-app/package.json 版本创建 tag + 正式 Release。
+# - push v* tag：校验 tag 与 package.json 一致，全链通过后为该 tag 创建正式 Release。
+# 所有事件都运行 go/app 门禁与 linux 全链；publish 汇流等待门禁和三平台构建全部成功。
+# iOS / Android 不在桌面发布链路中构建或签名。
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 发布通道（none = 只构建上传 Artifacts）
+        type: choice
+        options: [none, nightly, stable]
+        default: none
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+# 发布不互相取消，避免 stable 被打断或 nightly 删除/重建交错。
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Release 每次运行都构建；classify 只决定最终不发布、发 nightly 还是发 stable。
+  classify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      channel: ${{ steps.ch.outputs.channel }}
+      build: ${{ steps.ch.outputs.build }}
+    steps:
+      - name: Resolve channel
+        id: ch
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT: ${{ github.event.inputs.publish }}
+        run: |
+          channel=none
+          build=true
+          if [[ "$EVENT" == "push" ]]; then
+            channel=stable
+          elif [[ "$INPUT" == "nightly" || "$INPUT" == "stable" ]]; then
+            channel="$INPUT"
+          fi
+          echo "channel=$channel build=$build"
+          {
+            echo "channel=$channel"
+            echo "build=$build"
+          } >> "$GITHUB_OUTPUT"
+
+  # ---- 质量门禁（不挡构建，由 publish 兜底）----
+
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: hawk-daemon/go.mod
+          cache-dependency-path: hawk-daemon/go.sum
+
+      # gofmt 是写入式；CI 只检查不修改
+      - name: gofmt check
+        working-directory: hawk-daemon
+        run: test -z "$(gofmt -l .)"
+
+      - name: go vet
+        working-directory: hawk-daemon
+        run: go vet ./...
+
+      - name: go test
+        working-directory: hawk-daemon
+        run: go test ./... -count=1
+
+      - name: HTTP smoke
+        working-directory: hawk-daemon
+        run: |
+          go build -o hawk-daemon .
+          bash ../tools/smoke.sh
+
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: hawk-app
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: hawk-app/package-lock.json
+
+      - run: npm ci
+
+      # 文档相对链接检查：docs-only 提交由 docs.yml 覆盖，这里兜住「代码与文档一起改」
+      # 以及 check-docs.py 自身的改动（1 秒成本）
+      - run: python3 tools/check-docs.py
+        working-directory: .
+
+      # 类型检查（vue-tsc + tsc）由 linux job 的 npm run build 覆盖，这里只跑静态检查与单测
+      - run: npm run lint
+
+      - run: npm run format:check
+
+      - run: npm run test:unit
+
+  # ---- 构建（各平台产物；linux 兼作全链复现门禁）----
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Release 每次运行都上传三平台 Artifacts，供 publish 或手动下载。
+    needs: classify
+    defaults:
+      run:
+        working-directory: hawk-app
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: hawk-daemon/go.mod
+          cache-dependency-path: hawk-daemon/go.sum
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: hawk-app/package-lock.json
+
+      - run: npm ci
+
+      # electron 发行包与 electron-builder 工具（7zip、AppImage runtime 等）缓存：免每次 ~100MB 下载。
+      # key 表达式三个平台 job 保持一致（含 electron-builder.yml：打包工具集变化时自动失效），
+      # restore-keys 兜住依赖升级导致的 hash 变化——旧工具集仍可用，不必从零下载
+      - name: Cache electron & builder tools
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+          key: tools-linux-x64-${{ hashFiles('hawk-app/package-lock.json', 'hawk-app/electron-builder.yml') }}
+          restore-keys: tools-linux-x64-
+
+      # nightly 版本覆写：0.0.0-nightly.<sha7>（元数据不冒充稳定版；stable 通道检查时 0.0.0 低于任何正式版，
+      # nightly 用户可随时切回稳定版）。更新判定不走版本号，走 Release body 的 hawk-nightly-sha 注释
+      - name: Nightly version
+        if: needs.classify.outputs.channel == 'nightly'
+        id: nightly_ver
+        shell: bash
+        run: echo "flag=--config.extraMetadata.version=0.0.0-nightly.${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+
+      # 构建标识（自动更新比较 nightly 新旧用，见 scripts/stamp-build.mjs；pack.mjs 亦会重写，此处 CI 注入为准）
+      - name: Stamp build info
+        run: node scripts/stamp-build.mjs
+        env:
+          HAWK_SHA: ${{ github.sha }}
+
+      # web/主进程构建与 Go daemon 无共享状态，并行跑：vite/vue-tsc/esbuild 藏进 Go 构建的耗时里
+      - name: Build web & daemon (parallel)
+        run: |
+          t0=$(date +%s)
+          el() { echo "[$1] $(( $(date +%s) - t0 ))s"; }
+          node scripts/build-server.mjs & p1=$!
+          npm run build & p2=$!
+          node scripts/build-electron.mjs & p3=$!
+          # 逐个 wait 传播后台失败，并打印各自完成时刻（定位构建耗时构成）
+          wait $p1; el daemon
+          wait $p2; el web
+          wait $p3; el main
+
+      # OpenAPI → TS 类型同步校验：openapi.json 变更必须重新生成 schema.d.ts 一并提交，
+      # 否则前端类型与契约静默漂移（gen-types 直接用上一步的 daemon 产物拉起服务）
+      - name: Check generated types in sync
+        run: |
+          node scripts/gen-types.mjs
+          git diff --exit-code web/src/shared/api/schema.d.ts
+
+      # UI 端到端自检（真实启动 vite + electron + daemon，CDP 断言；ubuntu 无显示器走 xvfb）
+      - name: UI check (xvfb)
+        run: xvfb-run -a node tools/ui-check.mjs
+
+      # UI 自检失败时留存截图与诊断产物（ui-check 输出目录），排查 DOM 断言失败用
+      - name: Upload UI check artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-check-artifacts
+          path: hawk-app/tools/.tmp
+          if-no-files-found: ignore
+
+      # 真实产物冒烟（替代原 desktop job 的 pack --dir）：AppImage 打得出来即证明
+      # files/extraResources 配置完整；--publish never 禁用 electron-builder 隐式发布
+      - name: Pack
+        run: node scripts/pack.mjs --publish never ${{ steps.nightly_ver.outputs.flag }}
+
+      # 回归守卫（对应 windows job 的 zip 内容断言）：daemon 二进制必须真进了产物
+      - name: Verify packaged daemon
+        run: test -x dist/linux-unpacked/resources/hawk-daemon/hawk-daemon
+
+      # 自动更新校验：产物 sha256 边车（<artifact>.sha256），随 Release 上传
+      - name: Generate checksum
+        run: |
+          f=dist/hawk-linux-x64.AppImage
+          sha256sum "$f" | cut -d' ' -f1 | tr -d '\n' > "$f.sha256"
+
+      - uses: actions/upload-artifact@v7
+        # publish=none 时也保留产物，便于发布前检查。
+        if: needs.classify.outputs.build == 'true'
+        with:
+          name: hawk-linux-appimage
+          path: |
+            hawk-app/dist/hawk-linux-x64.AppImage
+            hawk-app/dist/hawk-linux-x64.AppImage.sha256
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    # Release 每次运行都构建本平台产物。
+    needs: classify
+    outputs:
+      release_tag: ${{ steps.release.outputs.tag }}
+      release_body: ${{ steps.release.outputs.body }}
+    if: needs.classify.outputs.build == 'true'
+    defaults:
+      run:
+        working-directory: hawk-app
+    steps:
+      - uses: actions/checkout@v7
+
+      # Windows runner 上 Defender 实时扫描会拖慢 Go 构建与打包；
+      # 把工作区排除掉（hosted runner 有管理员权限；
+      # 策略禁用时忽略，不影响构建）
+      - name: Exclude build dirs from Defender
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE -ErrorAction Stop
+            Write-Host 'Defender 实时扫描已排除工作区'
+          } catch {
+            Write-Host "Defender 排除失败（忽略）：$_"
+          }
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: hawk-daemon/go.mod
+          cache-dependency-path: hawk-daemon/go.sum
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: hawk-app/package-lock.json
+
+      - run: npm ci
+
+      - name: Validate update.ps1
+        shell: pwsh
+        run: |
+          $errors = $null
+          $tokens = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD 'resources/update.ps1'),
+            [ref]$tokens,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.Message }
+            exit 1
+          }
+
+      - name: Cache electron & builder tools
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~\AppData\Local\electron\Cache
+            ~\AppData\Local\electron-builder\Cache
+          key: tools-win-x64-${{ hashFiles('hawk-app/package-lock.json', 'hawk-app/electron-builder.yml') }}
+          restore-keys: tools-win-x64-
+
+      # tag 发布必须匹配 package.json；手动 stable 则防止重复创建同名 tag。
+      - name: Resolve release
+        if: needs.classify.outputs.channel == 'stable'
+        id: release
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            if [[ "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
+              echo "tag $GITHUB_REF_NAME 与 hawk-app/package.json 的 version=$VERSION 不一致" >&2
+              exit 1
+            fi
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="v$VERSION"
+            if git ls-remote --exit-code --tags origin "$TAG" >/dev/null 2>&1; then
+              echo "tag $TAG 已存在：先 bump hawk-app/package.json 的 version（node tools/bump.mjs <version>）再发版" >&2
+              exit 1
+            fi
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          BODY=$(git log -1 --pretty=%B | tail -n +2 | sed -e '/./,$!d')
+          {
+            echo "body<<REL_EOF"
+            printf '%s\n' "$BODY"
+            echo "REL_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Nightly version
+        if: needs.classify.outputs.channel == 'nightly'
+        id: nightly_ver
+        shell: bash
+        run: echo "flag=--config.extraMetadata.version=0.0.0-nightly.${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+
+      - name: Stamp build info
+        run: node scripts/stamp-build.mjs
+        env:
+          HAWK_SHA: ${{ github.sha }}
+
+      # web/主进程构建与 Go daemon 无共享状态，并行跑：vite/vue-tsc/esbuild 藏进 Go 构建的耗时里
+      - name: Build web & native (parallel)
+        shell: bash
+        run: |
+          t0=$(date +%s)
+          el() { echo "[$1] $(( $(date +%s) - t0 ))s"; }
+          node scripts/build-server.mjs & p1=$!
+          npm run build & p2=$!
+          node scripts/build-electron.mjs & p3=$!
+          # 逐个 wait 传播后台失败（裸 wait 无论子任务成败都返回 0，
+          # 曾导致 Windows 上 daemon 编译失败被吞、打包继续产出无 daemon 的 zip），
+          # 并打印各自完成时刻：Windows 的耗时构成（Go / vite / esbuild）只有这里能看到
+          wait $p1; el daemon
+          wait $p2; el web
+          wait $p3; el main
+
+      - name: Pack
+        # --publish never：禁用 electron-builder 自带发布（CI 下会隐式触发并索要 GH_TOKEN；
+        # 配置文件里写 never 会被当成自定义 publisher 模块名，只能走 CLI）——发布统一由 publish job 负责
+        run: node scripts/pack.mjs --publish never ${{ steps.nightly_ver.outputs.flag }}
+
+      # 回归守卫：Windows 构建曾因 daemon 编译失败静默产出无 daemon 的 zip（并行 wait 吞错误），
+      # 旧 daemon 会被沿用到运行时，表现为新 app 传 local/remote 子命令报错
+      - name: Verify packaged daemon
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path 'dist/hawk-windows-x64.zip').Path)
+          try {
+            $hasDaemon = $zip.Entries.FullName -contains 'resources/hawk-daemon/hawk-daemon.exe'
+          } finally {
+            $zip.Dispose()
+          }
+          if (-not $hasDaemon) { throw 'Windows 产物缺少 resources/hawk-daemon/hawk-daemon.exe（检查 build-server 构建与顶层 extraResources）' }
+
+      # 自动更新校验：产物 sha256 边车（<artifact>.sha256，内容为十六进制哈希），随 Release 上传
+      - name: Generate checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Algorithm SHA256 'dist/hawk-windows-x64.zip').Hash.ToLower()
+          Set-Content -NoNewline -Path 'dist/hawk-windows-x64.zip.sha256' -Value $hash
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hawk-windows-zip
+          path: |
+            hawk-app/dist/hawk-windows-x64.zip
+            hawk-app/dist/hawk-windows-x64.zip.sha256
+          if-no-files-found: error
+
+      # Release 创建/轮转统一由 publish 汇流 job 负责
+
+  # macOS app：只产 Apple Silicon（arm64，macos-latest 原生架构，不做交叉编译）；
+  # GitHub 只能上传单文件，因此 .app 目录打 zip 发布（VS Code/Slack 同款方式）
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    # Release 每次运行都构建本平台产物。
+    needs: classify
+    if: needs.classify.outputs.build == 'true'
+    defaults:
+      run:
+        working-directory: hawk-app
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: hawk-daemon/go.mod
+          cache-dependency-path: hawk-daemon/go.sum
+
+      - name: Cache electron & builder tools
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: tools-macos-arm64-${{ hashFiles('hawk-app/package-lock.json', 'hawk-app/electron-builder.yml') }}
+          restore-keys: tools-macos-arm64-
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: hawk-app/package-lock.json
+
+      - run: npm ci
+
+      - name: Nightly version
+        if: needs.classify.outputs.channel == 'nightly'
+        id: nightly_ver
+        shell: bash
+        run: echo "flag=--config.extraMetadata.version=0.0.0-nightly.${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+
+      # 构建标识（自动更新比较 nightly 新旧用，mac 不走 pack.mjs，直接执行 stamp 脚本）
+      - name: Stamp build info
+        run: node scripts/stamp-build.mjs
+        env:
+          HAWK_SHA: ${{ github.sha }}
+
+      - name: Build web & main process
+        run: |
+          npm run build
+          node scripts/build-electron.mjs
+
+      # 前后端都构建到本机架构（electron-builder 直接下载对应 electron 产物）
+      # 输出目录：arm64 → dist/mac-arm64
+      - name: Pack app
+        run: |
+          node scripts/build-server.mjs
+          npx electron-builder --dir --arm64 --publish never ${{ steps.nightly_ver.outputs.flag }}
+          ditto -c -k --keepParent dist/mac-arm64/hawk.app dist/hawk-mac-arm64.zip
+
+      # 自动更新校验：产物 sha256 边车（<artifact>.sha256），随 Release 上传
+      - name: Generate checksum
+        run: |
+          f=dist/hawk-mac-arm64.zip
+          shasum -a 256 "$f" | cut -d' ' -f1 | tr -d '\n' > "$f.sha256"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hawk-macos-arm64
+          path: |
+            hawk-app/dist/hawk-mac-arm64.zip
+            hawk-app/dist/hawk-mac-arm64.zip.sha256
+          if-no-files-found: error
+
+  # 发布汇流：门禁 + 三平台构建全成功后才跑，统一创建/轮转 Release 并附全部资产——
+  # 「建 Release」只有一个执行者，无并发竞争；失败语义是全有或全无（任一检查/构建失败都不发布，
+  # 不会出现只有部分平台产物的半成品 Release）
+  publish:
+    needs: [classify, go, app, linux, windows, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    # channel=none 仅表示 workflow_dispatch 选择了 publish=none。
+    if: needs.classify.outputs.channel != 'none'
+    steps:
+      # nightly 轮转要删远端 tag（checkout 默认持久化 token）；发布说明/守卫产物经 job outputs 传递
+      - uses: actions/checkout@v7
+
+      # 发布说明 / nightly body 一律用当前 commit 的完整信息（dispatch 时没有 head_commit，走 git log）。
+      # 通道统一由 classify job 判定，本步骤只读取当前提交说明。
+      - name: Resolve body
+        id: body
+        shell: bash
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          msg="${MSG:-$(git log -1 --pretty=%B)}"
+          {
+            echo "msg<<MSG_EOF"
+            printf '%s\n' "$msg"
+            echo "MSG_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      # 三个构建 job 的产物拉平到 dist/（merge-multiple 展平各 artifact 子目录）
+      - name: Download artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: hawk-*
+          merge-multiple: true
+
+      - name: Nightly meta
+        if: needs.classify.outputs.channel == 'nightly'
+        id: nightly
+        shell: bash
+        run: echo "sha=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+
+      # ---- 正式版：tag+Release 由 action-gh-release 的 tag_name 在当前 commit 创建 ----
+
+      - name: Create Release
+        if: needs.classify.outputs.channel == 'stable'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.windows.outputs.release_tag }}
+          name: ${{ needs.windows.outputs.release_tag }}
+          body: ${{ needs.windows.outputs.release_body }}
+          files: |
+            dist/hawk-windows-x64.zip
+            dist/hawk-windows-x64.zip.sha256
+            dist/hawk-mac-arm64.zip
+            dist/hawk-mac-arm64.zip.sha256
+            dist/hawk-linux-x64.AppImage
+            dist/hawk-linux-x64.AppImage.sha256
+
+      # ---- nightly：workflow_dispatch 手动重建（滚动覆盖）----
+
+      - name: Rotate nightly release
+        if: needs.classify.outputs.channel == 'nightly'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete nightly --yes --cleanup-tag || true
+          git push origin --delete refs/tags/nightly || true
+
+      - name: Create Nightly Release
+        if: needs.classify.outputs.channel == 'nightly'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: nightly
+          name: Nightly ${{ steps.nightly.outputs.sha }}
+          # body 末尾注入完整 sha（HTML 注释，用户不可见）：客户端自动更新比较 nightly 新旧用
+          # （release 的 target_commitish 是分支名不是 sha，不能用作比较）
+          body: |
+            ${{ steps.body.outputs.msg }}
+
+            <!-- hawk-nightly-sha: ${{ github.sha }} -->
+          prerelease: true
+          files: |
+            dist/hawk-windows-x64.zip
+            dist/hawk-windows-x64.zip.sha256
+            dist/hawk-mac-arm64.zip
+            dist/hawk-mac-arm64.zip.sha256
+            dist/hawk-linux-x64.AppImage
+            dist/hawk-linux-x64.AppImage.sha256
