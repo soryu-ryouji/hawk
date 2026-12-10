@@ -1,0 +1,193 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const env = vi.hoisted(() => ({
+  profiles: [] as Array<{ id: string; name: string; library_name: string; url: string; peer_key: string; last_connected_at_ms: number }>,
+  target: null as string | null,
+  startedConn: null as { address: string; admin_token: string } | null,
+  discovered: [] as Array<{ id: string; name: string; library_name: string; url: string; requires_pairing: boolean; target_library_id: string }>,
+  sends: [] as Array<{ channel: string; payload: unknown }>,
+}));
+
+vi.mock('./app-config', () => ({
+  getLanTarget: () => env.target,
+  getStoredLanPeer: (id: string) => env.profiles.find((profile) => profile.id === id) ?? null,
+  listLanPeers: () => env.profiles,
+  removeStoredLanPeer: (id: string) => {
+    env.profiles = env.profiles.filter((profile) => profile.id !== id);
+  },
+  setLanTarget: (id: string | null) => {
+    env.target = id;
+  },
+  upsertLanPeer: (profile: (typeof env.profiles)[number]) => {
+    env.profiles = [profile, ...env.profiles.filter((item) => item.id !== profile.id)];
+  },
+}));
+vi.mock('./server', () => ({ getStartedConn: () => env.startedConn }));
+vi.mock('./window', () => ({
+  getMainWindow: () => ({ webContents: { send: (channel: string, payload: unknown) => env.sends.push({ channel, payload }) } }),
+}));
+vi.mock('./resource-auth', () => ({ setResourceAuth: vi.fn() }));
+vi.mock('./lan', () => ({
+  lanAddresses: () => [],
+  discoverLanPeers: () => Promise.resolve(env.discovered),
+}));
+
+const fetchMock = vi.fn();
+let connections: typeof import('./connections');
+
+function response(data: unknown): Response {
+  return { ok: true, json: () => Promise.resolve({ status: 'ok', data }) } as Response;
+}
+
+function seedTarget(): void {
+  env.target = 'peer';
+  env.profiles = [
+    {
+      id: 'peer',
+      name: '书房',
+      library_name: '设计库',
+      url: 'http://192.168.1.8:27375',
+      peer_key: 'hk_saved',
+      last_connected_at_ms: 100,
+    },
+  ];
+}
+
+beforeEach(async () => {
+  vi.resetModules();
+  fetchMock.mockReset();
+  vi.stubGlobal('fetch', fetchMock);
+  env.profiles = [];
+  env.target = null;
+  env.startedConn = null;
+  env.discovered = [];
+  env.sends = [];
+  connections = await import('./connections');
+});
+
+afterEach(async () => {
+  await connections.disconnectCurrent();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('局域网连接恢复', () => {
+  it('验证保存地址后恢复目标并记录成功时间', async () => {
+    seedTarget();
+    fetchMock.mockResolvedValue(response({ has_library: true }));
+
+    const restored = await connections.restoreLanSession();
+
+    expect(restored?.kind).toBe('lan');
+    expect(restored?.api_base).toBe('http://192.168.1.8:27375');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(env.profiles[0].last_connected_at_ms).toBeGreaterThan(100);
+    expect(env.sends.some((event) => event.channel === 'hawk:connection-changed')).toBe(true);
+  });
+
+  it('保存地址失效后发现同一设备的新地址，验证密钥再恢复', async () => {
+    seedTarget();
+    env.discovered = [
+      {
+        id: 'peer',
+        name: '书房新地址',
+        library_name: '设计库',
+        url: 'http://192.168.1.88:27375',
+        requires_pairing: true,
+        target_library_id: 'lib',
+      },
+    ];
+    fetchMock.mockImplementation((input: string | URL | Request) => {
+      const url = String(input);
+      return url.startsWith('http://192.168.1.8:') ? Promise.reject(new Error('offline')) : Promise.resolve(response({ has_library: true }));
+    });
+
+    const restored = await connections.restoreLanSession();
+
+    expect(restored?.api_base).toBe('http://192.168.1.88:27375');
+    expect(env.profiles[0].url).toBe('http://192.168.1.88:27375');
+    expect(env.profiles[0].name).toBe('书房新地址');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('全部候选不可达时恢复返回空，不发成功事件也不更新成功时间', async () => {
+    seedTarget();
+    fetchMock.mockRejectedValue(new Error('offline'));
+
+    expect(await connections.restoreLanSession()).toBeNull();
+
+    expect(env.target).toBe('peer');
+    expect(env.profiles[0].last_connected_at_ms).toBe(100);
+    expect(env.sends).toEqual([]);
+    expect(connections.currentDescriptor()).toBeNull();
+  });
+
+  it('用户点击离线历史设备时明确失败，不再伪报连接成功', async () => {
+    seedTarget();
+    fetchMock.mockRejectedValue(new Error('offline'));
+
+    await expect(connections.lanConnect('peer')).rejects.toThrow('无法连接局域网设备');
+
+    expect(env.sends).toEqual([]);
+    expect(env.profiles[0].last_connected_at_ms).toBe(100);
+  });
+
+  it('运行中设备换地址后，监控发现新地址并推送新连接', async () => {
+    vi.useFakeTimers();
+    seedTarget();
+    fetchMock.mockResolvedValue(response({ has_library: true }));
+    await connections.restoreLanSession();
+    env.discovered = [
+      {
+        id: 'peer',
+        name: '书房',
+        library_name: '设计库',
+        url: 'http://192.168.1.88:27375',
+        requires_pairing: true,
+        target_library_id: 'lib',
+      },
+    ];
+    fetchMock.mockImplementation((input: string | URL | Request) => {
+      const url = String(input);
+      return url.startsWith('http://192.168.1.8:') ? Promise.reject(new Error('offline')) : Promise.resolve(response({ has_library: true }));
+    });
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(connections.currentDescriptor()?.api_base).toBe('http://192.168.1.88:27375');
+    expect(env.profiles[0].url).toBe('http://192.168.1.88:27375');
+    expect(env.sends.at(-1)?.payload).toMatchObject({ api_base: 'http://192.168.1.88:27375' });
+  });
+
+  it('无本地 daemon 时使用单向配对，不创建或携带反向密钥', async () => {
+    vi.useFakeTimers();
+    fetchMock.mockImplementation((input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/app/lan/pair-requests')) {
+        return Promise.resolve(response({ request_id: 'request', expires_in_seconds: 90 }));
+      }
+      if (url.endsWith('/api/v1/app/lan/pair-requests/request')) {
+        return Promise.resolve(response({ protocol: 3, status: 'approved', access_key: 'hk_new', peer_id: 'peer', name: '新设备', library_name: '素材库' }));
+      }
+      return Promise.resolve(response({ has_library: true }));
+    });
+
+    const pending = connections.lanPair({
+      peer: {
+        id: 'peer',
+        name: '新设备',
+        library_name: '素材库',
+        url: 'http://192.168.1.10:27375',
+        requires_pairing: true,
+        target_library_id: 'lib',
+      },
+    });
+    await vi.advanceTimersByTimeAsync(700);
+    const connected = await pending;
+
+    expect(connected.kind).toBe('lan');
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body)) as Record<string, unknown>;
+    expect(body).not.toHaveProperty('reverse');
+    expect(env.profiles[0].peer_key).toBe('hk_new');
+  });
+});

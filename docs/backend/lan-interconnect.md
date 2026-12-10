@@ -42,7 +42,7 @@
 - 消息为 JSON，`hawk: 1`，`op` 为 `probe` 或 `announce`
 - 目标 daemon 在 Peer 端口就绪时应答；不需要预先存在 peer key，网站访问开关也独立
 - 公告字段：稳定 `peer_id`、设备名、库显示名、Peer 端口；**不含任何 token**
-- 源端 `GET /api/v1/app/lan/peers` 发起 probe，等待最多 900ms，按 id 去重后返回
+- daemon 可用时，源端 `GET /api/v1/app/lan/peers` 发起 probe；无本地库或 daemon 尚未 ready 时，Electron 主进程直接发起同一协议的 probe。两者都等待最多 900ms、按 id 去重，且复用同一 IPC 返回形状
 - 广播被访客网络隔离时，源端 UI 提供手动地址兜底：输入目标地址后走自动配对审批，或输入预创建密钥直接连接
 
 UDP 明文可被同网段伪造，因此不能作为授权依据；真正的授权凭证是目标端审批与 AccessKey。
@@ -50,7 +50,7 @@ UDP 明文可被同网段伪造，因此不能作为授权依据；真正的授�
 ## 配对流程
 
 1. A 在「局域网互联」扫描到 B，点击「申请配对」。
-2. A 有本地库时先在本机创建一把与 B 同名的反向设备密钥（可读写），然后把回连 profile 放进请求：
+2. A 有本地库时先在本机创建一把与 B 同名的反向设备密钥（可读写），然后把回连 profile 放进请求；无本地库时省略可选 `reverse`，使用单向配对：
    `POST /api/v1/app/lan/pair-requests`
 
    ```json
@@ -90,14 +90,15 @@ UDP 明文可被同网段伪造，因此不能作为授权依据；真正的授�
 - 切换连接时主进程把当前目标 `PUT` 到本机 daemon 的 `app/connection`（内存态）：浏览器插件读它跟随保存素材——本地库用自身集成 token，局域网库用目标地址 + 设备 AccessKey 直连，与桌面端走同一条 `api_base + token`，不经本机 daemon 代理。
 - 切换时前端收到 `connection-changed`，执行统一的 abort 请求/SSE → 清 store → `GET /app/info` → 重注水。
 - 已配对设备保存在 `~/.config/hawk/config.toml` 的 `lanPeers`（含 URL 与 token，渲染层只拿脱敏 profile）。
-- 同一目标换网段/换 IP 后，源端先用已保存 AccessKey 探测 UDP 发现到的同一 `peer_id` 新地址；验证通过就只更新 URL，不重新生成 key、不要求目标端重复确认。只有 key 失效或地址不可达时才回退到完整配对。
-- 主进程每 10 秒对当前目标 `GET /app/info` 健康检查；失败后保持 `lanConn`/`lanTarget` 并进入恢复等待，继续每 10 秒探测；成功后自动重新注水，不静默回切本地库。只有用户显式“打开本地素材库”或忘记设备才清目标。
+- 同一目标换网段/换 IP 后，源端先用已保存 AccessKey 探测 UDP 发现到的同一 `peer_id` 新地址；验证通过就只更新 URL，不重新生成 key、不要求目标端再次确认。用户主动连接时所有候选失败会明确报错，不再伪报成功；key 失效时可通过地址 + 新密钥重新连接。
+- 冷启动恢复与本地 daemon 解耦：无本地库也会尝试上次目标，先验证保存地址再重发现，成功后才发送连接事件与更新最近连接时间；无本地库且失败时留在设备选择页并保留目标。
+- 主进程每 10 秒执行同样的验证与重发现；失败后保持 `lanConn`/`lanTarget` 并进入恢复等待，继续每 10 秒探测。原地址恢复后自动重新注水，换 IP 恢复后把新连接描述符推给前端，不静默回切本地库。只有用户显式“打开本地素材库”或忘记设备才清目标。
 - 目标端 `/api/v1/app/lan/clients` 按 peer key 最近活跃时间显示在线设备（30 秒窗口）。
 
 ## UI
 
 - **目标端**：在「网络 → 局域网访问 → 连接密钥」创建密钥，点二维码图标扫码或复制；已配对设备可单独忘记
-- **源端**：局域网互联 → 扫描设备 → 申请配对；等待目标端确认后自动连接
+- **源端**：启动页自动展示在线设备与最近连接，按设备 id 去重；在线已保存设备直接连接，新设备申请配对，历史设备可一键重试。手动连接弹窗中地址 Enter 前进到密钥，密钥 Enter 提交
 - **移动端**：目标端生成授权二维码，扫码客户端携带候选地址与 token 直连
 - **当前连接**：局域网互联顶部显示当前设备，并从发现列表排除；支持测速与断开
 - **侧栏库名下拉**：已配对局域网设备与本地历史库分区展示
@@ -121,7 +122,8 @@ UDP 明文可被同网段伪造，因此不能作为授权依据；真正的授�
 | ---- | ---- |
 | `hawk-daemon/internal/api/lan.go` | 双监听 supervisor、UDP 发现、配对请求、设备密钥、在线状态 |
 | `hawk-daemon/internal/auth/auth.go` | AccessKey / Web Session / 集成 Session |
-| `hawk-app/electron/src/connections.ts` | 源端发现、双向/单向配对、回连 profile、连接描述符、健康检查 |
+| `hawk-app/electron/src/connections.ts` | 源端发现编排、双向/单向配对、回连 profile、连接描述符、健康检查 |
+| `hawk-app/electron/src/lan.ts` | 本机地址与 daemon 不可用时的 UDP source 探测 |
 | `hawk-app/electron/src/app-config.ts` | `lanPeers` / `lanTarget` 持久化 |
 | `hawk-app/web/src/domains/lan/` | 源端发现、已配对设备与配对状态 |
 | `hawk-app/web/src/domains/settings/components/SettingsLanConnect.vue` | 局域网互联 UI |
@@ -130,7 +132,9 @@ UDP 明文可被同网段伪造，因此不能作为授权依据；真正的授�
 
 ## 验证清单
 
-- 两台 hawk-app 同网段：源端扫描到目标 → 申请配对 → 目标端允许 → 自动连接
+- 两台 hawk-app 同网段：源端扫描到目标 → 申请配对 → 目标端允许 → 自动连接；无本地库时也能发现并单向配对
+- 启动页正确合并在线与历史设备；地址 Enter 只前进到密钥，密钥 Enter 只提交一次；扫描失败不清历史
+- 上次目标在线时冷启动自动恢复；保存地址失效后通过发现找回；目标不可达时不伪报成功且保留历史
 - 重复确认返回 409；轮询已过期请求返回 `status=expired`；目标端删除设备后源端请求返回 401
 - 任意已配对设备都可执行浏览、导入、编辑与删除；局域网凭证不能修改 daemon 配置或密钥
 - 目标退出/断网：源端进入恢复等待界面并每 10 秒重试；恢复后自动回到目标库；点“打开本地素材库”才切回本地

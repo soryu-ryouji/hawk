@@ -5,6 +5,9 @@ import { defineStore } from 'pinia';
 import { shell } from '@/shared/lib/platform';
 import { ipcMessage } from '@/shared/connection';
 import type { LanPeer, LanPeerProfile } from '@/shared/types';
+import LanConnectDialog from './LanConnectDialog.vue';
+
+export { LanConnectDialog };
 
 /** IPC 只接受可 structured-clone 的普通对象；绝不能把 Vue reactive Proxy 传给 Electron。 */
 function ipcPeer(peer: LanPeer): LanPeer {
@@ -42,6 +45,8 @@ export const useLanStore = defineStore('lan', () => {
     try {
       discovered.value = (await shell.lanDiscover()).peers;
     } catch (e) {
+      // 结果只代表最近一次成功扫描；失败后不能继续把旧结果标成在线。
+      discovered.value = [];
       error.value = ipcMessage(e);
     } finally {
       scanning.value = false;

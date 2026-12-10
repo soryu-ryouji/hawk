@@ -2,7 +2,7 @@
 // 主进程始终持有本地 daemon 的地址与 admin token；切换局域网目标只是把前端 API base
 // 指向目标 daemon，不再经过本机会话代理或加密隧道。
 import os from 'node:os';
-import { lanAddresses } from './lan';
+import { discoverLanPeers, lanAddresses } from './lan';
 import { getStartedConn } from './server';
 import { getMainWindow } from './window';
 import { setResourceAuth } from './resource-auth';
@@ -203,6 +203,10 @@ export async function lanGetSettings(): Promise<LanSettings> {
 }
 
 export async function lanDiscover(): Promise<{ peers: LanPeer[] }> {
+  // 无本地库时不会启动 daemon；发现与直连都必须仍然可用。
+  if (!getStartedConn()) {
+    return { peers: await discoverLanPeers() };
+  }
   return daemonCall<{ peers: LanPeer[] }>('GET', '/api/v1/app/lan/peers');
 }
 
@@ -337,12 +341,13 @@ export async function lanPair(input: { peer: LanPeer }): Promise<ConnectionDescr
     }
   }
 
-  const reverse = await addReversePeerKey(input.peer);
+  // 有本地库时附带反向连接信息，让目标也能回连；无本地库走协议原生支持的单向配对。
+  const reverse = getStartedConn() ? await addReversePeerKey(input.peer) : null;
   let approved = false;
   try {
     const created = await directCall<{ request_id: string; expires_in_seconds: number }>(base, '/api/v1/app/lan/pair-requests', '', 'POST', {
       client_name: os.hostname(),
-      reverse: reverse.profile,
+      ...(reverse ? { reverse: reverse.profile } : {}),
     });
     const requestId = created.request_id;
     const deadline = Date.now() + Math.min(Math.max(created.expires_in_seconds, 1), 95) * 1000;
@@ -390,10 +395,46 @@ export async function lanPair(input: { peer: LanPeer }): Promise<ConnectionDescr
     }
     throw new Error('等待对方确认超时，请重新发起配对');
   } finally {
-    if (!approved) {
+    if (!approved && reverse) {
       await removeReversePeerKey(reverse.keyId).catch(() => {});
     }
   }
+}
+
+type StoredProfile = NonNullable<ReturnType<typeof getStoredLanPeer>>;
+
+/** 验证保存地址；失效时发现同一 peer id 的新地址并再次验证，绝不把离线目标当连接成功。 */
+async function resolveLanProfile(profile: StoredProfile): Promise<StoredProfile> {
+  let lastError: unknown;
+  try {
+    const info = await directCall<TargetAppInfo>(profile.url, '/api/v1/app/info', profile.peer_key);
+    if (!info.has_library) {
+      throw new Error('目标设备未打开素材库');
+    }
+    return profile;
+  } catch (error) {
+    lastError = error;
+  }
+
+  const peers = await lanDiscover()
+    .then((result) => result.peers)
+    .catch(() => []);
+  for (const peer of peers) {
+    if (peer.id !== profile.id) {
+      continue;
+    }
+    const base = normalizeLanURL(peer.url);
+    try {
+      const info = await directCall<TargetAppInfo>(base, '/api/v1/app/info', profile.peer_key);
+      if (!info.has_library) {
+        throw new Error('目标设备未打开素材库');
+      }
+      return { ...profile, name: peer.name, library_name: peer.library_name, url: base };
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('无法连接局域网设备（确认在同一网络且目标已启用局域网访问）');
 }
 
 export async function lanConnect(peerId: string): Promise<ConnectionDescriptor> {
@@ -401,44 +442,8 @@ export async function lanConnect(peerId: string): Promise<ConnectionDescriptor> 
   if (!profile) {
     throw new Error('局域网设备记录不存在，请重新配对');
   }
-
-  // 先探原地址；成功就保持原连接流程。
-  try {
-    await directCall<TargetAppInfo>(profile.url, '/api/v1/app/info', profile.peer_key);
-    upsertLanPeer({ ...profile, last_connected_at_ms: Date.now() });
-    return connectLanPeer(peerId);
-  } catch {
-    // 换局域网后目标 IP 可能变化：用 UDP 发现同一 peer id 的新地址，
-    // 只在新地址通过已保存 AccessKey 验证后才更新配置，不触发重新配对/确认。
-  }
-
-  const peers = await lanDiscover()
-    .then((result) => result.peers)
-    .catch(() => []);
-  for (const peer of peers) {
-    if (peer.id !== peerId) {
-      continue;
-    }
-    const base = normalizeLanURL(peer.url);
-    try {
-      const info = await directCall<TargetAppInfo>(base, '/api/v1/app/info', profile.peer_key);
-      if (!info.has_library) {
-        continue;
-      }
-      upsertLanPeer({
-        ...profile,
-        name: peer.name,
-        library_name: peer.library_name,
-        url: base,
-        last_connected_at_ms: Date.now(),
-      });
-      return connectLanPeer(peerId);
-    } catch {
-      // 候选地址不可用或 key 已失效；继续尝试其他候选。
-    }
-  }
-
-  // 没有发现可用新地址：保留旧目标进入恢复等待，不重新弹配对。
+  const resolved = await resolveLanProfile(profile);
+  upsertLanPeer({ ...resolved, last_connected_at_ms: Date.now() });
   return connectLanPeer(peerId);
 }
 
@@ -515,23 +520,34 @@ function stopLanMonitor(): void {
   lanReconnecting = false;
 }
 
-async function checkLan(profile: NonNullable<ReturnType<typeof getStoredLanPeer>>): Promise<void> {
-  if (lanMonitorBusy || lanConn?.peer_id !== profile.id) {
+async function checkLan(peerId: string): Promise<void> {
+  if (lanMonitorBusy || lanConn?.peer_id !== peerId) {
     return;
   }
   lanMonitorBusy = true;
   try {
-    await directCall<TargetAppInfo>(profile.url, '/api/v1/app/info', profile.peer_key);
-    if (lanConn?.peer_id !== profile.id) {
+    const profile = getStoredLanPeer(peerId);
+    if (!profile) {
+      throw new Error('局域网设备记录不存在');
+    }
+    const resolved = await resolveLanProfile(profile);
+    const current = lanConn;
+    if (current?.peer_id !== peerId) {
       return;
     }
-    if (lanReconnecting) {
+    upsertLanPeer({ ...resolved, last_connected_at_ms: Date.now() });
+    const label = `${resolved.name}（${resolved.library_name}）`;
+    if (current.api_base !== resolved.url || current.label !== label) {
+      // 设备换 IP 后前端必须拿到新 base；不能只在主进程配置里悄悄更新。
+      lanConn = { ...current, api_base: resolved.url, label };
       lanReconnecting = false;
-      upsertLanPeer({ ...profile, last_connected_at_ms: Date.now() });
+      emitConnection(lanConn);
+    } else if (lanReconnecting) {
+      lanReconnecting = false;
       emitConnectionNotice(IPC.connectionRestored);
     }
   } catch {
-    if (lanConn?.peer_id !== profile.id) {
+    if (lanConn?.peer_id !== peerId) {
       return;
     }
     if (!lanReconnecting) {
@@ -548,9 +564,9 @@ function startLanMonitor(profile: ReturnType<typeof getStoredLanPeer>): void {
   if (!profile) {
     return;
   }
-  // 固定每 10s 检查；断线后保留目标继续重试，直到成功或用户显式切回本地。
+  // 固定每 10s 验证并在需要时重新发现；断线后保留目标直到成功或用户显式切回本地。
   lanMonitorTimer = setInterval(() => {
-    void checkLan(profile);
+    void checkLan(profile.id);
   }, LAN_MONITOR_INTERVAL_MS);
 }
 
@@ -561,8 +577,9 @@ export async function restoreLanSession(): Promise<ConnectionDescriptor | null> 
   }
   restoring = true;
   try {
-    return await connectLanPeer(target);
+    return await lanConnect(target);
   } catch {
+    // 保留 lanTarget 与历史记录；无本地库时留在设备选择页，下次启动仍会重试。
     return null;
   } finally {
     restoring = false;

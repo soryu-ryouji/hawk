@@ -91,7 +91,8 @@ body.menu-open .sidebar-head,
 body.menu-open .inspector-head,
 body.dialog-open .titlebar,
 body.dialog-open .sidebar-head,
-body.dialog-open .inspector-head {
+body.dialog-open .inspector-head,
+body.dialog-open .drag-bar {
   -webkit-app-region: no-drag;
 }
 

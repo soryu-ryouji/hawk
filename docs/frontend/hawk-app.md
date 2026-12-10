@@ -27,7 +27,7 @@ Electron 主进程
 
 每次连接切换（含 daemon 就绪后重推）主进程会把当前目标 `PUT` 到本机 daemon 的 `app/connection`：浏览器插件据此跟随保存到桌面端正在展示的库（本地库用集成 token，局域网库用目标地址 + 设备 AccessKey 直连）。daemon 只存内存，重启后为空。
 
-已配对局域网设备保存在 `~/.config/hawk/config.toml` 的 `lanPeers`（含 URL 与 token）；`lanTarget` 记录上次浏览目标，冷启动 daemon 就绪后尝试恢复。主进程每 10 秒对当前目标 `GET /app/info`；失败后保持目标并进入恢复等待界面（继续每 10 秒探测），恢复成功后自动重新注水，不静默回切本地库。只有显式“打开本地素材库”或忘记设备才清目标。同一目标换网段/换 IP 后，源端会优先用已保存 AccessKey 探测发现到的同一设备新地址，验证通过只更新 URL，不重新配对或要求目标端再次确认。
+已配对局域网设备保存在 `~/.config/hawk/config.toml` 的 `lanPeers`（含 URL 与 token）；`lanTarget` 记录上次浏览目标。冷启动无论是否有本地库都会尝试恢复：先验证保存地址，失败后通过 UDP 发现同一 `peer_id` 的新地址并再次验证，成功后才切换连接和更新最近连接时间。无本地库且恢复失败时留在设备选择页，保留目标供下次启动重试；有本地库时回落本地连接。主进程每 10 秒对当前目标执行同样的验证与重发现；运行中断线后保持目标并进入恢复等待界面，恢复或换 IP 成功后自动重新注水，不静默回切本地库。只有显式“打开本地素材库”或忘记设备才清目标；仅地址变化时不需要重新配对或让目标端再次确认。
 
 ## 主进程模块
 
@@ -35,7 +35,8 @@ Electron 主进程
 | ---- | ---- |
 | `electron/src/main.ts` | 应用入口、单实例、窗口/托盘、启动本地库 |
 | `electron/src/server.ts` | 解析 Go 二进制、严格端口、拉起/回收/重启 daemon、启动进度轮询、换库 |
-| `electron/src/connections.ts` | 本地/局域网连接描述符、UDP 发现、配对、直连、健康检查、回连恢复 |
+| `electron/src/connections.ts` | 本地/局域网连接描述符、发现编排、配对、直连、健康检查、回连恢复 |
+| `electron/src/lan.ts` | 本机局域网地址；daemon 不可用时的 UDP source 探测 |
 | `electron/src/ipc.ts` | 白名单 IPC：窗口、选库/历史、端口、缓存目录、LAN 管理、文件管理器/剪贴板 |
 | `electron/src/app-config.ts` | `~/.config/hawk/config.toml`（库路径、历史、apiPort、缓存父目录、lanPeers/lanTarget） |
 | `electron/src/resource-auth.ts` | 图片/SSE 等 `<img>` 直链的资源凭证 |
@@ -64,8 +65,8 @@ web/src/
 
 ## 启动与换库
 
-1. `main.ts` 读 `config.toml`；无有效库 → 引导页（`SetupScreen`）。
-2. 有库 → `openLibraryAt` 生成 token，spawn daemon，页面立即显示启动屏。
+1. `main.ts` 读 `config.toml`；无有效库 → 引导页（`SetupScreen`），同时独立尝试恢复上次 LAN 目标，不等待本地 daemon。
+2. 有库 → `openLibraryAt` 生成 token，spawn daemon，页面立即显示启动屏；daemon ready 后先验证并恢复 LAN 目标，再通知前端。
 3. 主进程 200ms 轮询 `/api/v1/app/startup`；starting 阶段推送进度，ready 推送连接，error 推送失败。
 4. 渲染进程 `useBoot.runBoot`：分类先行 → `library.init` → 连接 SSE → ready。
 5. 换库/改端口/改缓存目录 → `stopServerAndWait` → 重新 spawn → 同上。
@@ -73,9 +74,10 @@ web/src/
 
 ## 局域网连接
 
-- 发现：`GET /api/v1/app/lan/peers`（本机 daemon 发 UDP probe）。
-- 配对：本机创建反向设备密钥 → `POST 目标 /app/lan/pair-requests` → 轮询结果 → 保存目标 profile → 直连。
-- 手动：目标地址 + 预创建 AccessKey，读取目标 `connection-info` 与 `app/info` 后保存直连。
+- 发现：daemon 可用时经 `GET /api/v1/app/lan/peers` 发 UDP probe；无本地库或 daemon 尚未 ready 时由 Electron `lan.ts` 直接发同一协议的 probe，IPC 返回形状不变。
+- 启动页：`SetupScreen` 自动加载在线设备与最近连接，按 `peer_id` 去重；在线已保存设备直接连接，在线新设备申请配对，未发现的保存设备也可一键重试。扫描失败会清除旧在线结果，但保留历史列表。
+- 配对：有本地库时本机创建反向设备密钥；无本地库时省略可选 `reverse`，走单向配对。随后 `POST 目标 /app/lan/pair-requests` → 轮询结果 → 保存目标 profile → 直连。
+- 手动：目标地址 + 预创建 AccessKey，读取目标 `connection-info` 与 `app/info` 后保存直连。启动页使用独立弹窗，地址框 Enter 聚焦密钥框，密钥框 Enter 提交，重复按键不会建立多个连接。
 - 目标端确认：`LanPairRequestPrompt` 轮询本机 daemon 的待确认请求，只选择允许或拒绝；局域网钥匙统一可读写。
 - 设备管理：`SettingsLanKeys` 是唯一的连接密钥列表，标题右侧创建密钥；创建弹窗可填名称与密钥（筛子随机生成），确认后切到二维码视图，列表二维码图标打开同一视图；`SettingsLanDevices` 仅列出已配对设备，可连接或忘记。
 
