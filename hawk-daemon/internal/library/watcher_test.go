@@ -113,6 +113,33 @@ func TestWatcherDirectoryRenameMovesLocationsAndKeepsWatching(t *testing.T) {
 	})
 }
 
+func TestMoveDirUnwatchesSubtreeBeforeRename(t *testing.T) {
+	lib := openTestLibrary(t)
+	lib.Start()
+	oldDir := filepath.Join(lib.Paths.Root, "album")
+	subDir := filepath.Join(oldDir, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writePNG(t, filepath.Join(subDir, "a.png"), color.RGBA{R: 255, A: 255})
+	// 等价启动扫描后的状态：父目录与子目录都已被 watch（Windows 下子目录句柄会阻止父目录 rename）
+	lib.WatchTree(oldDir)
+
+	newDir := filepath.Join(lib.Paths.Root, "moved")
+	if err := lib.MoveDir(oldDir, newDir); err != nil {
+		t.Fatalf("MoveDir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(newDir, "sub", "a.png")); err != nil {
+		t.Fatalf("目录移动后文件缺失: %v", err)
+	}
+	lib.watcher.dirMu.Lock()
+	_, watched := lib.watcher.directories[filepath.Clean(filepath.Join(newDir, "sub"))]
+	lib.watcher.dirMu.Unlock()
+	if !watched {
+		t.Fatal("移动后新子树未重建监听")
+	}
+}
+
 func TestWatcherDirectoryMovedOutRemovesLocations(t *testing.T) {
 	lib := openTestLibrary(t)
 	lib.Start()

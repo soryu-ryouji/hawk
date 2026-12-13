@@ -376,6 +376,37 @@ func (w *watcher) renameDirectories(oldAbs, newAbs string) {
 	}
 }
 
+// UnwatchTree 摘除 abs 及其子孙目录的监听。Windows 上子目录的打开句柄会阻止父目录 rename/删除
+// （即便句柄带 FILE_SHARE_DELETE），所以目录移动、移入回收站、恢复和清空回收站前必须先摘除监听。
+func (l *Library) UnwatchTree(abs string) {
+	if l.watcher != nil {
+		l.watcher.forgetDirectories(abs)
+	}
+}
+
+// WatchTree 为 abs 及其子孙目录重建监听（跳过规则与启动时一致：隐藏目录、.hawk 内部）。
+func (l *Library) WatchTree(abs string) {
+	if l.watcher != nil {
+		l.watcher.addRecursive(abs)
+	}
+}
+
+// MoveDir 重命名目录，并在重命名前后摘除/重建整棵子树的监听。
+// 失败时恢复源树监听；短暂占用（杀软扫描、索引服务）重试几次。
+func (l *Library) MoveDir(oldAbs, newAbs string) error {
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		l.UnwatchTree(oldAbs)
+		if err = os.Rename(oldAbs, newAbs); err == nil {
+			l.WatchTree(newAbs)
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	l.WatchTree(oldAbs)
+	return err
+}
+
 func (w *watcher) forgetDirectories(abs string) bool {
 	w.dirMu.Lock()
 	defer w.dirMu.Unlock()

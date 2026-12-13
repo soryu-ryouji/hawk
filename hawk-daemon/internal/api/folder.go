@@ -176,7 +176,7 @@ func (s *Server) handleFolderUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Lib.SuppressPrefix(dirAbs, 3*time.Second)
 	s.Lib.SuppressPrefix(targetAbs, 3*time.Second)
-	if err := os.Rename(dirAbs, targetAbs); err != nil {
+	if err := s.Lib.MoveDir(dirAbs, targetAbs); err != nil {
 		writeError(w, http.StatusInternalServerError, CodeInternal, "移动目录失败: "+err.Error())
 		return
 	}
@@ -210,7 +210,7 @@ func (s *Server) handleFolderDelete(w http.ResponseWriter, r *http.Request) {
 	library.EnsureParentDir(trashAbs)
 	s.Lib.SuppressPrefix(dirAbs, 3*time.Second)
 	s.Lib.SuppressPrefix(trashAbs, 3*time.Second)
-	if err := os.Rename(dirAbs, trashAbs); err != nil {
+	if err := s.Lib.MoveDir(dirAbs, trashAbs); err != nil {
 		writeError(w, http.StatusInternalServerError, CodeInternal, "移入回收站失败: "+err.Error())
 		return
 	}
@@ -243,7 +243,7 @@ func (s *Server) handleFolderRestore(w http.ResponseWriter, r *http.Request) {
 	library.EnsureParentDir(targetAbs)
 	s.Lib.SuppressPrefix(trashAbs, 3*time.Second)
 	s.Lib.SuppressPrefix(targetAbs, 3*time.Second)
-	if err := os.Rename(trashAbs, targetAbs); err != nil {
+	if err := s.Lib.MoveDir(trashAbs, targetAbs); err != nil {
 		writeError(w, http.StatusInternalServerError, CodeInternal, "恢复目录失败: "+err.Error())
 		return
 	}
