@@ -108,6 +108,53 @@ type TaskProgress struct {
 	Total     int    `json:"total,omitempty"`
 }
 
+const folderChangedInterval = 200 * time.Millisecond
+
+// PublishFolderChanged 广播目录结构失效信号。目录树的批量增删会逐个子目录产生事件，
+// 首条立即广播、窗口内后续合并为一次尾随广播，避免客户端收到事件风暴。
+func (l *Library) PublishFolderChanged() {
+	l.folderNotifyMu.Lock()
+	if l.folderNotifyTimer != nil {
+		l.folderNotifyPending = true
+		l.folderNotifyMu.Unlock()
+		return
+	}
+	l.folderNotifyTimer = time.AfterFunc(folderChangedInterval, l.flushFolderChanged)
+	l.folderNotifyMu.Unlock()
+	l.publishFolderChangedNow()
+}
+
+func (l *Library) flushFolderChanged() {
+	l.folderNotifyMu.Lock()
+	if l.folderNotifyTimer == nil {
+		l.folderNotifyMu.Unlock()
+		return
+	}
+	if !l.folderNotifyPending {
+		l.folderNotifyTimer = nil
+		l.folderNotifyMu.Unlock()
+		return
+	}
+	l.folderNotifyPending = false
+	l.folderNotifyTimer.Reset(folderChangedInterval)
+	l.folderNotifyMu.Unlock()
+	l.publishFolderChangedNow()
+}
+
+func (l *Library) publishFolderChangedNow() {
+	l.Bus.Publish(EventFolderChanged, map[string]string{"reason": "external"})
+}
+
+func (l *Library) stopFolderChanged() {
+	l.folderNotifyMu.Lock()
+	if l.folderNotifyTimer != nil {
+		l.folderNotifyTimer.Stop()
+		l.folderNotifyTimer = nil
+	}
+	l.folderNotifyPending = false
+	l.folderNotifyMu.Unlock()
+}
+
 // PublishTaskProgress 发布缩略图/索引积压快照（500ms 节流）。
 func (l *Library) PublishTaskProgress(task string, phase string, processed, total int) {
 	now := time.Now()

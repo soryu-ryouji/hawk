@@ -38,6 +38,7 @@ func (l *Library) UpsertFile(abs, knownHash string, forceHash bool) (*UpsertResu
 	}
 
 	file := scanFile{Rel: rel, Abs: abs, Size: info.Size(), Mtime: UnixMillis(info.ModTime())}
+	l.locationGeneration.Add(1)
 	l.writeMu.Lock()
 	created, changed, id := l.applyFileLocked(file, hash)
 	var item *Item
@@ -67,29 +68,14 @@ func (l *Library) UpsertFile(abs, knownHash string, forceHash bool) (*UpsertResu
 	return &UpsertResult{Hash: id, Created: created, Changed: changed, DTO: dto}, nil
 }
 
-// DeletePath 处理文件从磁盘消失（外部删除，不经过回收站）。
+// DeletePath 处理文件或目录从磁盘消失（外部删除，不经过回收站）。
+// 删除事件不保证携带类型，也不保证逐个子文件送达，因此同时按精确路径与目录前缀清理。
 func (l *Library) DeletePath(abs string) {
 	rel, ok := l.Paths.ToRelative(abs)
 	if !ok {
 		return
 	}
-	l.writeMu.Lock()
-	defer l.writeMu.Unlock()
-	hash, ok := l.Index.HashByLocation(rel)
-	if !ok {
-		return
-	}
-	l.Index.RemoveLocation(rel)
-	if !l.Index.Contains(hash) {
-		_ = l.DB.Delete(hash)
-		l.deleteThumbnails(hash)
-		l.publishLocationLoss(hash)
-		return
-	}
-	if item, ok := l.Index.ItemSnapshot(hash); ok {
-		_ = l.DB.Save(item)
-	}
-	l.publishLocationLoss(hash)
+	l.DeletePrefix(rel)
 }
 
 // MovePath 处理文件移动/重命名（内容不变）。
@@ -102,13 +88,14 @@ func (l *Library) MovePath(oldAbs, newAbs string) {
 	if !ok {
 		return
 	}
+	l.locationGeneration.Add(1)
 	l.writeMu.Lock()
-	defer l.writeMu.Unlock()
 
 	hash, ok := l.Index.HashByLocation(oldRel)
 	if !ok {
-		// 旧路径未索引：按新文件入库。
-		go l.UpsertPath(newAbs)
+		l.writeMu.Unlock()
+		// 旧路径未索引：按新文件入库；调用方已是 watcher 串行 worker 或 API 写路径。
+		l.UpsertPath(newAbs)
 		return
 	}
 	wasTrash := IsInTrash(oldRel)
@@ -120,6 +107,7 @@ func (l *Library) MovePath(oldAbs, newAbs string) {
 			l.deleteThumbnails(hash)
 		}
 		l.publishLocationLoss(hash)
+		l.writeMu.Unlock()
 		return
 	}
 	l.Index.MoveLocation(oldRel, newRel)
@@ -130,6 +118,7 @@ func (l *Library) MovePath(oldAbs, newAbs string) {
 		_ = l.DB.Save(item)
 	}
 	l.publishTransition(hash, wasTrash, nowTrash)
+	l.writeMu.Unlock()
 }
 
 // DirMove 处理目录移动/重命名：批量迁移位置与注册表前缀。
@@ -145,6 +134,7 @@ func (l *Library) DirMove(oldAbs, newAbs string) {
 	if oldRel == newRel {
 		return
 	}
+	l.locationGeneration.Add(1)
 	l.writeMu.Lock()
 	prefix := oldRel + "/"
 	touched := make([]string, 0)
@@ -156,22 +146,33 @@ func (l *Library) DirMove(oldAbs, newAbs string) {
 		l.Index.MoveLocation(rel, newPath)
 		touched = append(touched, info.Hash)
 	}
+	touched = uniqueStrings(touched)
+	items := make([]*Item, 0, len(touched))
 	for _, hash := range touched {
 		if item, ok := l.Index.ItemSnapshot(hash); ok {
-			_ = l.DB.Save(item)
+			items = append(items, item)
 		}
 	}
+	if len(items) > 0 {
+		_ = l.DB.SaveBatch(items)
+	}
 	l.Prefs.RenamePrefix(oldRel, newRel)
-	l.Filter.RenameFolderPrefix(oldRel, newRel)
-	l.Locks.RenameFolderPrefix(oldRel, newRel)
+	filterChanged := l.Filter.RenameFolderPrefix(oldRel, newRel)
+	locksChanged := l.Locks.RenameFolderPrefix(oldRel, newRel)
 	l.writeMu.Unlock()
+	if filterChanged {
+		l.Bus.Publish(GlobalFilterChangedEvent, l.Filter.Snapshot())
+	}
+	if locksChanged {
+		l.Bus.Publish(LocksChangedEvent, l.Locks.Snapshot())
+	}
 
 	oldInTrash := IsInTrash(oldRel + "/")
 	newInTrash := IsInTrash(newRel + "/")
-	for _, hash := range uniqueStrings(touched) {
+	for _, hash := range touched {
 		l.publishTransition(hash, oldInTrash, newInTrash)
 	}
-	l.Bus.Publish(EventFolderChanged, map[string]string{"reason": "external"})
+	l.PublishFolderChanged()
 	l.RequestRescan(newRel)
 }
 
@@ -184,7 +185,7 @@ func (l *Library) UpsertPath(abs string) {
 	}
 	if info.IsDir() {
 		l.RequestRescan("")
-		l.Bus.Publish(EventFolderChanged, map[string]string{"reason": "external"})
+		l.PublishFolderChanged()
 		return
 	}
 	if time.Since(info.ModTime()) < time.Second {
@@ -202,7 +203,15 @@ func (l *Library) scheduleUpsert(abs string, attempt int) {
 		return
 	}
 	delay := time.Duration(attempt) * 1200 * time.Millisecond
+	l.scanRequestMu.Lock()
+	if l.scanStopped {
+		l.scanRequestMu.Unlock()
+		return
+	}
+	l.stopWG.Add(1)
+	l.scanRequestMu.Unlock()
 	go func() {
+		defer l.stopWG.Done()
 		select {
 		case <-l.stopCh:
 			return

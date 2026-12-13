@@ -217,11 +217,20 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
 
   // ---- 加载 ----
 
+  /** 文件夹树请求版本：目录事件会立即刷新，慢的旧响应不得覆盖后发出的新树 */
+  let folderRequestVersion = 0;
+
   async function refreshFolders() {
+    const version = ++folderRequestVersion;
     try {
-      folders.value = await api.folderList();
+      const next = await api.folderList();
+      if (version === folderRequestVersion) {
+        folders.value = next;
+      }
     } catch (e) {
-      library.showToast(errorText(e));
+      if (version === folderRequestVersion) {
+        library.showToast(errorText(e));
+      }
     }
   }
 
@@ -358,23 +367,68 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     }
   }
 
-  // ---- 刷新钩子（注册到主 store：SSE 事件与本地批量操作的分类维度刷新经此转发，内部防抖） ----
-  const debouncedRefreshFolders = debounce(300);
+  // ---- 刷新钩子（注册到主 store：SSE 事件与本地批量操作的分类维度刷新经此转发） ----
+  const FOLDER_STRUCTURE_REFRESH_MS = 100;
+  const FOLDER_COUNT_REFRESH_MS = 300;
   const debouncedRefreshTaxonomy = debounce(300);
+  let folderRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+  let folderRefreshTimerDelay = FOLDER_COUNT_REFRESH_MS;
+  let folderRefreshInFlight = false;
+  let folderRefreshPending = false;
+  let folderRefreshPendingDelay = FOLDER_COUNT_REFRESH_MS;
 
-  /** 防抖刷新入口（公共）：SSE hooks、服务层批量写操作、跨域调用统一走这两个，
-   *  爆发期合并为 300ms 内一次；refreshAll/refreshFolders 等裸函数仅供需等待结果的编排使用 */
+  /**
+   * 文件夹树请求合并：窗口内只发一次；结构事件可把等待中的计数刷新提前。
+   * in-flight 期间到达的事件合并为一次尾随刷新，避免并发重复拉取整棵树。
+   */
+  function queueFolderRefresh(delay: number) {
+    if (folderRefreshInFlight) {
+      folderRefreshPending = true;
+      folderRefreshPendingDelay = Math.min(folderRefreshPendingDelay, delay);
+      return;
+    }
+    if (folderRefreshTimer !== undefined) {
+      if (delay >= folderRefreshTimerDelay) {
+        return;
+      }
+      clearTimeout(folderRefreshTimer);
+    }
+    folderRefreshTimerDelay = delay;
+    folderRefreshTimer = setTimeout(() => {
+      folderRefreshTimer = undefined;
+      void runFolderRefresh();
+    }, delay);
+  }
+
+  async function runFolderRefresh() {
+    folderRefreshInFlight = true;
+    try {
+      await refreshFolders();
+    } finally {
+      folderRefreshInFlight = false;
+      if (folderRefreshPending) {
+        folderRefreshPending = false;
+        const delay = folderRefreshPendingDelay;
+        folderRefreshPendingDelay = FOLDER_COUNT_REFRESH_MS;
+        queueFolderRefresh(delay);
+      }
+    }
+  }
+
+  /** 防抖刷新入口（公共）：SSE hooks、服务层批量写操作、跨域调用统一走这些入口；
+   *  refreshAll/refreshFolders 等裸函数仅供需等待结果的编排使用 */
   function refreshTaxonomySoon() {
     debouncedRefreshTaxonomy(() => void refreshTaxonomy());
   }
 
   function refreshFoldersSoon() {
-    debouncedRefreshFolders(() => void refreshFolders());
+    queueFolderRefresh(FOLDER_COUNT_REFRESH_MS);
   }
 
   registerTaxonomyHooks({
     refreshTaxonomy: refreshTaxonomySoon,
     refreshFolders: refreshFoldersSoon,
+    refreshFoldersForStructure: () => queueFolderRefresh(FOLDER_STRUCTURE_REFRESH_MS),
     onGlobalFilterChanged: (filter) => onGlobalFilterUpdated(filter),
     onLocksChanged: (next) => onLocksUpdated(next),
     onLockedView: () => {

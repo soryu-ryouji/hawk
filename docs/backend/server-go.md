@@ -20,7 +20,7 @@ hawk 素材管理后端，Go 实现（`hawk-daemon/`）。纯局域网：只提�
 | ---- | ---- | ---- |
 | HTTP | `net/http` | Go 1.22+ 路由模式，标准库中间件 |
 | SQLite | `modernc.org/sqlite` | 纯 Go，无 cgo，单文件 `.hawk/metadata.db` |
-| 文件监听 | `fsnotify` | 递归目录注册 + 400ms 防抖 + rename 配对 |
+| 文件监听 | `fsnotify` | 异步递归目录注册 + 400ms 防抖 + 文件/目录 rename 配对；队列溢出全量重哈希 |
 | 哈希 | `zeebo/blake3` | item id = BLAKE3 hex（存储契约） |
 | 图像解码/缩放 | stdlib + `golang.org/x/image` + `disintegration/imaging` | Lanczos |
 | WebP 编码 | `gen2brain/webp` | cgo-free，q80 |

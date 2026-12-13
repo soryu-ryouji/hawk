@@ -20,11 +20,11 @@ type folderNode struct {
 }
 
 func (s *Server) handleFolderList(w http.ResponseWriter, r *http.Request) {
-	root := s.buildFolderNode(s.Lib.Paths.Root)
+	root := s.buildFolderNode(s.Lib.Paths.Root, s.Lib.Index.FolderCounts())
 	writeOK(w, root)
 }
 
-func (s *Server) buildFolderNode(abs string) folderNode {
+func (s *Server) buildFolderNode(abs string, counts map[string]int) folderNode {
 	rel, _ := s.Lib.Paths.ToRelative(abs)
 	name := filepath.Base(filepath.ToSlash(abs))
 	if rel != "" {
@@ -38,7 +38,6 @@ func (s *Server) buildFolderNode(abs string) folderNode {
 	if info, err := os.Stat(abs); err == nil {
 		node.ModificationTime = library.UnixMillis(info.ModTime())
 	}
-	counts := s.Lib.Index.FolderCounts()
 	node.Count = counts[rel]
 	entries, err := os.ReadDir(abs)
 	if err != nil {
@@ -66,7 +65,7 @@ func (s *Server) buildFolderNode(abs string) folderNode {
 		return strings.ToLower(dirs[i]) < strings.ToLower(dirs[j])
 	})
 	for _, child := range dirs {
-		node.Children = append(node.Children, s.buildFolderNode(filepath.Join(abs, child)))
+		node.Children = append(node.Children, s.buildFolderNode(filepath.Join(abs, child), counts))
 	}
 	return node
 }
@@ -99,8 +98,8 @@ func (s *Server) handleFolderCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, CodeInternal, "创建目录失败: "+err.Error())
 		return
 	}
-	s.Lib.Bus.Publish(library.EventFolderChanged, map[string]string{"reason": "external"})
-	writeOK(w, s.buildFolderNode(targetAbs))
+	s.Lib.PublishFolderChanged()
+	writeOK(w, s.buildFolderNode(targetAbs, s.Lib.Index.FolderCounts()))
 }
 
 func (s *Server) resolveExistingDir(w http.ResponseWriter, rel string) (string, bool) {
@@ -163,7 +162,7 @@ func (s *Server) handleFolderUpdate(w http.ResponseWriter, r *http.Request) {
 		targetRel = newParentRel + "/" + newName
 	}
 	if targetRel == body.Path {
-		writeOK(w, s.buildFolderNode(dirAbs))
+		writeOK(w, s.buildFolderNode(dirAbs, s.Lib.Index.FolderCounts()))
 		return
 	}
 	if strings.HasPrefix(targetRel, body.Path+"/") {
@@ -182,7 +181,7 @@ func (s *Server) handleFolderUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Lib.DirMove(dirAbs, targetAbs)
-	writeOK(w, s.buildFolderNode(targetAbs))
+	writeOK(w, s.buildFolderNode(targetAbs, s.Lib.Index.FolderCounts()))
 }
 
 func (s *Server) handleFolderDelete(w http.ResponseWriter, r *http.Request) {

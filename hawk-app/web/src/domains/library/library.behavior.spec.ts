@@ -80,7 +80,14 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-const hooks = { refreshTaxonomy: vi.fn(), refreshFolders: vi.fn(), onGlobalFilterChanged: vi.fn(), onLocksChanged: vi.fn(), onLockedView: vi.fn() };
+const hooks = {
+  refreshTaxonomy: vi.fn(),
+  refreshFolders: vi.fn(),
+  refreshFoldersForStructure: vi.fn(),
+  onGlobalFilterChanged: vi.fn(),
+  onLocksChanged: vi.fn(),
+  onLockedView: vi.fn(),
+};
 
 beforeEach(() => {
   setActivePinia(createPinia());
@@ -88,6 +95,7 @@ beforeEach(() => {
   for (const fn of Object.values(mocks)) fn.mockClear();
   hooks.refreshTaxonomy.mockClear();
   hooks.refreshFolders.mockClear();
+  hooks.refreshFoldersForStructure.mockClear();
   registerTaxonomyHooks(hooks);
 });
 
@@ -153,10 +161,11 @@ describe('SSE hooks 转发', () => {
     expect(mocks.itemSkeleton).toHaveBeenCalledTimes(1);
   });
 
-  it('folder.changed 只刷新目录树，不重载骨架', async () => {
+  it('folder.changed 以结构事件刷新目录树，不重载骨架', async () => {
     const store = useLibraryStore();
     store.applyEvent('folder.changed', {});
-    expect(hooks.refreshFolders).toHaveBeenCalledTimes(1);
+    expect(hooks.refreshFoldersForStructure).toHaveBeenCalledTimes(1);
+    expect(hooks.refreshFolders).not.toHaveBeenCalled();
     expect(hooks.refreshTaxonomy).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(200);
     expect(mocks.itemSkeleton).not.toHaveBeenCalled();

@@ -52,6 +52,7 @@ func IsValidName(name string) bool {
 
 // DeletePrefix 幂等删除一个目录前缀下的索引位置与目录设置。
 func (l *Library) DeletePrefix(rel string) {
+	l.locationGeneration.Add(1)
 	l.writeMu.Lock()
 	defer l.writeMu.Unlock()
 	l.deletePrefixLocked(rel)
@@ -62,23 +63,38 @@ func (l *Library) DeletePrefix(rel string) {
 	if l.Locks.DeleteFolderPrefix(rel) {
 		l.Bus.Publish(LocksChangedEvent, l.Locks.Snapshot())
 	}
-	l.Bus.Publish(EventFolderChanged, map[string]string{"reason": "external"})
+	l.PublishFolderChanged()
 }
 
 func (l *Library) deletePrefixLocked(rel string) {
 	prefix := rel + "/"
+	affected := map[string]struct{}{}
 	for path, info := range l.Index.LocationInfo() {
 		if path != rel && !strings.HasPrefix(path, prefix) {
 			continue
 		}
 		l.Index.RemoveLocation(path)
-		if !l.Index.Contains(info.Hash) {
-			_ = l.DB.Delete(info.Hash)
-			l.deleteThumbnails(info.Hash)
-			l.publishLocationLoss(info.Hash)
-		} else if item, ok := l.Index.ItemSnapshot(info.Hash); ok {
-			_ = l.DB.Save(item)
-			l.publishChanged(info.Hash)
+		affected[info.Hash] = struct{}{}
+	}
+	deleted := make([]string, 0, len(affected))
+	remaining := make([]*Item, 0, len(affected))
+	for hash := range affected {
+		if !l.Index.Contains(hash) {
+			deleted = append(deleted, hash)
+			continue
 		}
+		if item, ok := l.Index.ItemSnapshot(hash); ok {
+			remaining = append(remaining, item)
+		}
+	}
+	_ = l.DB.DeleteBatch(deleted)
+	if len(remaining) > 0 {
+		_ = l.DB.SaveBatch(remaining)
+	}
+	for _, hash := range deleted {
+		l.deleteThumbnails(hash)
+	}
+	for hash := range affected {
+		l.publishLocationLoss(hash)
 	}
 }

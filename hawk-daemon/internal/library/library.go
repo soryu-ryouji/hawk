@@ -91,8 +91,14 @@ type Library struct {
 
 	Startup *StartupState
 
-	writeMu sync.Mutex
-	scanMu  sync.Mutex
+	writeMu            sync.Mutex
+	locationGeneration atomic.Uint64
+	scanMu             sync.Mutex
+
+	scanRequestMu sync.Mutex
+	scanRunning   bool
+	scanStopped   bool
+	scanPending   *scanOptions
 
 	deriveCh     chan deriveJob
 	deriveStop   chan struct{}
@@ -103,6 +109,10 @@ type Library struct {
 
 	taskMu          sync.Mutex
 	lastTaskPublish time.Time
+
+	folderNotifyMu      sync.Mutex
+	folderNotifyTimer   *time.Timer
+	folderNotifyPending bool
 
 	watcher *watcher
 	stopCh  chan struct{}
@@ -200,12 +210,17 @@ func OpenLibrary(root, cacheParent string) (*Library, error) {
 // Close 停止 watcher 与 worker。
 func (l *Library) Close() {
 	close(l.stopCh)
+	l.stopFolderChanged()
+	l.scanRequestMu.Lock()
+	l.scanStopped = true
+	l.scanRequestMu.Unlock()
 	close(l.deriveStop)
 	l.deriveWG.Wait()
 	l.stopWG.Wait()
 	if l.watcher != nil {
 		l.watcher.Close()
 	}
+	l.stopFolderChanged()
 	_ = l.DB.Close()
 }
 
@@ -214,8 +229,15 @@ func (l *Library) Start() {
 	l.startDeriveWorkers()
 	l.startWatcher()
 	l.Startup.MarkReady()
-	go l.initialScan()
-	go l.periodicLoop()
+	l.stopWG.Add(2)
+	go func() {
+		defer l.stopWG.Done()
+		l.initialScan()
+	}()
+	go func() {
+		defer l.stopWG.Done()
+		l.periodicLoop()
+	}()
 }
 
 func (l *Library) initialScan() {
@@ -252,7 +274,7 @@ func (l *Library) periodicLoop() {
 			}
 			l.statsMu.Unlock()
 			if lastFullScan > 0 && UnixMillis(time.Now())-lastFullScan >= int64(settings.Interval)*1000 {
-				go func() { _ = l.RunScan(scanOptions{ForceWalk: true}) }()
+				l.RequestRescan("")
 			}
 		}
 	}

@@ -27,12 +27,14 @@ import { ApiError } from '@/shared/api/client';
 import type { GlobalFilter, Item, ItemListRequest, LibraryInfo, Locks, QueryState, SkeletonItem, ViewPrefs, ViewState } from '@/shared/types';
 
 /** 分类维度刷新钩子：taxonomy store 创建时注册（子 → 主方向 import，主 store 不反向引用 taxonomy）。
- *  两个入口内部均防抖——SSE 事件爆发期合并刷新；本地批量操作后调用同样收敛到 300ms 内一次 */
+ *  分类与文件级事件刷新内部防抖；目录结构事件单独走立即刷新入口。 */
 export interface TaxonomyHooks {
   /** 分类/标签集合或成员计数可能变化 → 防抖刷新计数与词表 */
   refreshTaxonomy(): void;
-  /** 目录结构变化 → 防抖刷新文件夹树 */
+  /** 文件级增删改变目录计数 → 防抖刷新文件夹树 */
   refreshFolders(): void;
+  /** 目录结构事件（folder.changed）→ 以结构事件优先级合并刷新文件夹树 */
+  refreshFoldersForStructure(): void;
   /** 全局列表隐藏集变更（SSE 负载为完整快照）→ 更新隐藏集并重查列表 */
   onGlobalFilterChanged(filter: GlobalFilter): void;
   /** 锁集变更（SSE 负载为名称快照）→ 更新锁集并重查列表 */
@@ -661,8 +663,9 @@ export const useLibraryStore = defineStore('library', () => {
         break;
       }
       case 'folder.changed':
-        // 目录结构变化（本端操作/外部进程/对账兜底）：重拉文件夹树；与骨架成员和分类/标签计数无关
-        taxonomyHooks?.refreshFolders();
+        // 目录结构变化（本端操作/外部进程/对账兜底）：走结构事件合并刷新；
+        // 与骨架成员和分类/标签计数无关
+        taxonomyHooks?.refreshFoldersForStructure();
         break;
       case 'library.updated':
         // 改库显示名广播（本端 PATCH 的回声或其他客户端发起）：就地对齐库信息

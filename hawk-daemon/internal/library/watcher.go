@@ -11,16 +11,46 @@ import (
 	"github.com/fsnotify/fsnotify"
 )
 
+const renamePairTimeout = 300 * time.Millisecond
+
+type pendingRename struct {
+	stamp time.Time
+	dir   bool
+}
+
+type watcherJobKind uint8
+
+const (
+	watcherJobUpsert watcherJobKind = iota
+	watcherJobWatch
+	watcherJobDelete
+	watcherJobMove
+	watcherJobDirMove
+	watcherJobRescan
+	watcherJobReindex
+)
+
+type watcherJob struct {
+	kind   watcherJobKind
+	abs    string
+	oldAbs string
+}
+
 type watcher struct {
 	fw  *fsnotify.Watcher
 	lib *Library
 
 	done chan struct{}
+	jobs chan watcherJob
 	wg   sync.WaitGroup
 
 	mu             sync.Mutex
-	pendingRenames map[string]time.Time
+	pendingRenames map[string]pendingRename
 	debounce       map[string]*time.Timer
+	overflowQueued bool
+
+	dirMu       sync.Mutex
+	directories map[string]struct{}
 }
 
 func (l *Library) startWatcher() {
@@ -33,15 +63,21 @@ func (l *Library) startWatcher() {
 		fw:             fw,
 		lib:            l,
 		done:           make(chan struct{}),
-		pendingRenames: map[string]time.Time{},
+		jobs:           make(chan watcherJob, 4096),
+		pendingRenames: map[string]pendingRename{},
 		debounce:       map[string]*time.Timer{},
+		directories:    map[string]struct{}{},
 	}
-	w.addRecursive(l.Paths.Root, true)
+	w.addRecursive(l.Paths.Root)
 	l.watcher = w
-	w.wg.Add(1)
+	w.wg.Add(2)
 	go func() {
 		defer w.wg.Done()
 		w.loop()
+	}()
+	go func() {
+		defer w.wg.Done()
+		w.workLoop()
 	}()
 }
 
@@ -66,12 +102,70 @@ func (w *watcher) loop() {
 				return
 			}
 			if err != nil {
-				// 事件丢失：全库兜底扫描。
+				// 事件丢失：在已排队事件之后强制重算哈希，覆盖同 stat 的内容写入。
 				w.lib.setQueueOverflow()
-				w.lib.RequestRescan("")
+				w.enqueue(watcherJob{kind: watcherJobReindex})
 			}
 		}
 	}
+}
+
+// workLoop 串行应用文件事件；哈希、SQLite 与目录扫描不阻塞 fsnotify 接收循环。
+func (w *watcher) workLoop() {
+	for {
+		select {
+		case <-w.done:
+			return
+		case job := <-w.jobs:
+			switch job.kind {
+			case watcherJobUpsert:
+				w.lib.UpsertPath(job.abs)
+			case watcherJobWatch:
+				w.addRecursive(job.abs)
+			case watcherJobDelete:
+				w.lib.DeletePath(job.abs)
+			case watcherJobMove:
+				w.lib.MovePath(job.oldAbs, job.abs)
+			case watcherJobDirMove:
+				w.lib.DirMove(job.oldAbs, job.abs)
+			case watcherJobRescan:
+				w.lib.RequestRescan(job.abs)
+			case watcherJobReindex:
+				w.lib.RequestScan(true)
+			}
+		}
+	}
+}
+
+// enqueue 不阻塞事件接收。队列满时丢弃当前增量事件，并在队尾补一轮全库扫描收敛。
+func (w *watcher) enqueue(job watcherJob) {
+	select {
+	case <-w.done:
+		return
+	default:
+	}
+	select {
+	case w.jobs <- job:
+		return
+	default:
+	}
+
+	w.mu.Lock()
+	if w.overflowQueued {
+		w.mu.Unlock()
+		return
+	}
+	w.overflowQueued = true
+	w.mu.Unlock()
+	go func() {
+		select {
+		case w.jobs <- watcherJob{kind: watcherJobReindex}:
+		case <-w.done:
+		}
+		w.mu.Lock()
+		w.overflowQueued = false
+		w.mu.Unlock()
+	}()
 }
 
 func (w *watcher) handle(event fsnotify.Event) {
@@ -94,32 +188,61 @@ func (w *watcher) handle(event fsnotify.Event) {
 
 	switch {
 	case event.Has(fsnotify.Create):
-		if info, err := os.Stat(abs); err == nil && info.IsDir() {
-			w.addRecursive(abs, false)
-			w.lib.Bus.Publish(EventFolderChanged, map[string]string{"reason": "external"})
-			w.lib.RequestRescan(rel)
-			return
-		}
-		if old, paired := w.pairRename(); paired {
-			w.lib.MovePath(old, abs)
-			return
-		}
-		w.lib.UpsertPath(abs)
+		w.handleCreate(abs)
 	case event.Has(fsnotify.Write), event.Has(fsnotify.Chmod):
 		if info, err := os.Stat(abs); err == nil && info.IsDir() {
 			return
 		}
 		w.scheduleUpsert(abs)
 	case event.Has(fsnotify.Remove):
-		w.lib.DeletePath(abs)
+		if w.forgetDirectories(abs) {
+			w.notifyFolderChanged()
+		}
+		w.enqueue(watcherJob{kind: watcherJobDelete, abs: abs})
 	case event.Has(fsnotify.Rename):
 		if _, err := os.Stat(abs); err == nil {
-			// macOS 的新路径也会发 Rename：按存在即入库处理。
-			w.lib.UpsertPath(abs)
+			// macOS 的新路径也会发 Rename：与 Create 共用配对/入库逻辑。
+			w.handleCreate(abs)
 			return
 		}
-		w.rememberRename(abs)
+		isDir := w.isDirectory(abs)
+		if isDir {
+			// 目录已从磁盘消失，先让客户端刷新目录树；索引清理可继续等 rename 配对结果。
+			w.notifyFolderChanged()
+		}
+		w.rememberRename(abs, isDir)
 	}
+}
+
+func (w *watcher) handleCreate(abs string) {
+	info, err := os.Stat(abs)
+	if err != nil {
+		return
+	}
+	isDir := info.IsDir()
+	old, paired := w.pairRename(isDir)
+	if isDir {
+		w.notifyFolderChanged()
+		if paired {
+			w.renameDirectories(old, abs)
+		}
+		w.enqueue(watcherJob{kind: watcherJobWatch, abs: abs})
+		if paired {
+			w.enqueue(watcherJob{kind: watcherJobDirMove, oldAbs: old, abs: abs})
+			return
+		}
+		rel, ok := w.lib.Paths.ToRelative(abs)
+		if ok {
+			w.enqueue(watcherJob{kind: watcherJobRescan, abs: rel})
+		}
+		return
+	}
+	if paired {
+		w.enqueue(watcherJob{kind: watcherJobMove, oldAbs: old, abs: abs})
+		return
+	}
+	// Create 常紧跟多个 Write；同走 400ms 防抖，避免对同一文件重复完整哈希。
+	w.scheduleUpsert(abs)
 }
 
 func (w *watcher) scheduleUpsert(abs string) {
@@ -136,43 +259,66 @@ func (w *watcher) scheduleUpsert(abs string) {
 			return
 		default:
 		}
-		w.lib.UpsertPath(abs)
+		w.enqueue(watcherJob{kind: watcherJobUpsert, abs: abs})
 	})
 	w.mu.Unlock()
 }
 
-func (w *watcher) rememberRename(abs string) {
+func (w *watcher) rememberRename(abs string, isDir bool) {
+	stamp := time.Now()
 	w.mu.Lock()
-	w.pendingRenames[abs] = time.Now()
+	w.pendingRenames[abs] = pendingRename{stamp: stamp, dir: isDir}
 	w.mu.Unlock()
-	time.AfterFunc(700*time.Millisecond, func() {
+	time.AfterFunc(renamePairTimeout, func() {
 		w.mu.Lock()
-		stamp, ok := w.pendingRenames[abs]
-		delete(w.pendingRenames, abs)
-		w.mu.Unlock()
-		if ok && time.Since(stamp) >= 700*time.Millisecond {
-			w.lib.DeletePath(abs)
+		current, ok := w.pendingRenames[abs]
+		if ok && current.stamp.Equal(stamp) {
+			delete(w.pendingRenames, abs)
+		} else {
+			ok = false
 		}
+		w.mu.Unlock()
+		if !ok {
+			return
+		}
+		if _, err := os.Stat(abs); err == nil {
+			// 超时前原路径已重建：Create/Write 负责入库，不删除新内容。
+			return
+		}
+		select {
+		case <-w.done:
+			return
+		default:
+		}
+		if isDir {
+			w.forgetDirectories(abs)
+		}
+		w.enqueue(watcherJob{kind: watcherJobDelete, abs: abs})
 	})
 }
 
-func (w *watcher) pairRename() (string, bool) {
+func (w *watcher) pairRename(isDir bool) (string, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	now := time.Now()
 	var chosen string
 	var chosenStamp time.Time
-	for old, stamp := range w.pendingRenames {
-		if now.Sub(stamp) > 700*time.Millisecond {
-			delete(w.pendingRenames, old)
+	for old, pending := range w.pendingRenames {
+		if now.Sub(pending.stamp) > renamePairTimeout {
+			// 留给对应的超时定时器删除；此处提前删掉会吞掉兜底删除。
+			continue
+		}
+		if pending.dir != isDir {
 			continue
 		}
 		if _, err := os.Stat(old); err == nil {
+			// 原路径已被其他文件占用，不再是可配对的旧端。
+			delete(w.pendingRenames, old)
 			continue
 		}
-		if chosen == "" || stamp.Before(chosenStamp) {
+		if chosen == "" || pending.stamp.Before(chosenStamp) {
 			chosen = old
-			chosenStamp = stamp
+			chosenStamp = pending.stamp
 		}
 	}
 	if chosen != "" {
@@ -182,7 +328,7 @@ func (w *watcher) pairRename() (string, bool) {
 	return "", false
 }
 
-func (w *watcher) addRecursive(root string, initial bool) {
+func (w *watcher) addRecursive(root string) {
 	_ = filepath.WalkDir(root, func(abs string, d os.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return nil
@@ -197,9 +343,58 @@ func (w *watcher) addRecursive(root string, initial bool) {
 		if rel != "" && rel != internalName && !strings.HasPrefix(rel, TrashPrefix) && IsHidden(rel) {
 			return filepath.SkipDir
 		}
-		_ = w.fw.Add(abs)
+		if err := w.fw.Add(abs); err == nil {
+			w.dirMu.Lock()
+			w.directories[filepath.Clean(abs)] = struct{}{}
+			w.dirMu.Unlock()
+		}
 		return nil
 	})
+}
+
+func (w *watcher) isDirectory(abs string) bool {
+	w.dirMu.Lock()
+	defer w.dirMu.Unlock()
+	_, ok := w.directories[filepath.Clean(abs)]
+	return ok
+}
+
+// renameDirectories 跟随库内目录移动更新自有路径簿记；Windows 的 fsnotify 会同步迁移实际 watch，
+// 其他平台由随后的 addRecursive 重建。旧路径在改名后已不存在，不能逐个 Remove。
+func (w *watcher) renameDirectories(oldAbs, newAbs string) {
+	w.dirMu.Lock()
+	defer w.dirMu.Unlock()
+	oldAbs = filepath.Clean(oldAbs)
+	newAbs = filepath.Clean(newAbs)
+	prefix := oldAbs + string(filepath.Separator)
+	for path := range w.directories {
+		if path != oldAbs && !strings.HasPrefix(path, prefix) {
+			continue
+		}
+		delete(w.directories, path)
+		w.directories[newAbs+strings.TrimPrefix(path, oldAbs)] = struct{}{}
+	}
+}
+
+func (w *watcher) forgetDirectories(abs string) bool {
+	w.dirMu.Lock()
+	defer w.dirMu.Unlock()
+	abs = filepath.Clean(abs)
+	prefix := abs + string(filepath.Separator)
+	existed := false
+	for path := range w.directories {
+		if path != abs && !strings.HasPrefix(path, prefix) {
+			continue
+		}
+		existed = true
+		_ = w.fw.Remove(path)
+		delete(w.directories, path)
+	}
+	return existed
+}
+
+func (w *watcher) notifyFolderChanged() {
+	w.lib.PublishFolderChanged()
 }
 
 func isConfigFile(base string) bool {

@@ -89,11 +89,16 @@ main: 打开 Library（建 .hawk、读 config、SQLite load_all、内存索引�
 ### 外部文件变更
 
 ```text
-fsnotify → 防抖/rename 配对 → UpsertPath/DeletePath/MovePath
-  → writeMu 内更新索引与 SQLite → SSE item.* / folder.changed
+fsnotify → 防抖/文件与目录分类 rename 配对 → 有界串行任务队列
+  → UpsertPath / DeletePath（精确路径 + 目录前缀）/ MovePath / DirMove
+  → writeMu 内更新索引、批量写入 SQLite → SSE item.* / folder.changed
 ```
 
-扫描作为监听漏事件的兜底；队列溢出用全库扫描收敛。
+目录级 Remove/Rename 立即进入 `folder.changed` 合并窗口：首条广播、200ms 内后续事件合并为一次尾随广播；
+索引删除最多等待 300ms 的 rename 配对判定。`folder/list` 每次请求只计算一次全库文件夹计数。
+耗时的哈希、递归目录注册不在 fsnotify 接收循环执行。扫描请求在运行期间合并为最多一轮后续扫描；
+扫描采集后发生位置变更时跳过旧快照的消失对账，哈希结果应用前重新校验 stat。
+扫描作为监听漏事件的兜底；队列溢出在已排队任务后用全库强制哈希扫描收敛。
 
 ### API 写入
 

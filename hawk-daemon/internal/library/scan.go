@@ -46,7 +46,12 @@ func (l *Library) RunScan(opts scanOptions) error {
 		if !ok {
 			return fmt.Errorf("非法扫描路径: %s", opts.Scope)
 		}
-		if info, err := os.Stat(abs); err != nil || !info.IsDir() {
+		info, err := os.Stat(abs)
+		if os.IsNotExist(err) {
+			// 创建后立刻移走/删除是正常事件序列，延迟补扫直接收敛，不置坏整个库。
+			return nil
+		}
+		if err != nil || !info.IsDir() {
 			return fmt.Errorf("文件夹不存在: %s", opts.Scope)
 		}
 	}
@@ -57,6 +62,7 @@ func (l *Library) RunScan(opts scanOptions) error {
 	l.Startup.SetProgress("scan", 0, 0)
 	l.PublishTaskProgress("index", "scan", 0, 0)
 
+	generation := l.locationGeneration.Load()
 	files, walkIncomplete := l.collectFiles(opts.Scope)
 	locations := l.Index.LocationInfo()
 	seen := make(map[string]struct{}, len(files))
@@ -87,6 +93,11 @@ func (l *Library) RunScan(opts scanOptions) error {
 	for _, result := range results {
 		if result.Err != nil {
 			// 读取失败不摘除已有位置；下一轮扫描重试。
+			continue
+		}
+		info, err := os.Stat(result.File.Abs)
+		if err != nil || info.IsDir() || info.Size() != result.File.Size || UnixMillis(info.ModTime()) != result.File.Mtime {
+			// 哈希期间文件已被改写/移动：旧结果不得覆盖 watcher 已应用的新状态。
 			continue
 		}
 		l.writeMu.Lock()
@@ -126,7 +137,7 @@ func (l *Library) RunScan(opts scanOptions) error {
 		l.writeMu.Unlock()
 	}
 
-	if !walkIncomplete {
+	if !walkIncomplete && generation == l.locationGeneration.Load() {
 		l.writeMu.Lock()
 		for rel := range l.Index.LocationInfo() {
 			if opts.Scope != "" && !pathInScope(rel, opts.Scope) {
@@ -169,7 +180,7 @@ func (l *Library) RunScan(opts scanOptions) error {
 			l.Bus.Publish(EventItemsUpdated, map[string]any{"items": items})
 		}
 	}
-	l.Bus.Publish(EventFolderChanged, map[string]string{"reason": "external"})
+	l.PublishFolderChanged()
 
 	stats := ScanStats{
 		StartedUnixMS: startedMS,
@@ -394,21 +405,68 @@ func pathInScope(rel, scope string) bool {
 	return rel == scope || strings.HasPrefix(rel, scope+"/")
 }
 
-// requestScan 异步触发一轮扫描。
+// RequestScan 异步触发扫描。运行期间到达的请求合并为最多一轮后续扫描。
 func (l *Library) RequestScan(full bool) {
-	go func() {
-		if err := l.RunScan(scanOptions{Full: full}); err != nil {
-			l.Startup.Fail(err.Error())
-		}
-	}()
+	l.requestScan(scanOptions{Full: full})
 }
 
 func (l *Library) RequestRescan(scope string) {
+	l.requestScan(scanOptions{ForceWalk: true, Scope: scope})
+}
+
+func (l *Library) requestScan(opts scanOptions) {
+	l.scanRequestMu.Lock()
+	if l.scanStopped {
+		l.scanRequestMu.Unlock()
+		return
+	}
+	if l.scanRunning {
+		l.scanPending = mergeScanOptions(l.scanPending, opts)
+		l.scanRequestMu.Unlock()
+		return
+	}
+	l.scanRunning = true
+	l.stopWG.Add(1)
+	l.scanRequestMu.Unlock()
 	go func() {
-		if err := l.RunScan(scanOptions{ForceWalk: true, Scope: scope}); err != nil {
-			l.Startup.Fail(err.Error())
-		}
+		defer l.stopWG.Done()
+		l.runRequestedScans(opts)
 	}()
+}
+
+func mergeScanOptions(pending *scanOptions, next scanOptions) *scanOptions {
+	if pending == nil {
+		return &next
+	}
+	merged := scanOptions{
+		Full:      pending.Full || next.Full,
+		ForceWalk: pending.ForceWalk || next.ForceWalk,
+		Scope:     next.Scope,
+	}
+	if pending.Scope != next.Scope {
+		// 不同子树无法安全合并成其中一个，下一轮用全库扫描覆盖两者。
+		merged.Scope = ""
+	}
+	return &merged
+}
+
+func (l *Library) runRequestedScans(opts scanOptions) {
+	for {
+		if err := l.RunScan(opts); err != nil {
+			// 启动首轮由 initialScan 负责置错；后台竞态/IO 错误不能将可用库切成错误态。
+			fmt.Fprintf(os.Stderr, "后台扫描失败: %v\n", err)
+		}
+		l.scanRequestMu.Lock()
+		if l.scanStopped || l.scanPending == nil {
+			l.scanPending = nil
+			l.scanRunning = false
+			l.scanRequestMu.Unlock()
+			return
+		}
+		opts = *l.scanPending
+		l.scanPending = nil
+		l.scanRequestMu.Unlock()
+	}
 }
 
 // NumCPU 是给状态输出用的稳定并发度。

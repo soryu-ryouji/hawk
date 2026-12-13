@@ -86,6 +86,7 @@ describe('taxonomy 锁判定', () => {
     registerTaxonomyHooks({
       refreshTaxonomy: () => {},
       refreshFolders: () => {},
+      refreshFoldersForStructure: () => {},
       onGlobalFilterChanged: () => {},
       onLocksChanged: () => {},
       onLockedView: () => {

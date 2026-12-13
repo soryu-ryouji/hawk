@@ -258,20 +258,28 @@ func (m *MetadataDB) SaveBatch(items []*Item) error {
 func (m *MetadataDB) Save(item *Item) error { return m.SaveBatch([]*Item{item}) }
 
 // Delete 删除一条素材及其子表。
-func (m *MetadataDB) Delete(id string) error {
+func (m *MetadataDB) Delete(id string) error { return m.DeleteBatch([]string{id}) }
+
+// DeleteBatch 在一个事务中删除一批素材及其子表。
+func (m *MetadataDB) DeleteBatch(ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
 	tx, err := m.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, statement := range []string{
-		"DELETE FROM items WHERE hash=?1",
-		"DELETE FROM paths WHERE hash=?1",
-		"DELETE FROM tags WHERE hash=?1",
-		"DELETE FROM categories WHERE hash=?1",
-	} {
-		if _, err := tx.Exec(statement, id); err != nil {
-			return err
+	for _, id := range ids {
+		for _, statement := range []string{
+			"DELETE FROM items WHERE hash=?1",
+			"DELETE FROM paths WHERE hash=?1",
+			"DELETE FROM tags WHERE hash=?1",
+			"DELETE FROM categories WHERE hash=?1",
+		} {
+			if _, err := tx.Exec(statement, id); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()
