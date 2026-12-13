@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-// 侧栏维度行组件的渲染测试：隐藏标记、右键菜单条目、v-if/v-else 链回归
+// 侧栏维度行组件的渲染测试：隐藏标记、右键菜单条目、v-if/v-else 链回归、删除确认框
 //（FolderTreeNode 名称与重命名输入框的互斥曾因插入图标被破坏，此处固化）。
 // api 层整体 mock（组件测试只关心交互分支）；stores 用真实 pinia 预置状态。
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
+import { nextTick } from 'vue';
 
 // jsdom 无 matchMedia；library store 浏览器端分支（useMediaQuery）需要
 window.matchMedia =
@@ -25,6 +26,13 @@ const mocks = vi.hoisted(() => ({
   globalFilterSet: vi.fn(() => Promise.resolve()),
   globalFilterList: vi.fn(() => Promise.resolve({ folders: [], categories: [], tags: [] })),
   openFolder: vi.fn(() => Promise.resolve()),
+  folderDelete: vi.fn(() => Promise.resolve()),
+  folderList: vi.fn(() => Promise.resolve({ path: '', name: '', children: [], modification_time: 0, count: 0 })),
+  categoryDelete: vi.fn(() => Promise.resolve()),
+  tagDelete: vi.fn(() => Promise.resolve()),
+  categoryList: vi.fn(() => Promise.resolve([])),
+  tagList: vi.fn(() => Promise.resolve([])),
+  itemList: vi.fn(() => Promise.resolve({ items: [], total: 0 })),
 }));
 vi.mock('@/shared/api/endpoints', () => ({ api: mocks }));
 // Electron 壳分支：hasShell 置真，openFolder 用 spy 断言（其余方法 no-op）
@@ -51,6 +59,17 @@ async function openMenu(wrapper: ReturnType<typeof mount>, selector: string) {
   return useContextMenu().state.items.filter((i) => !i.separator);
 }
 
+/** 确认框按钮（ConfirmDialog 传送到 body） */
+function dialogButton(text: string): HTMLButtonElement {
+  const found = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => button.textContent?.trim() === text);
+  expect(found, `确认框按钮 ${text}`).toBeDefined();
+  return found!;
+}
+
+function cleanupDom() {
+  document.body.innerHTML = '';
+}
+
 beforeEach(() => {
   setActivePinia(createPinia());
   // 菜单为模块级单例：重置 items，避免上一用例残留污染断言
@@ -58,7 +77,16 @@ beforeEach(() => {
   useContextMenu().close();
   globalFilterSet.mockClear();
   mocks.globalFilterList.mockClear();
+  mocks.folderDelete.mockClear();
+  mocks.folderList.mockClear();
+  mocks.categoryDelete.mockClear();
+  mocks.tagDelete.mockClear();
+  mocks.categoryList.mockClear();
+  mocks.tagList.mockClear();
+  mocks.itemList.mockClear();
 });
+
+afterEach(cleanupDom);
 
 describe('TaxonomyRow', () => {
   function mountRow(props: { kind: 'category' | 'tag'; name: string }) {
@@ -99,6 +127,25 @@ describe('TaxonomyRow', () => {
     const wrapper = mountRow({ kind: 'category', name: '海报' });
     const items = await openMenu(wrapper, '.tax-row');
     expect(items).toEqual([]);
+  });
+
+  it('删除分类走应用内确认框：取消不删，确认后才调用 categoryDelete', async () => {
+    const wrapper = mountRow({ kind: 'category', name: '海报' });
+    (await openMenu(wrapper, '.tax-row')).find((i) => i.label === '删除分类')!.action!();
+    await nextTick();
+
+    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('删除分类「海报」？');
+    expect(mocks.categoryDelete).not.toHaveBeenCalled();
+
+    dialogButton('取消').click();
+    await nextTick();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(mocks.categoryDelete).not.toHaveBeenCalled();
+
+    (await openMenu(wrapper, '.tax-row')).find((i) => i.label === '删除分类')!.action!();
+    await nextTick();
+    dialogButton('删除分类').click();
+    await vi.waitFor(() => expect(mocks.categoryDelete).toHaveBeenCalledWith('海报'));
   });
 });
 
@@ -147,5 +194,24 @@ describe('FolderTreeNode', () => {
     expect(open).toBeTruthy();
     open!.action!();
     expect(mocks.openFolder).toHaveBeenCalledWith('素材堆');
+  });
+
+  it('删除文件夹走应用内确认框：取消不删，确认后才调用 folderDelete', async () => {
+    const wrapper = mountNode(makeNode());
+    (await openMenu(wrapper, '.node')).find((i) => i.label === '删除（移入回收站）')!.action!();
+    await nextTick();
+
+    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('删除文件夹「素材堆」？');
+    expect(mocks.folderDelete).not.toHaveBeenCalled();
+
+    dialogButton('取消').click();
+    await nextTick();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(mocks.folderDelete).not.toHaveBeenCalled();
+
+    (await openMenu(wrapper, '.node')).find((i) => i.label === '删除（移入回收站）')!.action!();
+    await nextTick();
+    dialogButton('移入回收站').click();
+    await vi.waitFor(() => expect(mocks.folderDelete).toHaveBeenCalledWith('素材堆'));
   });
 });

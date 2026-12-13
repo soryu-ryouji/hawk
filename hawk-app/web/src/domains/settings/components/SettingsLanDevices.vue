@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useLanStore } from '@/domains/lan';
 import { useConnectionLabel } from '@/shared/connection';
 import Icon from '@/shared/ui/Icon.vue';
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue';
 import type { LanPeerProfile } from '@/shared/types';
 
 interface DeviceRow {
@@ -21,6 +22,8 @@ const devicesOpen = ref(false);
 const busyId = ref<string | null>(null);
 const error = ref('');
 const notice = ref('');
+/** 待忘记的设备（null = 未打开确认框） */
+const pendingForget = ref<DeviceRow | null>(null);
 
 const devices = computed<DeviceRow[]>(() =>
   lanStore.saved
@@ -50,8 +53,15 @@ function toggleDevices(): void {
   }
 }
 
-async function removeDevice(device: DeviceRow): Promise<void> {
-  if (!window.confirm('停止与「' + device.name + '」的连接并忘记此设备？')) {
+function removeDevice(device: DeviceRow): void {
+  error.value = '';
+  pendingForget.value = device;
+}
+
+async function confirmForgetDevice(): Promise<void> {
+  const device = pendingForget.value;
+  pendingForget.value = null;
+  if (!device) {
     return;
   }
   busyId.value = device.id;
@@ -110,6 +120,16 @@ async function connectDevice(device: DeviceRow): Promise<void> {
       <p v-if="notice" class="ok">{{ notice }}</p>
       <p v-if="error" class="error">{{ error }}</p>
     </div>
+
+    <ConfirmDialog
+      v-if="pendingForget"
+      title="忘记设备？"
+      :description="`停止与「${pendingForget.name}」的连接，并从已配对设备中移除。`"
+      confirm-text="忘记设备"
+      danger
+      @confirm="confirmForgetDevice"
+      @cancel="pendingForget = null"
+    />
   </section>
 </template>
 <style src="./settings-shared.css"></style>

@@ -679,11 +679,12 @@ try {
   }, 10_000).catch(() => '');
   check('重命名后视图跟随', viewFollows, '灵感库');
 
-  // 删除分类（覆写 confirm）→ 赋值清除、视图回全部
-  await evaljs(`window.confirm = () => true`);
+  // 删除分类（应用内确认框）→ 赋值清除、视图回全部
   await evaljs(`[...document.querySelectorAll('.sidebar .tax-row')].find((r) => r.dataset.name === '灵感库')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 60, clientY: 60 }))`);
   await waitFor(async () => evaljs(`!!document.querySelector('.menu')`), 5_000);
   await evaljs(`[...document.querySelectorAll('.menu .item')].find((b) => b.textContent.includes('删除分类'))?.click()`);
+  await waitFor(async () => evaljs(`!!document.querySelector('[role="dialog"]')`), 5_000);
+  await evaljs(`[...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent.trim() === '删除分类')?.click()`);
   const deleteOk = await waitFor(async () => {
     const id = await evaljs(idByName(catTarget));
     if (!id) return null;

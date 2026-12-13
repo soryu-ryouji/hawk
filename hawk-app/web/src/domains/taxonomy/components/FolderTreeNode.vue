@@ -9,6 +9,7 @@ import { useContextMenu } from '@/shared/composables/useContextMenu';
 import { isItemsDrag, itemsDragOver, readItemsDrop, isFilesDrag, filesDragOver, droppedEntries } from '@/shared/lib/dnd';
 import { hasShell, shell, fileManagerName } from '@/shared/lib/platform';
 import Icon from '@/shared/ui/Icon.vue';
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue';
 import type { FolderNode } from '@/shared/types';
 
 // 输入框自动聚焦指令（<script setup> 中以 vFocus 局部变量形式注册）
@@ -28,6 +29,8 @@ const menu = useContextMenu();
 const expanded = ref(props.depth < 1);
 const editing = ref<false | 'rename' | 'create'>(false);
 const editText = ref('');
+/** 删除确认（应用内对话框，与清空回收站/重复图片等一致；不用原生 confirm） */
+const deleteOpen = ref(false);
 
 /** 全局列表隐藏标记（右键菜单文案与行尾 eyeOff 图标共用） */
 const hidden = computed(() => taxonomy.isHidden('folder', props.node.path));
@@ -153,15 +156,17 @@ function onContextMenu(e: MouseEvent) {
       {
         label: '删除（移入回收站）',
         danger: true,
-        action: () => {
-          if (window.confirm(`删除文件夹「${props.node.name}」？其中素材将一并移入回收站。`)) {
-            void taxonomy.folderDelete(props.node.path);
-          }
-        },
+        action: () => (deleteOpen.value = true),
       },
     ],
     e,
   );
+}
+
+/** 删除文件夹（确认框确认后执行）：其中素材按位置移入回收站 */
+function confirmDelete() {
+  deleteOpen.value = false;
+  void taxonomy.folderDelete(props.node.path);
 }
 
 // ---- 素材/外部文件拖入（网格 → 文件夹；Finder → 文件夹）：enter/leave 成对计数防子元素间闪烁 ----
@@ -236,6 +241,16 @@ function onDrop(e: DragEvent) {
     <template v-if="expanded || forcedExpand">
       <FolderTreeNode v-for="child in node.children" :key="child.path" :node="child" :depth="depth + 1" :filter="filter" />
     </template>
+
+    <ConfirmDialog
+      v-if="deleteOpen"
+      :title="`删除文件夹「${node.name}」？`"
+      description="其中素材将一并移入回收站，之后仍可从回收站恢复。"
+      confirm-text="移入回收站"
+      danger
+      @confirm="confirmDelete"
+      @cancel="deleteOpen = false"
+    />
   </div>
 </template>
 

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useLibraryStore } from '@/domains/library';
 import { refreshCache } from '@/domains/library';
 import { useTaxonomyStore } from '@/domains/taxonomy';
 import { useContextMenu } from '@/shared/composables/useContextMenu';
 import Icon from '@/shared/ui/Icon.vue';
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue';
 
 // 侧栏分类/标签共用的行组件：两者结构完全相同（图标/名称/计数/右键菜单/拖入高亮），
 // 仅 kind 相关的图标、菜单文案与 API 不同。拖拽 enter/leave/drop 由 Sidebar 容器级委托
@@ -22,6 +23,10 @@ const emit = defineEmits<{ rename: [name: string] }>();
 const store = useLibraryStore();
 const taxonomy = useTaxonomyStore();
 const menu = useContextMenu();
+
+const kindLabel = computed(() => (props.kind === 'category' ? '分类' : '标签'));
+/** 删除确认（应用内对话框，与清空回收站/重复图片等一致；不用原生 confirm） */
+const deleteOpen = ref(false);
 
 /** 全局列表隐藏标记（行尾 eyeOff 图标与右键菜单文案共用） */
 const hidden = computed(() => taxonomy.isHidden(props.kind, props.name));
@@ -67,7 +72,6 @@ function onContextMenu(e: MouseEvent) {
   if (store.viewerMode) {
     return;
   }
-  const kindLabel = props.kind === 'category' ? '分类' : '标签';
   menu.open(
     [
       { label: '重命名', action: () => emit('rename', props.name) },
@@ -78,24 +82,26 @@ function onContextMenu(e: MouseEvent) {
       },
       {
         label: '刷新缓存',
-        title: `修复该${kindLabel}下素材缺失的宽高/缩略图/调色板，并清除源文件已删除的残留条目`,
+        title: `修复该${kindLabel.value}下素材缺失的宽高/缩略图/调色板，并清除源文件已删除的残留条目`,
         action: () => void refreshCache(props.kind, props.name),
       },
       { separator: true, label: '' },
       ...lockMenuItems(),
       { separator: true, label: '' },
       {
-        label: `删除${kindLabel}`,
+        label: `删除${kindLabel.value}`,
         danger: true,
-        action: () => {
-          if (window.confirm(`删除${kindLabel}「${props.name}」？全部素材的该${kindLabel}将被清除。`)) {
-            void (props.kind === 'category' ? taxonomy.categoryDelete(props.name) : taxonomy.tagDelete(props.name));
-          }
-        },
+        action: () => (deleteOpen.value = true),
       },
     ],
     e,
   );
+}
+
+/** 删除确认：清空侧栏该维度（素材本身不删除） */
+function confirmDelete() {
+  deleteOpen.value = false;
+  void (props.kind === 'category' ? taxonomy.categoryDelete(props.name) : taxonomy.tagDelete(props.name));
 }
 </script>
 
@@ -107,6 +113,16 @@ function onContextMenu(e: MouseEvent) {
     <Icon v-else-if="locked" name="unlock" :size="12" class="tax-hidden" />
     <Icon v-if="hidden" name="eyeOff" :size="12" class="tax-hidden" />
     <span class="tax-count">{{ count }}</span>
+
+    <ConfirmDialog
+      v-if="deleteOpen"
+      :title="`删除${kindLabel}「${name}」？`"
+      :description="`全部素材的该${kindLabel}将被清除，素材本身不会被删除。`"
+      :confirm-text="`删除${kindLabel}`"
+      danger
+      @confirm="confirmDelete"
+      @cancel="deleteOpen = false"
+    />
   </div>
 </template>
 

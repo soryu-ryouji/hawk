@@ -6,6 +6,7 @@ import { shell } from '@/shared/lib/platform';
 import { errorText } from '@/shared/lib/storeUtil';
 import { useLanSettingsStore, type LanAccessKey } from '../lanSettings';
 import Icon from '@/shared/ui/Icon.vue';
+import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue';
 import LanKeyDialog from './LanKeyDialog.vue';
 
 const lan = useLanSettingsStore();
@@ -13,6 +14,8 @@ const addresses = ref<string[]>([]);
 const error = ref('');
 const busyId = ref<string | null>(null);
 const dialog = ref<{ existing: LanAccessKey | null } | null>(null);
+/** 待删除的密钥（null = 未打开确认框） */
+const pendingRemove = ref<LanAccessKey | null>(null);
 
 const urls = computed(() => addresses.value.map((addr) => 'http://' + addr + ':' + lan.peerPort));
 const keys = computed(() => [...lan.keys].sort((a, b) => b.created_at_ms - a.created_at_ms));
@@ -37,8 +40,15 @@ function openView(key: LanAccessKey): void {
   dialog.value = { existing: key };
 }
 
-async function removeKey(key: LanAccessKey): Promise<void> {
-  if (!window.confirm('删除「' + key.label + '」？使用该密钥的设备将立即失去访问。')) {
+function removeKey(key: LanAccessKey): void {
+  error.value = '';
+  pendingRemove.value = key;
+}
+
+async function confirmRemoveKey(): Promise<void> {
+  const key = pendingRemove.value;
+  pendingRemove.value = null;
+  if (!key) {
     return;
   }
   busyId.value = key.id;
@@ -90,6 +100,16 @@ function formatDate(ms: number): string {
     </div>
 
     <LanKeyDialog v-if="dialog" :existing="dialog.existing" :default-name="defaultName" :urls="urls" :library-id="lan.targetLibraryId" @close="dialog = null" />
+
+    <ConfirmDialog
+      v-if="pendingRemove"
+      title="删除连接密钥？"
+      :description="`「${pendingRemove.label}」将被删除，使用该密钥的设备将立即失去访问。`"
+      confirm-text="删除密钥"
+      danger
+      @confirm="confirmRemoveKey"
+      @cancel="pendingRemove = null"
+    />
   </section>
 </template>
 
