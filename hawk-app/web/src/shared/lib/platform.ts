@@ -38,6 +38,7 @@ const noopShell: NonNullable<Window['hawkShell']> = {
   pickCacheDir: async () => null,
   changeCacheDir: async () => '浏览器端不支持',
   plugins: async () => ({ list: [] }),
+  runPlugin: unavailableLanAdmin,
   changePlugin: unavailableLanAdmin,
   copyMcpConfig: unavailableLanAdmin,
   aiSearch: unavailableLanAdmin,

@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { PluginHost } from './host';
 import { startMcp } from './mcp';
 import { type Target } from './library';
 
@@ -27,6 +28,7 @@ it('标准 MCP 客户端可直接访问当前本地库，拒绝网页来源及�
     () => current,
     'fixture',
     () => undefined,
+    new PluginHost(),
     0,
   );
   const url = new URL('http://127.0.0.1:' + service.port + '/mcp');
@@ -36,7 +38,13 @@ it('标准 MCP 客户端可直接访问当前本地库，拒绝网页来源及�
     expect((await fetch(url)).status).toBe(401);
     expect((await fetch(url, { headers: { ...headers, Origin: 'https://example.org' } })).status).toBe(403);
     await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers } }));
-    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['hawk_search', 'hawk_thumbnail', 'hawk_organize']);
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual([
+      'hawk_search',
+      'hawk_thumbnail',
+      'hawk_organize',
+      'hawk_list_commands',
+      'hawk_run_command',
+    ]);
     const result = await client.callTool({ name: 'hawk_search', arguments: {} });
     expect(JSON.stringify(result)).toContain('图片');
     expect(JSON.stringify(result)).not.toMatch(/私密备注|不可外传|admin-only/);
@@ -46,7 +54,7 @@ it('标准 MCP 客户端可直接访问当前本地库，拒绝网页来源及�
     await update('a');
     expect(write).toHaveBeenCalledOnce();
     current = { ...current, id: 'different-library', credential: 'different-local' };
-    expect((await client.listTools()).tools).toHaveLength(3);
+    expect((await client.listTools()).tools).toHaveLength(5);
     current = { ...current, remote: true };
     expect((await fetch(url, { method: 'POST', headers })).status).toBe(403);
   } finally {

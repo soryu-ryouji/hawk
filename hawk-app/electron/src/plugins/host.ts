@@ -1,5 +1,6 @@
-import type { PluginState } from '../ipc-contract';
+import type { PluginState, CommandRequest, PluginCommand } from '../ipc-contract';
 export interface Runtime {
+  run?(request: CommandRequest, signal?: AbortSignal): Promise<unknown>;
   stop(): void;
   state(): Partial<Pick<PluginState, 'status' | 'port' | 'error' | 'progress' | 'ready'>>;
 }
@@ -8,6 +9,8 @@ export interface Definition {
   id: string;
   name: string;
   description: string;
+  commands?: PluginCommand[];
+  version?: string;
   defaultOn?: boolean;
   start(): Runtime | Promise<Runtime>;
 }
@@ -23,10 +26,24 @@ export class PluginHost {
     if (this.definitions.has(def.id)) throw new Error('插件已安装');
     this.definitions.set(def.id, def);
   }
+  remove(id: string) {
+    if (this.definitions.get(id)?.group !== 'external' || this.changing.has(id)) throw new Error('无法移除该插件');
+    this.running.get(id)?.stop();
+    this.running.delete(id);
+    this.errors.delete(id);
+    this.definitions.delete(id);
+  }
+  async run(request: CommandRequest, signal?: AbortSignal) {
+    const service = this.running.get(request.plugin);
+    const command = this.definitions.get(request.plugin)?.commands?.find((c) => c.id === request.command);
+    if (!service?.run || !command) throw new Error('插件已停用或命令不存在');
+    if (command.scope === 'selection' && !request.ids?.length) throw new Error('请先选择素材');
+    return service.run(request, signal);
+  }
   list(): PluginState[] {
-    return [...this.definitions.values()].map(({ id, group, name, description }) => {
+    return [...this.definitions.values()].map(({ id, group, name, description, commands, version }) => {
       const service = this.running.get(id);
-      return { id, group, name, description, enabled: !!service, error: this.errors.get(id), ...service?.state() };
+      return { id, group, name, description, commands, version, enabled: !!service, error: this.errors.get(id), ...service?.state() };
     });
   }
   async boot(enabled: Record<string, boolean>) {

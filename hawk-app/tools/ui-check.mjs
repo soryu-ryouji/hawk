@@ -377,6 +377,24 @@ try {
   await evaljs(`document.querySelector('${pluginSwitch}').click()`);
   await waitFor(async () => evaljs(`document.querySelector('${pluginSwitch}')?.getAttribute('aria-checked') === 'true'`), 5_000);
   check('重新启用插件服务', await connected(), true);
+  const plugin = fs.readFileSync(path.join(root, 'examples', 'orientation.hawk.js'), 'utf8');
+  const pluginRow = '[data-plugin="studio.orientation"]';
+  await evaljs(`(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([${JSON.stringify(plugin)}], 'orientation.hawk.js', {type:'text/javascript'}));
+    const input = document.querySelector('.plugin-pane input[type=file]');
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', {bubbles:true}));
+  })()`);
+  await waitFor(async()=>evaljs(`!!document.querySelector('${pluginRow} button[role=switch]')`),5000);
+  check('新插件安装后默认停用', await evaljs(`document.querySelector('${pluginRow} button[role=switch]').getAttribute('aria-checked')`), 'false');
+  await evaljs(`document.querySelector('${pluginRow} button[role=switch]').click()`);
+  check('外部插件即时启用', await waitFor(async()=>evaljs(`document.querySelector('${pluginRow} button[role=switch]').getAttribute('aria-checked')==='true'`),5000),true);
+  await evaljs(`document.querySelector('${pluginRow} .config button').click()`);
+  check('外部脚本成功读取素材库并运行',await waitFor(async()=>evaljs(`document.querySelector('${pluginRow} output')?.textContent.includes('横图')`),5000),true);
+  await evaljs(`document.querySelector('${pluginRow} .remove').click()`);
+  check('外部插件卸载后移除配置', await waitFor(async()=>evaljs(`!document.querySelector('${pluginRow}')`),5000),true);
+  check('插件清单未残留', fs.existsSync(path.join(configDir,'plugins','plugin-studio.orientation.json')),false);
   await screenshot('ui-plugins.png');
   await evaljs(`[...document.querySelectorAll('.dialog .nav-item')].find((b) => b.textContent.includes('网络'))?.click()`);
   check('网络分区渲染（v-show 切换）', await waitFor(async () => {

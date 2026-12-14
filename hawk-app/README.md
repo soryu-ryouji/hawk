@@ -2,7 +2,7 @@
 
 桌面应用（Electron 壳 + Vue 3 前端），设计文档见 [../docs/frontend/hawk-app.md](../docs/frontend/hawk-app.md)。
 
-[插件管理和本地 AI 搜索](../docs/frontend/plugins.md)
+[插件开发、AI 搜索和 Hawk MCP](../docs/frontend/plugins.md) · [示例源码](examples/orientation.hawk.js) · [接口类型](examples/hawk.d.ts)
 
 ## 开发
 

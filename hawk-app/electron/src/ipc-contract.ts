@@ -8,8 +8,21 @@ export type VisualScope = Pick<
   'folders' | 'folders_exact' | 'tags' | 'categories' | 'without_tags' | 'without_categories'
 >;
 export type VisualQuery = { text: string } | { id: string } | { image: Uint8Array };
+export interface PluginCommand {
+  id: string;
+  title: string;
+  scope: 'selection' | 'library';
+}
+export interface CommandRequest {
+  plugin: string;
+  command: string;
+  ids?: string[];
+  input?: string;
+}
 export interface PluginState {
-  group: 'tools' | 'connections';
+  commands?: PluginCommand[];
+  version?: string;
+  group: 'tools' | 'connections' | 'external';
   id: string;
   name: string;
   description: string;
@@ -20,7 +33,7 @@ export interface PluginState {
   progress?: number;
   ready?: boolean;
 }
-export type PluginChange = { op: 'toggle'; id: string; enabled: boolean };
+export type PluginChange = { op: 'install'; source: string } | { op: 'remove'; id: string } | { op: 'toggle'; id: string; enabled: boolean };
 export interface PluginSnapshot {
   list: PluginState[];
 }
@@ -42,6 +55,7 @@ export const IPC = {
   updateChannelSet: 'hawk:update-channel-set',
   plugins: 'hawk:plugins',
   pluginChange: 'hawk:plugin-change',
+  pluginRun: 'hawk:plugin-run',
   mcpCopy: 'hawk:mcp-copy',
   aiSearch: 'hawk:ai-search',
   closeActionGet: 'hawk:close-action-get',
@@ -257,6 +271,7 @@ export interface HawkShell {
   restartServer(): Promise<void>;
   /** 本地 API 端口当前值与候选段（设置面板「网络 → 本地服务」） */
   plugins(): Promise<PluginSnapshot>;
+  runPlugin(request: CommandRequest): Promise<unknown>;
   changePlugin(change: PluginChange): Promise<PluginSnapshot>;
   copyMcpConfig(): Promise<void>;
   aiSearch(query: VisualQuery, scope?: VisualScope): Promise<string[]>;

@@ -46,7 +46,7 @@ export class LibraryAccess {
     const f = await this.get<Schema['GlobalFilterSnapshot']>('global_filter/list');
     return { exclude_folders: f.folders, exclude_tags: f.tags, exclude_categories: f.categories };
   }
-  async ids(filter: import('../ipc-contract').VisualScope = {}) {
+  async ids(filter: import('../ipc-contract').VisualScope & { ids?: string[] } = {}) {
     const page = await this.get<Schema['ItemSkeletonResponse']>('item/skeleton', { ...filter, ...(await this.exclusions()) });
     return new Set(page.items.map((x) => x.id));
   }
@@ -55,7 +55,7 @@ export class LibraryAccess {
     return items.map(({ id, name, width, height, tags, categories, star, ext }) => ({ id, name, width, height, tags, categories, star, ext }));
   }
   async requireIds(ids: string[]) {
-    const visible = await this.ids();
+    const visible = await this.ids({ ids });
     if (!ids.length || ids.some((id) => !visible.has(id))) throw new Error('素材不可用或访问受限');
   }
   async thumbnail(id: string) {

@@ -8,7 +8,45 @@ import type { PluginState } from '@/shared/types';
 
 import { shell } from '@/shared/lib/platform';
 import { useLibraryStore } from '@/domains/library';
+import sample from '../../../../../examples/orientation.hawk.js?raw';
+
 const library = useLibraryStore();
+const input = ref<HTMLInputElement>();
+const result = ref('');
+const running = ref(false);
+async function run(plugin: string, command: string) {
+  running.value = true;
+  result.value = '正在运行…';
+  try {
+    const value = await shell.runPlugin({ plugin, command });
+    result.value = typeof value === 'string' ? value : JSON.stringify(value ?? '已完成');
+  } catch (e) {
+    result.value = errorText(e);
+  } finally {
+    running.value = false;
+    void plugins.refresh();
+  }
+}
+async function install(file?: File, source?: string) {
+  if (input.value) input.value.value = '';
+  if (!file && !source) return;
+  if (plugins.busy) return;
+  error.value = '';
+  plugins.error = '';
+  try {
+    if (file && (!file.name.endsWith('.hawk.js') || file.size > 512 * 1024)) throw new Error('请选择不超过 512 KB 的 .hawk.js 文件');
+    result.value = '';
+    const before = plugins.snapshot.list;
+    await plugins.change({ op: 'install', source: source ?? (await file!.text()) });
+    if (!plugins.error) {
+      const next = plugins.snapshot.list.find((p) => p.commands && !before.some((prev) => prev.id === p.id && prev.version === p.version));
+      expanded.value = next?.id ?? '';
+      library.showToast('插件已导入，开启后即可使用');
+    }
+  } catch (e) {
+    error.value = errorText(e);
+  }
+}
 async function copy() {
   try {
     await shell.copyMcpConfig();
@@ -31,6 +69,7 @@ useIntervalFn(() => {
 }, 1500);
 const network = (id: string) => id === 'web' || id === 'peer';
 function subtitle(p: PluginState) {
+  if (p.commands) return 'v' + p.version + ' · ' + p.commands.length + ' 个命令 · 已停用';
   if (p.id === 'ai') return '语义搜索与以图搜图 · 首次下载约 412 MB';
   if (p.id === 'mcp') return '向本机 AI 客户端开放检索与整理工具';
   if (p.id === 'web') return !lan.keys.length ? '开启后自动创建连接密钥' : '浏览器可凭连接密钥访问';
@@ -49,9 +88,11 @@ async function toggle(p: PluginEntry) {
 }
 </script>
 <template>
-  <div class="pane plugin-pane">
+  <div class="pane plugin-pane" @dragover.stop.prevent @drop.stop.prevent="install($event.dataTransfer?.files[0])">
     <header>
       <strong>插件管理</strong>
+      <input ref="input" type="file" hidden accept=".js" @change="install(input?.files?.[0])" />
+      <button type="button" :disabled="plugins.busy" @click="input?.click()">安装本地插件…</button>
     </header>
     <p v-if="error || plugins.error || (!lan.loaded && local && lan.error)" role="alert" class="field-error">{{ error || plugins.error || lan.error }}</p>
     <section v-for="group in groups" :key="group.label" class="settings-section">
@@ -59,8 +100,16 @@ async function toggle(p: PluginEntry) {
       <div v-if="group.items.length" class="settings-group">
         <article v-for="p in group.items" :key="p.id" :data-plugin="p.id">
           <div class="line">
-            <button class="summary" type="button" :aria-expanded="expanded === p.id" @click="expanded = expanded === p.id ? '' : p.id">
-              <Icon :name="p.id === 'ai' ? 'search' : p.id === 'mcp' ? 'all' : network(p.id) ? 'globe' : 'inbox'" :size="17" />
+            <button
+              class="summary"
+              type="button"
+              :aria-expanded="expanded === p.id"
+              @click="
+                expanded = expanded === p.id ? '' : p.id;
+                result = '';
+              "
+            >
+              <Icon :name="p.id === 'ai' ? 'search' : p.id === 'mcp' ? 'all' : network(p.id) ? 'globe' : p.commands ? 'tag' : 'inbox'" :size="17" />
               <span
                 ><strong>{{ p.name }}</strong>
                 <small v-if="p.error" role="alert" class="field-error">{{ p.error }}</small>
@@ -78,6 +127,17 @@ async function toggle(p: PluginEntry) {
           <progress v-if="p.progress !== undefined && p.progress < 1" :value="p.progress" max="1" />
           <div v-if="expanded === p.id" class="more">
             <p class="hint">{{ p.description }}</p>
+            <template v-if="p.commands">
+              <code>{{ p.id }} · v{{ p.version }}</code>
+              <div class="config" v-for="cmd in p.commands" :key="cmd.id">
+                <span>{{ cmd.title }}</span>
+                <small v-if="cmd.scope === 'selection'">素材右键菜单</small>
+                <button v-else type="button" :disabled="!local || !p.enabled || running" @click="run(p.id, cmd.id)">运行</button>
+              </div>
+              <output v-if="result">{{ result }}</output>
+              <p class="hint">开启后可读取和整理本地素材，MCP 也能调用这些命令。请只开启信任的插件。</p>
+              <button type="button" class="remove" :disabled="plugins.busy" @click="plugins.change({ op: 'remove', id: p.id })">移除插件</button>
+            </template>
             <template v-if="p.id === 'mcp' && p.enabled">
               <div class="config">
                 <code>http://127.0.0.1:{{ p.port }}/mcp</code><button type="button" @click="copy">复制配置</button>
@@ -90,13 +150,33 @@ async function toggle(p: PluginEntry) {
           </div>
         </article>
       </div>
+      <div v-else class="empty config">
+        <span class="hint">拖入 .hawk.js 文件即可安装</span>
+        <button type="button" :disabled="plugins.busy" @click="install(undefined, sample)">导入示例插件</button>
+      </div>
     </section>
   </div>
 </template>
 <style scoped>
+.empty {
+  padding: 8px 13px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+}
+output {
+  max-height: 120px;
+  max-width: 100%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.more code {
+  user-select: text;
+  color: var(--fg-2);
+}
 .plugin-pane {
   scrollbar-gutter: stable;
-  gap: 16px;
+  gap: 13px;
 }
 .config,
 header,
@@ -119,7 +199,7 @@ header strong {
   font-size: 15px;
 }
 article {
-  padding: 10px 13px;
+  padding: 9px 13px;
 }
 article + article {
   border-top: 1px solid var(--border);

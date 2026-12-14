@@ -49,9 +49,13 @@ export function usePluginCenter() {
       );
     return entries;
   });
-  const groups = computed(() => [
-    { label: '智能工具', items: services.value.filter((p) => p.group === 'tools') },
-    { label: '连接与采集', items: services.value.filter((p) => p.group === 'connections') },
-  ]);
+  const groups = computed(() => {
+    const external = { label: '本地插件', items: services.value.filter((p) => p.group === 'external') };
+    const builtins = [
+      { label: '智能工具', items: services.value.filter((p) => p.group === 'tools') },
+      { label: '连接与采集', items: services.value.filter((p) => p.group === 'connections') },
+    ];
+    return external.items.length ? [external, ...builtins] : [...builtins, external];
+  });
   return { groups, local, lan, plugins };
 }

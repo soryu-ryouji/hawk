@@ -2,6 +2,38 @@
 
 打开「设置 → 插件」。点击名称查看说明，右侧开关立即生效。插件启动失败会单独显示原因，其他服务可以继续使用。
 
+## 安装与编写外部插件
+
+点击「导入示例插件」并开启「画幅助手」。展开插件，运行「统计最近图片的画幅」。也可在素材网格中选一张或多张图片，右键选择「画幅助手 · 按画幅加标签」。命令根据图片的实际尺寸决定标签，重复运行会跳过已有标签。
+
+自己编写时，新建 UTF-8 编码的 `.hawk.js` 文件，拖入插件面板或点击「安装本地插件…」。导入后默认停用，开启后无需重启。要覆盖更新，先停用再导入同一 ID 的文件。移除插件会终止命令并删除已安装的副本，已经提交的素材修改会保留。
+
+```js
+hawk.define({
+  id: 'my.large',
+  name: '尺寸检查',
+  version: '0.1.0',
+  description: '计算选中项中宽度达到 1920 像素的图片数量。',
+  commands: [{
+    id: 'count',
+    title: '统计大图',
+    scope: 'selection',
+    async run({ ids }) {
+      const images = await hawk.search({ ids, limit: 50 })
+      return '大图 ' + images.filter(x => x.width >= 1920).length + ' 张'
+    }
+  }]
+})
+```
+
+可以直接修改[画幅助手](../../hawk-app/examples/orientation.hawk.js)。同目录的 [hawk.d.ts](../../hawk-app/examples/hawk.d.ts) 提供编辑器补全和参数类型。打包版也在 `resources/examples` 中提供这两个文件。开发和安装都无需 npm、构建步骤或修改 Hawk 源码。
+
+- 每个文件调用一次 `hawk.define`。插件 ID 由 2 到 4 段组成，每段以小写英文字母开头，可以包含数字和短横线，中间用点连接。命令 ID 在插件内唯一。一个插件可注册 1 到 24 个命令。
+- `scope: 'selection'` 注册到素材右键菜单。选区按内容 ID 去重，每次 1 到 50 个。使用 `scope: 'library'` 可在插件详情直接运行。命令的 `run({ ids, input })` 可以返回字符串或 JSON，MCP 可通过 `input` 附带文本。
+- `hawk.search`、`hawk.thumbnail`、`hawk.organize` 和可选的 `hawk.visual_search` 与下方 MCP 工具共用参数和素材范围。缩略图返回 Base64。方法返回 Promise，异步操作需要 `await`。用 `if (hawk.visual_search)` 检查索引是否就绪。
+- 安装包上限 512 KB。安装时在没有素材库方法的 [QuickJS](https://github.com/justjake/quickjs-emscripten) 环境中读取清单。每次调用新建独立环境，脚本不能直接使用 Node、DOM、网络、系统文件或其他插件的变量。每次命令最多调用 64 次 API，总时长上限 45 秒，返回消息最多 65,536 个字符。运行状态不跨命令保留。
+- 已安装的脚本与清单存放在 `~/.config/hawk/plugins/`。启用即允许命令读取并整理本地可见素材，MCP 客户端也能执行。请检查来源。插件使用 Hawk 的 JS 接口，不能直接导入 Eagle 插件包。
+
 ## 本地 AI 搜索
 
 首次开启需要联网下载约 412 MB 的 [SigLIP 2 量化模型和分词器](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/tree/dedd1e35000301332db9d8d769b3c0f9d5af72ad)。下载后校验文件大小和 SHA-256，后续启动可离线使用。图片分析、向量索引、文本与参考图查询都在本机完成。索引生成过程中已完成的图片可以先搜。
@@ -26,6 +58,10 @@
 | `hawk_thumbnail` | 读取指定素材的 512 像素 WebP 缩略图 |
 | `hawk_organize` | 为最多 50 个 ID 增删标签和分类、设置星级 |
 | `hawk_visual_search` | AI 索引就绪后，传入 `text` 或 `id` 查找相似图片 |
+| `hawk_list_commands` | 查看已启用的插件、命令和使用范围 |
+| `hawk_run_command` | 传入 `plugin`、`command` 及可选的 `ids`、`input` 执行命令 |
+
+例如 `{"plugin":"studio.orientation","command":"summary"}` 会调用示例的统计命令。
 
 服务使用 [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk)。仅监听本机，拒绝浏览器来源。复制的配置含 Bearer 密钥，请勿粘贴到聊天或提交到仓库。关闭开关即停止监听并清除密钥，重新启用需更新客户端配置。
 

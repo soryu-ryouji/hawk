@@ -17,7 +17,7 @@ import LockScreen from './LockScreen.vue';
 import PromptDialog from '@/shared/ui/PromptDialog.vue';
 import { isRotatableImage } from '@/shared/lib/imageEdit';
 import { saveImageToDisk } from '@/shared/lib/saveImage';
-import { itemKey } from '../logic/viewLogic';
+import { itemKey, selectionUniqueIds } from '../logic/viewLogic';
 import { useLayout } from '@/shared/composables/useLayout';
 import { firstRowAt, GRID_GAP, layoutRows, type LayoutRow } from '../logic/layout';
 import { FolderPickerDialog, CategoryPickerDialog } from '@/domains/taxonomy';
@@ -186,6 +186,23 @@ function onSelect(item: Item, e: MouseEvent) {
   store.select(key, mod);
 }
 
+async function runPlugin(plugin: string, command: string) {
+  const ids = selectionUniqueIds(store.selection);
+  if (!ids.length || ids.length > 50) {
+    store.showToast('请选中 1 到 50 张素材');
+    return;
+  }
+  try {
+    const result = await shell.runPlugin({ plugin, command, ids });
+    const text = typeof result === 'string' ? result : JSON.stringify(result ?? '命令已执行');
+    store.showToast(text.length > 120 ? text.slice(0, 120) + '…' : text);
+    if (store.selection.length > 1) store.refreshSelectionAggregate();
+    taxonomy.refreshTaxonomySoon();
+  } catch (e) {
+    store.showToast(e instanceof Error ? e.message : '执行失败');
+  }
+}
+
 function onMenu(item: Item, e: MouseEvent) {
   // 右键未选中项时先选中它
   const key = itemKey(item.id, item.path);
@@ -215,6 +232,15 @@ function onMenu(item: Item, e: MouseEvent) {
           : []),
         ...(!store.editLocked
           ? [
+              ...(store.role === 'admin'
+                ? plugins.snapshot.list.flatMap((p) =>
+                    p.enabled && p.commands
+                      ? p.commands
+                          .filter((c) => c.scope === 'selection')
+                          .map((c) => ({ label: p.name + ' · ' + c.title, action: () => void runPlugin(p.id, c.id) }))
+                      : [],
+                  )
+                : []),
               { label: '添加标签…', action: () => (showTagDialog.value = true) },
               { label: '添加到分类…', action: () => (showCategoryDialog.value = true) },
               { label: '移动到文件夹…', action: () => (showFolderDialog.value = true) },

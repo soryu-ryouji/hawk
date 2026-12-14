@@ -6,6 +6,7 @@ import { readConfig, writeConfig, getApiPort } from '../app-config';
 import { integrationTarget } from '../connections';
 import { startIntegration } from '../integration';
 import { PluginHost } from './host';
+import { Extensions, commandRequest } from './extensions';
 import { startAi } from './ai';
 
 export async function registerPlugins() {
@@ -56,6 +57,7 @@ export async function registerPlugins() {
   let mcp: Awaited<ReturnType<typeof startMcp>> | undefined;
   let secret = config.mcpToken;
   const getSearch = () => (ai?.state().ready ? ai.search : undefined);
+  const extensions = new Extensions(host, integrationTarget, getSearch);
   host.register({
     id: 'mcp',
     group: 'tools',
@@ -63,7 +65,7 @@ export async function registerPlugins() {
     description: 'AI 客户端可以直接搜索当前本地库、读取缩略图、整理标签和分类、修改评分。切换本地库后自动跟随。',
     async start() {
       const token = secret || randomBytes(32).toString('hex');
-      const service = await startMcp(integrationTarget, token, getSearch);
+      const service = await startMcp(integrationTarget, token, getSearch, host);
       secret = token;
       mcp = service;
       return {
@@ -76,6 +78,8 @@ export async function registerPlugins() {
       };
     },
   });
+  extensions.load();
+  ipcMain.handle(IPC.pluginRun, (_event, request: unknown) => host.run(commandRequest.parse(request)));
   app.once('will-quit', () => host.close());
   await host.boot(config.plugins ?? {});
   const snapshot = (): PluginSnapshot => ({ list: host.list() });
@@ -101,6 +105,18 @@ export async function registerPlugins() {
     if (busy) throw new Error('插件正在切换');
     busy = true;
     try {
+      if (change.op === 'install') {
+        await extensions.install(change.source);
+        return snapshot();
+      }
+      if (change.op === 'remove') {
+        if (!host.list().some((p) => p.group === 'external' && p.id === change.id)) throw new Error('不能移除内置服务');
+        const plugins = { ...readConfig().plugins };
+        delete plugins[change.id];
+        writeConfig({ plugins });
+        extensions.remove(change.id);
+        return snapshot();
+      }
       if (change.op !== 'toggle' || typeof change.enabled !== 'boolean') throw new Error('插件操作无效');
       await host.toggle(change.id, change.enabled, () =>
         writeConfig({

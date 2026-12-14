@@ -22,6 +22,8 @@ files:
   # 打包前写入的构建标识（git sha，主进程自动更新比较 nightly 新旧用；见 scripts/stamp-build.mjs）
   - build-info.json
 extraResources:
+  - from: examples
+    to: examples
   # 各平台 hawk-daemon 二进制（go build，见 scripts/build-server.mjs）。
   # 平台段（win）的 extraResources 与本段追加合并，不覆盖——不要在 win 段重复列 daemon
   - from: resources/hawk-daemon
