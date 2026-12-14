@@ -6,6 +6,18 @@ import { errorText } from '@/shared/lib/storeUtil';
 import Icon from '@/shared/ui/Icon.vue';
 import type { PluginState } from '@/shared/types';
 
+import { shell } from '@/shared/lib/platform';
+import { useLibraryStore } from '@/domains/library';
+const library = useLibraryStore();
+async function copy() {
+  try {
+    await shell.copyMcpConfig();
+    library.showToast('已复制 MCP 配置，内含密钥，请妥善保管');
+  } catch (e) {
+    error.value = errorText(e);
+  }
+}
+
 const props = defineProps<{ active: boolean }>();
 const { plugins, groups, local, lan } = usePluginCenter();
 const error = ref('');
@@ -20,6 +32,7 @@ useIntervalFn(() => {
 const network = (id: string) => id === 'web' || id === 'peer';
 function subtitle(p: PluginState) {
   if (p.id === 'ai') return '语义搜索与以图搜图 · 首次下载约 412 MB';
+  if (p.id === 'mcp') return '向本机 AI 客户端开放检索与整理工具';
   if (p.id === 'web') return !lan.keys.length ? '开启后自动创建连接密钥' : '浏览器可凭连接密钥访问';
   if (p.id === 'peer') return '已停止对外直连和设备发现';
   return '已停用';
@@ -29,7 +42,7 @@ async function toggle(p: PluginEntry) {
   plugins.error = '';
   try {
     await p.toggle();
-    if (p.id === 'ai' && !p.enabled) expanded.value = p.id;
+    if ((p.id === 'ai' || p.id === 'mcp') && !p.enabled) expanded.value = p.id;
   } catch (e) {
     error.value = errorText(e);
   }
@@ -65,6 +78,12 @@ async function toggle(p: PluginEntry) {
           <progress v-if="p.progress !== undefined && p.progress < 1" :value="p.progress" max="1" />
           <div v-if="expanded === p.id" class="more">
             <p class="hint">{{ p.description }}</p>
+            <template v-if="p.id === 'mcp' && p.enabled">
+              <div class="config">
+                <code>http://127.0.0.1:{{ p.port }}/mcp</code><button type="button" @click="copy">复制配置</button>
+              </div>
+              <p class="hint">客户端可能将素材发给其模型。关闭会撤销密钥，再次开启后请重新复制配置。</p>
+            </template>
             <p v-if="p.id === 'ai'" class="hint">
               打开后在顶栏点 AI 输入描述，或把参考图拖到搜索框。也可右键素材选择「查找相似图片」。停用会停止计算并保留本机缓存。
             </p>
@@ -79,6 +98,7 @@ async function toggle(p: PluginEntry) {
   scrollbar-gutter: stable;
   gap: 16px;
 }
+.config,
 header,
 .line,
 .summary {
@@ -86,6 +106,12 @@ header,
   align-items: center;
   gap: 10px;
 }
+.config {
+  width: 100%;
+  flex-wrap: wrap;
+  user-select: text;
+}
+.config,
 header {
   justify-content: space-between;
 }

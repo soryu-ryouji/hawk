@@ -1,4 +1,6 @@
-import { app, ipcMain } from 'electron';
+import { randomBytes } from 'node:crypto';
+import { startMcp } from './mcp';
+import { app, clipboard, ipcMain } from 'electron';
 import { IPC, type PluginSnapshot, type PluginChange, type VisualQuery, type VisualScope } from '../ipc-contract';
 import { readConfig, writeConfig, getApiPort } from '../app-config';
 import { integrationTarget } from '../connections';
@@ -51,10 +53,45 @@ export async function registerPlugins() {
       };
     },
   });
+  let mcp: Awaited<ReturnType<typeof startMcp>> | undefined;
+  let secret = config.mcpToken;
+  const getSearch = () => (ai?.state().ready ? ai.search : undefined);
+  host.register({
+    id: 'mcp',
+    group: 'tools',
+    name: 'Hawk MCP',
+    description: 'AI 客户端可以直接搜索当前本地库、读取缩略图、整理标签和分类、修改评分。切换本地库后自动跟随。',
+    async start() {
+      const token = secret || randomBytes(32).toString('hex');
+      const service = await startMcp(integrationTarget, token, getSearch);
+      secret = token;
+      mcp = service;
+      return {
+        state: service.state,
+        stop() {
+          service.stop();
+          mcp = undefined;
+          secret = undefined;
+        },
+      };
+    },
+  });
   app.once('will-quit', () => host.close());
   await host.boot(config.plugins ?? {});
   const snapshot = (): PluginSnapshot => ({ list: host.list() });
   ipcMain.handle(IPC.plugins, snapshot);
+  ipcMain.handle(IPC.mcpCopy, () => {
+    if (!mcp || !secret) throw new Error('请先启用 Hawk MCP');
+    clipboard.writeText(
+      JSON.stringify(
+        {
+          mcpServers: { hawk: { type: 'http', url: 'http://127.0.0.1:' + mcp.port + '/mcp', headers: { Authorization: 'Bearer ' + secret } } },
+        },
+        null,
+        2,
+      ),
+    );
+  });
   ipcMain.handle(IPC.aiSearch, (_event, query: VisualQuery, filter?: VisualScope) => {
     if (!ai) throw new Error('请先启用 AI 搜索');
     return ai.search(query, filter);
@@ -65,7 +102,12 @@ export async function registerPlugins() {
     busy = true;
     try {
       if (change.op !== 'toggle' || typeof change.enabled !== 'boolean') throw new Error('插件操作无效');
-      await host.toggle(change.id, change.enabled, () => writeConfig({ plugins: { ...readConfig().plugins, [change.id]: change.enabled } }));
+      await host.toggle(change.id, change.enabled, () =>
+        writeConfig({
+          plugins: { ...readConfig().plugins, [change.id]: change.enabled },
+          ...(change.id === 'mcp' ? { mcpToken: change.enabled ? secret : undefined } : {}),
+        }),
+      );
       return snapshot();
     } finally {
       busy = false;

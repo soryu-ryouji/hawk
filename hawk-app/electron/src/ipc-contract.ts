@@ -42,6 +42,7 @@ export const IPC = {
   updateChannelSet: 'hawk:update-channel-set',
   plugins: 'hawk:plugins',
   pluginChange: 'hawk:plugin-change',
+  mcpCopy: 'hawk:mcp-copy',
   aiSearch: 'hawk:ai-search',
   closeActionGet: 'hawk:close-action-get',
   closeActionSet: 'hawk:close-action-set',
@@ -257,6 +258,7 @@ export interface HawkShell {
   /** 本地 API 端口当前值与候选段（设置面板「网络 → 本地服务」） */
   plugins(): Promise<PluginSnapshot>;
   changePlugin(change: PluginChange): Promise<PluginSnapshot>;
+  copyMcpConfig(): Promise<void>;
   aiSearch(query: VisualQuery, scope?: VisualScope): Promise<string[]>;
   getApiPort(): Promise<ApiPortInfo>;
   /** 写入本地 API 端口配置（不重启；前端随后调 restartServer 生效）。返回错误文案或 null */

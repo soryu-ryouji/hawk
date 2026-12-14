@@ -22,6 +22,7 @@ interface AppConfig {
   /** 本地 daemon 的 API 端口（默认 27371）：严格绑定，被占用由壳层询问用户换端口 */
   apiPort?: number;
   plugins?: Record<string, boolean>;
+  mcpToken?: string;
 }
 
 export interface LibraryList {

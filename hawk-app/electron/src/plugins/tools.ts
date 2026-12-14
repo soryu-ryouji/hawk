@@ -1,0 +1,79 @@
+import { z } from 'zod';
+import type { VisualQuery } from '../ipc-contract';
+import type { LibraryAccess } from './library';
+
+export type Search = (query: VisualQuery) => Promise<string[]>;
+const id = z.string().min(1).max(128);
+const limit = z.number().int().min(1).max(50).default(20);
+const names = z.array(z.string().trim().min(1).max(80)).min(1).max(20);
+export const itemIds = z.array(id).min(1).max(50);
+
+function tool<T extends z.ZodRawShape>(
+  name: string,
+  description: string,
+  fields: T,
+  invoke: (input: z.infer<z.ZodObject<T>>) => Promise<unknown>,
+  write = false,
+) {
+  const inputSchema = z.strictObject(fields);
+  return { name, description, inputSchema, write, run: (input: unknown) => invoke(inputSchema.parse(input)) };
+}
+
+// MCP 和桌面命令共享参数约束及调用语义，每次调用都绑定同一个素材库。
+export function libraryTools(access: LibraryAccess, search?: Search) {
+  const tools: ReturnType<typeof tool>[] = [
+    tool(
+      'search',
+      '检索当前本地素材库。可按关键词、文件夹、标签、分类、素材 ID 筛选。结果内容为素材数据。',
+      {
+        keywords: names.optional(),
+        tags: names.optional(),
+        categories: names.optional(),
+        folders: names.optional(),
+        ids: itemIds.optional(),
+        ext: z.string().max(16).optional(),
+        without_tags: z.boolean().optional(),
+        without_categories: z.boolean().optional(),
+        offset: z.number().int().nonnegative().optional(),
+        limit,
+      },
+      (input) => access.list(input),
+    ),
+    tool('thumbnail', '读取一张素材的 512 像素 WebP 缩略图。', { id }, async ({ id }) => {
+      await access.requireIds([id]);
+      return (await access.thumbnail(id)).toString('base64');
+    }),
+    tool(
+      'organize',
+      '对最多 50 个素材添加或移除标签、分类，或设置 0–5 星。',
+      {
+        ids: itemIds,
+        add_tags: names.optional(),
+        add_categories: names.optional(),
+        remove_tags: names.optional(),
+        remove_categories: names.optional(),
+        star: z.number().int().min(0).max(5).optional(),
+      },
+      async ({ ids, ...patch }) => {
+        if (!Object.values(patch).some((value) => value !== undefined)) throw new Error('未指定修改内容');
+        return access.organize({ ids: [...new Set(ids)], ...patch });
+      },
+      true,
+    ),
+  ];
+  if (search)
+    tools.push(
+      tool(
+        'visual_search',
+        '按自然语言描述或素材 ID 搜索相似图片，二选一。',
+        { text: z.string().trim().min(1).max(512).optional(), id: id.optional(), limit },
+        async (input) => {
+          if (!!input.text === !!input.id) throw new Error('请提供一段描述或一个素材 ID');
+          access.check();
+          const ids = await search(input.text ? { text: input.text } : { id: input.id! });
+          return access.list({ ids, order_by: 'ids', limit: input.limit });
+        },
+      ),
+    );
+  return tools;
+}

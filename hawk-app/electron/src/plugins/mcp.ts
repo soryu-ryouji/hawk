@@ -1,0 +1,74 @@
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { timingSafeEqual } from 'node:crypto';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { local, LibraryAccess, type Current } from './library';
+import { libraryTools, type Search } from './tools';
+
+function tools(server: McpServer, access: LibraryAccess, search?: Search) {
+  for (const tool of libraryTools(access, search)) {
+    server.registerTool(
+      'hawk_' + tool.name,
+      {
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+        annotations: { readOnlyHint: !tool.write, ...(tool.write ? { idempotentHint: true } : {}) },
+      },
+      async (input: unknown) => {
+        const result = await tool.run(input);
+        if (tool.name === 'thumbnail' && typeof result === 'string') return { content: [{ type: 'image' as const, mimeType: 'image/webp', data: result }] };
+        return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
+      },
+    );
+  }
+  return server;
+}
+
+export async function startMcp(current: Current, secret: string, getSearch: () => Search | undefined, port = 27411) {
+  const { McpServer } = await import('@modelcontextprotocol/sdk/server/mcp.js');
+  const { StreamableHTTPServerTransport } = await import('@modelcontextprotocol/sdk/server/streamableHttp.js');
+  const auth = Buffer.from('Bearer ' + secret);
+  const lifecycle = new AbortController();
+  const matches = () => {
+    const t = current();
+    return !!t && t.kind === 'local' && !t.remote;
+  };
+  const server = createServer(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const fail = (status: number) => res.writeHead(status).end();
+    if (req.headers.host !== '127.0.0.1:' + req.socket.localPort || req.headers.origin !== undefined) return void fail(403);
+    if (req.url !== '/mcp') return void fail(404);
+    const token = Buffer.from(req.headers.authorization ?? '');
+    if (token.length !== auth.length || !timingSafeEqual(token, auth)) return void fail(401);
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST');
+      return void fail(405);
+    }
+    if (!matches() || lifecycle.signal.aborted) return void fail(403);
+    if (Number(req.headers['content-length']) > 256 * 1024) return void fail(413);
+    const access = new LibraryAccess(local(current), current, lifecycle.signal);
+    const session = tools(new McpServer({ name: 'hawk', version: '0.1.0' }), access, getSearch());
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    res.once('close', () => void session.close().catch(() => {}));
+    try {
+      await session.connect(transport);
+      await transport.handleRequest(req, res);
+    } catch {
+      if (!res.headersSent) fail(500);
+      else res.end();
+    }
+  });
+  server.listen(port, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('无法创建本机 MCP 服务');
+  return {
+    port: address.port,
+    state: () => ({ port: address.port, ready: matches(), status: matches() ? '已连接 · ' + current()?.label : '等待打开本地素材库' }),
+    stop() {
+      lifecycle.abort();
+      server.close();
+      server.closeAllConnections();
+    },
+  };
+}

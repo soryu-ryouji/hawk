@@ -43,6 +43,7 @@ const shell: HawkShell = {
   changeCacheDir: (path) => ipcRenderer.invoke(IPC.cacheDirChange, path),
   plugins: () => ipcRenderer.invoke(IPC.plugins),
   changePlugin: (change) => ipcRenderer.invoke(IPC.pluginChange, cloneForIpc(change)),
+  copyMcpConfig: () => ipcRenderer.invoke(IPC.mcpCopy),
   aiSearch: (query, scope) => ipcRenderer.invoke(IPC.aiSearch, query, scope),
   getApiPort: () => ipcRenderer.invoke(IPC.apiPortGet),
   setApiPort: (port) => ipcRenderer.invoke(IPC.apiPortSet, port),
