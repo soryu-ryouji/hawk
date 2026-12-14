@@ -225,7 +225,7 @@ function onDblClick(e: MouseEvent) {
         <Icon name="filter" :size="14" />
       </button>
 
-      <button class="bar-btn sort-btn" :disabled="!!store.visual" :title="store.visual ? '按相似度排序' : `排序：${currentSortLabel}`" @click="openSortMenu">
+      <button class="bar-btn sort-btn" :disabled="!!store.ranked" :title="store.ranked ? '按搜索结果排序' : `排序：${currentSortLabel}`" @click="openSortMenu">
         <Icon name="arrowUpDown" :size="14" />
       </button>
 

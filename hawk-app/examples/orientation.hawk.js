@@ -5,7 +5,7 @@ hawk.define({
   id: 'studio.orientation',
   name: '画幅助手',
   version: '0.1.0',
-  description: '按实际像素给选中图片加上横图、竖图或方图标签。也可以只统计最近 50 张图片的画幅。',
+  description: '给图片添加画幅标签，统计最近 50 张图片的画幅，或输入 16:9 等比例搜索最近 1000 张图片。',
   commands: [
     {
       id: 'tag',
@@ -26,6 +26,29 @@ hawk.define({
           total += result.updated;
         }
         return total ? '已标记 ' + total + ' 张图片' : '没有需要标记的图片';
+      },
+    },
+    {
+      id: 'ratio',
+      title: '按宽高比搜索',
+      scope: 'search',
+      async run({ input }) {
+        const match = /^([\d.]+)\s*[:：x×/]\s*([\d.]+)$/i.exec(input.trim());
+        const ratio = match && Number(match[1]) / Number(match[2]);
+        if (!ratio || !Number.isFinite(ratio)) throw Error('请输入宽高比，例如 16:9');
+        const matches = new Map();
+        for (let offset = 0; offset < 1000; offset += 50) {
+          const items = await hawk.search({ offset, limit: 50 });
+          for (const item of items) {
+            const distance = Math.abs(Math.log(item.width / item.height / ratio));
+            if (distance < 0.05) matches.set(item.id, distance);
+          }
+          if (items.length < 50) break;
+        }
+        return [...matches]
+          .sort((a, b) => a[1] - b[1])
+          .slice(0, 200)
+          .map(([id]) => id);
       },
     },
     {

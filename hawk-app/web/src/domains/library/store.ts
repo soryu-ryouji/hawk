@@ -140,37 +140,38 @@ export const useLibraryStore = defineStore('library', () => {
   }
   /** 顶栏搜索草稿，提交后写入 keywords */
   const searchText = ref('');
-  const visual = shallowRef<{ label: string; ids: string[] } | null>(null);
-  const visualBusy = ref(false);
-  let visualVersion = 0;
-  function cancelVisual() {
-    visualVersion++;
-    visualBusy.value = false;
-    visual.value = null;
+  const ranked = shallowRef<{ source: string; label: string; ids: string[] } | null>(null);
+  const rankingBusy = ref(false);
+  let rankingVersion = 0;
+  function cancelRankedSearch() {
+    rankingVersion++;
+    rankingBusy.value = false;
+    ranked.value = null;
   }
   watch(
     view,
     () => {
-      if (visual.value) searchText.value = '';
-      cancelVisual();
+      if (ranked.value) searchText.value = '';
+      cancelRankedSearch();
     },
     { flush: 'sync' },
   );
-  async function findVisual(input: VisualQuery, label: string) {
+  async function searchRanked(input: VisualQuery | { plugin: string; command: string; input: string }, label: string) {
     if (!hasShell || role.value !== 'admin' || isTrash.value) return;
-    const version = ++visualVersion;
-    visualBusy.value = true;
+    const version = ++rankingVersion;
+    rankingBusy.value = true;
     try {
-      const ids = await shell.aiSearch(input, viewScope());
-      if (version !== visualVersion) return;
-      visual.value = { label, ids };
+      const ids = 'plugin' in input ? await shell.runPlugin({ ...input, view: viewScope() }) : await shell.aiSearch(input, viewScope());
+      if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) throw new Error('搜索结果无效');
+      if (version !== rankingVersion) return;
+      ranked.value = { source: 'plugin' in input ? input.plugin : 'ai', label, ids };
       searchText.value = label;
       query.value.keywords = [];
       await resetList();
     } catch (e) {
-      if (version === visualVersion) showToast(errorText(e));
+      if (version === rankingVersion) showToast(errorText(e));
     } finally {
-      if (version === visualVersion) visualBusy.value = false;
+      if (version === rankingVersion) rankingBusy.value = false;
     }
   }
   const toast = ref<string | null>(null);
@@ -242,8 +243,8 @@ export const useLibraryStore = defineStore('library', () => {
       max_width: query.value.size?.kind === 'wh' ? query.value.size.maxWidth : undefined,
       min_height: query.value.size?.kind === 'wh' ? query.value.size.minHeight : undefined,
       max_height: query.value.size?.kind === 'wh' ? query.value.size.maxHeight : undefined,
-      ids: visual.value?.ids,
-      order_by: visual.value ? 'ids' : query.value.orderBy,
+      ids: ranked.value?.ids,
+      order_by: ranked.value ? 'ids' : query.value.orderBy,
       order: query.value.order,
       in_trash: isTrash.value || undefined,
       ...globalExcludes(),
@@ -329,7 +330,7 @@ export const useLibraryStore = defineStore('library', () => {
     // 视图回退由 restoreView 负责（无记忆时回默认视图），这里只清与库无关的记忆
     query.value = { keywords: [], orderBy: 'modification_time', order: 'desc' };
     searchText.value = '';
-    cancelVisual();
+    cancelRankedSearch();
     clearSelection();
     // 预览/编辑浮层的会话清理由组件层编排（App.vue runBoot 调 preview store）
     taskBacklog.value = null;
@@ -387,11 +388,11 @@ export const useLibraryStore = defineStore('library', () => {
 
   /** 搜索框回车提交：按空格拆关键词 */
   function submitSearch() {
-    const wasVisual = !!visual.value;
-    cancelVisual();
+    const wasRanked = !!ranked.value;
+    cancelRankedSearch();
     const keywords = searchText.value.trim().split(/\s+/).filter(Boolean);
     searchText.value = keywords.join(' ');
-    if (wasVisual || searchText.value !== query.value.keywords.join(' ')) setQuery({ keywords });
+    if (wasRanked || searchText.value !== query.value.keywords.join(' ')) setQuery({ keywords });
   }
 
   function beginSkeletonRequest() {
@@ -758,10 +759,10 @@ export const useLibraryStore = defineStore('library', () => {
     thumbSize,
     setUserThumbSize,
     searchText,
-    visual,
-    visualBusy,
-    findVisual,
-    cancelVisual,
+    ranked,
+    rankingBusy,
+    searchRanked,
+    cancelRankedSearch,
     toast,
     taskBacklog,
     indexProgress,

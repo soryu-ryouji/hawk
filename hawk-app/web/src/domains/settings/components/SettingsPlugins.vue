@@ -132,6 +132,7 @@ async function toggle(p: PluginEntry) {
               <div class="config" v-for="cmd in p.commands" :key="cmd.id">
                 <span>{{ cmd.title }}</span>
                 <small v-if="cmd.scope === 'selection'">素材右键菜单</small>
+                <small v-else-if="cmd.scope === 'search'">顶栏搜索建议</small>
                 <button v-else type="button" :disabled="!local || !p.enabled || running" @click="run(p.id, cmd.id)">运行</button>
               </div>
               <output v-if="result">{{ result }}</output>

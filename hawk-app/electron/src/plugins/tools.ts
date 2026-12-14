@@ -1,11 +1,23 @@
 import { z } from 'zod';
-import type { VisualQuery } from '../ipc-contract';
+import type { VisualQuery, VisualScope } from '../ipc-contract';
 import type { LibraryAccess } from './library';
 
-export type Search = (query: VisualQuery) => Promise<string[]>;
+const dimension = z.array(z.string().max(4096)).max(1).optional();
+export const scopeSchema = z
+  .strictObject({
+    folders: dimension,
+    categories: dimension,
+    tags: dimension,
+    folders_exact: z.boolean().optional(),
+    without_tags: z.boolean().optional(),
+    without_categories: z.boolean().optional(),
+  })
+  .transform((value) => Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined)) as VisualScope);
+export type Search = (query: VisualQuery, view?: VisualScope) => Promise<string[]>;
 const id = z.string().min(1).max(128);
 const limit = z.number().int().min(1).max(50).default(20);
 const names = z.array(z.string().trim().min(1).max(80)).min(1).max(20);
+export const rankedIds = z.array(id).max(200);
 export const itemIds = z.array(id).min(1).max(50);
 
 function tool<T extends z.ZodRawShape>(
@@ -20,7 +32,7 @@ function tool<T extends z.ZodRawShape>(
 }
 
 // MCP 和桌面命令共享参数约束及调用语义，每次调用都绑定同一个素材库。
-export function libraryTools(access: LibraryAccess, search?: Search) {
+export function libraryTools(access: LibraryAccess, search?: Search, view: VisualScope = {}) {
   const tools: ReturnType<typeof tool>[] = [
     tool(
       'search',
@@ -37,7 +49,7 @@ export function libraryTools(access: LibraryAccess, search?: Search) {
         offset: z.number().int().nonnegative().optional(),
         limit,
       },
-      (input) => access.list(input),
+      (input) => access.list({ ...input, ...view }),
     ),
     tool('thumbnail', '读取一张素材的 512 像素 WebP 缩略图。', { id }, async ({ id }) => {
       await access.requireIds([id]);
@@ -70,7 +82,7 @@ export function libraryTools(access: LibraryAccess, search?: Search) {
         async (input) => {
           if (!!input.text === !!input.id) throw new Error('请提供一段描述或一个素材 ID');
           access.check();
-          const ids = await search(input.text ? { text: input.text } : { id: input.id! });
+          const ids = await search(input.text ? { text: input.text } : { id: input.id! }, view);
           return access.list({ ids, order_by: 'ids', limit: input.limit });
         },
       ),

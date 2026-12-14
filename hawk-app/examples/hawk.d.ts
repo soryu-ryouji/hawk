@@ -12,7 +12,7 @@ interface HawkItem {
 interface HawkCommand {
   id: string;
   title: string;
-  scope: 'selection' | 'library';
+  scope: 'selection' | 'library' | 'search';
   run(context: { ids: string[]; input: string }): unknown | Promise<unknown>;
 }
 declare const hawk: {

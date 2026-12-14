@@ -37,7 +37,7 @@ function tools(server: McpServer, access: LibraryAccess, host: PluginHost, signa
   server.registerTool(
     'hawk_run_command',
     {
-      description: '执行已启用的插件命令。selection 类型需要素材 ids，input 为可选的文本参数，命令可能修改素材。',
+      description: '执行已启用的插件命令。selection 需要素材 ids，search 需要搜索词 input，命令可能修改素材。',
       inputSchema: commandRequest,
       annotations: { readOnlyHint: false },
     },

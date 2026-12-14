@@ -4,7 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { CONFIG_DIR, ELECTRON_DIR } from '../paths';
 import { type Current, LibraryAccess, local } from './library';
-import { itemIds, libraryTools, type Search } from './tools';
+import { itemIds, rankedIds, scopeSchema, libraryTools, type Search } from './tools';
 import type { Definition, PluginHost } from './host';
 import type { Job } from './sandbox';
 
@@ -17,7 +17,7 @@ const manifest = z.strictObject({
   version: z.string().regex(/^\d+\.\d+\.\d+$/),
   description: z.string().trim().min(1).max(320),
   commands: z
-    .array(z.strictObject({ id: commandId, title, scope: z.enum(['selection', 'library']) }))
+    .array(z.strictObject({ id: commandId, title, scope: z.enum(['selection', 'library', 'search']) }))
     .min(1)
     .max(24)
     .refine((arr) => new Set(arr.map((c) => c.id)).size === arr.length, '命令 ID 不能重复'),
@@ -27,7 +27,13 @@ const sourceSchema = z
   .min(1)
   .refine((s) => Buffer.byteLength(s) <= 512 * 1024, '脚本不能超过 512 KB');
 const installed = z.strictObject({ meta: manifest, source: sourceSchema });
-export const commandRequest = z.strictObject({ plugin: extensionId, command: commandId, ids: itemIds.optional(), input: z.string().max(4096).optional() });
+export const commandRequest = z.strictObject({
+  plugin: extensionId,
+  command: commandId,
+  ids: itemIds.optional(),
+  input: z.string().max(4096).optional(),
+  view: scopeSchema.optional(),
+});
 
 type Methods = ReturnType<typeof libraryTools>;
 function runWorker(job: Job, signal: AbortSignal, tools: Methods = []): Promise<unknown> {
@@ -90,13 +96,21 @@ export class Extensions {
             running = true;
             try {
               if (request.ids) await access.requireIds(request.ids);
-              const tools = libraryTools(access, this.getSearch());
+              const searching = meta.commands.find((c) => c.id === request.command)?.scope === 'search';
+              const tools = libraryTools(access, this.getSearch(), request.view).filter((t) => !searching || !t.write);
               const result = await runWorker(
                 { source, command: request.command, ids: request.ids, input: request.input, methods: tools.map((t) => t.name) },
                 signal,
                 tools,
               );
               access.check();
+              if (searching) {
+                const parsed = rankedIds.safeParse(result);
+                if (!parsed.success) throw new Error('搜索插件需返回不超过 200 个素材 ID 的数组');
+                if (!parsed.data.length) return [];
+                const visible = await access.ids({ ...request.view, ids: parsed.data });
+                return [...new Set(parsed.data)].filter((id) => visible.has(id));
+              }
               return result;
             } finally {
               running = false;

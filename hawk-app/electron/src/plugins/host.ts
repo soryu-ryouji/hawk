@@ -38,6 +38,7 @@ export class PluginHost {
     const command = this.definitions.get(request.plugin)?.commands?.find((c) => c.id === request.command);
     if (!service?.run || !command) throw new Error('插件已停用或命令不存在');
     if (command.scope === 'selection' && !request.ids?.length) throw new Error('请先选择素材');
+    if (command.scope === 'search' && !request.input?.trim()) throw new Error('请先输入搜索内容');
     return service.run(request, signal);
   }
   list(): PluginState[] {

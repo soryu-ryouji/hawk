@@ -11,13 +11,14 @@ export type VisualQuery = { text: string } | { id: string } | { image: Uint8Arra
 export interface PluginCommand {
   id: string;
   title: string;
-  scope: 'selection' | 'library';
+  scope: 'selection' | 'library' | 'search';
 }
 export interface CommandRequest {
   plugin: string;
   command: string;
   ids?: string[];
   input?: string;
+  view?: VisualScope;
 }
 export interface PluginState {
   commands?: PluginCommand[];

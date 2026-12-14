@@ -7,15 +7,7 @@ import { modelDir, prepareModel } from './model';
 import type { VisualQuery, VisualScope } from '../ipc-contract';
 import type { Runtime } from './host';
 
-const dimension = z.array(z.string().max(4096)).max(1).optional();
-const scopeSchema = z.strictObject({
-  folders: dimension,
-  categories: dimension,
-  tags: dimension,
-  folders_exact: z.boolean().optional(),
-  without_tags: z.boolean().optional(),
-  without_categories: z.boolean().optional(),
-});
+import { scopeSchema } from './tools';
 const querySchema = z.union([
   z.strictObject({ text: z.string().trim().min(1).max(512) }),
   z.strictObject({ id: z.string().min(1).max(128) }),

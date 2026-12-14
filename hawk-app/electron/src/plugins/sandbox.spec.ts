@@ -20,7 +20,7 @@ it('从外部脚本读取命令，注册期间没有库方法，按选区数据�
   });
   const manifest = await executeScript({ source, methods: [] }, invoke);
   expect(manifest.id).toBe('studio.orientation');
-  expect(manifest.commands).toHaveLength(2);
+  expect(manifest.commands).toHaveLength(3);
   expect(invoke).not.toHaveBeenCalled();
   const ids = ['a', 'b', 'c'];
   const methods = ['search', 'organize'];
@@ -30,6 +30,7 @@ it('从外部脚本读取命令，注册期间没有库方法，按选区数据�
     ['organize', { ids: ['a'], add_tags: ['横图'] }],
     ['organize', { ids: ['c'], add_tags: ['方图'] }],
   ]);
+  expect(await executeScript({ source, methods, command: 'ratio', input: '1:1' }, invoke)).toEqual(['c']);
   expect(await executeScript({ source, methods, command: 'summary' }, invoke)).toBe('横图 1 · 竖图 1 · 方图 1');
 });
 it('脚本无法使用宿主进程、网络或 require，错误和死循环不会阻塞后续调用', async () => {

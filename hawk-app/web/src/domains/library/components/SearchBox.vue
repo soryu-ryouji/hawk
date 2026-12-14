@@ -16,7 +16,7 @@ const taxonomy = useTaxonomyStore();
 const input = ref<HTMLInputElement>();
 const focused = ref(false);
 const keyword = computed(() => store.searchText.trim().toLowerCase());
-const applied = computed(() => store.visual?.label ?? store.query.keywords.join(' '));
+const applied = computed(() => store.ranked?.label ?? store.query.keywords.join(' '));
 const plugins = usePluginStore();
 const available = computed(() => plugins.ai?.enabled && store.role === 'admin' && !store.isTrash);
 const aiMode = ref(false);
@@ -25,18 +25,18 @@ const drag = ref(false);
 watch(available, (enabled) => {
   if (!enabled) {
     aiMode.value = false;
-    if (store.visual || store.visualBusy) clear();
+    if (store.ranked?.source === 'ai') clear();
   }
 });
 watch(
-  () => store.visual,
+  () => store.ranked,
   (v) => {
-    if (v) aiMode.value = true;
+    if (v) aiMode.value = v.source === 'ai';
   },
 );
 function toggleMode() {
   aiMode.value = !aiMode.value;
-  if (store.visual || store.visualBusy) clear();
+  if (store.ranked || store.rankingBusy) clear();
   focus();
 }
 async function byFile(image?: File) {
@@ -46,7 +46,7 @@ async function byFile(image?: File) {
     return;
   }
   try {
-    await store.findVisual({ image: new Uint8Array(await image.arrayBuffer()) }, '相似 · ' + image.name);
+    await store.searchRanked({ image: new Uint8Array(await image.arrayBuffer()) }, '相似 · ' + image.name);
   } catch {
     store.showToast('无法读取参考图');
   }
@@ -57,7 +57,7 @@ function drop(e: DragEvent) {
   e.stopPropagation();
   e.preventDefault();
   const key = readItemsDrop(e)?.[0];
-  if (key) void store.findVisual({ id: splitKey(key).id }, '相似 · ' + splitKey(key).path.split('/').at(-1));
+  if (key) void store.searchRanked({ id: splitKey(key).id }, '相似 · ' + splitKey(key).path.split('/').at(-1));
   else void byFile(e.dataTransfer?.files[0]);
 }
 function dragOver(e: DragEvent) {
@@ -71,7 +71,9 @@ function choose() {
   if (file.value) file.value.value = '';
 }
 const choices = computed(() => {
-  const rows: { label: string; type: string; icon: 'folder' | 'tag' | 'category'; view: ViewState }[] = [];
+  const rows: ({ label: string; type: string } & (
+    { icon: 'folder' | 'tag' | 'category'; view: ViewState } | { icon: 'search'; plugin: string; command: string }
+  ))[] = [];
   if (aiMode.value || !focused.value || !keyword.value) return rows;
   for (const kind of ['folder', 'category', 'tag'] as const) {
     let count = 0;
@@ -88,8 +90,23 @@ const choices = computed(() => {
       if (++count === 3) break;
     }
   }
+  if (store.role === 'admin' && !store.isTrash) {
+    for (const p of plugins.snapshot.list) {
+      if (!p.enabled) continue;
+      for (const c of p.commands ?? []) {
+        if (c.scope === 'search') rows.push({ icon: 'search', type: p.name, label: c.title, plugin: p.id, command: c.id });
+      }
+    }
+  }
   return rows;
 });
+watch(
+  () => plugins.snapshot.list,
+  (list) => {
+    const source = store.ranked?.source;
+    if (source && !list.some((p) => p.id === source && p.enabled)) clear();
+  },
+);
 const {
   active,
   listId: id,
@@ -100,9 +117,17 @@ const {
 });
 function submit(index: number) {
   const option = choices.value[index];
+  if (!option && store.ranked && store.searchText === applied.value) {
+    input.value?.blur();
+    emit('done');
+    return;
+  }
   if (aiMode.value && keyword.value && available.value) {
     const text = store.searchText.trim();
-    if (!store.visual || text !== store.visual.label) void store.findVisual({ text }, text);
+    void store.searchRanked({ text }, text);
+  } else if (option && 'plugin' in option) {
+    const input = store.searchText.trim();
+    void store.searchRanked({ plugin: option.plugin, command: option.command, input }, option.type + ' · ' + input);
   } else if (option) {
     store.searchText = '';
     store.query.keywords = [];
@@ -115,7 +140,7 @@ function submit(index: number) {
 }
 function clear() {
   store.searchText = '';
-  if (applied.value || store.visualBusy) store.submitSearch();
+  if (applied.value || store.rankingBusy) store.submitSearch();
   input.value?.focus();
 }
 function blur() {
@@ -153,19 +178,19 @@ defineExpose({ focus });
       :aria-expanded="focused && !!keyword"
       :aria-controls="id"
       :aria-activedescendant="focused && keyword ? id + '-' + active : undefined"
-      :placeholder="drag ? '松开查找相似图片' : store.visualBusy ? '正在搜索…' : aiMode ? '描述要找的图片' : '搜索'"
+      :placeholder="drag ? '松开查找相似图片' : store.rankingBusy ? '正在搜索…' : aiMode ? '描述要找的图片' : '搜索'"
       autocomplete="off"
       @focus="focused = true"
       @blur="blur"
-      @input="!($event.target as HTMLInputElement).value && (applied || store.visualBusy) && clear()"
+      @input="!($event.target as HTMLInputElement).value && (applied || store.rankingBusy) && clear()"
       @keydown="onKeydown"
     />
-    <span v-if="store.visualBusy" role="status" class="busy">搜索中</span>
+    <span v-if="store.rankingBusy" role="status" class="busy">搜索中</span>
     <template v-else-if="available">
       <input ref="file" hidden type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif,image/bmp,image/tiff" @change="choose" />
       <button type="button" class="camera" title="以图搜图 · 选择或拖入参考图" @click="file?.click()"><Icon name="photo" :size="15" /></button>
     </template>
-    <button v-if="store.searchText || store.visualBusy" class="clear" title="清空搜索" @mousedown.prevent @click="clear">
+    <button v-if="store.searchText || store.rankingBusy" class="clear" title="清空搜索" @mousedown.prevent @click="clear">
       <Icon name="close" :size="13" />
     </button>
     <kbd v-else-if="!focused && !available">{{ isMac ? '⌘ F' : 'Ctrl F' }}</kbd>
@@ -178,7 +203,7 @@ defineExpose({ focus });
         v-for="(option, i) in choices"
         tabindex="-1"
         :id="id + '-' + i"
-        :key="option.icon + option.label"
+        :key="'plugin' in option ? option.plugin + ':' + option.command : option.icon + option.label"
         role="option"
         :aria-selected="active === i"
         @click="submit(i)"
