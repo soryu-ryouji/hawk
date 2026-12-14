@@ -1,11 +1,20 @@
 // 连接编排：本地库 + 局域网直连（纯 HTTP）。
-// 有本地库时由 daemon 提供插件发现接口，无本地库时由主进程直接提供。局域网请求直达目标 daemon。
+// 桌面端与插件共享同一个当前目标，局域网请求直达目标 daemon。
 import os from 'node:os';
 import { discoverLanPeers, lanAddresses } from './lan';
 import { getStartedConn } from './server';
 import { getMainWindow } from './window';
 import { setResourceAuth } from './resource-auth';
-import { getLanTarget, getStoredLanPeer, listLanPeers, removeStoredLanPeer, setLanTarget, upsertLanPeer } from './app-config';
+import {
+  getLibraryRoot,
+  libraryDisplayName,
+  getLanTarget,
+  getStoredLanPeer,
+  listLanPeers,
+  removeStoredLanPeer,
+  setLanTarget,
+  upsertLanPeer,
+} from './app-config';
 import {
   IPC,
   type ConnectionDescriptor,
@@ -35,6 +44,15 @@ export function currentDescriptor(): ConnectionDescriptor | null {
   return lanConn ?? (restoring ? null : localDescriptor());
 }
 
+// 浏览器插件只跟随当前就绪的库。断线等待时不能回落本地库。
+export function integrationTarget() {
+  const conn = currentDescriptor();
+  if (!conn || lanReconnecting || restoring) return null;
+  const id = conn.kind === 'lan' ? conn.peer_id : getLibraryRoot();
+  if (!id) return null;
+  return { ...conn, id, label: conn.kind === 'local' ? libraryDisplayName(id) : conn.label };
+}
+
 /** 局域网连接健康状态：页面晚于事件加载时用它恢复恢复等待界面。 */
 export function connectionState(): ConnectionState {
   return { reconnecting: lanReconnecting, label: lanConn?.label ?? null };
@@ -51,52 +69,6 @@ function emitConnectionNotice(channel: string): void {
 function emitConnection(descriptor: ConnectionDescriptor): void {
   setResourceAuth(descriptor.api_base, descriptor.credential);
   getMainWindow()?.webContents.send(IPC.connectionChanged, descriptor);
-  void publishTarget(descriptor);
-}
-
-/** 串行推送：冷启动恢复局域网目标时，「本地库」与「局域网库」两次推送不能乱序落库 */
-let targetPublish: Promise<void> = Promise.resolve();
-
-/** PUT /api/v1/app/connection 的请求体：daemon 里只有内存态，不落盘 */
-interface AppTargetBody {
-  mode: 'local' | 'lan';
-  api_base?: string;
-  credential?: string;
-  label?: string;
-}
-
-/**
- * 把当前目标同步给本机 daemon：浏览器插件读 GET /api/v1/app/connection 跟随目标保存素材。
- * 只存 daemon 内存，daemon 重启后为空（回落本地库），由 onServerReady 重推。
- */
-function publishTarget(descriptor: ConnectionDescriptor | null): Promise<void> {
-  const body: AppTargetBody =
-    descriptor && descriptor.kind === 'lan'
-      ? { mode: 'lan', api_base: descriptor.api_base, credential: descriptor.credential, label: descriptor.label }
-      : { mode: 'local' };
-  targetPublish = targetPublish.then(() => sendTarget(body));
-  return targetPublish;
-}
-
-async function sendTarget(body: AppTargetBody): Promise<void> {
-  const conn = getStartedConn();
-  if (!conn) {
-    return; // 纯远程模式直接查询 currentDescriptor；本地 daemon 启动后由 onServerReady 重推。
-  }
-  try {
-    const res = await fetch(`${conn.address}/api/v1/app/connection`, {
-      method: 'PUT',
-      headers: { Authorization: `Bearer ${conn.admin_token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(3000),
-    });
-    if (!res.ok) {
-      console.warn(`同步当前目标到本机 daemon 失败：HTTP ${res.status}`);
-    }
-  } catch (error) {
-    // 目标切换本身已生效，推送失败只影响插件跟随；下次连接切换或服务就绪会重推
-    console.warn('同步当前目标到本机 daemon 失败', error);
-  }
 }
 
 function switchToLocal(): void {
@@ -118,16 +90,6 @@ export function forgetLanConnection(): void {
   lanConn = null;
   setLanTarget(null);
   stopLanMonitor();
-}
-
-export function onServerReady(): void {
-  // 本机 daemon 就绪（含重启/换库）：重推当前目标，让插件跟随（daemon 内存态已清空）。
-  void publishTarget(currentDescriptor());
-}
-
-export function onServerStopped(): void {
-  // 局域网直连不依赖本地 daemon；本地 daemon 重启/停止时保持当前目标，
-  // 避免把正在浏览的局域网素材库静默切回本地。
 }
 
 // ---------- daemon REST（本地环回，admin token） ----------

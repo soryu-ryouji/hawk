@@ -68,107 +68,8 @@ main {
   color: #cf222e;
 }
 
-/* 只读（跟随的远端库未开启写入）：警告色，不是错误 */
-.status[data-kind='warn'] {
-  color: #9a6700;
-}
-
-.status[data-kind='wait'] {
-  color: #6b7280;
-}
-
-/* ---- 表单 ---- */
-label {
-  display: block;
-  margin-bottom: 8px;
-  font-size: 12px;
-  color: #6b7280;
-}
-
-input,
-select {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 100%;
-  margin-top: 4px;
-  padding: 6px 8px;
-  border: 1px solid #d0d7de;
-  border-radius: 6px;
-  background: #fff;
-  color: #1f2328;
-  font-size: 13px;
-}
-
-input::placeholder {
-  color: #9aa2ad;
-}
-
-input:focus,
-select:focus {
-  outline: none;
-  border-color: #4a7dff;
-}
-
-#mode {
-  margin-bottom: 10px;
-}
-
-#remote-fields #refresh-targets {
-  width: 100%;
-  margin: 2px 0 10px;
-}
-
-/* ---- 高级选项：纯文字折叠行（不加边框，避免像输入框） ---- */
-.advanced {
-  margin: 2px 0 10px;
-}
-
-.advanced summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  color: #6b7280;
-  cursor: pointer;
-  list-style: none;
-  user-select: none;
-}
-
-.advanced summary::-webkit-details-marker {
-  display: none;
-}
-
-.advanced summary::before {
-  content: '▸';
-  font-size: 10px;
-  transition: transform 0.12s;
-}
-
-.advanced[open] summary::before {
-  transform: rotate(90deg);
-}
-
-.advanced summary:hover {
-  color: #1f2328;
-}
-
-.advanced[open] summary {
-  margin-bottom: 8px;
-}
-
-.advanced .hint {
-  margin-top: 6px;
-}
-
-/* ---- 按钮：主/次两个等宽并排 ---- */
-.actions {
-  display: flex;
-  gap: 8px;
-  margin: 2px 0 0;
-}
-
 button {
+  width: 100%;
   box-sizing: border-box;
   max-width: 100%;
   padding: 6px 12px;
@@ -180,37 +81,8 @@ button {
   cursor: pointer;
 }
 
-.actions button {
-  flex: 1;
-}
-
-button:hover {
-  background: #eceef1;
-}
-
-.secondary {
-  background: #fff;
-  border-color: #d0d7de;
-  color: #3f4650;
-}
-
-.secondary:hover {
-  background: #f6f7f9;
-}
-
-#save {
-  background: #4a7dff;
-  border-color: #4a7dff;
-  color: #fff;
-}
-
-#save:hover {
-  background: #3f74f0;
-  border-color: #3f74f0;
-}
-
 .hint {
-  margin: 0;
+  margin: 0 0 10px;
   font-size: 12px;
   line-height: 1.5;
   color: #6b7280;

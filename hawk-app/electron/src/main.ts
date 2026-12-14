@@ -6,11 +6,12 @@ import { app, dialog } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createTray, createWindow, loadMainPage, setQuitting, showMainWindow } from './window';
-import { openLibraryAt, startExtensionDiscovery, stopServer } from './server';
-import { readConfig } from './app-config';
+import { openLibraryAt, stopServer } from './server';
+import { getApiPort, readConfig } from './app-config';
 import { registerIpc } from './ipc';
 import { registerUpdaterIpc } from './updater';
-import { restoreLanSession } from './connections';
+import { startIntegration } from './integration';
+import { integrationTarget, restoreLanSession } from './connections';
 
 // Electron 会话数据（localStorage/缓存等）走平台默认位置：appData 父目录 + 固定 hawk-app 子目录。
 // 不依赖运行时应用名的默认解析：打包版 productName=hawk 在 Linux 会把默认 userData 解析为
@@ -31,10 +32,20 @@ app.whenReady().then(async () => {
   createWindow();
   createTray();
 
+  // 插件入口随 app 存活，切库或重启 daemon 不更换监听器。
+  try {
+    const integration = await startIntegration(getApiPort(), integrationTarget);
+    app.once('will-quit', () => {
+      integration.close();
+      integration.closeAllConnections();
+    });
+  } catch (error) {
+    dialog.showErrorBox('浏览器插件服务无法启动', String(error));
+  }
+
   const config = readConfig();
   const libPath = config.libraryPath;
   if (!libPath || !fs.existsSync(libPath)) {
-    startExtensionDiscovery();
     loadMainPage(); // 素材库未配置或已失效：先进设备选择页
     // 局域网直连不依赖本地 daemon；在线时 connection-changed 会直接带前端进入上次目标。
     void restoreLanSession();

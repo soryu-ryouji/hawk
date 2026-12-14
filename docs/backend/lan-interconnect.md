@@ -87,7 +87,7 @@ UDP 明文可被同网段伪造，因此不能作为授权依据；真正的授�
 
 - 源端 `lanConn` 直接指向 `http://<目标>:<peer_port>`，Bearer 目标 AccessKey。
 - 主进程连接优先级：`lanConn` > 本地库；`kind` 区分 `local | lan`。
-- 浏览器插件通过本机 `app/connection` 获取当前目标。有本地库时主进程将目标推给本机 daemon，无本地库时主进程直接响应发现请求。局域网库使用目标地址和设备 AccessKey 直连，图片无需经过本机服务转发。
+- 浏览器插件仅调用本机 Electron 的 `/integration/v1`，由主进程按当前连接转发目录与图片请求。纯远程模式无需启动本地 daemon。
 - 切换时前端收到 `connection-changed`，执行统一的 abort 请求/SSE → 清 store → `GET /app/info` → 重注水。
 - 已配对设备保存在 `~/.config/hawk/config.toml` 的 `lanPeers`（含 URL 与 token，渲染层只拿脱敏 profile）。
 - 同一目标换网段/换 IP 后，源端先用已保存 AccessKey 探测 UDP 发现到的同一 `peer_id` 新地址；验证通过就只更新 URL，不重新生成 key、不要求目标端再次确认。用户主动连接时所有候选失败会明确报错，不再伪报成功；key 失效时可通过地址 + 新密钥重新连接。
@@ -122,7 +122,8 @@ UDP 明文可被同网段伪造，因此不能作为授权依据；真正的授�
 | 位置 | 内容 |
 | ---- | ---- |
 | `hawk-daemon/internal/api/lan.go` | 双监听 supervisor、UDP 发现、配对请求、设备密钥、在线状态 |
-| `hawk-daemon/internal/auth/auth.go` | AccessKey / Web Session / 集成 Session |
+| `hawk-daemon/internal/auth/auth.go` | AccessKey / Web Session |
+| `hawk-app/electron/src/integration.ts` | 本机插件凭证与目录、图片请求转发 |
 | `hawk-app/electron/src/connections.ts` | 源端发现编排、双向/单向配对、回连 profile、连接描述符、健康检查 |
 | `hawk-app/electron/src/lan.ts` | 本机地址与 daemon 不可用时的 UDP source 探测 |
 | `hawk-app/electron/src/app-config.ts` | `lanPeers` / `lanTarget` 持久化 |

@@ -1,14 +1,6 @@
-// 后台：右键菜单「保存图片到 hawk」入口，负责与 hawk-daemon 通信并反馈结果。
-// MV3 下 contextMenus 须在 onInstalled 里创建，避免 service worker 重启后重复注册。
+// 后台下载网页图片，经本机 hawk-app 保存。内容脚本只接收目录和显示信息。
 import { browser } from 'wxt/browser';
-import {
-  addItemByBase64,
-  createFolder,
-  fetchFolderList,
-  HttpError,
-  resolveLocalTarget,
-  type FolderNode,
-} from '../lib/api';
+import { addItemByBase64, createFolder, fetchFolderList, currentTarget, type FolderNode } from '../lib/api';
 import { notify } from '../lib/notify';
 
 const MENU_ID = 'hawk-save-image';
@@ -24,20 +16,19 @@ const USAGE_KEY = 'folderLastUse';
 let foldersCache: { key: string; folders: FolderNode; at: number } | null = null;
 const FOLDERS_CACHE_TTL = 30_000;
 
-type FoldersResult = { folders: FolderNode; targetLabel: string };
+type FoldersResult = { folders: FolderNode; targetLabel: string; key: string };
 
-/** 同一目标的进行中加载：远程冷启动较慢，重复打开面板不能并发建立/替换会话 */
+/** 同一目标的并发面板请求共用一次目录查询 */
 let foldersPending: { key: string; promise: Promise<FoldersResult> } | null = null;
 
 /** 面板首屏快照：MV3 后台空闲 30 秒就被回收，内存缓存随之消失——
  *  落一份到 storage.local，面板一打开就能拿旧树先画，再等这次的实际请求替换。
  *  只做首屏、不承担正确性：放一天以上就不再拿来画，避免展示远古目录 */
 interface FoldersSnapshot extends FoldersResult {
-  key: string;
   at: number;
 }
 
-const SNAPSHOT_KEY = 'foldersSnapshot';
+const SNAPSHOT_KEY = 'integrationFolders';
 const SNAPSHOT_MAX_AGE = 24 * 60 * 60 * 1000;
 
 async function readSnapshot(): Promise<FoldersSnapshot | null> {
@@ -49,15 +40,6 @@ async function readSnapshot(): Promise<FoldersSnapshot | null> {
   return snapshot;
 }
 
-/** 目标标识 + 展示名：最近使用统计与文件夹树缓存按目标隔离（本机切库/切到远端库不串用），
- *  展示名同时给拖拽面板标题与保存通知用（跟随远端库时告诉用户存进的是哪台设备） */
-async function targetInfo(): Promise<{ key: string; label: string }> {
-  const target = await resolveLocalTarget();
-  return target.kind === 'lan'
-    ? { key: `lan:${target.base}`, label: target.label }
-    : { key: `local:${target.base}`, label: '本地库' };
-}
-
 async function getUsage(key: string): Promise<FolderUsage> {
   const storageKey = `${USAGE_KEY}:${key}`;
   const stored = await browser.storage.local.get(storageKey);
@@ -65,10 +47,9 @@ async function getUsage(key: string): Promise<FolderUsage> {
 }
 
 /** 保存成功后记录时间戳，并作废缓存让下次面板拿到新排序 */
-async function recordUsage(path: string) {
-  const info = await targetInfo();
-  const key = `${USAGE_KEY}:${info.key}`;
-  const usage = await getUsage(info.key);
+async function recordUsage(id: string, path: string) {
+  const key = `${USAGE_KEY}:${id}`;
+  const usage = await getUsage(id);
   usage[path] = Date.now();
   await browser.storage.local.set({ [key]: usage });
   foldersCache = null;
@@ -82,37 +63,35 @@ function sortByLastUse(nodes: FolderNode[], usage: FolderUsage): FolderNode[] {
 }
 
 /** 按最近使用排序后的文件夹树（拖拽保存面板展示用） */
-async function getFolders(force = false): Promise<FoldersResult> {
-  const info = await targetInfo();
-  if (!force && foldersCache && foldersCache.key === info.key && Date.now() - foldersCache.at < FOLDERS_CACHE_TTL) {
-    return { folders: foldersCache.folders, targetLabel: info.label };
+async function getFolders(): Promise<FoldersResult> {
+  const target = await currentTarget();
+  const key = target.target_id;
+  if (foldersCache?.key === key && Date.now() - foldersCache.at < FOLDERS_CACHE_TTL) {
+    return { key, folders: foldersCache.folders, targetLabel: target.label };
   }
-  if (!force && foldersPending?.key === info.key) {
-    return foldersPending.promise;
-  }
+  if (foldersPending?.key === key) return foldersPending.promise;
   const promise = (async () => {
-    const root = await fetchFolderList();
-    const folders = { ...root, children: sortByLastUse(root.children, await getUsage(info.key)) };
+    const root = await fetchFolderList(target);
+    const folders = { ...root, children: sortByLastUse(root.children, await getUsage(key)) };
     const at = Date.now();
-    foldersCache = { key: info.key, folders, at };
-    // 首屏快照顺带更新；写失败不影响本次结果（storage 配额/隐私模式）
-    void browser.storage.local
-      .set({ [SNAPSHOT_KEY]: { key: info.key, folders, targetLabel: info.label, at } satisfies FoldersSnapshot })
-      .catch(() => {});
-    return { folders, targetLabel: info.label };
+    foldersCache = { key, folders, at };
+    const result = { key, folders, targetLabel: target.label };
+    void browser.storage.local.set({ [SNAPSHOT_KEY]: { ...result, at } }).catch(() => {});
+    return result;
   })();
-  if (force) {
-    return promise;
-  }
-  const pending = { key: info.key, promise };
-  foldersPending = pending;
+  foldersPending = { key, promise };
   try {
     return await promise;
   } finally {
-    if (foldersPending === pending) {
-      foldersPending = null;
-    }
+    if (foldersPending?.promise === promise) foldersPending = null;
   }
+}
+
+async function createRootFolder(name: string, expected?: string) {
+  const target = await currentTarget(expected);
+  await createFolder(target, name);
+  foldersCache = null;
+  return target.target_id;
 }
 
 export default defineBackground(() => {
@@ -148,7 +127,7 @@ export default defineBackground(() => {
   // 拖拽保存：content script 经消息转发图片地址 / 索取与新建文件夹
   browser.runtime.onMessage.addListener((message: unknown) => {
     if (isSaveMessage(message)) {
-      void saveImage(message.url, message.pageUrl, message.folderPath);
+      void saveImage(message.url, message.pageUrl, message.folderPath, message.targetId);
       return;
     }
     if (isMessageOfType(message, GET_FOLDERS_MESSAGE)) {
@@ -156,7 +135,7 @@ export default defineBackground(() => {
       return (message as { cacheOnly?: unknown }).cacheOnly === true ? readSnapshot() : getFolders();
     }
     if (isCreateMessage(message, CREATE_FOLDER_MESSAGE)) {
-      return createFolder(message.value).then(() => getFolders(true));
+      return createRootFolder(message.value, message.targetId);
     }
     if (isNotifyMessage(message)) {
       void notify(message.message); // content script 无 notifications 权限，代为弹出
@@ -173,11 +152,11 @@ function isMessageOfType(message: unknown, type: string): boolean {
   return messageType(message) === type;
 }
 
-function isSaveMessage(message: unknown): message is { type: string; url: string; pageUrl?: string; folderPath?: string } {
+function isSaveMessage(message: unknown): message is { type: string; url: string; pageUrl?: string; folderPath?: string; targetId?: string } {
   return messageType(message) === SAVE_MESSAGE && typeof (message as { url?: unknown }).url === 'string';
 }
 
-function isCreateMessage(message: unknown, type: string): message is { type: string; value: string } {
+function isCreateMessage(message: unknown, type: string): message is { type: string; value: string; targetId?: string } {
   return messageType(message) === type && typeof (message as { value?: unknown }).value === 'string';
 }
 
@@ -185,24 +164,22 @@ function isNotifyMessage(message: unknown): message is { type: string; message: 
   return messageType(message) === NOTIFY_MESSAGE && typeof (message as { message?: unknown }).message === 'string';
 }
 
-async function saveImage(srcUrl: string, pageUrl?: string, folderPath?: string) {
+async function saveImage(srcUrl: string, pageUrl?: string, folderPath?: string, expected?: string) {
   try {
+    const target = await currentTarget(expected);
+    let image: string;
     if (srcUrl.startsWith('data:image/')) {
-      // data URL 直接转 base64 提交，无需下载
-      await addItemByBase64(srcUrl.slice(srcUrl.indexOf(',') + 1), pageUrl, folderPath);
+      image = srcUrl.slice(srcUrl.indexOf(',') + 1);
     } else if (/^https?:\/\//.test(srcUrl)) {
-      // 浏览器网络栈下载（真实 Chrome TLS 指纹 + 用户代理与会话），转 base64 提交。
-      // 服务端下载已移除：ureq 无代理无会话、TLS 指纹常被目标站拒连，
-      // 能力是浏览器网络栈的子集，回退兑底没有实际价值
-      await addItemByBase64(await downloadAsBase64(srcUrl), pageUrl, folderPath);
+      image = await downloadAsBase64(srcUrl);
     } else {
-      throw new Error('不支持的图片地址（blob: 需要页面脚本协助，暂未支持）');
+      throw new Error('不支持的图片地址');
     }
+    await addItemByBase64(target, image, pageUrl, folderPath);
     if (folderPath) {
-      void recordUsage(folderPath).catch(() => {}); // 计入常用统计，失败不影响保存结果
+      void recordUsage(target.target_id, folderPath).catch(() => {});
     }
-    const { label } = await targetInfo();
-    await notify(`已保存到 ${label}`);
+    await notify(`已保存到 ${target.label}`);
   } catch (e) {
     await notify(`保存失败：${e instanceof Error ? e.message : String(e)}`);
   }
@@ -271,7 +248,7 @@ async function downloadAsBase64(url: string): Promise<string> {
   await ensureRefererRewrite(url);
   const res = await fetch(url, { credentials: 'omit' });
   if (!res.ok) {
-    throw new HttpError(res.status, `扩展下载失败：HTTP ${res.status}（${new URL(url).host}）`);
+    throw new Error(`扩展下载失败：HTTP ${res.status}（${new URL(url).host}）`);
   }
   const bytes = new Uint8Array(await res.arrayBuffer());
   let binary = '';

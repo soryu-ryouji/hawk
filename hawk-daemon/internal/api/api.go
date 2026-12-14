@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/auth"
@@ -53,7 +52,6 @@ const (
 	CodeThrottled         = "THROTTLED"
 	CodeLockNotFound      = "LOCK_NOT_FOUND"
 	CodeOldPasswordNeeded = "OLD_PASSWORD_REQUIRED"
-	CodeInvalidHost       = "INVALID_HOST"
 )
 
 type apiError struct {
@@ -74,10 +72,6 @@ type Server struct {
 	Mode    ListenerMode
 	WebDist string
 	LAN     *LANSupervisor
-
-	// target 是 app 推送的当前展示目标（见 app.go 的 appTarget）；nil 即本地库。
-	targetMu sync.Mutex
-	target   *appTarget
 }
 
 func NewServer(lib *library.Library, svc *auth.Service, mode ListenerMode, webDist string) *Server {
@@ -117,10 +111,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/v1/app/info", s.handleAppInfo)
 	mux.HandleFunc("GET /api/v1/app/startup", s.handleStartup)
 	mux.HandleFunc("GET /api/v1/app/status", s.handleStatus)
-	mux.HandleFunc("GET /api/v1/app/admin-token", s.handleAdminToken)
 	mux.HandleFunc("POST /api/v1/app/session", s.handleAppSession)
-	mux.HandleFunc("GET /api/v1/app/connection", s.handleConnection)
-	mux.HandleFunc("PUT /api/v1/app/connection", s.handleConnectionPut)
 	mux.HandleFunc("GET /api/v1/app/lan", s.handleLanGet)
 	mux.HandleFunc("PUT /api/v1/app/lan", s.handleLanPut)
 	mux.HandleFunc("GET /api/v1/app/lan/connection-info", s.handleLanConnectionInfo)
@@ -214,18 +205,12 @@ func (s *Server) bodyLimit(next http.Handler) http.Handler {
 
 func (s *Server) cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		isDiscovery := r.URL.Path == "/api/v1/app/admin-token"
-		if r.Method == http.MethodOptions && !isDiscovery {
-			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.Header().Set("Access-Control-Allow-Methods", "*")
-			w.Header().Set("Access-Control-Allow-Headers", "*")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "*")
+		w.Header().Set("Access-Control-Allow-Headers", "*")
+		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
-		}
-		if !isDiscovery {
-			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.Header().Set("Access-Control-Allow-Methods", "*")
-			w.Header().Set("Access-Control-Allow-Headers", "*")
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -246,10 +231,6 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
 		if !strings.HasPrefix(path, "/api") {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if path == "/api/v1/app/admin-token" && r.Method == http.MethodGet {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -352,12 +333,6 @@ func bearerToken(header string) (string, bool) {
 
 // requiredCapability 是路由能力表；未声明的端点默认拒绝。
 func requiredCapability(method, path string) library.Capability {
-	if path == "/api/v1/app/connection" {
-		if method == http.MethodPut {
-			return library.CapManage
-		}
-		return library.CapImport
-	}
 	if path == "/api/v1/library/info" {
 		if method == http.MethodGet {
 			return library.CapRead
@@ -437,7 +412,6 @@ var editPaths = map[string]bool{
 }
 
 var managePaths = map[string]bool{
-	"/api/v1/app/connection":        true,
 	"/api/v1/app/lan":               true,
 	"/api/v1/app/lan/clients":       true,
 	"/api/v1/app/lan/device-keys":   true,

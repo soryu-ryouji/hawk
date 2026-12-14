@@ -1,51 +1,6 @@
 {
   "components": {
     "schemas": {
-      "AdminTokenResponse": {
-        "description": "LocalIntegration Session 发现响应（data 为短期 importer token）",
-        "properties": {
-          "data": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "data"
-        ],
-        "type": "object"
-      },
-      "AppConnectionDto": {
-        "description": "当前连接描述符：本机本地库（mode=local），或本机 app 正在浏览的局域网库（mode=lan，由 app 推送）。",
-        "properties": {
-          "api_base": {
-            "description": "mode=lan 时目标 daemon 的 Peer 端口地址（http://<ip>:27375）",
-            "type": "string"
-          },
-          "credential": {
-            "description": "mode=lan 时本机被目标端授权的设备 AccessKey（直连目标库用）",
-            "type": "string"
-          },
-          "label": {
-            "description": "mode=lan 时目标设备展示名（设备名（库名））",
-            "type": "string"
-          },
-          "mode": {
-            "description": "local（本地素材库）| lan（局域网直连的目标库）",
-            "type": "string"
-          },
-          "role": {
-            "$ref": "#/components/schemas/Role",
-            "description": "本地库的连接角色（admin）；局域网库不返回，局域网凭证统一可读写"
-          }
-        },
-        "required": [
-          "mode"
-        ],
-        "type": "object"
-      },
       "AppInfo": {
         "properties": {
           "channel": {
@@ -270,21 +225,6 @@
           "total",
           "offset",
           "limit"
-        ],
-        "type": "object"
-      },
-      "Envelope_AppConnectionDto": {
-        "description": "统一成功信封；data 为空时省略该字段",
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/AppConnectionDto"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
         ],
         "type": "object"
       },
@@ -1813,6 +1753,72 @@
           "active"
         ],
         "type": "object"
+      },
+      "IntegrationFolder": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "IntegrationItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "img_base64": {
+            "type": "string"
+          },
+          "website": {
+            "type": "string"
+          },
+          "folder_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "img_base64"
+        ]
+      },
+      "IntegrationStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "target_id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_id",
+          "label",
+          "token"
+        ]
+      },
+      "IntegrationStatusResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/IntegrationStatus"
+          }
+        },
+        "required": [
+          "status",
+          "data"
+        ]
       },
       "ItemAddRequest": {
         "properties": {
@@ -3361,31 +3367,6 @@
         ],
         "type": "object"
       },
-      "PutAppConnectionBody": {
-        "description": "app 推送当前展示的目标库；mode=local 清空（回落本地库）",
-        "properties": {
-          "api_base": {
-            "description": "mode=lan 时目标 daemon 的 Peer 端口地址",
-            "type": "string"
-          },
-          "credential": {
-            "description": "mode=lan 时本机被目标端授权的设备 AccessKey",
-            "type": "string"
-          },
-          "label": {
-            "description": "mode=lan 时目标设备展示名",
-            "type": "string"
-          },
-          "mode": {
-            "description": "local（本地库）| lan（局域网直连的目标库）",
-            "type": "string"
-          }
-        },
-        "required": [
-          "mode"
-        ],
-        "type": "object"
-      },
       "PutLanBody": {
         "properties": {
           "enabled": {
@@ -3880,6 +3861,13 @@
         ],
         "type": "object"
       }
+    },
+    "securitySchemes": {
+      "IntegrationBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "仅供本机插件调用，来自 integration/status 的短期 token"
+      }
     }
   },
   "info": {
@@ -3888,77 +3876,6 @@
   },
   "openapi": "3.1.0",
   "paths": {
-    "/api/v1/app/admin-token": {
-      "get": {
-        "operationId": "admin_token",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdminTokenResponse"
-                }
-              }
-            },
-            "description": "OK"
-          }
-        },
-        "summary": "LocalIntegration 发现：浏览器插件零配置接入。\n返回 Loopback 限定的 importer Session，而不是进程 admin token。\n响应不带 CORS 头且 Host 限定环回。",
-        "tags": [
-          "app"
-        ]
-      }
-    },
-    "/api/v1/app/connection": {
-      "get": {
-        "operationId": "connection",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope_AppConnectionDto"
-                }
-              }
-            },
-            "description": "OK"
-          }
-        },
-        "summary": "当前连接：本机本地库（mode=local），或本机 app 正在浏览的局域网库（mode=lan，带目标地址与设备 AccessKey）；生态客户端据此跟随目标",
-        "tags": [
-          "app"
-        ]
-      },
-      "put": {
-        "operationId": "put_connection",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PutAppConnectionBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Envelope_AppConnectionDto"
-                }
-              }
-            },
-            "description": "OK"
-          }
-        },
-        "summary": "本机 app 推送当前展示的目标库（admin 限定）：mode=local 清空回落本地库，mode=lan 记录目标 daemon 地址与设备 AccessKey；只存内存，daemon 重启后由 app 重新推送",
-        "tags": [
-          "app"
-        ]
-      }
-    },
     "/api/v1/app/info": {
       "get": {
         "operationId": "info",
@@ -5797,6 +5714,156 @@
         "tags": [
           "app"
         ]
+      }
+    },
+    "/integration/v1/folders": {
+      "get": {
+        "operationId": "integration_folders",
+        "summary": "仅桌面端 Electron 环回服务。读取当前库目录树。",
+        "tags": [
+          "integration"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_FolderNode"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Hawk-Target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "打开面板时的 target_id，已切库返回 409"
+          }
+        ],
+        "security": [
+          {
+            "IntegrationBearer": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "integration_create_folder",
+        "summary": "仅桌面端 Electron 环回服务。在根目录创建文件夹。",
+        "tags": [
+          "integration"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessOnly"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Hawk-Target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "打开面板时的 target_id，已切库返回 409"
+          }
+        ],
+        "security": [
+          {
+            "IntegrationBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntegrationFolder"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/integration/v1/items": {
+      "post": {
+        "operationId": "integration_add_item",
+        "summary": "仅桌面端 Electron 环回服务。将 Base64 图片导入指定目录。",
+        "tags": [
+          "integration"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessOnly"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Hawk-Target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "打开面板时的 target_id，已切库返回 409"
+          }
+        ],
+        "security": [
+          {
+            "IntegrationBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IntegrationItem"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/integration/v1/status": {
+      "get": {
+        "operationId": "integration_status",
+        "summary": "仅桌面端 Electron 环回服务。获取当前库标识、名称和本机短期凭证；未连接或重连中返回 503。",
+        "tags": [
+          "integration"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrationStatusResponse"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },

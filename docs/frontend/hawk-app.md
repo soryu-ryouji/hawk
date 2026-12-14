@@ -25,10 +25,7 @@ Electron 主进程
 渲染进程收到 `connection-changed` 后统一执行：abort 请求/SSE → 清 store → `GET /app/info` → 重注水。
 当前连接只有 `local | lan` 两种 `kind`。
 
-浏览器插件通过 `127.0.0.1:<apiPort>` 查询桌面端当前目标，直接向目标库保存图片。端口由以下两种模式之一占用。
-
-- 有本地库时，主进程在每次切换连接或服务就绪时把目标 `PUT` 到本机 daemon 的 `app/connection`。daemon 只保存在内存中。
-- 无本地库时，主进程的 `extension-discovery.ts` 仅提供 `GET /api/v1/app/admin-token` 和 `GET /api/v1/app/connection`。后者按请求读取当前局域网连接，未连接或重连期间返回 503。打开本地库前关闭监听并释放端口，插件自动刷新凭证。
+浏览器插件始终连接本机 Electron 的 [集成服务](../backend/server-rest-api-v1.md#浏览器插件集成)，服务独立于 daemon 启停。主进程从当前连接取目标和凭证。纯远程与本地库共存时，远端断线不会把插件请求改投本地库。保存时校验面板的目标标识，成功通知与最近使用记录使用该次操作的目标。
 
 已配对局域网设备保存在 `~/.config/hawk/config.toml` 的 `lanPeers`（含 URL 与 token）；`lanTarget` 记录上次浏览目标。冷启动无论是否有本地库都会尝试恢复：先验证保存地址，失败后通过 UDP 发现同一 `peer_id` 的新地址并再次验证，成功后才切换连接和更新最近连接时间。无本地库且恢复失败时留在设备选择页，保留目标供下次启动重试；有本地库时回落本地连接。主进程每 10 秒对当前目标执行同样的验证与重发现；运行中断线后保持目标并进入恢复等待界面，恢复或换 IP 成功后自动重新注水，不静默回切本地库。只有显式“打开本地素材库”或忘记设备才清目标；仅地址变化时不需要重新配对或让目标端再次确认。
 
@@ -37,6 +34,7 @@ Electron 主进程
 | 文件 | 职责 |
 | ---- | ---- |
 | `electron/src/main.ts` | 应用入口、单实例、窗口/托盘、启动本地库 |
+| `electron/src/integration.ts` | 插件环回服务、短期凭证、目标校验及请求转发 |
 | `electron/src/server.ts` | 解析 Go 二进制、严格端口、拉起/回收/重启 daemon、启动进度轮询、换库 |
 | `electron/src/connections.ts` | 本地/局域网连接描述符、发现编排、配对、直连、健康检查、回连恢复 |
 | `electron/src/lan.ts` | 本机局域网地址；daemon 不可用时的 UDP source 探测 |

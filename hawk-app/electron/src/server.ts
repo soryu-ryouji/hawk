@@ -10,8 +10,7 @@ import { APP_DIR, DAEMON_IDENTITY_DIR, DAEMON_LOG_FILE } from './paths';
 import { getMainWindow } from './window';
 import { API_PORT_RANGE, getApiPort, getLanTarget, getLibraryRoot, readConfig, setApiPort, setLibraryRoot, writeConfig } from './app-config';
 import { IPC, PORT_IN_USE, type ServerConn, type ServerFailure } from './ipc-contract';
-import { connectionState, currentDescriptor, onServerReady, onServerStopped, restoreLanSession } from './connections';
-import { listenForExtension } from './extension-discovery';
+import { restoreLanSession } from './connections';
 import { setResourceAuth } from './resource-auth';
 
 const isDev = !app.isPackaged;
@@ -27,16 +26,6 @@ export interface ServerHandle {
 }
 
 let server: ServerHandle | null = null;
-let discovery: ReturnType<typeof listenForExtension> | null = null;
-
-/** 仅在未配置有效本地库的冷启动路径使用，打开本地库时将端口交还给 daemon。 */
-export function startExtensionDiscovery(): void {
-  const port = getApiPort();
-  discovery = listenForExtension(port, () => (connectionState().reconnecting ? null : currentDescriptor()));
-  discovery.on('error', (error) => {
-    console.warn(`浏览器插件发现服务无法监听本机端口 ${port}`, error);
-  });
-}
 /** 已就绪 server 的连接参数（ready 时写入，停服/换库时清空）；页面加载晚于就绪时事件会丢，
  *  渲染进程经 hawk:server-conn / remoteGetConnection 主动拉取兜底 */
 let startedConn: ServerConn | null = null;
@@ -78,8 +67,8 @@ function resolveServerCommand(): { command: string; args: string[] } {
 }
 
 /** 本机 daemon 的监听地址：端口取自用户配置（config.toml apiPort，默认 27371）。
- *  端口所有权只在本文件：daemon 严格绑定这个端口，绑不上就报错退出（不静默漂移），
- *  浏览器插件等生态客户端才能按固定段探活 */
+ *  daemon 严格绑定这个端口，冲突时交给启动屏处理。
+ */
 function apiAddress(): string {
   return `http://127.0.0.1:${getApiPort()}`;
 }
@@ -118,7 +107,7 @@ function webDistDir(): string {
 
 /**
  * 就绪通知（每次 server 就绪一次）：上次浏览的是远端库时先尝试恢复会话，再通知渲染进程。
- * 恢复成功时 connection-changed 已把 API 指向会话代理，渲染进程首个注水即远端库（不先闪本地库）；
+ * 恢复成功时 connection-changed 已把 API 指向目标 daemon，渲染进程首个注水即远端库（不先闪本地库）；
  * 失败/无记录则按本地库通知。恢复期间停服/换库时用 startedConn 身份比对废弃本次通知。
  */
 async function notifyReady(): Promise<void> {
@@ -215,6 +204,7 @@ function startServer(libPath: string, address: string, admin_token: string): Ser
   child.on('exit', (code) => {
     logStream?.end();
     if (!intentionalExit) {
+      if (server?.child === child) startedConn = null;
       // 端口占用（daemon 退出码 4 / 固定文案）：交给渲染进程的端口冲突界面处理，
       // 不要甩 stderr 给用户也不自动换端口（端口的唯一所有者是壳层，见上）
       const port = getApiPort();
@@ -251,8 +241,6 @@ function startServer(libPath: string, address: string, admin_token: string): Ser
       if (state.status === 'ready') {
         lastFailure = null;
         startedConn = { address, admin_token };
-        // remote SSE 订阅重建（remote.session 断线回切依赖；见 remote.ts）
-        onServerReady();
         void notifyReady();
       } else {
         fail(state.message || 'hawk-daemon 初始索引构建失败');
@@ -273,13 +261,7 @@ function startServer(libPath: string, address: string, admin_token: string): Ser
 }
 
 function beginServerStop(): ServerHandle | null {
-  if (discovery) {
-    discovery.close();
-    discovery.closeAllConnections();
-    discovery = null;
-  }
   startedConn = null;
-  onServerStopped();
   const current = server;
   server = null;
   return current;

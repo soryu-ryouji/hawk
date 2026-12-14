@@ -25,7 +25,7 @@ func TestEmbeddedOpenAPIMatchesRepository(t *testing.T) {
 	}
 }
 
-func TestOpenAPIHasNoWANPaths(t *testing.T) {
+func TestOpenAPIConnectionPaths(t *testing.T) {
 	var doc struct {
 		Paths map[string]any `json:"paths"`
 	}
@@ -33,13 +33,16 @@ func TestOpenAPIHasNoWANPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path := range doc.Paths {
-		for _, prefix := range []string{"/api/v1/remote", "/api/v1/rendezvous"} {
+		for _, prefix := range []string{"/api/v1/remote", "/api/v1/rendezvous", "/api/v1/app/connection", "/api/v1/app/admin-token"} {
 			if len(path) >= len(prefix) && path[:len(prefix)] == prefix {
 				t.Fatalf("纯局域网契约不应包含 %s", path)
 			}
 		}
 	}
 	for _, required := range []string{
+		"/integration/v1/status",
+		"/integration/v1/folders",
+		"/integration/v1/items",
 		"/api/v1/item/list",
 		"/api/v1/item/add",
 		"/api/v1/item/upload",

@@ -9,6 +9,8 @@ const env = vi.hoisted(() => ({
 }));
 
 vi.mock('./app-config', () => ({
+  getLibraryRoot: () => 'library',
+  libraryDisplayName: () => '本地库',
   getLanTarget: () => env.target,
   getStoredLanPeer: (id: string) => env.profiles.find((profile) => profile.id === id) ?? null,
   listLanPeers: () => env.profiles,
@@ -72,6 +74,21 @@ afterEach(async () => {
 });
 
 describe('局域网连接恢复', () => {
+  it('插件跟随当前库，局域网断线期间拒绝写入，本地库不会接收远端操作', async () => {
+    vi.useFakeTimers();
+    seedTarget();
+    env.startedConn = { address: 'http://127.0.0.1:27371', admin_token: 'local' };
+    expect(connections.integrationTarget()).toMatchObject({ id: 'library', label: '本地库' });
+    fetchMock.mockResolvedValue(response({ has_library: true }));
+    await connections.restoreLanSession();
+    expect(connections.integrationTarget()).toMatchObject({ id: 'peer', credential: 'hk_saved' });
+    fetchMock.mockRejectedValue(new Error('offline'));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(connections.integrationTarget()).toBeNull();
+    await connections.disconnectCurrent();
+    expect(connections.integrationTarget()?.kind).toBe('local');
+  });
+
   it('验证保存地址后恢复目标并记录成功时间', async () => {
     seedTarget();
     fetchMock.mockResolvedValue(response({ has_library: true }));

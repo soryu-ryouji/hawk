@@ -44,9 +44,7 @@ function tightenConfigPermissions(): void {
   }
 }
 
-/** 本地 daemon 的 API 端口默认值与候选段。
- *  候选段是**跨仓库契约**：浏览器插件的本地模式按这一段顺序探活（`hawk-browser-extension/lib/api.ts`
- *  的 `LOCAL_PORT_RANGE`），「自动选择可用端口」只在这一段内挑，用户手动填到段外时插件需在高级选项里指定端口 */
+/** 本地 daemon 的默认端口及冲突时可选范围。 */
 export const DEFAULT_API_PORT = 27371;
 export const API_PORT_RANGE: readonly [number, number] = [27371, 27400];
 
@@ -197,7 +195,7 @@ export function setLanTarget(peerId: string | null): void {
 }
 
 /** 库显示名：优先读库内 .hawk/config.toml 的 name（与 daemon library/info 同源），缺失/异常回退目录名 */
-function libraryDisplayName(libPath: string): string {
+export function libraryDisplayName(libPath: string): string {
   try {
     const text = fs.readFileSync(path.join(libPath, '.hawk', 'config.toml'), 'utf8');
     const name = (parse(text) as { name?: unknown }).name;

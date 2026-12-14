@@ -4,45 +4,6 @@
  */
 
 export interface paths {
-    "/api/v1/app/admin-token": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * LocalIntegration 发现：浏览器插件零配置接入。
-         *     返回 Loopback 限定的 importer Session，而不是进程 admin token。
-         *     响应不带 CORS 头且 Host 限定环回。
-         */
-        get: operations["admin_token"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/app/connection": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 当前连接：本机本地库（mode=local），或本机 app 正在浏览的局域网库（mode=lan，带目标地址与设备 AccessKey）；生态客户端据此跟随目标 */
-        get: operations["connection"];
-        /** 本机 app 推送当前展示的目标库（admin 限定）：mode=local 清空回落本地库，mode=lan 记录目标 daemon 地址与设备 AccessKey；只存内存，daemon 重启后由 app 重新推送 */
-        put: operations["put_connection"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/app/info": {
         parameters: {
             query?: never;
@@ -1098,28 +1059,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/integration/v1/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 仅桌面端 Electron 环回服务。读取当前库目录树。 */
+        get: operations["integration_folders"];
+        put?: never;
+        /** 仅桌面端 Electron 环回服务。在根目录创建文件夹。 */
+        post: operations["integration_create_folder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/integration/v1/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 仅桌面端 Electron 环回服务。将 Base64 图片导入指定目录。 */
+        post: operations["integration_add_item"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/integration/v1/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 仅桌面端 Electron 环回服务。获取当前库标识、名称和本机短期凭证；未连接或重连中返回 503。 */
+        get: operations["integration_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** @description LocalIntegration Session 发现响应（data 为短期 importer token） */
-        AdminTokenResponse: {
-            data: string;
-            status: string;
-        };
-        /** @description 当前连接描述符：本机本地库（mode=local），或本机 app 正在浏览的局域网库（mode=lan，由 app 推送）。 */
-        AppConnectionDto: {
-            /** @description mode=lan 时目标 daemon 的 Peer 端口地址（http://<ip>:27375） */
-            api_base?: string;
-            /** @description mode=lan 时本机被目标端授权的设备 AccessKey（直连目标库用） */
-            credential?: string;
-            /** @description mode=lan 时目标设备展示名（设备名（库名）） */
-            label?: string;
-            /** @description local（本地素材库）| lan（局域网直连的目标库） */
-            mode: string;
-            /** @description 本地库的连接角色（admin）；局域网库不返回，局域网凭证统一可读写 */
-            role?: components["schemas"]["Role"];
-        };
         AppInfo: {
             /** @description 当前请求进入 daemon 的通道（loopback/lan_web/lan_peer） */
             channel: string;
@@ -1189,11 +1184,6 @@ export interface components {
             offset: number;
             /** @description 过滤后的总组数（分页前） */
             total: number;
-        };
-        /** @description 统一成功信封；data 为空时省略该字段 */
-        Envelope_AppConnectionDto: {
-            data?: components["schemas"]["AppConnectionDto"];
-            status: string;
         };
         /** @description 统一成功信封；data 为空时省略该字段 */
         Envelope_AppInfo: {
@@ -1637,6 +1627,23 @@ export interface components {
             /** Format: int32 */
             total?: number | null;
         };
+        IntegrationFolder: {
+            name: string;
+        };
+        IntegrationItem: {
+            img_base64: string;
+            website?: string;
+            folder_path?: string;
+        };
+        IntegrationStatus: {
+            target_id: string;
+            label: string;
+            token: string;
+        };
+        IntegrationStatusResponse: {
+            status: string;
+            data: components["schemas"]["IntegrationStatus"];
+        };
         ItemAddRequest: {
             annotation?: string | null;
             categories?: string[] | null;
@@ -2046,17 +2053,6 @@ export interface components {
              */
             percentage: number;
         };
-        /** @description app 推送当前展示的目标库；mode=local 清空（回落本地库） */
-        PutAppConnectionBody: {
-            /** @description mode=lan 时目标 daemon 的 Peer 端口地址 */
-            api_base?: string;
-            /** @description mode=lan 时本机被目标端授权的设备 AccessKey */
-            credential?: string;
-            /** @description mode=lan 时目标设备展示名 */
-            label?: string;
-            /** @description local（本地库）| lan（局域网直连的目标库） */
-            mode: string;
-        };
         PutLanBody: {
             enabled: boolean;
             keys?: components["schemas"]["PutLanKey"][];
@@ -2240,70 +2236,6 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    admin_token: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AdminTokenResponse"];
-                };
-            };
-        };
-    };
-    connection: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Envelope_AppConnectionDto"];
-                };
-            };
-        };
-    };
-    put_connection: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PutAppConnectionBody"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Envelope_AppConnectionDto"];
-                };
-            };
-        };
-    };
     info: {
         parameters: {
             query?: never;
@@ -3826,6 +3758,103 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    integration_folders: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 打开面板时的 target_id，已切库返回 409 */
+                "X-Hawk-Target": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_FolderNode"];
+                };
+            };
+        };
+    };
+    integration_create_folder: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 打开面板时的 target_id，已切库返回 409 */
+                "X-Hawk-Target": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntegrationFolder"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessOnly"];
+                };
+            };
+        };
+    };
+    integration_add_item: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 打开面板时的 target_id，已切库返回 409 */
+                "X-Hawk-Target": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntegrationItem"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessOnly"];
+                };
+            };
+        };
+    };
+    integration_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationStatusResponse"];
+                };
             };
         };
     };

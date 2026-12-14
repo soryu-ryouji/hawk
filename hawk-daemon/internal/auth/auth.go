@@ -224,7 +224,6 @@ type Principal string
 
 const (
 	PrincipalProcessAdmin Principal = "process_admin"
-	PrincipalIntegration  Principal = "local_integration"
 	PrincipalAccessKey    Principal = "access_key"
 )
 
@@ -284,15 +283,12 @@ type Identity struct {
 	LibraryName string
 }
 
-// Service 组合 admin token、AccessKey、Web Session 与本机集成 Session。
+// Service 组合 admin token、AccessKey 与 Web Session。
 type Service struct {
 	AdminToken string
 	Keys       *KeyStore
 	Sessions   *Sessions
 	Identity   Identity
-
-	mu           sync.Mutex
-	integrations map[string]time.Time
 }
 
 func NewService(adminToken, identityDir string, identity Identity) (*Service, error) {
@@ -304,11 +300,10 @@ func NewService(adminToken, identityDir string, identity Identity) (*Service, er
 		adminToken = randomHex(32)
 	}
 	return &Service{
-		AdminToken:   adminToken,
-		Keys:         keys,
-		Sessions:     NewSessions(),
-		Identity:     identity,
-		integrations: map[string]time.Time{},
+		AdminToken: adminToken,
+		Keys:       keys,
+		Sessions:   NewSessions(),
+		Identity:   identity,
 	}, nil
 }
 
@@ -317,14 +312,8 @@ func (s *Service) ResolveCredential(credential string, channel library.Channel) 
 	if credential == "" {
 		return AccessContext{}, false
 	}
-	switch channel {
-	case library.ChannelLoopback:
-		if subtle.ConstantTimeCompare([]byte(credential), []byte(s.AdminToken)) == 1 {
-			return AccessContext{Principal: PrincipalProcessAdmin, Role: library.RoleAdmin, Channel: channel}, true
-		}
-		if s.integrationValid(credential) {
-			return AccessContext{Principal: PrincipalIntegration, Role: library.RoleImporter, Channel: channel}, true
-		}
+	if channel == library.ChannelLoopback && subtle.ConstantTimeCompare([]byte(credential), []byte(s.AdminToken)) == 1 {
+		return AccessContext{Principal: PrincipalProcessAdmin, Role: library.RoleAdmin, Channel: channel}, true
 	}
 	if key, ok := s.Keys.Resolve(s.Identity.LibraryID, credential); ok {
 		return AccessContext{Principal: PrincipalAccessKey, KeyID: key.ID, Role: library.RoleEditor, Channel: channel}, true
@@ -349,29 +338,6 @@ func (s *Service) CreateWebSession(key KeyEntry) string {
 }
 
 func (s *Service) DeleteWebSession(token string) { s.Sessions.Delete(token) }
-
-// CreateIntegrationToken 签发本机插件用的短期 Session（不是 admin token）。
-func (s *Service) CreateIntegrationToken() string {
-	token := randomHex(32)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.integrations[token] = time.Now().Add(30 * time.Minute)
-	return token
-}
-
-func (s *Service) integrationValid(token string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	expires, ok := s.integrations[token]
-	if !ok {
-		return false
-	}
-	if expires.Before(time.Now()) {
-		delete(s.integrations, token)
-		return false
-	}
-	return true
-}
 
 // BuildIdentity 生成稳定 peer_id / device_id。
 func BuildIdentity(hostname, root, libraryID, libraryName string) Identity {

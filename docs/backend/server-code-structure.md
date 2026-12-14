@@ -9,7 +9,7 @@
 ```text
 main.go（CLI / 启动 / 信号）
   └─ internal/library（领域核心：库、索引、扫描、监听、缩略图、注册表、锁）
-  └─ internal/auth   （AccessKey、Web Session、本机集成 Session）
+  └─ internal/auth   （AccessKey、Web Session）
   └─ internal/api    （HTTP 路由、鉴权、SSE、局域网 supervisor/发现/配对）
 ```
 
@@ -53,7 +53,7 @@ main.go（CLI / 启动 / 信号）
 | 文件 | 职责 |
 | ---- | ---- |
 | `internal/api/api.go` | `Server`、路由表、CORS/鉴权/就绪网关/body limit/panic 恢复、能力表、信封与错误 |
-| `internal/api/app.go` | health/startup/status/info/admin-token/session/connection |
+| `internal/api/app.go` | health/startup/status/info/session |
 | `internal/api/library.go` | library info/rename/scan/reindex/rescan/refresh_cache/cleanup_index |
 | `internal/api/folder.go` | 文件夹树与创建/重命名/删除/恢复 |
 | `internal/api/item_query.go` | item list/skeleton/detail/count/aggregate/duplicates |
@@ -72,7 +72,7 @@ main.go（CLI / 启动 / 信号）
 
 | 文件 | 职责 |
 | ---- | ---- |
-| `internal/auth/auth.go` | AccessKey（`keys.json`，存明文 + sha256 验证子；明文仅 admin 管理面读取）、Web Session、本机集成 Session、角色/通道能力交集、本机身份 |
+| `internal/auth/auth.go` | AccessKey（`keys.json`，存明文 + sha256 验证子；明文仅 admin 管理面读取）、Web Session、角色/通道能力交集、本机身份 |
 
 ## 关键流程
 

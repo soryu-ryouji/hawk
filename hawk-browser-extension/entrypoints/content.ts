@@ -7,7 +7,7 @@
 // 投到左侧面板存入根目录；Esc 取消。
 // 原生拖拽残影是大图的不透明拷贝，会盖住面板文字 → dragstart 时用 setDragImage 换成小尺寸、半透明轻虚化的缩略图。
 // 缩略图从原图同步绘制到 canvas：新建 <img> 再去加载同一 URL 在 dragstart 时往往还没解码，元素只有边框大小（残影只剩几个像素）。
-// content script 只负责交互与转发，实际保存/查询/新建经消息交给 background（content script 直连 hawk-daemon 会受 CORS 限制）。
+// content script 只负责交互与转发，实际保存/查询/新建经消息交给 background（content script 直连本机服务 会受 CORS 限制）。
 // 面板首屏用 background 存在 storage.local 的目录快照先画，再等实时请求替换：
 // MV3 后台空闲 30 秒即被回收，内存缓存活不过一次间隔，落盘的快照避免了每次拖拽都要等一轮网络。
 import { browser } from 'wxt/browser';
@@ -51,6 +51,7 @@ let cancelled = false;
 let pendingSave: { url: string; pageUrl: string } | null = null;
 /** 本次面板的实时目录是否已到：到了之后首屏快照不再回填，避免旧数据盖掉新数据 */
 let foldersLoaded = false;
+let namingTarget: string | undefined;
 
 export default defineContentScript({
   matches: ['http://*/*', 'https://*/*'],
@@ -207,7 +208,7 @@ function showPanel(x: number, y: number) {
 
   // 先画上次的目录占位，再拉这次的实时目录替换
   if (lastFolders) {
-    applyFolders(lastFolders.folders, lastFolders.targetLabel); // 本页上次的目录：同步画，连后台唤醒都不用等
+    applyFolders(lastFolders); // 本页上次的目录：同步画，连后台唤醒都不用等
   } else {
     void paintCachedFolders(); // 本页头一回：拿 background 存的快照
   }
@@ -215,61 +216,38 @@ function showPanel(x: number, y: number) {
 }
 
 /** 本页上次画出来的目录：同一页里再拖同步就能画出来，不必等后台（service worker 可能已休眠） */
-let lastFolders: { folders: TreeNode; targetLabel?: string } | null = null;
+type FolderView = { folders: TreeNode; targetLabel: string; key: string };
+let lastFolders: FolderView | null = null;
 
-/** 首屏快照：MV3 后台被回收后内存缓存也没了，但 storage.local 里的快照还在，
- *  新页面头一次拖拽先把旧目录画出来，避免盯着「加载中…」等一轮网络请求。
- *  快照只做首屏，实时请求一回来（foldersLoaded）就不再回填。 */
 async function paintCachedFolders() {
-  let cached: { folders: TreeNode; targetLabel?: string } | null;
-  try {
-    cached = (await browser.runtime.sendMessage({ type: GET_FOLDERS_MESSAGE, cacheOnly: true })) as {
-      folders: TreeNode;
-      targetLabel?: string;
-    } | null;
-  } catch {
-    return; // 没有快照：保持「加载中…」，等实时请求
-  }
-  if (!cached || foldersLoaded) {
-    return;
-  }
-  applyFolders(cached.folders, cached.targetLabel);
+  const owner = panel;
+  const cached = await browser.runtime.sendMessage({ type: GET_FOLDERS_MESSAGE, cacheOnly: true }).catch(() => null) as FolderView | null;
+  if (cached && panel === owner && !foldersLoaded) applyFolders(cached);
 }
 
 async function loadFolders() {
-  const rows = panel?.querySelector<HTMLElement>('.hawk-drop-rows');
-  if (!panel || !rows) {
-    return;
-  }
-  let data: { folders: TreeNode; targetLabel?: string };
+  const owner = panel;
+  const rows = owner?.querySelector<HTMLElement>('.hawk-drop-rows');
+  if (!owner || !rows) return;
   try {
-    data = (await browser.runtime.sendMessage({ type: GET_FOLDERS_MESSAGE })) as {
-      folders: TreeNode;
-      targetLabel?: string;
-    };
+    const data = await browser.runtime.sendMessage({ type: GET_FOLDERS_MESSAGE }) as FolderView;
+    if (panel !== owner) return;
+    foldersLoaded = true;
+    applyFolders(data);
   } catch (e) {
+    if (panel !== owner) return;
+    foldersLoaded = true;
     const reason = e instanceof Error ? e.message : String(e);
     rows.innerHTML = `<div class="hawk-drop-hint">${escapeHtml(reason || '加载失败')}</div>`;
-    return;
   }
-  if (!panel) {
-    return; // 等待响应期间面板可能已被关闭
-  }
-  foldersLoaded = true; // 实时结果已到，快照不再回填
-  applyFolders(data.folders, data.targetLabel);
 }
 
-function applyFolders(folders: TreeNode | null | undefined, targetLabel?: string) {
-  if (!panel) {
-    return;
-  }
+function applyFolders(data: FolderView) {
+  if (!panel || panel.querySelector('.hawk-drop-naming')) return;
   const target = panel.querySelector<HTMLElement>('.hawk-drop-target');
-  if (target) {
-    target.textContent = targetLabel ? `${targetLabel} · 根目录` : '根目录';
-  }
-  const tree = folders && Array.isArray(folders.children) ? folders : { path: '', name: '', children: [] };
-  renderFolders(tree);
-  lastFolders = { folders: tree, targetLabel }; // 留一份给本页下一次拖拽首屏
+  if (target) target.textContent = `${data.targetLabel} · 根目录`;
+  renderFolders(data.folders);
+  lastFolders = data;
 }
 
 /** 渲染文件夹列表：只显示根目录下的直接子文件夹（不做层级展开，见文件头注释；已按最近使用排序） */
@@ -307,6 +285,7 @@ function enterNamingMode() {
   if (!panel || !block || block.querySelector('input')) {
     return;
   }
+  namingTarget = lastFolders?.key;
   block.classList.add('hawk-drop-naming');
   block.innerHTML = '';
   const input = document.createElement('input');
@@ -335,9 +314,9 @@ async function submitNaming(name: string) {
     return;
   }
   try {
-    await browser.runtime.sendMessage({ type: CREATE_FOLDER_MESSAGE, value: name });
+    const targetId = await browser.runtime.sendMessage({ type: CREATE_FOLDER_MESSAGE, value: name, targetId: namingTarget });
     if (pending) {
-      await browser.runtime.sendMessage({ type: SAVE_MESSAGE, url: pending.url, pageUrl: pending.pageUrl, folderPath: name });
+      await browser.runtime.sendMessage({ type: SAVE_MESSAGE, targetId, url: pending.url, pageUrl: pending.pageUrl, folderPath: name });
     } else {
       // 纯新建（点击触发）：刷新列表让新文件夹立即可投放
       await loadFolders();
@@ -380,7 +359,7 @@ function makeDroppable(el: HTMLElement, extra: { folderPath?: string }) {
     if (folderPath !== undefined) {
       // 投到文件夹行 / 根目录区域：直接保存
       cleanup();
-      void browser.runtime.sendMessage({ type: SAVE_MESSAGE, url: src, pageUrl, ...(folderPath ? { folderPath } : {}) });
+      void browser.runtime.sendMessage({ type: SAVE_MESSAGE, targetId: lastFolders?.key, url: src, pageUrl, ...(folderPath ? { folderPath } : {}) });
       return;
     }
     // 投到「新建文件夹」区块：进入命名模式，面板保留等待输入

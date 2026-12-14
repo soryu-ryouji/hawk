@@ -12,8 +12,6 @@ import type { ServerProgress, ServerFailure } from '../startup';
 const props = defineProps<{ progress: ServerProgress | null; error: string | null; failure: ServerFailure | null }>();
 const emit = defineEmits<{ quit: [] }>();
 
-/** 端口冲突（daemon 严格绑定失败）：给「自动挑可用端口」与「手输端口」两条出路。
- *  daemon 不再静默换端口，否则浏览器插件等生态客户端追不上（见 app-config.ts 的 API_PORT_RANGE） */
 const portConflict = computed(() => (props.failure?.code === PORT_IN_USE ? props.failure : null));
 const portInput = ref('');
 /** 自动选择的候选段（主进程会告诉真实值，此处初始值与 app-config.ts 一致，仅避免首帧空文本） */
@@ -112,10 +110,7 @@ const LABELS: Record<string, string> = {
             <input v-model="portInput" type="text" inputmode="numeric" :disabled="busy" aria-label="手动指定端口" @keydown.enter="retryManual()" />
             <button :disabled="busy" @click="retryManual()">用该端口重试</button>
           </div>
-          <div class="hint">
-            端口被其他程序占用（或另一个 hawk 实例还在运行）。自动选择只在 {{ range[0] }}–{{ range[1] }} 段内挑， 浏览器插件按这一段自动寻找本机
-            hawk；填到段外时需在插件高级选项里指定端口。
-          </div>
+          <div class="hint">端口被其他程序占用（或另一个 hawk 实例还在运行）。自动选择只在 {{ range[0] }}–{{ range[1] }} 段内选择空闲端口。</div>
           <div v-if="actionError" class="error-text">{{ actionError }}</div>
         </div>
         <button v-if="hasShell" class="quit danger" @click="emit('quit')">退出 hawk</button>

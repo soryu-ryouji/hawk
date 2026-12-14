@@ -11,7 +11,6 @@ const lanDirty = computed(() => lan.port !== initialPort.value || lan.peerPort !
 
 const apiPortCurrent = ref<number | null>(null);
 const apiPortInput = ref('');
-const apiPortRange = ref<readonly [number, number]>([27371, 27400]);
 const apiPortSaving = ref(false);
 const apiPortError = ref('');
 const apiPortNotice = ref('');
@@ -21,11 +20,6 @@ const apiPortValid = computed(() => {
   const port = Number(apiPortInput.value.trim());
   return Number.isInteger(port) && port >= 1024 && port <= 65535;
 });
-const apiPortOutsideRange = computed(() => {
-  const port = Number(apiPortInput.value.trim());
-  return Number.isInteger(port) && (port < apiPortRange.value[0] || port > apiPortRange.value[1]);
-});
-
 const dirty = computed(() => lanDirty.value || apiPortDirty.value || !lan.portValid || !lan.peerPortValid || !apiPortValid.value);
 const busy = computed(() => lan.saving || apiPortSaving.value);
 
@@ -38,7 +32,6 @@ onMounted(async () => {
   try {
     const info = await shell.getApiPort();
     apiPortCurrent.value = info.port;
-    apiPortRange.value = info.range;
     apiPortInput.value = String(info.port);
   } catch (e) {
     apiPortError.value = e instanceof Error ? e.message : String(e);
@@ -121,9 +114,6 @@ defineExpose({ save, dirty, busy });
             placeholder="1024 – 65535"
           />
         </div>
-        <p v-if="apiPortOutsideRange" class="settings-message error">
-          端口 {{ apiPortInput.trim() }} 在自动发现区间 {{ apiPortRange[0] }}–{{ apiPortRange[1] }} 之外，浏览器插件将无法自动找到它。
-        </p>
         <p v-if="apiPortDirty" class="settings-message">保存后仍需重启 hawk，本地 API 才会使用新端口。</p>
         <p v-if="apiPortNotice" class="settings-message ok">{{ apiPortNotice }}</p>
         <p v-if="apiPortError" class="settings-message error">{{ apiPortError }}</p>

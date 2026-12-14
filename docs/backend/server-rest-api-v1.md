@@ -44,9 +44,6 @@
 | GET  | `/api/v1/app/startup` | 启动状态与索引构建进度（就绪网关唯一放行端点） |
 | GET  | `/api/v1/app/status` | 后台任务积压（缩略图队列 + 索引管道；SSE 的 `task.progress` 事件为同一快照的推送版） |
 | POST | `/api/v1/app/session` | LAN Web：AccessKey 换有期 Session，以 HttpOnly Cookie 下发（无 Secure） |
-| GET  | `/api/v1/app/admin-token` | 发现本机 LocalIntegration Session（免鉴权，仅限扩展类客户端） |
-| GET  | `/api/v1/app/connection` | 当前连接描述符：本地库，或桌面端正在浏览的局域网库（带目标地址与设备密钥），生态客户端跟随目标用 |
-| PUT  | `/api/v1/app/connection` | 桌面主进程推送当前展示的库（admin 限定；只存内存） |
 | GET  | `/api/v1/app/lan` | 读取局域网网站与 hawk-app 直连配置、本机身份及运行状态（admin 限定；无库返回禁用配置与身份） |
 | GET  | `/api/v1/app/lan/connection-info` | 目标端公开连接信息：本机身份、设备名、库名与直连端口（仅 Peer 端口免 Bearer；不含密钥） |
 | PUT  | `/api/v1/app/lan` | 写回 `[web]` 配置并热重绑局域网监听（admin 限定，失败自动回滚） |
@@ -162,81 +159,24 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
 | has_library | boolean | 当前 daemon 是否打开本地素材库（Go 版恒为 true） |
 | lan       | object | 局域网监听实况：`active`（是否在监听）、`port`（active 时存在）、`error`（绑定失败原因，如端口被占用）。配置读写走 `app/lan`（PUT 内置收敛等待），此字段供状态展示 |
 
-### connection
+### 浏览器插件集成
 
-`GET /api/v1/app/connection`（集成 Session 可读；PUT 仅 admin）
+由桌面主进程在 `127.0.0.1:27401–27410` 选择一个可用端口提供，跳过已配置的本地 daemon 端口。桌面端和插件需要配套更新。远端继续使用原有素材 API 和配对协议 3。
 
-当前连接描述符，也就是桌面端此刻展示的是哪个库：
+| 方法 | 路径 | 功能 |
+| --- | --- | --- |
+| GET | `/integration/v1/status` | 返回 `data.target_id`、`data.label`、`data.token`，未连接或重连期间返回 503 |
+| GET | `/integration/v1/folders` | 获取当前库目录树 |
+| POST | `/integration/v1/folders` | 传入 `name`，在根目录创建文件夹 |
+| POST | `/integration/v1/items` | 传入 `img_base64`，可选 `folder_path`、`website` |
 
-- `mode=local`：本地素材库，浏览器插件用本地集成 token 读写；
-- `mode=lan`：桌面端局域网直连了另一台 hawk，响应带目标 daemon 的 Peer 地址与该设备的 AccessKey，插件据此直连目标库（与桌面端同一条 `api_base + token` 路径，不经本机 daemon 代理）。
-
-有本地库时，目标由桌面主进程在切换连接时 `PUT` 推给本机 daemon。daemon 只存内存，重启后由 app 就绪时重推。
-
-无本地库时，桌面主进程在同一环回端口提供 `admin-token` 和 `connection` 两个 GET 接口。集成凭证仅用于查询当前连接，有效期 30 分钟。未连接或正在重连时查询返回 503。此模式下不提供 PUT 或素材接口。
-
-#### 响应
-
-```json
-{ "status": "success", "data": { "mode": "local", "role": "admin" } }
-```
-
-```json
-{
-  "status": "success",
-  "data": {
-    "mode": "lan",
-    "api_base": "http://192.168.1.10:27375",
-    "credential": "hk-...",
-    "label": "studio-mac（设计库）"
-  }
-}
-```
-
-| 字段 | 类型 | 说明 |
-| ---- | ---- | ---- |
-| mode | string | `local`（本地素材库） / `lan`（局域网直连的目标库） |
-| role | string | 本机连接角色，仅 `mode=local` 返回（恒为 `admin`）；局域网库不返回，局域网凭证统一为 `editor` |
-| api_base | string | 仅 `mode=lan`：目标 daemon 的 Peer 端口地址（`http://<ip>:27375`） |
-| credential | string | 仅 `mode=lan`：本机被目标端授权的设备 AccessKey |
-| label | string | 仅 `mode=lan`：目标设备展示名（`设备名（库名）`） |
-
-`credential` 会经本机环回接口下发，因此仅限本机可信客户端使用：`admin-token` 发现端点本身限定环回 Host，本机同权限进程本来也可直接读 `config.toml` 里的同一把密钥。
-
-#### 请求（PUT，admin 限定）
-
-桌面主进程推送当前展示的库。
-
-```json
-{ "mode": "lan", "api_base": "http://192.168.1.10:27375", "credential": "hk-...", "label": "studio-mac（设计库）" }
-```
-
-`{ "mode": "local" }` 清空目标、回落本地库。`mode=lan` 时 `api_base` 必须是 http(s) 地址、`credential` 不能为空；响应体与 `GET` 一致。
+状态接口仅限环回 Host，响应禁用缓存，不开放 CORS。服务信任本机进程。有权访问本机服务的扩展可获得插件凭证，凭证在内存中每 30 分钟轮换。其余接口要求 `Authorization: Bearer <token>` 和 `X-Hawk-Target: <target_id>`。目标变化返回 409，插件提示重新选择位置。POST 使用带长度的 JSON 请求，成功只返回 `{"status":"success"}`。主进程按白名单调用 daemon，禁止客户端指定上游 URL、凭证或本地文件路径。
 
 ### health
 
 `GET /health`
 
 就绪探活，不带 `/api/v1` 前缀，无需 token。**初始索引完成前返回 503**，完成后 200。只用于区分进程状态，进度与就绪判断以 `app/startup` 为准。
-
-### admin-token
-
-`GET /api/v1/app/admin-token`
-
-免鉴权的 token 发现端点，供浏览器插件等生态客户端零配置接入（插件端实现见 hawk-browser-extension）。
-
-安全性约束：
-
-- 响应**不携带 CORS 头**（`DisableCors`）：跨源网页 JS 无法读取响应，只有持 `host_permissions` 的浏览器扩展能读
-- **Host 必须是环回地址**（`127.0.0.1` / `localhost` / `::1`），否则返回 `INVALID_HOST`：防 DNS rebinding 伪装同源读取
-
-拿到 token 后，其余 `/api/*` 请求照常 `Authorization: Bearer <token>`。
-
-#### 响应
-
-```json
-{ "status": "success", "data": "<random-token>" }
-```
 
 ### lan
 
