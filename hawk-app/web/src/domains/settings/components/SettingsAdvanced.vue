@@ -1,98 +1,41 @@
 <script setup lang="ts">
-// 高级：本机 daemon API 端口与局域网端口。保存统一由设置面板 footer 触发。
-import { computed, onMounted, ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { shell } from '@/shared/lib/platform';
+import { errorText } from '@/shared/lib/storeUtil';
 import { useLanSettingsStore } from '../lanSettings';
+import SettingsPort from './SettingsPort.vue';
 
 const lan = useLanSettingsStore();
-const initialPort = ref('');
-const initialPeerPort = ref('');
-const lanDirty = computed(() => lan.port !== initialPort.value || lan.peerPort !== initialPeerPort.value);
-
-const apiPortCurrent = ref<number | null>(null);
-const apiPortInput = ref('');
-const apiPortSaving = ref(false);
-const apiPortError = ref('');
-const apiPortNotice = ref('');
-
-const apiPortDirty = computed(() => apiPortCurrent.value !== null && apiPortInput.value.trim() !== String(apiPortCurrent.value));
-const apiPortValid = computed(() => {
-  const port = Number(apiPortInput.value.trim());
-  return Number.isInteger(port) && port >= 1024 && port <= 65535;
-});
-const dirty = computed(() => lanDirty.value || apiPortDirty.value || !lan.portValid || !lan.peerPortValid || !apiPortValid.value);
-const busy = computed(() => lan.saving || apiPortSaving.value);
-
-const notice = ref('');
+const apiPort = ref<number>();
+const apiError = ref('');
+const apiSaving = ref(false);
 
 onMounted(async () => {
-  await lan.load();
-  initialPort.value = lan.port;
-  initialPeerPort.value = lan.peerPort;
+  void lan.load();
   try {
-    const info = await shell.getApiPort();
-    apiPortCurrent.value = info.port;
-    apiPortInput.value = String(info.port);
+    apiPort.value = (await shell.getApiPort()).port;
   } catch (e) {
-    apiPortError.value = e instanceof Error ? e.message : String(e);
+    apiError.value = errorText(e);
   }
 });
 
-async function save(): Promise<boolean> {
-  notice.value = '';
-  apiPortError.value = '';
-  apiPortNotice.value = '';
-  if (!apiPortValid.value) {
-    apiPortError.value = '端口须为 1024–65535 之间的整数';
-    return false;
+async function saveApi(port: number) {
+  if (port === lan.port || port === lan.peerPort) return '本地 API 端口不能与局域网端口相同';
+  apiSaving.value = true;
+  try {
+    const error = await shell.setApiPort(port);
+    if (!error) apiPort.value = port;
+    return error;
+  } finally {
+    apiSaving.value = false;
   }
-  if (!lan.portValid || !lan.peerPortValid) {
-    lan.error = lan.PORT_ERROR;
-    return false;
-  }
-
-  let ok = true;
-  if (apiPortDirty.value) {
-    apiPortSaving.value = true;
-    try {
-      const rejected = await shell.setApiPort(Number(apiPortInput.value.trim()));
-      if (rejected) {
-        apiPortError.value = rejected;
-        ok = false;
-      } else {
-        apiPortCurrent.value = Number(apiPortInput.value.trim());
-        apiPortInput.value = String(apiPortCurrent.value);
-        apiPortNotice.value = '本地 API 端口已保存，重启 hawk 后生效。';
-      }
-    } catch (e) {
-      apiPortError.value = e instanceof Error ? e.message : String(e);
-      ok = false;
-    } finally {
-      apiPortSaving.value = false;
-    }
-  }
-
-  if (lanDirty.value) {
-    if (await lan.save()) {
-      initialPort.value = lan.port;
-      initialPeerPort.value = lan.peerPort;
-    } else {
-      ok = false;
-    }
-  }
-
-  if (ok) {
-    notice.value = '设置已保存';
-    window.setTimeout(() => {
-      if (notice.value === '设置已保存') {
-        notice.value = '';
-      }
-    }, 3000);
-  }
-  return ok;
 }
 
-defineExpose({ save, dirty, busy });
+async function saveLan(field: 'port' | 'peer_port', port: number) {
+  if (port === apiPort.value) return '局域网端口不能与本地 API 端口相同';
+  if (await lan.save({ [field]: port })) return null;
+  return lan.error ?? '无法更改局域网端口';
+}
 </script>
 
 <template>
@@ -100,63 +43,43 @@ defineExpose({ save, dirty, busy });
     <section class="settings-section">
       <h3 class="settings-section-title">本机服务</h3>
       <div class="settings-group">
-        <div class="settings-row">
-          <label class="settings-label" for="settings-api-port">本地 API 端口</label>
-          <input
-            id="settings-api-port"
-            v-model="apiPortInput"
-            class="settings-input"
-            :class="{ invalid: apiPortInput.trim() !== '' && !apiPortValid }"
-            type="text"
-            inputmode="numeric"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="1024 – 65535"
-          />
-        </div>
-        <p v-if="apiPortDirty" class="settings-message">保存后仍需重启 hawk，本地 API 才会使用新端口。</p>
-        <p v-if="apiPortNotice" class="settings-message ok">{{ apiPortNotice }}</p>
-        <p v-if="apiPortError" class="settings-message error">{{ apiPortError }}</p>
+        <SettingsPort id="settings-api-port" label="本地 API 端口" :min="1024" :value="apiPort" :busy="lan.saving" :save="saveApi" />
+        <p v-if="apiError" role="alert" class="settings-message error">{{ apiError }}</p>
+        <p v-else class="settings-message">本地 API 端口在重启 hawk 后生效。</p>
       </div>
     </section>
 
     <section class="settings-section">
       <h3 class="settings-section-title">局域网</h3>
       <div class="settings-group">
-        <div class="settings-row">
-          <label class="settings-label" for="settings-web-port">局域网网站端口</label>
-          <input
-            id="settings-web-port"
-            v-model="lan.port"
-            class="settings-input"
-            :class="{ invalid: !lan.portValid }"
-            type="text"
-            inputmode="numeric"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="1 – 65535"
-          />
-        </div>
-        <div class="settings-row">
-          <label class="settings-label" for="settings-peer-port">hawk-app 直连端口</label>
-          <input
-            id="settings-peer-port"
-            v-model="lan.peerPort"
-            class="settings-input"
-            :class="{ invalid: !lan.peerPortValid }"
-            type="text"
-            inputmode="numeric"
-            autocomplete="off"
-            spellcheck="false"
-            placeholder="1 – 65535"
-          />
-        </div>
-        <p v-if="!lan.portValid || !lan.peerPortValid" class="settings-message error">{{ lan.PORT_ERROR }}</p>
-        <p v-if="lan.error" class="settings-message error">{{ lan.error }}</p>
-        <p v-if="lan.peerError" class="settings-message error">{{ lan.peerError }}</p>
-        <p v-if="notice" class="settings-message ok">{{ notice }}</p>
+        <SettingsPort
+          id="settings-web-port"
+          label="局域网网站端口"
+          :min="1"
+          :value="lan.port"
+          :busy="apiSaving || lan.saving"
+          :save="(port) => saveLan('port', port)"
+        />
+        <SettingsPort
+          id="settings-peer-port"
+          label="hawk-app 直连端口"
+          :min="1"
+          :value="lan.peerPort"
+          :busy="apiSaving || lan.saving"
+          :save="(port) => saveLan('peer_port', port)"
+        />
+        <p v-if="!lan.loaded && lan.error" class="settings-message error" role="alert">{{ lan.error }}</p>
+        <p v-if="lan.activePort && lan.activePort !== lan.port" class="settings-message" role="status">
+          网站端口 {{ lan.port }} 不可用，当前使用 {{ lan.activePort }}。
+        </p>
+        <p v-if="lan.activePeerPort && lan.activePeerPort !== lan.peerPort" class="settings-message" role="status">
+          直连端口 {{ lan.peerPort }} 不可用，当前使用 {{ lan.activePeerPort }}。
+        </p>
+        <p v-if="lan.enabled && lan.webError" class="settings-message error" role="alert">{{ lan.webError }}</p>
+        <p v-if="lan.peerError" class="settings-message error" role="alert">{{ lan.peerError }}</p>
       </div>
     </section>
+    <p class="hint">按回车或离开输入框自动保存，按 Esc 撤销。局域网端口立即生效。</p>
   </div>
 </template>
 

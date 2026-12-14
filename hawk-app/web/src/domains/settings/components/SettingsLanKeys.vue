@@ -17,7 +17,7 @@ const dialog = ref<{ existing: LanAccessKey | null } | null>(null);
 /** 待删除的密钥（null = 未打开确认框） */
 const pendingRemove = ref<LanKeyInfo | null>(null);
 
-const urls = computed(() => addresses.value.map((addr) => 'http://' + addr + ':' + lan.peerPort));
+const urls = computed(() => (lan.activePeerPort ? addresses.value.map((addr) => 'http://' + addr + ':' + lan.activePeerPort) : []));
 const keys = computed(() => [...lan.keys].sort((a, b) => b.created_at_ms - a.created_at_ms));
 const defaultName = computed(() => '连接密钥 ' + (lan.keys.length + 1));
 

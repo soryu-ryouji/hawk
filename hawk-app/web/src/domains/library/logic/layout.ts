@@ -8,8 +8,17 @@ export const GRID_GAP = 10;
 /** 卡片 meta 区定高（Eagle 式 3 行：标题 2 + 像素 1）：行距按它计算，ItemCard 的 .meta 经 --meta-h 消费 */
 export const CARD_META_H = 54;
 
-/** 卡片总边框宽（2px × 2）：行槽位必须计入，否则下一行图片盖住上一行的 meta 文字；ItemCard 经 --card-border 消费 */
-export const CARD_BORDER = 4;
+/** 按内容区坐标查第一个相交行，供虚拟窗口、方向键和框选共用。 */
+export function firstRowAt(rows: LayoutRow[], y: number): number {
+  let lo = 0;
+  let hi = rows.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (rows[mid].y + rows[mid].height <= y) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
 
 /** 布局输入的骨架最小形状（store 骨架经 Number 强转后传入） */
 export interface SkeletonLike {
@@ -43,15 +52,9 @@ export interface LayoutRow {
  * 宽行时，0.5×下限/末行规则会把行推出视口）；非末行 0.5×–1.75× 夹紧（防过高/过矮），末行保持目标高。
  * 0 × 0 骨架（宽高未就绪）按 1:1 兜底。
  */
-export function layoutRows(
-  sk: readonly SkeletonLike[],
-  containerWidth: number,
-  targetH: number,
-  opts: { gap?: number; metaH?: number; cardBorder?: number } = {},
-): LayoutRow[] {
+export function layoutRows(sk: readonly SkeletonLike[], containerWidth: number, targetH: number, opts: { gap?: number; metaH?: number } = {}): LayoutRow[] {
   const gap = opts.gap ?? GRID_GAP;
   const metaH = opts.metaH ?? CARD_META_H;
-  const cardBorder = opts.cardBorder ?? CARD_BORDER;
   const width = containerWidth;
   const rows: LayoutRow[] = [];
   let y = 0;
@@ -71,15 +74,15 @@ export function layoutRows(
     // 离开/回到窗口，滚动条跟着消失/重现，同一帧内反复触发（浏览器报
     // "ResizeObserver loop completed with undelivered notifications"）。从末格回收误差，
     // 保证整数行宽严格 ≤ 容器宽，横向滚动条无出现的可能。
-    const widths = row.map((r) => Math.round(h * r.ratio));
+    const widths = row.map((r) => Math.max(1, Math.round(h * r.ratio)));
     let excess = widths.reduce((sum, w) => sum + w, 0) - (width - (row.length - 1) * gap);
     for (let i = widths.length - 1; i >= 0 && excess > 0; i--) {
       const cut = Math.min(Math.max(widths[i] - 1, 0), Math.ceil(excess));
       widths[i] -= cut;
       excess -= cut;
     }
-    // 行高 = 卡片总高（缩略图 + meta + 边框），行槽位与真实卡片一致，杜绝行间重叠
-    const rowH = h + metaH + cardBorder;
+    // 选中描边不参与盒模型，卡片和占位块同高。
+    const rowH = h + metaH;
     rows.push({
       key: row[0].id,
       cells: row.map((r, i) => ({ id: r.id, width: widths[i], height: h, star: r.star })),

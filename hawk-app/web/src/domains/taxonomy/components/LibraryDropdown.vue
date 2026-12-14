@@ -255,19 +255,19 @@ onBeforeUnmount(() => {
           </button>
           <div class="separator" />
         </template>
-        <button
-          v-for="lib in libraries"
-          :key="lib.path"
-          type="button"
-          class="lib-item"
-          :class="{ selected: lib.path === current && !connection.isPeer.value, disabled: !lib.exists }"
-          :title="lib.path"
-          @click="switchTo(lib)"
-        >
-          <span class="check">{{ lib.path === current && !connection.isPeer.value ? '✓' : '' }}</span>
-          <span class="label">{{ lib.exists ? lib.name : `${lib.name}（已删除）` }}</span>
+        <div v-for="lib in libraries" :key="lib.path" class="library-row">
+          <button
+            type="button"
+            class="lib-item"
+            :class="{ selected: lib.path === current && !connection.isPeer.value, disabled: !lib.exists }"
+            :title="lib.path"
+            @click="switchTo(lib)"
+          >
+            <span class="check">{{ lib.path === current && !connection.isPeer.value ? '✓' : '' }}</span>
+            <span class="label">{{ lib.exists ? lib.name : `${lib.name}（已删除）` }}</span>
+          </button>
           <button type="button" class="more" title="更多操作" @click.stop="openItemMenu(lib, $event)">···</button>
-        </button>
+        </div>
         <!-- 局域网素材库：已配对设备，直连不经服务器（与远程分区用徽标区分来源） -->
         <template v-if="lanPeers.length > 0">
           <div class="separator" />
@@ -385,26 +385,29 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-/* 项右侧 `···` 按钮：默认隐去，悬停该行时浮现，避免整列按钮造成视觉噪音 */
-.lib-item .more {
+.library-row {
+  display: flex;
+  align-items: center;
+}
+.library-row .lib-item {
+  min-width: 0;
+}
+.more {
   flex: none;
-  margin-right: -6px;
+  border: none;
+  background: transparent;
   padding: 0 4px;
   font-size: 12px;
   line-height: 1;
   letter-spacing: 1px;
   color: var(--fg-1);
-  visibility: hidden;
 }
 
 @media (hover: hover) {
-  .lib-item:hover .more {
-    visibility: visible;
+  .library-row:not(:hover, :focus-within) .more {
+    opacity: 0;
   }
-}
-
-@media (hover: hover) {
-  .lib-item .more:hover {
+  .more:hover {
     color: var(--accent);
   }
 }

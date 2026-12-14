@@ -407,8 +407,10 @@ type lanSettingsDTO struct {
 	LibraryName     string         `json:"library_name"`
 	Keys            []auth.KeyInfo `json:"keys"`
 	Active          bool           `json:"active"`
+	ActivePort      int            `json:"active_port,omitempty"`
 	Error           string         `json:"error,omitempty"`
 	PeerActive      bool           `json:"peer_active"`
+	PeerActivePort  int            `json:"peer_active_port,omitempty"`
 	PeerError       string         `json:"peer_error,omitempty"`
 }
 
@@ -445,8 +447,10 @@ func (s *LANSupervisor) settingsDTO() lanSettingsDTO {
 		LibraryName:     s.base.Lib.LibraryName(),
 		Keys:            s.base.Auth.Keys.List(),
 		Active:          status.Web.Active,
+		ActivePort:      status.Web.Port,
 		Error:           status.Web.Error,
 		PeerActive:      status.Peer.Active,
+		PeerActivePort:  status.Peer.Port,
 		PeerError:       status.Peer.Error,
 	}
 }

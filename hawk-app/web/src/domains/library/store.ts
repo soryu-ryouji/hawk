@@ -1,7 +1,7 @@
 // Pinia 主 store：视图/查询/列表/选择集/回收站与 SSE 事件编排（applyEvent）。
 // 组件不直接调 api，读经本 store，写经 ./actions（服务层）；跨域经 index.ts 出口。
 // SSE 事件经 applyEvent 分发（分类维度分支转发 taxonomy hooks，组件层编排）。
-import { computed, ref, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { useMediaQuery } from '@vueuse/core';
 import { api, type AppInfo } from '@/shared/api/endpoints';
@@ -56,7 +56,7 @@ export const useLibraryStore = defineStore('library', () => {
   const query = ref<QueryState>({ keywords: [], orderBy: 'modification_time', order: 'desc' });
   /** 当前视图全量骨架（id/path/width/height/star，与 item/list 同查询同排序）：布局与滚动条总高的唯一依据。
    *  同内容（同 hash）多位置各自成条，条目唯一标识为 itemKey(id, path)，selection/details 均以它为键 */
-  const skeleton = ref<SkeletonItem[]>([]);
+  const skeleton = shallowRef<SkeletonItem[]>([]);
   /** 已拉取的详情（视口窗口 + 预取），按条目 key 索引；不在视口的行只留骨架占位不渲染 */
   const details = ref(new Map<string, Item>());
   /** 当前视图（含筛选）未分页的全量字节数合计，检查器「分区状态」用 */
@@ -64,18 +64,29 @@ export const useLibraryStore = defineStore('library', () => {
   /** 整表（骨架）加载中 */
   const loading = ref(false);
   /** 视口窗口补数据中 */
+  const pendingDetails = new Map<string, Promise<void>>();
   const windowLoading = ref(false);
   /** 骨架版本：换视图/骨架重载时自增，过期窗口响应据此丢弃 */
   let skeletonVersion = 0;
-  const selection = ref<string[]>([]);
+  const selection = shallowRef<string[]>([]);
+  // Shift 连选时起点固定，焦点跟随最后一次操作，即使向前选中或详情尚未加载。
+  let rangeAnchor: string | undefined;
+  const rangeEnd = ref<string>();
+  const activeKey = computed(() => (rangeEnd.value && selectionSet.value.has(rangeEnd.value) ? rangeEnd.value : selection.value.at(-1)));
   /** 选中集的 O(1) 成员查询（渲染层一律用 has，不直接扫数组：
    *  全选数万条目时，逐卡片 includes 是 O(选中数×可见卡片数)，
    *  且响应式会跟踪数组的每个索引——每个卡片的渲染 effect 订阅上万个依赖） */
   const selectionSet = computed(() => new Set(selection.value));
-  /** 骨架的 条目key → 字节数 索引（选择集大小聚合的数据源；随骨架替换重建，选中变化不重建） */
-  const skeletonSizeMap = computed(() => new Map(skeleton.value.map((s) => [itemKey(s.id, s.path), Number(s.size)])));
+  /** 多选评分和大小共用索引，改变选区时只遍历选中项。 */
+  const skeletonByKey = computed(() => new Map(skeleton.value.map((s) => [itemKey(s.id, s.path), s])));
   /** 骨架按内容 id 的索引（item.updated 事件处理 O(1) 定位；随骨架替换重建） */
   const skeletonIndexMap = computed(() => indexSkeletonById(skeleton.value));
+
+  function indexOfKey(key: string | undefined) {
+    if (!key) return -1;
+    const { id, path } = splitKey(key);
+    return skeletonIndexMap.value.get(id)?.find((i) => skeleton.value[i].path === path) ?? -1;
+  }
 
   /** 选择集的共有特性（标签/分类交集）：多选面板数据源。
    *  详情缓存只覆盖视口窗口，交集由服务端 item/aggregate 全量计算；选择集 ≤1 时为 null */
@@ -83,14 +94,17 @@ export const useLibraryStore = defineStore('library', () => {
   let aggregateVersion = 0;
   const debouncedAggregateFetch = debounce(200);
 
-  watch(selection, () => {
+  watch(selection, invalidateAggregate);
+
+  function invalidateAggregate() {
+    aggregateVersion++;
+    selectionAggregate.value = null;
     if (selection.value.length > 1) {
-      debouncedAggregateFetch(() => void fetchSelectionAggregate());
-    } else {
-      aggregateVersion++;
-      selectionAggregate.value = null;
+      debouncedAggregateFetch(() => {
+        if (selection.value.length > 1) void fetchSelectionAggregate();
+      });
     }
-  });
+  }
 
   /** 拉取选择集聚合（版本守卫丢弃过期响应） */
   async function fetchSelectionAggregate() {
@@ -106,26 +120,12 @@ export const useLibraryStore = defineStore('library', () => {
     }
   }
   const library = ref<LibraryInfo | null>(null);
-  // 网格卡片边长偏好（滑杆 120–280，齐行布局的目标行高）：
-  // - 桌面端（Electron）：会话级、固定默认 160，不持久化；
-  // - web 端（浏览器，含局域网查看）：用户显式设置过则记忆到 localStorage（`hawk:thumbSize`）
-  //   且不再自动切换；未设置时跟随视口宽度的动态默认——宽度足够（≥700px，可并排 3 张
-  //   常规横图）用 160 常规网格，不足（手机竖屏等）用最大 280 大图流，横竖屏旋转自动跟随
+  // 顶栏与设置共用尺寸偏好。首次使用时小屏浏览器默认为单列大图流，手动调节后固定。
   const THUMB_SIZE_MIN = 120;
   const THUMB_SIZE_MAX = 280;
-  const isBrowserClient = !hasShell;
-  const thumbSize = ref(160);
-  let userThumbSize: number | null = null;
-  if (isBrowserClient) {
-    const wideEnough = useMediaQuery('(min-width: 700px)');
-    userThumbSize = loadUserThumbSize();
-    thumbSize.value = userThumbSize ?? (wideEnough.value ? 160 : THUMB_SIZE_MAX);
-    watch(wideEnough, () => {
-      if (userThumbSize === null) {
-        thumbSize.value = wideEnough.value ? 160 : THUMB_SIZE_MAX;
-      }
-    });
-  }
+  const userThumbSize = ref(loadUserThumbSize());
+  const wideEnough = useMediaQuery('(min-width: 700px)');
+  const thumbSize = computed(() => userThumbSize.value ?? (hasShell || wideEnough.value ? 160 : THUMB_SIZE_MAX));
 
   function loadUserThumbSize(): number | null {
     const saved = Number(loadText(STORAGE_KEYS.thumbSize));
@@ -134,14 +134,10 @@ export const useLibraryStore = defineStore('library', () => {
 
   /** 用户显式设置缩略图尺寸（设置面板滑杆/± 按钮）：写入偏好并停止跟随动态默认 */
   function setUserThumbSize(size: number) {
-    thumbSize.value = Math.min(THUMB_SIZE_MAX, Math.max(THUMB_SIZE_MIN, size));
-    if (!isBrowserClient) {
-      return;
-    }
-    userThumbSize = thumbSize.value;
-    saveText(STORAGE_KEYS.thumbSize, String(thumbSize.value));
+    userThumbSize.value = Math.min(THUMB_SIZE_MAX, Math.max(THUMB_SIZE_MIN, size));
+    saveText(STORAGE_KEYS.thumbSize, String(userThumbSize.value));
   }
-  /** 搜索框草稿（顶栏与检查器顶搜索框共用一份，回车提交为 keywords） */
+  /** 顶栏搜索草稿，提交后写入 keywords */
   const searchText = ref('');
   const toast = ref<string | null>(null);
   /** 缩略图后台积压（task.progress 事件驱动；null 表示无积压，进度条隐藏） */
@@ -149,6 +145,8 @@ export const useLibraryStore = defineStore('library', () => {
   /** 索引管道进度（task.progress 事件驱动；扫描期间带阶段进度；null 表示空闲） */
   const indexProgress = ref<{ pending: number; active: number; phase: string | null; processed: number | null; total: number | null } | null>(null);
   const sidebarVisible = ref(true);
+  const inspectorVisible = ref(loadText(STORAGE_KEYS.inspectorHidden) !== '1');
+  watch(inspectorVisible, (visible) => saveText(STORAGE_KEYS.inspectorHidden, visible ? '0' : '1'));
   /** 筛选工具列手动展开（评分/颜色等条件激活时条带常驻，见 hasActiveFilters） */
   const filterBarVisible = ref(false);
   /** 视图排序偏好（folder/category/tag 作用域；folder 继承沿父链解析） */
@@ -165,8 +163,7 @@ export const useLibraryStore = defineStore('library', () => {
   /** 查询带筛选条件时筛选工具列常驻显示 */
   const hasActiveFilters = computed(() => query.value.star !== undefined || !!query.value.color || query.value.size !== undefined);
   const currentFolderPath = computed(() => (view.value.kind === 'folder' ? view.value.path : null));
-  const selectedItems = computed(() => selection.value.map((id) => details.value.get(id)).filter((i): i is Item => !!i));
-  const primarySelected = computed(() => selectedItems.value.at(-1) ?? null);
+  const primarySelected = computed(() => (activeKey.value ? (details.value.get(activeKey.value) ?? null) : null));
   /** 当前视图名称（检查器「分区状态」标题） */
   const viewTitle = computed(() => {
     const v = view.value;
@@ -347,11 +344,20 @@ export const useLibraryStore = defineStore('library', () => {
 
   /** 搜索框回车提交：按空格拆关键词 */
   function submitSearch() {
-    setQuery({ keywords: searchText.value.trim().split(/\s+/).filter(Boolean) });
+    const keywords = searchText.value.trim().split(/\s+/).filter(Boolean);
+    searchText.value = keywords.join(' ');
+    if (searchText.value !== query.value.keywords.join(' ')) setQuery({ keywords });
+  }
+
+  function beginSkeletonRequest() {
+    pendingDetails.clear();
+    windowLoading.value = false;
+    return ++skeletonVersion;
   }
 
   async function resetList() {
-    const version = ++skeletonVersion;
+    const version = beginSkeletonRequest();
+    clearSelection();
     loading.value = true;
     // 主动切视图/查询：立即撤掉上一视图的卡片、锁占位和滚动总高，远程等待期间不展示旧成员。
     // SSE 后台对齐走 reloadSkeleton，保留现有列表，不经过这条清空路径。
@@ -392,41 +398,46 @@ export const useLibraryStore = defineStore('library', () => {
     }
   }
 
-  /**
-   * 视口窗口补数据：按骨架索引区间拉 item/list（同查询同排序，偏移与骨架逐位对齐），
-   * 区间内已全部缓存则跳过。骨架版本变化时丢弃过期响应。
-   */
+  // 只补连续缺口。预览和网格共享在途请求，慢响应不能覆盖后来的 SSE 更新。
   async function ensureWindow(start: number, end: number) {
     const sk = skeleton.value;
-    const from = Math.max(0, Math.min(start, sk.length));
-    const to = Math.max(from, Math.min(end, sk.length));
-    let missing = false;
-    for (let i = from; i < to; i++) {
-      if (!details.value.has(itemKey(sk[i].id, sk[i].path))) {
-        missing = true;
-        break;
+    const to = Math.min(end, sk.length);
+    const requests = new Set<Promise<void>>();
+    let missing: string[] = [];
+    for (let i = Math.max(0, start); i <= to; i++) {
+      const key = i < to ? itemKey(sk[i].id, sk[i].path) : null;
+      const pending = key && pendingDetails.get(key);
+      if (key && !pending && !details.value.has(key)) {
+        missing.push(key);
+        continue;
+      }
+      if (pending) requests.add(pending);
+      if (missing.length) {
+        const request = loadDetails(i - missing.length, missing, skeletonVersion);
+        for (const k of missing) pendingDetails.set(k, request);
+        requests.add(request);
+        missing = [];
       }
     }
-    if (!missing) {
-      return;
-    }
+    await Promise.all(requests);
+  }
 
-    const version = skeletonVersion;
+  async function loadDetails(offset: number, keys: string[], version: number) {
     windowLoading.value = true;
     try {
-      const res = await api.itemList({ ...listParams(), offset: from, limit: to - from });
-      if (version !== skeletonVersion) {
-        return;
-      }
-      const map = new Map(details.value);
+      const res = await api.itemList({ ...listParams(), offset, limit: keys.length });
+      if (version !== skeletonVersion) return;
       for (const item of res.items) {
-        map.set(itemKey(item.id, item.path), item);
+        const key = itemKey(item.id, item.path);
+        if (!details.value.has(key) && indexOfKey(key) >= 0) details.value.set(key, item);
       }
-      details.value = map;
     } catch {
-      // 窗口加载失败静默：后续滚动/重试会再次触发
+      // 失败的区间在下次进入视口时重试。
     } finally {
-      windowLoading.value = false;
+      if (version === skeletonVersion) {
+        for (const key of keys) pendingDetails.delete(key);
+        windowLoading.value = pendingDetails.size > 0;
+      }
     }
   }
 
@@ -457,7 +468,7 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   async function reloadSkeletonOnce() {
-    const version = ++skeletonVersion;
+    const version = beginSkeletonRequest();
     try {
       const res = await api.itemSkeleton(listParams());
       if (version !== skeletonVersion) {
@@ -466,20 +477,10 @@ export const useLibraryStore = defineStore('library', () => {
       skeleton.value = res.items;
       totalSize.value = Number(res.total_size);
       lockedView.value = null;
-      const keys = new Set(res.items.map((i) => itemKey(i.id, i.path)));
-      selection.value = selection.value.filter((key) => keys.has(key));
-      if (details.value.size > 0) {
-        const map = new Map(details.value);
-        let changed = false;
-        for (const key of [...map.keys()]) {
-          if (!keys.has(key)) {
-            map.delete(key);
-            changed = true;
-          }
-        }
-        if (changed) {
-          details.value = map;
-        }
+      const keys = skeletonByKey.value;
+      if (selection.value.some((key) => !keys.has(key))) selection.value = selection.value.filter((key) => keys.has(key));
+      for (const key of details.value.keys()) {
+        if (!keys.has(key)) details.value.delete(key);
       }
     } catch (e) {
       if (version !== skeletonVersion) {
@@ -504,18 +505,28 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   // ---- 选择（条目以 itemKey 标识，同内容多位置是独立成员） ----
+  function replaceSelection(keys: string[]) {
+    rangeAnchor = undefined;
+    rangeEnd.value = undefined;
+    selection.value = keys;
+  }
+
   function select(key: string, mod?: 'range' | 'toggle') {
-    // range/toggle 的区间计算在 viewLogic.nextSelection（纯函数，可单测）
-    selection.value = nextSelection(skeleton.value, selection.value, key, mod);
+    if (mod === 'range' && activeKey.value) {
+      if (!rangeAnchor || !selectionSet.value.has(rangeAnchor)) rangeAnchor = activeKey.value;
+      rangeEnd.value = key;
+      selection.value = nextSelection(skeleton.value, [rangeAnchor], key, mod, indexOfKey);
+    } else {
+      replaceSelection(nextSelection(skeleton.value, selection.value, key, mod, indexOfKey));
+    }
   }
 
   function selectAll() {
-    // 基于骨架（全量），不是仅视口窗口
-    selection.value = skeleton.value.map((i) => itemKey(i.id, i.path));
+    replaceSelection(skeleton.value.map((i) => itemKey(i.id, i.path)));
   }
 
   function clearSelection() {
-    selection.value = [];
+    replaceSelection([]);
   }
 
   /**
@@ -527,14 +538,16 @@ export const useLibraryStore = defineStore('library', () => {
     const indices = skeletonIndexMap.value.get(updated.id) ?? [];
     const skelPaths = indices.map((i) => skeleton.value[i].path);
     const locationSetChanged = locationSetChangedOf(skelPaths, updated);
-    const keysOfHash = [...details.value.keys()].filter((k) => splitKey(k).id === updated.id);
+    const updatedKey = itemKey(updated.id, updated.path);
+    const keysOfHash = skelPaths.map((path) => itemKey(updated.id, path)).filter((key) => details.value.has(key));
+    // 详情仍在路上时，优先采用服务端推送的更新，旧的列表响应只填补缺失项。
+    if (pendingDetails.has(updatedKey) && !details.value.has(updatedKey) && skelPaths.includes(updated.path)) details.value.set(updatedKey, updated);
     let taxChanged = false;
     /** 按修改时间排序时 mtime 变化会改次序（重复收藏把时间刷到最新）：骨架需按服务端查询重拉 */
     let orderKeyChanged = false;
     const sortByMtime = query.value.orderBy === 'modification_time';
     if (keysOfHash.length > 0) {
-      const map = new Map(details.value);
-      const updatedKey = itemKey(updated.id, updated.path);
+      const map = details.value;
       for (const key of keysOfHash) {
         const prev = map.get(key)!;
         if (taxonomyChanged(prev, updated)) {
@@ -545,7 +558,6 @@ export const useLibraryStore = defineStore('library', () => {
         }
         map.set(key, mergeDetailOnUpdate(prev, updated, key === updatedKey));
       }
-      details.value = map;
       if (locationSetChanged) {
         // 移动、改名后的旧路径交给骨架重载清除，避免向已不存在的位置发起请求。
         const remaining = new Set(updated.paths);
@@ -575,6 +587,9 @@ export const useLibraryStore = defineStore('library', () => {
       debouncedSkeletonReload(() => void reloadSkeleton());
     }
     if (taxChanged) {
+      if (selection.value.length > 1 && keysOfHash.some((key) => selectionSet.value.has(key))) {
+        invalidateAggregate();
+      }
       taxonomyHooks?.refreshTaxonomy();
     }
   }
@@ -583,12 +598,9 @@ export const useLibraryStore = defineStore('library', () => {
   async function refetchLocation(key: string) {
     const { id, path } = splitKey(key);
     try {
+      const before = details.value.get(key);
       const item = await api.itemDetail(id, path);
-      if (details.value.has(key)) {
-        const map = new Map(details.value);
-        map.set(key, item);
-        details.value = map;
-      }
+      if (before && details.value.get(key) === before) details.value.set(key, item);
     } catch {
       // 位置可能已不存在（改名/删除竞态）：交给骨架重载收敛
     }
@@ -635,16 +647,9 @@ export const useLibraryStore = defineStore('library', () => {
       case 'item.removed': {
         const id = (payload as { id: string }).id;
         // 就地移除该 hash 的全部位置条目（立即反馈）；回收站视图同事件意味着「进来了」，统一以防抖重载兜底
-        if ([...details.value.keys()].some((k) => splitKey(k).id === id)) {
-          const map = new Map(details.value);
-          for (const key of [...map.keys()]) {
-            if (splitKey(key).id === id) {
-              map.delete(key);
-            }
-          }
-          details.value = map;
-        }
-        if (skeleton.value.some((s) => s.id === id)) {
+        const indices = skeletonIndexMap.value.get(id);
+        if (indices) {
+          for (const i of indices) details.value.delete(itemKey(id, skeleton.value[i].path));
           skeleton.value = skeleton.value.filter((s) => s.id !== id);
         }
         selection.value = selection.value.filter((key) => splitKey(key).id !== id);
@@ -698,7 +703,10 @@ export const useLibraryStore = defineStore('library', () => {
     windowLoading,
     selection,
     selectionSet,
-    skeletonSizeMap,
+    activeKey,
+    indexOfKey,
+    replaceSelection,
+    skeletonByKey,
     skeletonIndexMap,
     selectionAggregate,
     library,
@@ -710,6 +718,7 @@ export const useLibraryStore = defineStore('library', () => {
     indexProgress,
     indexProgressText,
     sidebarVisible,
+    inspectorVisible,
     filterBarVisible,
     viewerMode,
     limitedWrite,
@@ -722,7 +731,6 @@ export const useLibraryStore = defineStore('library', () => {
     canGoBack,
     canGoForward,
     currentFolderPath,
-    selectedItems,
     primarySelected,
     hasActiveFilters,
     init,

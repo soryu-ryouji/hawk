@@ -238,6 +238,35 @@ func TestItemBatchMoveConflictResponse(t *testing.T) {
 	}
 }
 
+func TestLanSettingsReportActualPeerPort(t *testing.T) {
+	server, _, token := setupAPI(t)
+	local := httptest.NewServer(server.Handler())
+	defer local.Close()
+	lan := NewLANSupervisor(server)
+	defer lan.Close()
+	// 占用首选端口，验证设置不会让客户端把配对地址指向其他进程。
+	busy, err := net.Listen("tcp", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	preferred := busy.Addr().(*net.TCPAddr).Port
+	code, envelope := request(t, local.URL, http.MethodPut, "/api/v1/app/lan", token, map[string]any{
+		"enabled": false, "port": freePort(t), "peer_port": preferred,
+	})
+	if code != http.StatusOK {
+		t.Fatalf("lan put status=%d body=%v", code, envelope)
+	}
+	data := envelope["data"].(map[string]any)
+	actual := lan.Status().Peer.Port
+	if actual == 0 || actual == preferred || data["peer_port"] != float64(preferred) || data["peer_active_port"] != float64(actual) {
+		t.Fatalf("配置端口与实际端口未区分: %v", data)
+	}
+	if _, ok := data["active_port"]; ok {
+		t.Fatalf("网站已关闭，不应返回监听端口: %v", data)
+	}
+}
+
 func TestLanKeySessionAndPeer(t *testing.T) {
 	server, lib, token := setupAPI(t)
 	local := httptest.NewServer(server.Handler())
@@ -310,6 +339,9 @@ func TestLanKeySessionAndPeer(t *testing.T) {
 	})
 	if status != 200 {
 		t.Fatalf("lan put status=%d body=%v", status, envelope)
+	}
+	if data := envelope["data"].(map[string]any); data["active_port"] != float64(webPort) || data["peer_active_port"] != float64(peerPort) {
+		t.Fatalf("监听端口不匹配: %v", data)
 	}
 	lan.Rebind()
 

@@ -30,7 +30,7 @@ vi.mock('./window', () => ({
 }));
 vi.mock('./resource-auth', () => ({ setResourceAuth: vi.fn() }));
 vi.mock('./lan', () => ({
-  lanAddresses: () => [],
+  lanAddresses: () => ['192.168.1.7'],
   discoverLanPeers: () => Promise.resolve(env.discovered),
 }));
 
@@ -174,6 +174,28 @@ describe('局域网连接恢复', () => {
     expect(connections.currentDescriptor()?.api_base).toBe('http://192.168.1.88:27375');
     expect(env.profiles[0].url).toBe('http://192.168.1.88:27375');
     expect(env.sends.at(-1)?.payload).toMatchObject({ api_base: 'http://192.168.1.88:27375' });
+  });
+
+  it('反向配对只发送实际监听地址，不使用已被占用的配置端口', async () => {
+    env.startedConn = { address: 'http://127.0.0.1:27371', admin_token: 'local' };
+    fetchMock
+      .mockResolvedValueOnce(response({ id: 'key', access_key: 'device-key' }))
+      .mockResolvedValueOnce(response({ peer_id: 'local', name: '本机', library_name: '本地库', peer_port: 27375, peer_active_port: 27377 }))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(response({}));
+    await expect(
+      connections.lanPair({
+        peer: {
+          id: 'peer',
+          name: '新设备',
+          library_name: '素材库',
+          url: 'http://192.168.1.10:27375',
+          requires_pairing: true,
+          target_library_id: 'lib',
+        },
+      }),
+    ).rejects.toThrow();
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body).reverse.urls).toEqual(['http://192.168.1.7:27377']);
   });
 
   it('无本地 daemon 时使用单向配对，不创建或携带反向密钥', async () => {

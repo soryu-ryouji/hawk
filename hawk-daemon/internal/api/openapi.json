@@ -2982,6 +2982,13 @@
             "description": "网站监听状态",
             "type": "boolean"
           },
+          "active_port": {
+            "description": "网站实际监听端口，仅监听成功时返回。生成访问地址使用此值。",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 65535,
+            "type": "integer"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -3006,6 +3013,13 @@
           "peer_active": {
             "description": "hawk-app 直连监听状态",
             "type": "boolean"
+          },
+          "peer_active_port": {
+            "description": "直连实际监听端口，仅监听成功时返回。配对地址和二维码使用此值。",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 65535,
+            "type": "integer"
           },
           "peer_error": {
             "type": [

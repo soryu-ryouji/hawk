@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 装配根组件：相位分发（启动/引导/门页/错误 ↔ 主界面）与布局模板。
 // 启动状态机在 app/boot.ts，面板拖拽在 app/panelResize.ts，本组件只做接线与胶水。
-import { ref, watch } from 'vue';
+import { ref, useTemplateRef, watch } from 'vue';
 import { useLibraryStore, FilterBar, ItemGrid, Inspector } from '@/domains/library';
 import { useImporterStore } from '@/domains/import';
 import { usePreviewStore } from '@/domains/preview';
@@ -31,7 +31,7 @@ const importer = useImporterStore();
 const preview = usePreviewStore();
 const { narrow, touch } = useLayout();
 const { phase, bootError, bootFailure, progress, recoveryLabel } = useBoot();
-const { sidebarWidth, inspectorWidth, dragSide, startResize } = usePanelResize();
+const { sidebarWidth, inspectorWidth, dragSide, startResize, onResizeMove, stopResize, resetWidth } = usePanelResize(() => store.inspectorVisible);
 initConnectionLabel();
 // 窄屏下侧栏为抽屉式：进入窄屏默认收起（抽屉关闭），回宽屏恢复双栏
 watch(
@@ -83,7 +83,8 @@ watch(phase, (p) => {
   }
 });
 
-useShortcuts();
+const grid = useTemplateRef('grid');
+useShortcuts(grid);
 useDragImport();
 </script>
 
@@ -107,21 +108,22 @@ useDragImport();
   <div
     v-else
     class="app"
-    :class="{ 'no-panels': !store.sidebarVisible, mobile: narrow, 'drawer-open': narrow && store.sidebarVisible }"
+    :inert="showSettings || !!preview.previewId"
+    :class="{ 'col-resizing': dragSide, 'no-panels': !store.sidebarVisible, mobile: narrow, 'drawer-open': narrow && store.sidebarVisible }"
     :style="{
       gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : store.sidebarVisible ? `${sidebarWidth}px minmax(0, 1fr) ${inspectorWidth}px` : '0 minmax(0, 1fr) 0',
     }"
   >
     <!-- display:contents 包裹层仅用于移动端「导航后收起抽屉」的点击委托，不改变网格布局 -->
     <div class="sidebar-wrap" @click="onSidebarNav">
-      <Sidebar class="sidebar" />
+      <Sidebar />
     </div>
     <!-- 窄屏抽屉遮罩：点按空白处收起 -->
     <div v-if="narrow && store.sidebarVisible" class="drawer-scrim" @click="store.toggleSidebar()" />
     <TitleBar class="titlebar" @open-settings="openSettings" />
     <!-- 筛选工具列：顶栏漏斗按钮展开，或评分/颜色/尺寸条件激活时常驻 -->
     <FilterBar v-if="store.filterBarVisible || store.hasActiveFilters" />
-    <ItemGrid />
+    <ItemGrid ref="grid" />
     <!-- 索引进度指示：入库队列/扫描进度（与缩略图条同为只读指示） -->
     <div v-if="store.indexProgress" class="task-bar index">
       <div class="task-bar-fill" />
@@ -132,21 +134,26 @@ useDragImport();
       <div class="task-bar-fill" />
       <span class="task-bar-text">正在生成缩略图 · 剩余 {{ store.taskBacklog.pending + store.taskBacklog.active }}</span>
     </div>
-    <Inspector class="inspector" />
+    <Inspector v-if="store.inspectorVisible && store.sidebarVisible && !narrow" class="inspector" />
     <WindowControls />
 
     <!-- 侧栏宽度拖拽手柄：4px 命中区紧贴分界线右侧，避开左侧面板的滚动条 -->
     <template v-if="store.sidebarVisible && !narrow">
-      <div class="col-resize-handle" :class="{ active: dragSide === 'left' }" :style="{ left: `${sidebarWidth}px` }" @mousedown.prevent="startResize('left')" />
       <div
+        v-for="side in store.inspectorVisible ? (['left', 'right'] as const) : (['left'] as const)"
+        :key="side"
         class="col-resize-handle"
-        :class="{ active: dragSide === 'right' }"
-        :style="{ left: `calc(100% - ${inspectorWidth}px)` }"
-        @mousedown.prevent="startResize('right')"
+        :class="{ active: dragSide === side }"
+        :style="{ left: side === 'left' ? `${sidebarWidth}px` : `calc(100% - ${inspectorWidth}px)` }"
+        title="拖动调整栏宽，双击恢复默认"
+        @pointerdown.prevent="startResize(side, $event)"
+        @pointermove="onResizeMove"
+        @lostpointercapture="stopResize"
+        @dblclick="resetWidth(side)"
       />
     </template>
 
-    <PreviewOverlay v-if="preview.previewItem" :item="preview.previewItem" @close="preview.closePreview()" @navigate="preview.navigatePreview($event)" />
+    <PreviewOverlay v-if="preview.previewId" :item="preview.previewItem" @close="preview.closePreview()" @navigate="preview.navigatePreview($event)" />
     <!-- 图片编辑窗口:网格/预览浮层右键「编辑图片…」打开,层级高于预览浮层 -->
     <ImageEditDialog v-if="preview.editorTarget" :item="preview.editorTarget" @close="preview.closeEditor()" />
     <SettingsDialog v-if="showSettings" @close="showSettings = false" />

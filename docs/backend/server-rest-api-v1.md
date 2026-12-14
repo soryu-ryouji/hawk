@@ -49,7 +49,7 @@
 | DELETE | `/api/v1/app/session` | 仅 Web 端口，携带当前会话 Cookie、同源 Origin 和 `X-Hawk-Client: web`，撤销会话并清除 Cookie |
 | GET  | `/api/v1/app/lan` | 读取局域网网站与 hawk-app 直连配置、本机身份及运行状态（admin 限定；无库返回禁用配置与身份） |
 | GET  | `/api/v1/app/lan/connection-info` | 目标端公开连接信息：本机身份、设备名、库名与直连端口（仅在 Peer 端口提供，免 Bearer；不含密钥） |
-| PUT  | `/api/v1/app/lan` | 写回 `[web]` 配置并热重绑局域网监听（admin 限定，失败自动回滚） |
+| PUT  | `/api/v1/app/lan` | 保存 `[web]` 配置并立即尝试重新监听（admin 限定，响应包含实际监听状态） |
 | GET  | `/api/v1/app/lan/peers` | 探测同网段可配对的 hawk-app（admin 限定） |
 | GET  | `/api/v1/app/lan/clients` | 目标端查看当前活跃的 hawk-app 直连设备（admin 限定） |
 | POST | /api/v1/app/lan/device-keys | 签发当前素材库的访问密钥（admin） |
@@ -205,13 +205,15 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
       { "id": "k_a1b2", "label": "我的手机", "created_at_ms": 1760000000000 }
     ],
     "active": true,
+    "active_port": 27372,
     "peer_active": true,
+    "peer_active_port": 27376,
     "peer_error": null
   }
 }
 ```
 
-`active` / `peer_active` 为两个监听器实况；`error` / `peer_error` 在绑定失败时携带原因。
+`port` 和 `peer_port` 是配置的首选端口。`active` 和 `peer_active` 表示服务是否正在监听。监听成功时，`active_port` 和 `peer_active_port` 返回实际端口。首选端口被占用时，服务会尝试后续端口，访问链接、二维码和回连地址应使用实际端口。监听失败时，`error` 和 `peer_error` 给出对应原因。
 
 ---
 
@@ -225,7 +227,7 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
 { "enabled": true, "port": 27372, "peer_port": 27375 }
 ```
 
-校验：端口 1–65535 且不能相同；`enabled=true` 前至少存在一把访问密钥。
+端口范围为 1–65535，两个端口不能相同。`enabled=true` 前至少存在一把访问密钥。写入成功后返回与 GET 相同的配置和状态，监听失败会保留已写入的配置。
 
 ### 局域网互联
 

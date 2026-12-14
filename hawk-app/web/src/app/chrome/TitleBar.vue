@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Eagle 式中栏顶栏（只覆盖内容区，左右栏通高）：侧栏开关 · 前进/后退 · 位置面包屑 ‖ 缩略图滑杆 ‖ 排序/筛选 · 搜索。
 // 整条为窗口拖拽区域（双击空白切换最大化），交互控件单独 no-drag。
-// 窄屏（竖屏宽度不足）：排序/筛选收进「排序与筛选」溢出菜单，搜索框退化为搜索按钮（点开浮层），
+// 窄屏保留排序和筛选按钮，搜索框收为搜索按钮（点开浮层），
 // 面包屑只显示当前层级（完整路径经侧栏抽屉导航）。横屏/宽屏布局不受影响。
 import { computed, nextTick, ref, watch } from 'vue';
 import { rescanFiles, SearchBox, TrashToolbarAction, useLibraryStore } from '@/domains/library';
@@ -21,7 +21,7 @@ const { narrow } = useLayout();
 
 /** 窄屏搜索浮层：搜索框退化为按钮后的展开形态（Enter 提交并关闭，Esc/点遮罩/× 关闭） */
 const mobileSearchOpen = ref(false);
-const mobileSearchInput = ref<HTMLInputElement | null>(null);
+const mobileSearchInput = ref<InstanceType<typeof SearchBox> | null>(null);
 
 /** 上传文件选择器：多选，选定即逐个上传；input 隐藏在标题栏，选完置空以便重复选同一文件 */
 const pickerInput = ref<HTMLInputElement | null>(null);
@@ -52,10 +52,6 @@ function closeMobileSearch() {
   mobileSearchOpen.value = false;
 }
 
-function submitMobileSearch() {
-  store.submitSearch();
-  closeMobileSearch();
-}
 const emit = defineEmits<{ 'open-settings': [] }>();
 // 窗口控制避让仅在 Electron 无边框窗口下存在：Windows/Linux 为 fixed 右上角自绘按钮（侧栏隐藏时
 // 本栏通栏，右端需预留）；macOS 为原生红绿灯（左端预留）。纯浏览器（含 iPhone，其 UA 含
@@ -147,7 +143,10 @@ function onDblClick(e: MouseEvent) {
   <!-- 侧栏隐藏时本栏通栏：macOS 左端避让原生红绿灯，Windows/Linux 右端避让自绘窗口控制 -->
   <header
     class="titlebar"
-    :class="{ 'reserve-traffic': reserveTraffic && !store.sidebarVisible, 'reserve-controls': reserveControls && !store.sidebarVisible }"
+    :class="{
+      'reserve-traffic': reserveTraffic && !store.sidebarVisible,
+      'reserve-controls': reserveControls && (narrow || !store.sidebarVisible || !store.inspectorVisible),
+    }"
     @dblclick="onDblClick"
   >
     <div class="group left">
@@ -193,6 +192,19 @@ function onDblClick(e: MouseEvent) {
     <div class="spacer" />
 
     <div class="group right">
+      <label v-if="!narrow" class="thumb-size" :title="'缩略图尺寸 · ' + store.thumbSize">
+        <Icon name="all" :size="12" />
+        <input
+          type="range"
+          min="120"
+          max="280"
+          step="8"
+          aria-label="缩略图尺寸"
+          :value="store.thumbSize"
+          @input="store.setUserThumbSize(($event.target as HTMLInputElement).valueAsNumber)"
+        />
+      </label>
+
       <!-- 上传（文件选择器）：仅浏览器/手机端显示——Electron 桌面端有拖拽导入，只读查看不可写 -->
       <button v-if="!hasShell && !store.viewerMode" class="bar-btn" title="导入文件" @click="openPicker">
         <Icon name="upload" :size="14" />
@@ -224,7 +236,16 @@ function onDblClick(e: MouseEvent) {
         <Icon name="search" :size="14" />
       </button>
 
-      <button class="bar-btn" title="设置" @click="emit('open-settings')">
+      <button
+        v-if="!narrow && store.sidebarVisible"
+        class="bar-btn"
+        :title="store.inspectorVisible ? '隐藏检查器' : '显示检查器'"
+        :aria-pressed="store.inspectorVisible"
+        @click="store.inspectorVisible = !store.inspectorVisible"
+      >
+        <Icon name="panelRight" :size="15" />
+      </button>
+      <button class="bar-btn settings-btn" title="设置" @click="emit('open-settings')">
         <Icon name="settings" :size="14" />
       </button>
     </div>
@@ -232,15 +253,7 @@ function onDblClick(e: MouseEvent) {
     <!-- 窄屏搜索浮层：占顶栏宽度的搜索框在窄屏退化为按钮后的展开形态 -->
     <div v-if="mobileSearchOpen" class="mobile-search-mask" @click="closeMobileSearch">
       <div class="mobile-search-bar" @click.stop>
-        <Icon name="search" :size="14" />
-        <input
-          ref="mobileSearchInput"
-          v-model="store.searchText"
-          type="search"
-          placeholder="搜索"
-          @keydown.enter="submitMobileSearch"
-          @keydown.esc="closeMobileSearch"
-        />
+        <SearchBox ref="mobileSearchInput" @done="closeMobileSearch" />
         <button class="bar-btn" title="关闭" @click="closeMobileSearch"><Icon name="close" :size="14" /></button>
       </div>
     </div>
@@ -256,6 +269,7 @@ function onDblClick(e: MouseEvent) {
   border-bottom: 1px solid var(--border);
   background: var(--bg-1);
   -webkit-app-region: drag;
+  container-type: inline-size;
 }
 
 /* 交互控件退出拖拽区域 */
@@ -292,13 +306,49 @@ function onDblClick(e: MouseEvent) {
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
 }
 
-.mobile-search-bar input {
+.mobile-search-bar .search-box {
+  display: flex;
   flex: 1;
-  min-width: 0;
-  border: none;
   background: transparent;
-  color: inherit;
-  font-size: 14px;
+  border: none;
+}
+.thumb-size {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  padding-right: 12px;
+  border-right: 1px solid var(--border);
+  color: var(--fg-1);
+  -webkit-app-region: no-drag;
+}
+.thumb-size input {
+  width: 90px;
+  height: 18px;
+  cursor: pointer;
+  accent-color: var(--accent);
+}
+@container (max-width: 790px) {
+  .thumb-size {
+    display: none;
+  }
+}
+@container (max-width: 660px) {
+  .selected-count {
+    display: none;
+  }
+  .group.right .search-box {
+    width: 140px;
+  }
+}
+@container (max-width: 550px) {
+  .group.right .search-box {
+    width: 110px;
+  }
+  .group.left :deep(.trash-clear span),
+  .group.right :deep(kbd) {
+    display: none;
+  }
 }
 
 .group {
@@ -324,13 +374,15 @@ function onDblClick(e: MouseEvent) {
 }
 
 .group.right {
-  gap: 8px;
+  flex: 0 0 auto;
+  gap: 6px;
 }
 
 .spacer {
   flex: 1;
 }
 .bar-btn {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -369,6 +421,8 @@ function onDblClick(e: MouseEvent) {
 
 .title {
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .crumbs {
@@ -385,6 +439,9 @@ function onDblClick(e: MouseEvent) {
   background: transparent;
   color: var(--fg-1);
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @media (hover: hover) {

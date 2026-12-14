@@ -2,6 +2,8 @@
 // 通过 Chrome DevTools Protocol 断言 DOM、模拟交互、验证 SSE 实时性，并截图。
 // 用法：node tools/ui-check.mjs（需先构建 hawk-daemon Go 二进制或运行 build-server）
 import { spawn } from 'node:child_process';
+import { createServer } from 'vite';
+import { probeFreePort } from '../scripts/test-web-server.mjs';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,7 +14,9 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
 const toml = require('smol-toml');
-const tmp = path.join(root, 'tools', '.tmp');
+const output = path.join(root, 'tools', '.tmp');
+fs.mkdirSync(output, { recursive: true });
+const tmp = fs.mkdtempSync(path.join(output, 'ui-'));
 const lib = path.join(tmp, 'library');
 
 // ---------- 工具 ----------
@@ -82,7 +86,6 @@ function check(name, actual, expected) {
 
 // ---------- 准备素材库 ----------
 
-fs.rmSync(tmp, { recursive: true, force: true });
 fs.mkdirSync(path.join(lib, '海报'), { recursive: true });
 fs.writeFileSync(path.join(lib, 'sunset.png'), png(4, 2, [255, 0, 0]));
 fs.writeFileSync(path.join(lib, 'big.png'), png(1600, 1200, [128, 128, 128])); // 原图预览断言用（宽 > 1024 缩略图）
@@ -120,23 +123,32 @@ const libB = path.join(tmp, 'library-b');
 fs.mkdirSync(libB, { recursive: true });
 fs.writeFileSync(path.join(libB, 'beta1.png'), png(4, 2, [0, 0, 255]));
 fs.writeFileSync(path.join(libB, 'beta2.png'), png(4, 2, [0, 255, 255]));
+// 扫描器会忽略近一秒仍可能在写入的文件。固定夹具时间，并保证 big.png 后面有下一张。
+const createdAt = Date.now() - 10_000;
+for (const dir of [lib, libB]) {
+  for (const name of fs.readdirSync(dir, { recursive: true })) {
+    const time = new Date(createdAt + (name === 'big.png' ? 1_000 : 0));
+    fs.utimesSync(path.join(dir, name), time, time);
+  }
+}
 // 预置当前库 + 历史含第二库（跳过目录选择框；下拉历史可直接切换）
-fs.writeFileSync(configFile, toml.stringify({ libraryPath: lib, libraryHistory: [libB] }));
+fs.writeFileSync(configFile, toml.stringify({ libraryPath: lib, libraryHistory: [libB], apiPort: await probeFreePort() }));
 
 // ---------- 启动 vite + electron ----------
 
-const vite = spawn('npm', ['run', 'dev:web'], { cwd: root, stdio: 'ignore', shell: process.platform === 'win32' });
+// 直接管理 Vite 实例，避免在 Windows 关闭 npm 后遗留子进程。
+const vite = await createServer({ root: path.join(root, 'web'), configFile: path.join(root, 'vite.config.ts') });
 let electron;
 
 try {
-  await waitFor(async () => (await fetch('http://localhost:5173/').catch(() => null))?.ok, 60_000);
-
+  await vite.listen();
+  const debugPort = await probeFreePort();
   const electronBin = require('electron');
   electron = spawn(
     electronBin,
     [
       '.',
-      '--remote-debugging-port=9222',
+      '--remote-debugging-port=' + debugPort,
       // Ubuntu ≥24.04（GitHub runner）经 AppArmor 限制非特权 user namespace，npm 安装的 electron
       // 又没有 setuid 的 chrome-sandbox 助手，不关沙箱会启动即退（CDP 端点永远不出现）
       ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
@@ -153,7 +165,7 @@ try {
   // ---------- 连接 CDP ----------
 
   const targets = await waitFor(async () => {
-    const list = await fetch('http://127.0.0.1:9222/json').catch(() => null);
+    const list = await fetch('http://127.0.0.1:' + debugPort + '/json').catch(() => null);
     if (!list?.ok) return null;
     const pages = await list.json();
     return pages.find((t) => t.type === 'page' && t.url.includes('localhost:5173'));
@@ -315,7 +327,7 @@ try {
   await evaljs(`document.querySelector('.overlay').dispatchEvent(new WheelEvent('wheel', { deltaY: -240, clientX: 720, clientY: 450, bubbles: true, cancelable: true }))`);
   const transform = await evaljs(`document.querySelector('.overlay .image').style.transform`);
   check('滚轮放大（scale > 1）', Number(transform.match(/scale\(([\d.]+)\)/)?.[1]) > 1, true);
-  // dblclick 绑定在手势层（.gesture）；复位后平移层（v-if scale>1）卸载、carousel 轨道回归
+  // 双击复位，当前图退出缩放状态。
   await evaljs(`document.querySelector('.overlay .gesture').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
   check('双击复位缩放', await evaljs(`document.querySelector('.overlay .image') === null && !!document.querySelector('.overlay .track-row')`), true);
 
@@ -335,7 +347,8 @@ try {
     await waitFor(async () => evaljs(`[...document.querySelectorAll('.menu .item')].some((b) => b.textContent.includes('编辑图片'))`), 5_000),
     true,
   );
-  await evaljs(`document.querySelector('.mask')?.click()`); // 收起菜单
+  await evaljs(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
+  check('Esc 先收菜单并保留预览', await evaljs(`!!document.querySelector('.overlay') && !document.querySelector('[data-context-menu]')`), true);
 
   await evaljs(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
   check('Esc 关闭预览', await evaljs(`!document.querySelector('.overlay')`), true);
@@ -343,6 +356,27 @@ try {
   // ---- 设置面板：打开 → 分区导航 → 网络分区（本地端口 + 局域网块，子组件保活挂载）→ 关闭 ----
   await evaljs(`document.querySelector('.titlebar [title="设置"]')?.click()`);
   check('设置面板打开', await waitFor(async () => evaljs(`!!document.querySelector('.dialog .nav')`), 5_000), true);
+  await evaljs(`document.querySelector('.settings-dialog .trigger[aria-haspopup=listbox]')?.click()`);
+  await waitFor(async () => evaljs(`!!document.querySelector('[role=listbox]')`), 5_000);
+  await evaljs(`document.querySelector('.settings-dialog .trigger.open').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  check('Esc 先收设置下拉框', await evaljs(`!!document.querySelector('.settings-dialog') && !document.querySelector('[role=listbox]')`), true);
+  await evaljs(`(() => {
+    const input = document.querySelector('.settings-dialog .nav input');
+    input.value = '浏览器';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  })()`);
+  const pluginSwitch = '.settings-dialog [role=switch][aria-label=浏览器图片收集]';
+  const servicePort = await waitFor(async () => evaljs(`window.hawkShell.getIntegrationPort()`), 5_000);
+  await waitFor(async () => evaljs(`document.querySelector('${pluginSwitch}')?.getAttribute('aria-checked') === 'true'`), 5_000);
+  const connected = async () => (await fetch('http://127.0.0.1:' + servicePort + '/integration/v1/status', { signal: AbortSignal.timeout(1_000) }).catch(() => null))?.ok ?? false;
+  check('插件服务就绪', await connected(), true);
+  await evaljs(`document.querySelector('${pluginSwitch}').click()`);
+  await waitFor(async () => evaljs(`document.querySelector('${pluginSwitch}')?.getAttribute('aria-checked') === 'false'`), 5_000);
+  check('停用插件服务后停止监听', await connected(), false);
+  await evaljs(`document.querySelector('${pluginSwitch}').click()`);
+  await waitFor(async () => evaljs(`document.querySelector('${pluginSwitch}')?.getAttribute('aria-checked') === 'true'`), 5_000);
+  check('重新启用插件服务', await connected(), true);
   await evaljs(`[...document.querySelectorAll('.dialog .nav-item')].find((b) => b.textContent.includes('网络'))?.click()`);
   check('网络分区渲染（v-show 切换）', await waitFor(async () => {
     const el = await evaljs(`[...document.querySelectorAll('.pane')].find((p) => p.textContent.includes('启用局域网'))`);
@@ -353,6 +387,44 @@ try {
     await evaljs(`[...document.querySelectorAll('.pane')].some((p) => p.textContent.includes('本地 API 端口'))`),
     true,
   );
+  check('局域网访问显示开关且无保存栏', await evaljs(`!!document.querySelector('.lan-access input[role=switch]') && !document.querySelector('.settings-dialog footer')`), true);
+  await waitFor(async () => evaljs(`!!document.querySelector('#lan-website:enabled')`), 5_000);
+  await screenshot('ui-network.png');
+  // 只在新建的临时库中实测开关，不接触已有素材库或密钥。
+  const readLan = () => evaljs(`window.hawkShell.lanGetSettings()`);
+  const fixture = await evaljs(`window.hawkShell.listLibraries()`);
+  const before = await readLan();
+  if (fixture.current !== lib || before.enabled || before.keys.length) throw new Error('网络开关测试需要全新临时素材库');
+  await evaljs(`document.querySelector('label[for=lan-website]').click()`);
+  await waitFor(async () => (await readLan()).active && await evaljs(`!!document.querySelector('#lan-website:enabled:checked')`), 5_000);
+  const active = await readLan();
+  check('网站开关直接生效并自动创建密钥', active.enabled && active.keys.length === 1 && active.active_port > 0, true);
+  check('页面只展示实际监听地址', await evaljs(`[...document.querySelectorAll('.website a')].every((a) => a.port === '${active.active_port}')`), true);
+  await evaljs(`document.querySelector('#lan-website').click()`);
+  await waitFor(async () => !(await readLan()).enabled && await evaljs(`!!document.querySelector('#lan-website:enabled:not(:checked)')`), 5_000);
+  check('关闭后停止网站监听并隐藏地址', !(await readLan()).active && await evaljs(`!document.querySelector('.website .addrs')`), true);
+  await evaljs(`document.querySelector('.network-pane [role=tab]:last-child').click()`);
+  const initialPort = await waitFor(async () => evaljs(`document.querySelector('#settings-api-port')?.value`), 5_000);
+  check('高级页无保存栏', await evaljs(`!document.querySelector('.settings-dialog footer')`), true);
+  await screenshot('ui-advanced.png');
+  const editApiPort = (value) => evaljs(`(() => {
+    const input = document.querySelector('#settings-api-port');
+    input.focus();
+    input.value = '${value}';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await editApiPort(0);
+  await evaljs(`document.querySelector('#settings-api-port').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  check('Esc 仅撤销端口草稿', await evaljs(`document.querySelector('#settings-api-port')?.value`), initialPort);
+  const changedPort = await probeFreePort();
+  await editApiPort(changedPort);
+  await evaljs(`document.querySelector('#settings-api-port').blur()`);
+  const savedPort = (port) => waitFor(async () => toml.parse(fs.readFileSync(configFile, 'utf8')).apiPort === Number(port), 5_000);
+  check('端口失焦自动写入临时配置', await savedPort(changedPort), true);
+  await waitFor(async () => evaljs(`!document.querySelector('#settings-api-port').readOnly`), 5_000);
+  await editApiPort(initialPort);
+  await evaljs(`document.querySelector('#settings-api-port').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+  check('回车保存原端口', await savedPort(initialPort), true);
   await evaljs(`document.querySelector('.dialog-head .icon-btn')?.click()`);
   check('关闭设置面板', await evaljs(`!document.querySelector('.dialog')`), true);
 
@@ -434,6 +506,11 @@ try {
     return n === 2 ? n : null;
   }, 5_000);
   check('前进回文件夹视图', fwdCount, 2);
+
+  await evaljs(`document.querySelector('.titlebar [title="隐藏检查器"]').click()`);
+  check('单独收起检查器不影响左栏', await evaljs(`!document.querySelector('.inspector') && document.querySelector('.sidebar').offsetWidth > 0`), true);
+  await evaljs(`document.querySelector('.titlebar [title="显示检查器"]').click()`);
+  check('恢复右栏', await evaljs(`!!document.querySelector('.inspector')`), true);
 
   // ---- 侧栏开关：可见时在侧栏顶条右端，隐藏时挪到顶栏左上角 ----
   check('侧栏可见时开关在侧栏顶条', await evaljs(`!!document.querySelector('.sidebar-head [title="侧栏与检查器"]')`), true);
@@ -564,10 +641,6 @@ try {
     });
   })()`);
   const thumbReady = await waitFor(async () => {
-    const img = await evaljs(
-      `[...document.querySelectorAll('.card')].find((c) => c.querySelector('.name')?.textContent?.startsWith('thumbcheck.'))?.querySelector('img')`,
-    );
-    if (!img) return null;
     return evaljs(`(() => { const img = [...document.querySelectorAll('.card')].find((c) => c.querySelector('.name')?.textContent?.startsWith('thumbcheck.'))?.querySelector('img'); return img && img.naturalWidth > 0; })()`);
   }, 15_000);
   check('导入后缩略图自动刷新', thumbReady, true);
@@ -994,5 +1067,5 @@ try {
   process.exitCode = 1;
 } finally {
   electron?.kill();
-  vite.kill();
+  await vite.close();
 }

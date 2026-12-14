@@ -2,7 +2,7 @@
 // 通用下拉选择。原生 select 的展开列表由 OS 绘制（Windows 上白底高亮蓝，与暗色主题脱节），
 // 此处自绘触发框 + Teleport 浮层，视觉与 ContextMenu 一致（浮层底色/边框/阴影/勾选标记）。
 // 浮层挂 body 且 fixed 定位：设置面板 .pane 有 overflow-y: auto，组件内部绝对定位会被裁剪。
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue';
 
 const props = defineProps<{
   modelValue: string;
@@ -12,6 +12,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 
+const listId = useId();
 const open = ref(false);
 const highlighted = ref(-1);
 const triggerRef = ref<HTMLElement | null>(null);
@@ -28,7 +29,8 @@ async function openList(): Promise<void> {
   highlighted.value = props.options.findIndex((o) => o.value === props.modelValue);
   open.value = true;
   await nextTick();
-  const list = listRef.value!;
+  const list = listRef.value;
+  if (!list || !open.value) return;
   const gap = 4;
   // 下方放不下且上方空间足够时向上翻转
   const up = rect.bottom + gap + list.offsetHeight > window.innerHeight && rect.top - gap - list.offsetHeight > 0;
@@ -119,6 +121,10 @@ onBeforeUnmount(() => {
 <template>
   <button
     ref="triggerRef"
+    aria-haspopup="listbox"
+    :aria-expanded="open"
+    :aria-controls="open ? listId : undefined"
+    @keydown.tab="close"
     type="button"
     class="trigger"
     :class="{ open }"
@@ -146,11 +152,15 @@ onBeforeUnmount(() => {
     </svg>
   </button>
   <Teleport to="body">
-    <div v-if="open" ref="listRef" class="list" :style="{ left: pos.x + 'px', top: pos.y + 'px', width: pos.width + 'px' }">
+    <div v-if="open" ref="listRef" :id="listId" role="listbox" class="list" :style="{ left: pos.x + 'px', top: pos.y + 'px', width: pos.width + 'px' }">
       <button
         v-for="(opt, i) in options"
         :key="opt.value"
         type="button"
+        role="option"
+        :aria-selected="opt.value === modelValue"
+        tabindex="-1"
+        @mousedown.prevent
         class="option"
         :class="{ selected: opt.value === modelValue, active: i === highlighted }"
         @click="choose(opt.value)"

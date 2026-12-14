@@ -1,66 +1,63 @@
-// 侧栏/检查器面板宽度拖拽（装配层）：拖拽手柄的 mousemove 生命周期、区间钳制与 localStorage 持久化。
-// 从 App.vue 抽出的纯 DOM 交互，返回模板所需状态。
-import { onMounted, onUnmounted, ref } from 'vue';
+// 记录用户希望的栏宽。窗口变小时按可用空间收窄，重新放大时恢复偏好。
+import { computed, ref } from 'vue';
+import { useEventListener, useWindowSize } from '@vueuse/core';
 import { loadJSON, saveJSON, STORAGE_KEYS } from '@/shared/lib/persist';
 
 const SIDEBAR_MIN = 180;
 const SIDEBAR_MAX = 480;
 const INSPECTOR_MIN = 240;
 const INSPECTOR_MAX = 560;
+const CONTENT_MIN = 500;
 
 function clamp(v: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, Math.round(v)));
+  return Math.max(min, Math.min(max, Math.round(v)));
 }
 
-export function usePanelResize() {
-  const sidebarWidth = ref(220);
-  const inspectorWidth = ref(280);
-  const dragSide = ref<'left' | 'right' | null>(null);
+type Side = 'left' | 'right';
 
-  function loadPanelWidths() {
-    const saved = loadJSON(STORAGE_KEYS.panelWidths, {} as { sidebar?: number; inspector?: number });
-    if (typeof saved.sidebar === 'number') {
-      sidebarWidth.value = clamp(saved.sidebar, SIDEBAR_MIN, SIDEBAR_MAX);
-    }
-    if (typeof saved.inspector === 'number') {
-      inspectorWidth.value = clamp(saved.inspector, INSPECTOR_MIN, INSPECTOR_MAX);
-    }
+export function usePanelResize(showInspector: () => boolean) {
+  const saved = loadJSON<{ sidebar?: number; inspector?: number }>(STORAGE_KEYS.panelWidths, {});
+  const left = ref(clamp(typeof saved?.sidebar === 'number' ? saved.sidebar : 220, SIDEBAR_MIN, SIDEBAR_MAX));
+  const right = ref(clamp(typeof saved?.inspector === 'number' ? saved.inspector : 280, INSPECTOR_MIN, INSPECTOR_MAX));
+  const dragSide = ref<Side | null>(null);
+  const { width } = useWindowSize();
+  const available = computed(() => width.value - CONTENT_MIN);
+  const sidebarWidth = computed(() => clamp(left.value, SIDEBAR_MIN, available.value - (showInspector() ? INSPECTOR_MIN : 0)));
+  const inspectorWidth = computed(() => (showInspector() ? clamp(right.value, INSPECTOR_MIN, available.value - sidebarWidth.value) : 0));
+
+  function save() {
+    saveJSON(STORAGE_KEYS.panelWidths, { sidebar: left.value, inspector: right.value });
+  }
+  function resetWidth(side: Side) {
+    if (side === 'left') left.value = 220;
+    else right.value = 280;
+    save();
   }
 
-  function savePanelWidths() {
-    saveJSON(STORAGE_KEYS.panelWidths, { sidebar: sidebarWidth.value, inspector: inspectorWidth.value });
-  }
-
-  function onResizeMove(e: MouseEvent) {
-    if (dragSide.value === 'left') {
-      sidebarWidth.value = clamp(e.clientX, SIDEBAR_MIN, SIDEBAR_MAX);
-    } else if (dragSide.value === 'right') {
-      inspectorWidth.value = clamp(window.innerWidth - e.clientX, INSPECTOR_MIN, INSPECTOR_MAX);
-    }
-  }
-
-  function stopResize() {
-    dragSide.value = null;
-    document.body.classList.remove('col-resizing');
-    window.removeEventListener('mousemove', onResizeMove);
-    window.removeEventListener('mouseup', stopResize);
-    savePanelWidths();
-  }
-
-  function startResize(side: 'left' | 'right') {
+  let startX = 0;
+  let startWidth = 0;
+  function startResize(side: Side, e: PointerEvent) {
+    if (e.button !== 0 || dragSide.value) return;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    startX = e.clientX;
+    startWidth = side === 'left' ? sidebarWidth.value : inspectorWidth.value;
     dragSide.value = side;
-    document.body.classList.add('col-resizing');
-    window.addEventListener('mousemove', onResizeMove);
-    window.addEventListener('mouseup', stopResize);
   }
-
-  onMounted(loadPanelWidths);
-  onUnmounted(() => {
-    // 拖拽中组件被卸载（如切到引导页）时兜底清理
-    if (dragSide.value) {
-      stopResize();
+  function onResizeMove(e: PointerEvent) {
+    if (!(e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) return;
+    const dx = e.clientX - startX;
+    if (dragSide.value === 'left') {
+      left.value = clamp(startWidth + dx, SIDEBAR_MIN, Math.min(SIDEBAR_MAX, available.value - inspectorWidth.value));
+    } else if (dragSide.value === 'right') {
+      right.value = clamp(startWidth - dx, INSPECTOR_MIN, Math.min(INSPECTOR_MAX, available.value - sidebarWidth.value));
     }
-  });
+  }
+  function stopResize() {
+    if (!dragSide.value) return;
+    dragSide.value = null;
+    save();
+  }
+  useEventListener(window, 'blur', stopResize);
 
-  return { sidebarWidth, inspectorWidth, dragSide, startResize };
+  return { sidebarWidth, inspectorWidth, dragSide, startResize, onResizeMove, stopResize, resetWidth };
 }

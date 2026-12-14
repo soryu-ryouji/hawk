@@ -215,6 +215,22 @@ describe('applyUpdatedItem 编排', () => {
     expect(mocks.itemSkeleton).not.toHaveBeenCalled(); // 骨架已补丁，无需重载
   });
 
+  it('选区未变时，其他设备改标签也要刷新共有标签，旧请求不能覆盖结果', async () => {
+    const store = useLibraryStore();
+    store.skeleton = [skel('a', 'a.png'), skel('b', 'b.png')];
+    store.details.set(itemKey('a', 'a.png'), detail('a', 'a.png'));
+    const stale = deferred<Awaited<ReturnType<typeof mocks.itemAggregate>>>();
+    mocks.itemAggregate.mockReturnValueOnce(stale.promise).mockResolvedValueOnce({ common_tags: ['共享'], common_categories: [] });
+    store.selectAll();
+    await vi.advanceTimersByTimeAsync(201);
+    store.applyEvent('item.updated', detail('a', 'a.png', { tags: ['共享'] }));
+    stale.resolve({ common_tags: ['旧'], common_categories: [] });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.selectionAggregate).toBeNull();
+    await vi.advanceTimersByTimeAsync(201);
+    expect(store.selectionAggregate?.tags).toEqual(['共享']);
+  });
+
   it('分类维度变化：转发 taxonomy 钩子', () => {
     const store = useLibraryStore();
     const kA = itemKey('a', 'a.png');
@@ -228,7 +244,61 @@ describe('applyUpdatedItem 编排', () => {
 
 // ---- 加载竞争（skeletonVersion / in-flight 合并） ----
 
+describe('选择锚点', () => {
+  it('同一素材的不同位置能跨过锚点收缩和反选，焦点不依赖已下载的详情', () => {
+    const store = useLibraryStore();
+    const keys = ['a', 'b', 'c', 'd'].map((path) => itemKey('same', path));
+    store.skeleton = ['a', 'b', 'c', 'd'].map((path) => skel('same', path));
+    store.select(keys[1]);
+    store.select(keys[3], 'range');
+    expect(store.selection).toEqual(keys.slice(1));
+    store.select(keys[2], 'range');
+    expect(store.selection).toEqual(keys.slice(1, 3));
+    store.select(keys[0], 'range');
+    expect(store.selection).toEqual(keys.slice(0, 2));
+    expect(store.activeKey).toBe(keys[0]);
+    store.clearSelection();
+    store.select(keys[3], 'range');
+    expect(store.selection).toEqual([keys[3]]);
+  });
+});
+
 describe('加载竞争', () => {
+  it('滚动和预览共享未返回的详情请求，只新增缺口，等所有数据可用后返回', async () => {
+    const store = useLibraryStore();
+    store.skeleton = ['a', 'b', 'c'].map((id) => skel(id, id));
+    const pending = deferred<Awaited<ReturnType<typeof mocks.itemList>>>();
+    mocks.itemList.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ items: [detail('c', 'c')], total: 3, offset: 2, limit: 1, total_size: 300 });
+    const first = store.ensureWindow(0, 2);
+    const done = vi.fn();
+    const second = store.ensureWindow(1, 3).then(done);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mocks.itemList).toHaveBeenNthCalledWith(2, expect.objectContaining({ offset: 2, limit: 1 }));
+    expect(store.details.size).toBe(1);
+    expect(done).not.toHaveBeenCalled();
+    // 实时更新比旧的列表响应先到，不能被覆盖
+    store.applyEvent('item.updated', detail('b', 'b', { star: 4 }));
+    pending.resolve({ items: [detail('a', 'a'), detail('b', 'b')], total: 3, offset: 0, limit: 2, total_size: 300 });
+    await Promise.all([first, second]);
+    await store.ensureWindow(0, 3);
+    expect(store.details.size).toBe(3);
+    expect(store.details.get(itemKey('b', 'b'))?.star).toBe(4);
+    expect(mocks.itemList).toHaveBeenCalledTimes(2);
+    expect(store.windowLoading).toBe(false);
+  });
+
+  it('失败后再次进入窗口可以重试', async () => {
+    const store = useLibraryStore();
+    store.skeleton = [skel('a', 'a')];
+    mocks.itemList
+      .mockRejectedValueOnce(new Error('断线'))
+      .mockResolvedValueOnce({ items: [detail('a', 'a')], total: 1, offset: 0, limit: 1, total_size: 100 });
+    await store.ensureWindow(0, 1);
+    expect(store.windowLoading).toBe(false);
+    await store.ensureWindow(0, 1);
+    expect(store.details.size).toBe(1);
+    expect(mocks.itemList).toHaveBeenCalledTimes(2);
+  });
   it('主动 resetList 在等待远程响应前立即清除上一视图内容与锁占位', async () => {
     const store = useLibraryStore();
     const key = itemKey('old', 'old.png');

@@ -5,7 +5,7 @@ import { startItemsDrag } from '@/shared/lib/dnd';
 import { useLibraryStore } from '../store';
 import { itemKey } from '../logic/viewLogic';
 import { useLongPress } from '@/shared/composables/useLongPress';
-import { CARD_BORDER, CARD_META_H } from '../logic/layout';
+import { CARD_META_H } from '../logic/layout';
 import type { Item } from '@/shared/types';
 
 const props = withDefaults(defineProps<{ item: Item; selected: boolean; width?: number; height?: number }>(), { width: 0, height: 0 });
@@ -26,22 +26,10 @@ watch(
   },
 );
 
-/** 齐行网格传入的单元尺寸（宽高比与图片一致，图片完整显示不裁切） */
-const thumbStyle = computed(() =>
-  props.width && props.height ? { width: props.width + 'px', height: props.height + 'px' } : { width: '100%', aspectRatio: '1' },
-);
-
-/** 卡片宽度锁定为缩略图宽度：长名称不得撑开卡片（名称走 ellipsis 截断）。
- * 卡片样式常量（meta 高/边框）经 CSS 变量下发，与 ItemGrid 的行距数学同一来源（layout.ts） */
-const cardStyle = computed(() =>
-  props.width
-    ? {
-        width: props.width + 'px',
-        '--meta-h': `${CARD_META_H}px`,
-        '--card-border': `${CARD_BORDER}px`,
-      }
-    : { '--meta-h': `${CARD_META_H}px`, '--card-border': `${CARD_BORDER}px` },
-);
+const cardStyle = computed(() => ({
+  width: props.width ? props.width + 'px' : undefined,
+  '--meta-h': CARD_META_H + 'px',
+}));
 
 // 网格固定 512 档：控制缓存与解码开销；检查器/预览仍可用 1024
 const thumbSrc = computed(() => api.thumbnailUrl(props.item.id, 512));
@@ -75,9 +63,9 @@ function onClick(e: MouseEvent) {
     class="card"
     :class="{ selected }"
     :style="cardStyle"
-    :draggable="!store.isTrash"
+    :draggable="!store.isTrash && !store.editLocked"
     @click="onClick"
-    @dblclick="emit('open', item)"
+    @dblclick="!$event.shiftKey && !$event.metaKey && !$event.ctrlKey && emit('open', item)"
     @contextmenu.prevent="emit('menu', item, $event)"
     @pointerdown="longPress.down"
     @pointermove="longPress.move"
@@ -85,8 +73,8 @@ function onClick(e: MouseEvent) {
     @pointercancel="longPress.end"
     @dragstart="onDragStart"
   >
-    <div class="thumb" :style="thumbStyle">
-      <img v-if="!thumbFailed" :src="thumbSrc" :alt="item.name" loading="lazy" draggable="false" @error="thumbFailed = true" />
+    <div class="thumb" :style="height ? { height: height + 'px' } : { aspectRatio: '1' }">
+      <img v-if="!thumbFailed" :src="thumbSrc" :alt="item.name" loading="lazy" decoding="async" draggable="false" @error="thumbFailed = true" />
       <div v-else class="placeholder">{{ item.ext || '?' }}</div>
       <span v-if="Number(item.star) > 0" class="star">★{{ item.star }}</span>
     </div>
@@ -100,32 +88,46 @@ function onClick(e: MouseEvent) {
 <style scoped>
 .card {
   flex: none; /* 行内宽度由齐行网格精确分配，不允许伸缩 */
-  border-radius: 4px;
-  overflow: hidden;
-  background: var(--bg-2);
-  /* 总边框宽 = --card-border（2px × 2），与 ItemGrid 行槽位计算同一来源 */
-  border: calc(var(--card-border, 4px) / 2) solid transparent;
+  border-radius: 5px;
+  transition: background-color 90ms ease;
   cursor: default;
   /* 禁 iOS 长按系统弹层：缩略图是 1024 压缩图，系统「存储图像」存到的不是原图，
      长按保存统一走条目菜单的「保存图片」（useLongPress） */
   -webkit-touch-callout: none;
 }
 
+@media (hover: hover) {
+  .card:hover {
+    background: var(--bg-2);
+  }
+  .card:hover .thumb {
+    outline-color: color-mix(in srgb, var(--fg-1) 50%, transparent);
+  }
+}
+
 .card.selected {
-  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  outline: 2px solid var(--accent);
+}
+
+.card.selected .dims {
+  color: color-mix(in srgb, var(--fg-0) 80%, transparent);
 }
 
 .thumb {
   position: relative;
   overflow: hidden;
+  border-radius: 5px;
   background: #171717;
+  outline: 1px solid rgb(255 255 255 / 6%);
+  outline-offset: -1px;
 }
 
 /* Eagle 观感：单元格与图片同宽高比，完整显示 */
 .thumb img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
 }
 
@@ -144,7 +146,10 @@ function onClick(e: MouseEvent) {
   position: absolute;
   right: 5px;
   top: 4px;
-  color: #f5c518;
+  background: rgb(0 0 0 / 64%);
+  border-radius: 4px;
+  padding: 2px 5px;
+  color: #ffd26e;
   font-size: 11px;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
 }
@@ -153,8 +158,8 @@ function onClick(e: MouseEvent) {
   /* 定高（--meta-h）：行距按它计算，与 ItemGrid 的 CARD_META_H 同一来源； Eagle 式预留 3 行（标题 2 + 像素 1） */
   height: var(--meta-h, 54px);
   box-sizing: border-box;
-  padding: 5px 7px 6px;
-  background: var(--bg-2);
+  padding: 6px 6px 4px;
+  overflow: hidden;
   text-align: center;
 }
 
@@ -171,6 +176,9 @@ function onClick(e: MouseEvent) {
 }
 
 .dims {
+  overflow: hidden;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
   margin-top: 2px;
   color: var(--fg-1);
   font-size: 11px;

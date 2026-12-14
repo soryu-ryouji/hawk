@@ -1,10 +1,9 @@
 <script setup lang="ts">
-// 检查器壳：顶部拖拽条（含触屏横屏时的搜索框）+ 按选中数分区分发：
+// 检查器壳：顶部拖拽条+ 按选中数分区分发：
 // 单选 → InspectorItem（完整编辑）；多选 → InspectorBatch（批量操作）；无选中 → InspectorStatus（分区状态）。
 // 壳只做分发，三种形态的实现在各自组件内。
 import { useLibraryStore } from '../../store';
 import { shell } from '@/shared/lib/platform';
-import SearchBox from '../SearchBox.vue';
 import InspectorItem from './InspectorItem.vue';
 import InspectorBatch from './InspectorBatch.vue';
 import InspectorViewSummary from './InspectorViewSummary.vue';
@@ -19,10 +18,8 @@ function onHeadDblClick() {
 
 <template>
   <aside class="inspector inspector-scope">
-    <!-- 顶部拖拽条：检查器色块通高到窗口上沿；Windows/Linux 自绘窗口控制 fixed 在本条右侧。
-         搜索框默认隐藏；触屏横屏（wide+touch）时填充本条（浏览器端本条本是无拖拽需求的空条） -->
     <div class="inspector-head" @dblclick="onHeadDblClick">
-      <SearchBox class="inspector-search" @dblclick.stop />
+      {{ store.selection.length > 1 ? '批量操作' : store.selection.length ? '素材信息' : '视图概览' }}
     </div>
     <div class="inspector-body">
       <!-- 单选：完整编辑 -->
@@ -31,6 +28,7 @@ function onHeadDblClick() {
       <!-- 多选：批量操作 -->
       <InspectorBatch v-else-if="store.selection.length > 1" />
 
+      <div v-else-if="store.selection.length" class="pending" role="status">{{ store.windowLoading ? '正在读取素材信息…' : '暂时无法读取素材信息' }}</div>
       <!-- 无选中：当前视图概览（参考 Eagle：分区名 + 基本信息） -->
       <InspectorViewSummary v-else />
     </div>
@@ -53,10 +51,19 @@ function onHeadDblClick() {
   height: 40px;
   display: flex;
   align-items: center;
-  padding: 0 8px;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-1);
+  color: var(--fg-1);
   -webkit-app-region: drag;
 }
 
+.pending {
+  color: var(--fg-1);
+  padding: 16px 12px;
+}
 .inspector-body {
   flex: 1;
   overflow-y: auto;

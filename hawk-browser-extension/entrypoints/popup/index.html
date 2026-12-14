@@ -2,20 +2,21 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <title>hawk</title>
+    <title>hawk 图片收集</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
     <main>
-      <header class="head">
-        <span class="brand">hawk</span>
-        <span id="status" class="status"><span class="status-text">…</span></span>
+      <header>
+        <img src="/icons/32.png" width="22" height="22" alt="" />hawk
+        <button id="check" type="button">重新连接</button>
       </header>
-
-      <p class="hint">图片将保存到本机 hawk 当前打开的素材库。</p>
-      <div class="actions">
-        <button id="check" type="button">测试连接</button>
-      </div>
+      <p id="status" role="status"></p>
+      <button id="collect" type="button" disabled>选择本页图片…</button>
+      <p id="error" role="alert" hidden></p>
+      <label>拖拽图片时显示文件夹<input id="drag" type="checkbox" role="switch" /></label>
+      <label>Alt + 右键快速保存<input id="quick" type="checkbox" role="switch" /></label>
+      <p class="hint">快速保存会将图片直接放入当前素材库的根目录。</p>
     </main>
     <script type="module" src="./main.ts"></script>
   </body>

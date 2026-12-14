@@ -173,7 +173,7 @@ function confirmDelete() {
 const dropDepth = ref(0);
 
 function onDragEnter(e: DragEvent) {
-  if (isItemsDrag(e) || isFilesDrag(e)) {
+  if ((!store.editLocked && isItemsDrag(e)) || (!store.viewerMode && isFilesDrag(e))) {
     dropDepth.value++;
   }
 }
@@ -184,7 +184,8 @@ function onDragLeave() {
 
 function onDragOver(e: DragEvent) {
   // 库内素材拖入不受影响；外部文件拖入在只读查看下拒绝放置（不 preventDefault，drop 不触发）
-  if (!itemsDragOver(e) && !store.viewerMode) {
+  if (!store.editLocked && itemsDragOver(e)) return;
+  if (!store.viewerMode) {
     filesDragOver(e);
   }
 }
@@ -192,11 +193,12 @@ function onDragOver(e: DragEvent) {
 function onDrop(e: DragEvent) {
   dropDepth.value = 0;
   if (readItemsDrop(e)) {
-    moveSelectedToFolder(props.node.path);
+    if (!store.editLocked) moveSelectedToFolder(props.node.path);
     return;
   }
   // 外部文件/文件夹：结构化导入到本节点（拖入目录在本节点下重建目录树），阻断 document 级平铺导入。
   // entries 不可用的拖拽源退回 dataTransfer.files（无目录信息，文件直落本节点）
+  if (store.viewerMode) return;
   const entries = droppedEntries(e);
   const files = e.dataTransfer?.files ? [...e.dataTransfer.files] : [];
   if (entries.length > 0 || files.length > 0) {
@@ -210,8 +212,13 @@ function onDrop(e: DragEvent) {
   <div v-if="visible">
     <div
       class="node"
+      role="button"
+      tabindex="0"
+      :title="node.path"
+      @keydown.enter.self.prevent="onClick"
+      @keydown.space.self.prevent="onClick"
       :class="{ active: isActive(), 'drop-target': dropDepth > 0 }"
-      :style="{ paddingLeft: 12 + depth * 14 + 'px' }"
+      :style="{ paddingLeft: 6 + depth * 14 + 'px' }"
       @click="onClick"
       @contextmenu.prevent.stop="onContextMenu"
       @dragenter="onDragEnter"
@@ -224,6 +231,7 @@ function onDrop(e: DragEvent) {
       </span>
       <span v-else class="arrow-placeholder" />
       <template v-if="editing !== 'rename'">
+        <Icon name="folder" :size="14" />
         <span class="name">{{ node.name }}</span>
         <Icon v-if="locked && !unlocked" name="lock" :size="12" class="node-hidden" />
         <Icon v-else-if="locked" name="unlock" :size="12" class="node-hidden" />
@@ -260,6 +268,8 @@ function onDrop(e: DragEvent) {
   align-items: center;
   gap: 4px;
   padding: 5px 8px 5px 0;
+  border-radius: 5px;
+  margin-left: 6px;
   cursor: pointer;
   overflow: hidden;
 }

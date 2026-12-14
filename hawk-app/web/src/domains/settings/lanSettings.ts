@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue';
+import { ref } from 'vue';
 import { defineStore } from 'pinia';
 import type { components } from '@/shared/api/schema';
 import { errorText } from '@/shared/lib/storeUtil';
@@ -7,6 +7,7 @@ import { shell } from '@/shared/lib/platform';
 export type LanAccessKey = components['schemas']['LanAccessKeyDto'];
 export type LanKeyInfo = components['schemas']['LanKeyInfo'];
 type LanSettings = components['schemas']['LanSettingsDto'];
+type LanUpdate = components['schemas']['PutLanBody'];
 
 export const useLanSettingsStore = defineStore('lanSettings', () => {
   const loaded = ref(false);
@@ -14,31 +15,24 @@ export const useLanSettingsStore = defineStore('lanSettings', () => {
   const saving = ref(false);
   const error = ref<string | null>(null);
   const enabled = ref(false);
-  const port = ref('27372');
-  const peerPort = ref('27375');
+  const port = ref<number>();
+  const peerPort = ref<number>();
   const keys = ref<LanKeyInfo[]>([]);
-  const active = ref(false);
-  const peerActive = ref(false);
+  const activePort = ref<number>();
+  const activePeerPort = ref<number>();
+  const webError = ref<string | null>(null);
   const peerError = ref<string | null>(null);
   const targetLibraryId = ref('');
 
-  const portValid = computed(() => validPort(port.value));
-  const peerPortValid = computed(() => validPort(peerPort.value));
-  const PORT_ERROR = '端口须为 1–65535 之间的数字';
-
-  function validPort(value: string): boolean {
-    return /^\d+$/.test(value.trim()) && Number(value) >= 1 && Number(value) <= 65535;
-  }
-
-  function apply(dto: LanSettings, keepForm = false): void {
-    if (!keepForm) {
-      enabled.value = dto.enabled;
-      port.value = String(dto.port);
-      peerPort.value = String(dto.peer_port);
-    }
+  // 这里只保存 daemon 已确认的值，端口的编辑草稿由输入框持有。
+  function apply(dto: LanSettings): void {
+    enabled.value = dto.enabled;
+    port.value = dto.port;
+    peerPort.value = dto.peer_port;
     keys.value = dto.keys;
-    active.value = dto.active;
-    peerActive.value = dto.peer_active;
+    activePort.value = dto.active_port;
+    activePeerPort.value = dto.peer_active_port;
+    webError.value = dto.error ?? null;
     peerError.value = dto.peer_error ?? null;
     targetLibraryId.value = dto.target_library_id;
   }
@@ -46,8 +40,15 @@ export const useLanSettingsStore = defineStore('lanSettings', () => {
   // 三个设置面板会同时挂载，共享一次读取。切库或收到更新时作废旧请求。
   let pending: Promise<void> | null = null;
 
+  let generation = 0;
   function invalidate() {
+    generation++;
     pending = null;
+    saving.value = false;
+    enabled.value = false;
+    activePort.value = activePeerPort.value = undefined;
+    port.value = peerPort.value = undefined;
+    error.value = webError.value = peerError.value = null;
     loaded.value = false;
     loading.value = false;
     keys.value = [];
@@ -65,8 +66,7 @@ export const useLanSettingsStore = defineStore('lanSettings', () => {
       .lanGetSettings()
       .then((dto) => {
         if (pending !== request) return;
-        // 密钥变更不覆盖用户正在编辑的网站开关和端口。
-        apply(dto, loaded.value && dto.target_library_id === targetLibraryId.value);
+        apply(dto);
         loaded.value = true;
       })
       .catch((e) => {
@@ -84,15 +84,17 @@ export const useLanSettingsStore = defineStore('lanSettings', () => {
 
   /** 签发与配对共用同一个注册表。明文只交给弹窗，列表仅缓存元数据。 */
   async function addDeviceKey(label: string, accessKey = ''): Promise<LanAccessKey | null> {
+    const current = generation;
     error.value = null;
     try {
       const key = await shell.lanCreateKey(accessKey ? { label, access_key: accessKey } : { label });
+      if (current !== generation) return null;
       const { access_key: _secret, ...info } = key;
       // 签发会同时广播 lan.access.changed，事件可能早于创建响应。
       keys.value = [info, ...keys.value.filter((entry) => entry.id !== info.id)];
       return key;
     } catch (e) {
-      error.value = '创建设备密钥失败：' + errorText(e);
+      if (current === generation) error.value = '创建设备密钥失败：' + errorText(e);
       return null;
     }
   }
@@ -109,33 +111,33 @@ export const useLanSettingsStore = defineStore('lanSettings', () => {
     }
   }
 
-  async function save(): Promise<boolean> {
-    if (saving.value) {
+  async function save(patch: Partial<LanUpdate>): Promise<boolean> {
+    if (saving.value || !loaded.value || port.value === undefined || peerPort.value === undefined) return false;
+    const body = { enabled: enabled.value, port: port.value, peer_port: peerPort.value, ...patch };
+    if (body.port === body.peer_port) {
+      error.value = '网站端口与直连端口不能相同';
       return false;
     }
-    if (!portValid.value || !peerPortValid.value) {
-      error.value = PORT_ERROR;
-      return false;
-    }
-    if (port.value.trim() === peerPort.value.trim()) {
-      error.value = '网站端口与 hawk-app 直连端口不能相同';
-      return false;
-    }
+    if (body.enabled === enabled.value && body.port === port.value && body.peer_port === peerPort.value) return true;
+
+    const current = generation;
     saving.value = true;
     error.value = null;
     try {
-      const body = { enabled: enabled.value, port: Number(port.value), peer_port: Number(peerPort.value) };
-      if (body.enabled && keys.value.length === 0 && !(await addDeviceKey('局域网访问'))) {
-        return false;
-      }
-      apply(await shell.lanSaveSettings(body));
-      loaded.value = true;
+      if (patch.enabled && !keys.value.length && !(await addDeviceKey('局域网访问'))) return false;
+      if (generation !== current) return false;
+      const dto = await shell.lanSaveSettings(body);
+      if (generation !== current) return false;
+      // 签发密钥引发的后台读取可能晚于保存响应，不能还原旧状态。
+      pending = null;
+      loading.value = false;
+      apply(dto);
       return true;
     } catch (e) {
-      error.value = `应用失败：${errorText(e)}`;
+      if (generation === current) error.value = `应用失败：${errorText(e)}`;
       return false;
     } finally {
-      saving.value = false;
+      if (generation === current) saving.value = false;
     }
   }
 
@@ -148,13 +150,11 @@ export const useLanSettingsStore = defineStore('lanSettings', () => {
     port,
     peerPort,
     keys,
-    active,
-    peerActive,
+    activePort,
+    activePeerPort,
+    webError,
     peerError,
     targetLibraryId,
-    portValid,
-    peerPortValid,
-    PORT_ERROR,
     load,
     invalidate,
     addDeviceKey,

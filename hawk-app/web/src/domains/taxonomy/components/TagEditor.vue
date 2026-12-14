@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue';
+import { computed, ref } from 'vue';
+import SuggestionInput from '@/shared/ui/SuggestionInput.vue';
 import { useLibraryStore } from '@/domains/library';
 import { useTaxonomyStore } from '@/domains/taxonomy';
 
 const props = defineProps<{ modelValue: string[] }>();
-const emit = defineEmits<{ 'update:modelValue': [value: string[]] }>();
+const emit = defineEmits<{ add: [value: string]; remove: [value: string] }>();
 
 const store = useLibraryStore();
 const taxonomy = useTaxonomyStore();
@@ -12,18 +13,12 @@ const taxonomy = useTaxonomyStore();
 // 与分类/文件夹一致的「＋」模式：点击才展开输入框，Enter/失焦提交，Esc 取消
 const editing = ref(false);
 const input = ref('');
-const inputEl = ref<HTMLInputElement>();
-
-async function startEdit() {
-  editing.value = true;
-  await nextTick();
-  inputEl.value?.focus();
-}
+const options = computed(() => taxonomy.tagList.map((t) => t.name).filter((name) => !props.modelValue.includes(name)));
 
 function commit() {
   const tag = input.value.trim();
-  if (tag && !props.modelValue.includes(tag)) {
-    emit('update:modelValue', [...props.modelValue, tag]);
+  if (editing.value && tag && !props.modelValue.includes(tag)) {
+    emit('add', tag);
   }
   input.value = '';
   editing.value = false;
@@ -32,13 +27,6 @@ function commit() {
 function cancel() {
   input.value = '';
   editing.value = false;
-}
-
-function remove(tag: string) {
-  emit(
-    'update:modelValue',
-    props.modelValue.filter((t) => t !== tag),
-  );
 }
 
 /** 点击标签跳转对应标签视图（已在该视图时不重查） */
@@ -54,23 +42,10 @@ function jumpTo(tag: string) {
   <div class="tags">
     <span v-for="tag in modelValue" :key="tag" class="chip">
       <button class="jump" :title="`查看标签「${tag}」`" @click="jumpTo(tag)">{{ tag }}</button>
-      <button class="remove" title="移除标签" @click="remove(tag)">×</button>
+      <button class="remove" title="移除标签" @click="emit('remove', tag)">×</button>
     </span>
-    <input
-      v-if="editing"
-      ref="inputEl"
-      v-model="input"
-      list="tag-suggestions"
-      class="input"
-      placeholder="标签名"
-      @keydown.enter.prevent="commit"
-      @keydown.esc.prevent="cancel"
-      @blur="commit"
-    />
-    <button v-else class="add" title="新建标签" @click="startEdit">＋</button>
-    <datalist id="tag-suggestions">
-      <option v-for="t in taxonomy.tagList" :key="t.name" :value="t.name" />
-    </datalist>
+    <SuggestionInput v-if="editing" v-model="input" :options="options" placeholder="选择或输入标签" @confirm="commit" @cancel="cancel" @blur="commit" />
+    <button v-else class="add" title="添加标签" @click="editing = true">＋</button>
   </div>
 </template>
 
@@ -83,6 +58,7 @@ function jumpTo(tag: string) {
 }
 
 .chip {
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -108,6 +84,9 @@ function jumpTo(tag: string) {
 
 /* 点击标签跳转到对应标签视图（Inspector 信息导航） */
 .jump {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
   padding: 0;
   border: none;
   background: transparent;
@@ -129,11 +108,5 @@ function jumpTo(tag: string) {
   border-radius: 10px;
   font-size: 12px;
   line-height: 1.6;
-}
-
-.input {
-  width: 110px;
-  padding: 1px 6px;
-  font-size: 12px;
 }
 </style>

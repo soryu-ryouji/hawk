@@ -74,7 +74,7 @@ async function renderQr(): Promise<void> {
   qrDataUrl.value = '';
   qrError.value = '';
   if (props.urls.length === 0) {
-    qrError.value = '未检测到局域网地址；请确认本机已连接网络。';
+    qrError.value = lan.peerError || '暂无可用的直连地址，请检查网络和直连端口。';
     return;
   }
   try {

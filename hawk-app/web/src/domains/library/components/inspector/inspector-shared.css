@@ -11,6 +11,14 @@
 .inspector-scope .fields > input,
 .inspector-scope .fields > textarea {
   padding: 5px 8px;
+  border-color: transparent;
+  background: var(--bg-1);
+}
+.inspector-scope .fields > :is(input, textarea):hover {
+  border-color: var(--border);
+}
+.inspector-scope .fields > :is(input, textarea):focus {
+  border-color: var(--accent);
 }
 
 .inspector-scope .fields > textarea {
@@ -74,6 +82,7 @@
 }
 
 .inspector-scope .chip {
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -106,6 +115,9 @@
 
 /* 信息跳转（Eagle 式信息导航）：chip 文字/路径/文件夹值点击跳对应视图，删除等按钮不受影响 */
 .inspector-scope .jump {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   padding: 0;
   border: none;
   background: transparent;

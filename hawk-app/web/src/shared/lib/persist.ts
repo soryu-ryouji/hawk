@@ -6,6 +6,10 @@
 export const STORAGE_KEYS = {
   /** 侧栏/检查器栏宽 { sidebar?: number, inspector?: number }（JSON）；损坏或缺字段回退默认栏宽 */
   panelWidths: 'hawk:panelWidths',
+  /** 侧栏文件夹、分类与标签的分区折叠状态 */
+  sidebarCollapsed: 'hawk:sidebar-collapsed',
+  /** 宽屏右侧检查器是否收起（'1' 为收起） */
+  inspectorHidden: 'hawk:inspector-hidden',
   /** 缩略图尺寸偏好（纯数字字符串，合法范围 120–280）；越界/非数字回退 null（跟随动态默认） */
   thumbSize: 'hawk:thumbSize',
   /** 每素材库的视图记忆 ViewState（JSON），按库路径隔离；损坏/目标已删回退全部素材 */

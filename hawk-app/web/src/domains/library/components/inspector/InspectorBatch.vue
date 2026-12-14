@@ -4,7 +4,7 @@
 // （加/摘标签分类、统一移动、统一评分；摘除走 remove_tags/remove_categories 并集移除）。
 // 交集数据源：标签/分类经服务端 item/aggregate（选择集可达数万项，详情缓存只覆盖视口），
 // 文件夹/评分/大小按选择集与骨架纯前端计算。
-import { computed, nextTick, ref } from 'vue';
+import { computed, ref } from 'vue';
 import { api } from '@/shared/api/endpoints';
 import { useLibraryStore } from '../../store';
 import {
@@ -17,48 +17,37 @@ import {
   setStarForSelected,
   trashSelected,
 } from '../../actions';
-import { useTaxonomyStore } from '@/domains/taxonomy';
 import { formatSize } from '@/shared/lib/format';
 import { itemKey, selectionTotalSize, commonFoldersOf, commonStarOf } from '../../logic/viewLogic';
 import StarRating from './StarRating.vue';
-import { CategoryPickerDialog, FolderTreePicker } from '@/domains/taxonomy';
+import { CategoryPickerDialog, FolderTreePicker, TagEditor } from '@/domains/taxonomy';
 
 const store = useLibraryStore();
-const taxonomy = useTaxonomyStore();
 
 // ---- 共有特性（交集）----
 const commonTags = computed(() => store.selectionAggregate?.tags ?? []);
 const commonCategories = computed(() => store.selectionAggregate?.categories ?? []);
 /** 共有文件夹：全部选中项同目录 → [目录]；跨目录 → []（混值） */
 const commonFolders = computed(() => commonFoldersOf(store.selection));
-const commonStar = computed(() => commonStarOf(store.selection, store.skeleton));
-const totalSelectedSize = computed(() => selectionTotalSize(store.selection, store.skeletonSizeMap));
+const commonStar = computed(() => commonStarOf(store.selection, store.skeletonByKey));
+const totalSelectedSize = computed(() => selectionTotalSize(store.selection, store.skeletonByKey));
+
+// 只取叠图用的三张，避免全选时跟踪整个详情缓存。
+const thumbnails = computed(() => {
+  const items = [];
+  for (const key of store.selection) {
+    const item = store.details.get(key);
+    if (item) items.push(item);
+    if (items.length === 3) break;
+  }
+  return items;
+});
 
 /** 跳转对应维度视图（已在该视图时不重查） */
 function goView(v: { kind: 'category' | 'tag'; name: string } | { kind: 'folder'; path: string }) {
   if (JSON.stringify(store.view) !== JSON.stringify(v)) {
     store.setView(v);
   }
-}
-
-// ---- 标签（＋ 展开输入，Enter/失焦提交，Esc 取消；与 TagEditor 同交互） ----
-const tagEditing = ref(false);
-const tagInput = ref('');
-const tagInputEl = ref<HTMLInputElement>();
-
-async function startTagEdit() {
-  tagEditing.value = true;
-  await nextTick();
-  tagInputEl.value?.focus();
-}
-
-function commitTag() {
-  const tag = tagInput.value.trim();
-  if (tag) {
-    addTagToSelected(tag);
-  }
-  tagInput.value = '';
-  tagEditing.value = false;
 }
 
 // ---- 分类（＋ 弹选择框） ----
@@ -93,7 +82,7 @@ function applyStarToAll(value: number) {
   <div class="multi">
     <div class="stack">
       <img
-        v-for="(selected, i) in store.selectedItems.slice(0, 3)"
+        v-for="(selected, i) in thumbnails"
         :key="itemKey(selected.id, selected.path)"
         :src="api.thumbnailUrl(selected.id)"
         :style="{ zIndex: 3 - i, transform: `translateX(${i * 18}px) rotate(${(i - 1) * 5}deg)` }"
@@ -108,30 +97,7 @@ function applyStarToAll(value: number) {
     <template v-if="!store.editLocked">
       <section>
         <div class="section-title">标签</div>
-        <div class="chips">
-          <span v-for="tag in commonTags" :key="tag" class="chip">
-            <button class="jump" :title="`查看标签「${tag}」`" @click="goView({ kind: 'tag', name: tag })">{{ tag }}</button>
-            <button class="remove" :title="`从全部选中项移除标签「${tag}」`" @click="removeTagFromSelected(tag)">×</button>
-          </span>
-          <input
-            v-if="tagEditing"
-            ref="tagInputEl"
-            v-model="tagInput"
-            list="batch-tag-suggestions"
-            class="tag-input"
-            placeholder="标签名（应用到全部选中）"
-            @keydown.enter.prevent="commitTag"
-            @keydown.esc.prevent="
-              tagInput = '';
-              tagEditing = false;
-            "
-            @blur="commitTag"
-          />
-          <button v-else class="add" title="添加标签（应用到全部选中）" @click="startTagEdit">＋</button>
-        </div>
-        <datalist id="batch-tag-suggestions">
-          <option v-for="t in taxonomy.tagList" :key="t.name" :value="t.name" />
-        </datalist>
+        <TagEditor :model-value="commonTags" @add="addTagToSelected" @remove="removeTagFromSelected" />
       </section>
 
       <section>
@@ -216,7 +182,13 @@ function applyStarToAll(value: number) {
       </section>
     </template>
 
-    <CategoryPickerDialog v-if="showCategoryPicker" title="添加到分类" @confirm="batchAddCategory" @cancel="showCategoryPicker = false" />
+    <CategoryPickerDialog
+      v-if="showCategoryPicker"
+      :excluded="commonCategories"
+      title="添加到分类"
+      @confirm="batchAddCategory"
+      @cancel="showCategoryPicker = false"
+    />
   </div>
 </template>
 
@@ -255,12 +227,6 @@ function applyStarToAll(value: number) {
 
 .multi-title b {
   color: var(--accent);
-}
-
-.tag-input {
-  width: 140px;
-  padding: 1px 6px;
-  font-size: 12px;
 }
 
 .add {

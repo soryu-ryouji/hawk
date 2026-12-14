@@ -2,7 +2,7 @@
 // 局域网预览：直接使用原图。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { mount } from '@vue/test-utils';
+import { DOMWrapper, mount } from '@vue/test-utils';
 
 const apiMocks = vi.hoisted(() => ({
   fileUrl: vi.fn((id: string) => `original-${id}`),
@@ -75,14 +75,21 @@ afterEach(() => {
 });
 
 describe('局域网预览', () => {
-  it('carousel 与缩放层都使用原图，不显示低带宽加载条', () => {
+  it('切换缩放复用原图，加载完毕后撤去状态提示', async () => {
     const { wrapper, current } = mountPreview();
 
     expect(apiMocks.fileUrl).toHaveBeenCalledWith(current.id);
     const trackImages = [...document.body.querySelectorAll<HTMLImageElement>('.track-img')];
     expect(trackImages).toHaveLength(3);
     expect(trackImages.every((img) => img.getAttribute('src')?.startsWith('original-'))).toBe(true);
+    const overlay = new DOMWrapper(document.body);
+    await overlay.get('.track-img:nth-child(2)').trigger('load');
     expect(document.body.querySelector('.load-status')).toBeNull();
+    await overlay.get('.overlay').trigger('wheel', { deltaY: 150 });
+    await overlay.get('.overlay').trigger('wheel', { deltaY: -100 });
+    expect(overlay.get('.image').element).toBe(trackImages[1]);
+    await overlay.get('.gesture').trigger('dblclick');
+    expect(overlay.find('.image').exists()).toBe(false);
     wrapper.unmount();
   });
 });

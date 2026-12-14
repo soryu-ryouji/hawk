@@ -19,7 +19,18 @@ function rate(i: number) {
 
 <template>
   <span class="rating" @mouseleave="hover = -1">
-    <span v-for="i in 5" :key="i" class="star" :class="starClass(i - 1)" @mouseenter="hover = i" @click="rate(i - 1)">★</span>
+    <button
+      v-for="i in 5"
+      :aria-label="modelValue === i ? '清除评分' : i + ' 星'"
+      :aria-pressed="modelValue === i"
+      :key="i"
+      class="star"
+      :class="starClass(i - 1)"
+      @mouseenter="hover = i"
+      @click="rate(i - 1)"
+    >
+      ★
+    </button>
   </span>
 </template>
 
@@ -31,7 +42,10 @@ function rate(i: number) {
 
 .star {
   cursor: pointer;
-  font-size: 16px;
+  font-size: 17px;
+  background: transparent;
+  border: none;
+  padding: 0 1px;
 }
 
 .star.on {
@@ -39,6 +53,6 @@ function rate(i: number) {
 }
 
 .star.off {
-  color: var(--border);
+  color: #737379;
 }
 </style>

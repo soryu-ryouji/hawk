@@ -1,4 +1,4 @@
-// 预览/图片编辑域子 store：预览浮层的打开/关闭/滑动导航（sticky item 与相邻预取所需索引）
+// 预览/图片编辑域子 store：预览浮层的打开/关闭/滑动导航（原图与相邻预取所需索引）
 // 与图片编辑窗口（全局单例目标 + 客户端重编码保存）。
 // 引用规则：可读主 store 的 skeleton/details、同步选择并调用写操作服务；主 store 不反向依赖本 store。
 import { computed, ref } from 'vue';
@@ -26,17 +26,9 @@ export const usePreviewStore = defineStore('preview', () => {
     saveText(STORAGE_KEYS.hidePreviewClose, on ? '1' : '0');
   }
 
-  /** 预览浮层 sticky item：详情未加载时不置空（浮层不卸载，滑动切换动画与状态不丢）；关闭时随 previewId 归零 */
-  let lastPreviewItem: Item | null = null;
-  const previewItem = computed(() => {
-    const current = previewId.value ? (library.details.get(previewId.value) ?? null) : null;
-    if (current) {
-      lastPreviewItem = current;
-    }
-    // sticky:详情未加载时不置空——避免浮层卸载重建导致滑动切换动画与状态丢失；关闭时随 previewId 归零
-    return current ?? (previewId.value ? lastPreviewItem : null);
-  });
-  const previewIndex = computed(() => library.skeleton.findIndex((i) => itemKey(i.id, i.path) === previewId.value));
+  // 浮层跟随 previewId 保持挂载，加载新详情期间不能复制或编辑上一项。
+  const previewItem = computed(() => (previewId.value ? (library.details.get(previewId.value) ?? null) : null));
+  const previewIndex = computed(() => library.indexOfKey(previewId.value ?? undefined));
   const previewNavId = (step: 1 | -1) => {
     const next = previewIndex.value >= 0 ? library.skeleton[previewIndex.value + step] : undefined;
     return next ? itemKey(next.id, next.path) : null;
@@ -44,8 +36,8 @@ export const usePreviewStore = defineStore('preview', () => {
 
   function openPreview(key: string) {
     previewId.value = key;
-    // 详情可能未加载（如键盘导航跳到视口外项）：按骨架索引补拉，到位后浮层即出现
-    const idx = library.skeleton.findIndex((s) => itemKey(s.id, s.path) === key);
+    // 详情可能未加载（如键盘导航跳到视口外项）：按骨架索引补拉，原图先行显示
+    const idx = previewIndex.value;
     if (idx >= 0) {
       // 预览项就是网格当前选择项；ItemGrid 监听选择变化并把视口外项滚入可见区域
       library.select(key);

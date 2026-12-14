@@ -3,6 +3,7 @@
 // 只读的两个来源：触屏设备（编辑控件易误触）与只读查看（局域网 viewer token）——同结构全静态展示。
 import { computed, nextTick, ref, watch } from 'vue';
 import { api } from '@/shared/api/endpoints';
+import { usePreviewStore } from '@/domains/preview';
 import { useLibraryStore } from '../../store';
 import { addCategoryToSelected, deleteLocation, updateItem } from '../../actions';
 import { useLayout } from '@/shared/composables/useLayout';
@@ -14,6 +15,7 @@ import type { ViewState } from '@/shared/types';
 import { TagEditor, CategoryPickerDialog, FolderTreePicker } from '@/domains/taxonomy';
 
 const store = useLibraryStore();
+const preview = usePreviewStore();
 const { touch } = useLayout();
 // 只读态：触屏（iPad/手机网页，实际生效于 wide 布局的 iPad 横屏；narrow 下检查器隐藏）或
 // 只读查看（viewer token）——信息结构与桌面版一致但全部静态展示，无编辑控件
@@ -80,7 +82,7 @@ watch(item, (fresh) => {
 function submitName() {
   // 文件名不允许换行：粘贴的多行文本以空格连接
   const value = name.value.replace(/[\r\n]+/g, ' ').trim();
-  name.value = value;
+  name.value = value || item.value?.name || '';
   if (item.value && value && value !== item.value.name) {
     // 改名是位置级操作（同内容多位置时只改本条目对应的文件）
     void updateItem(item.value.id, { name: value }, item.value.path);
@@ -180,14 +182,23 @@ function parentFolderViewOf(filePath: string): ViewState {
 function searchColor(color: string) {
   store.setQuery({ color: store.query.color === color ? undefined : color });
 }
+
+function finishField(e: KeyboardEvent, reset?: 'name' | 'annotation' | 'url') {
+  if (e.isComposing) return;
+  if (reset === 'name') name.value = item.value?.name ?? '';
+  if (reset === 'annotation') annotation.value = item.value?.annotation ?? '';
+  if (reset === 'url') url.value = item.value?.url ?? '';
+  e.preventDefault();
+  (e.target as HTMLElement).blur();
+}
 </script>
 
 <template>
   <template v-if="item">
-    <div class="preview">
+    <button class="preview" title="打开原图（空格）" @click="preview.openPreview(itemKey(item.id, item.path))">
       <span class="ext-badge">{{ item.ext.toUpperCase() }}</span>
-      <img :src="previewUrl" :alt="item.name" draggable="false" />
-    </div>
+      <img :src="previewUrl" :alt="item.name" draggable="false" decoding="async" />
+    </button>
 
     <div v-if="item.palette?.length" class="palette">
       <button
@@ -251,7 +262,8 @@ function searchColor(color: string) {
         class="name-input"
         rows="1"
         title="重命名文件（回车提交）"
-        @keydown.enter.prevent="($event.target as HTMLTextAreaElement).blur()"
+        @keydown.enter="finishField($event)"
+        @keydown.esc.stop="finishField($event, 'name')"
         @blur="submitName"
       ></textarea>
 
@@ -260,15 +272,21 @@ function searchColor(color: string) {
         v-model="annotation"
         rows="1"
         placeholder="添加注释（回车换行，失焦提交）"
-        @keydown.ctrl.enter.prevent="($event.target as HTMLTextAreaElement).blur()"
+        @keydown.ctrl.enter="finishField($event)"
+        @keydown.esc.stop="finishField($event, 'annotation')"
         @blur="submitAnnotation"
       ></textarea>
 
-      <input v-model="url" placeholder="来源网址" @keydown.enter="submitUrl" @blur="submitUrl" />
+      <input v-model="url" placeholder="来源网址" @keydown.enter="finishField($event)" @keydown.esc.stop="finishField($event, 'url')" @blur="submitUrl" />
 
       <section>
         <div class="section-title">标签</div>
-        <TagEditor v-model="tags" />
+        <TagEditor
+          :key="itemKey(item.id, item.path)"
+          :model-value="tags"
+          @add="tags = [...tags, $event]"
+          @remove="(tag) => (tags = tags.filter((t) => t !== tag))"
+        />
       </section>
 
       <section>
@@ -307,7 +325,13 @@ function searchColor(color: string) {
       </section>
     </div>
 
-    <CategoryPickerDialog v-if="showCategoryPicker" title="添加到分类" @confirm="addCategory" @cancel="showCategoryPicker = false" />
+    <CategoryPickerDialog
+      v-if="showCategoryPicker"
+      :excluded="item.categories"
+      title="添加到分类"
+      @confirm="addCategory"
+      @cancel="showCategoryPicker = false"
+    />
   </template>
 </template>
 
@@ -315,6 +339,10 @@ function searchColor(color: string) {
 
 <style scoped>
 .preview {
+  width: 100%;
+  border: none;
+  border-radius: 0;
+  cursor: zoom-in;
   position: relative;
   padding: 12px;
   display: flex;
@@ -325,6 +353,9 @@ function searchColor(color: string) {
   background: #171717;
 }
 
+.preview:hover {
+  background: #171717;
+}
 .preview img {
   max-width: 100%;
   max-height: 256px;
@@ -351,8 +382,8 @@ function searchColor(color: string) {
 }
 
 .swatch {
-  width: 18px;
-  height: 18px;
+  width: 21px;
+  height: 21px;
   padding: 0;
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 50%;

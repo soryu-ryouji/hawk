@@ -6,8 +6,10 @@ import path from 'node:path';
 import { getMainWindow, setQuitting } from './window';
 import { getCloseAction, getLibraryRoot, listLibraries, removeLibraryHistory, setCloseAction } from './app-config';
 import { openLibraryAt, pickLibrary, getStartedConn, getServerFailure, restartCurrent, retryServerPort } from './server';
-import { API_PORT_RANGE, getApiPort, setApiPort } from './app-config';
+import { startIntegration } from './integration';
+import { API_PORT_RANGE, getApiPort, setApiPort, integrationEnabled, writeConfig } from './app-config';
 import {
+  integrationTarget,
   connectionState,
   currentDescriptor,
   disconnectCurrent,
@@ -32,6 +34,51 @@ import type { LanPeer, LanKeyRequest, PutLanBody } from './ipc-contract';
 import { changeCacheParent, currentCacheParent } from './cache';
 import { lanAddresses } from './lan';
 import { IPC } from './ipc-contract';
+
+// 浏览器插件是本机能力，切换素材库时复用监听器。渲染端只接收端口，不传递凭证。
+export async function registerIntegrationIpc() {
+  let listener: Awaited<ReturnType<typeof startIntegration>> | null = null;
+  const port = () => {
+    const address = listener?.address();
+    return address && typeof address !== 'string' ? address.port : null;
+  };
+  function stop() {
+    listener?.close();
+    listener = null;
+  }
+  if (integrationEnabled()) {
+    try {
+      listener = await startIntegration(getApiPort(), integrationTarget);
+    } catch (error) {
+      dialog.showErrorBox('浏览器插件服务无法启动', String(error));
+    }
+  }
+  app.once('will-quit', stop);
+  ipcMain.handle(IPC.integrationPort, port);
+  let changing = false;
+  ipcMain.handle(IPC.integrationEnable, async (_event, enabled: boolean) => {
+    if (typeof enabled !== 'boolean' || changing) throw new Error('无法更改插件状态');
+    changing = true;
+    try {
+      if (enabled && !listener) {
+        const server = await startIntegration(getApiPort(), integrationTarget);
+        try {
+          writeConfig({ integrationEnabled: true });
+          listener = server;
+        } catch (error) {
+          server.close();
+          throw error;
+        }
+      } else if (!enabled) {
+        writeConfig({ integrationEnabled: false });
+        stop();
+      }
+      return port();
+    } finally {
+      changing = false;
+    }
+  });
+}
 
 export function registerIpc(): void {
   // 真正退出应用（启动错误屏的「退出 hawk」按钮）：置放行标志后退出，回收 server

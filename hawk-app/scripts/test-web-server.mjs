@@ -61,7 +61,7 @@ function resolveServer() {
   return bin;
 }
 
-function probeFreePort() {
+export function probeFreePort() {
   return new Promise((resolve, reject) => {
     const probe = net.createServer();
     probe.once('error', reject);

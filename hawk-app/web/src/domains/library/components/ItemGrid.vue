@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch, watchEffect } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useResizeObserver } from '@vueuse/core';
 import { useLibraryStore } from '../store';
 import { addCategoryToSelected, addTagToSelected, moveSelectedToFolder, restoreSelected, trashSelected } from '../actions';
 import { useTaxonomyStore } from '@/domains/taxonomy';
 import { usePreviewStore } from '@/domains/preview';
 import { useContextMenu } from '@/shared/composables/useContextMenu';
-import { gridNavRows, consumeKeyboardNavScroll } from '../logic/useGridNav';
+import { useGridNav } from '../logic/useGridNav';
+import { useMarquee } from '../logic/useMarquee';
 import { showInFileManagerLabel, hasShell, shell } from '@/shared/lib/platform';
 import type { Item } from '@/shared/types';
 import ItemCard from './ItemCard.vue';
@@ -17,7 +18,7 @@ import { isRotatableImage } from '@/shared/lib/imageEdit';
 import { saveImageToDisk } from '@/shared/lib/saveImage';
 import { itemKey } from '../logic/viewLogic';
 import { useLayout } from '@/shared/composables/useLayout';
-import { CARD_META_H, GRID_GAP, layoutRows, type LayoutCell, type LayoutRow } from '../logic/layout';
+import { firstRowAt, GRID_GAP, layoutRows, type LayoutRow } from '../logic/layout';
 import { FolderPickerDialog, CategoryPickerDialog } from '@/domains/taxonomy';
 
 const store = useLibraryStore();
@@ -35,15 +36,11 @@ const showCategoryDialog = ref(false);
 // 只渲染视口 ± overscan 的行，行内详情未拉取的单元格只保留宽高的占位块（不渲染图片）。
 // 布局算法本体在 layout.layoutRows（纯函数，可单测），这里只做骨架类型适配。
 
-type RenderedCell = LayoutCell & {
-  item: Item | null;
-};
-
 /** 视口外行缓存：上下各多渲染的行数，吸收快速滚动的渲染延迟 */
 const OVERSCAN_ROWS = 4;
-// 行距/卡片 meta 高/卡片边框：与 ItemCard 的 CSS 变量同一来源（layout.ts），改一处全局生效
 
 const gridRef = ref<HTMLElement | null>(null);
+const contentRef = ref<HTMLElement | null>(null);
 const containerWidth = ref(0);
 const viewportHeight = ref(0);
 const scrollTop = ref(0);
@@ -92,29 +89,31 @@ watch(
   },
 );
 
-let scrollRaf = 0;
 function onScroll() {
-  if (scrollRaf) {
-    return;
-  }
-  scrollRaf = requestAnimationFrame(() => {
-    scrollRaf = 0;
-    scrollTop.value = gridRef.value?.scrollTop ?? 0;
-  });
+  scrollTop.value = gridRef.value?.scrollTop ?? 0;
 }
 
-/** 齐行布局本体在 layout.layoutRows（纯函数）；骨架的 id 字段升级为条目 key（同内容多位置逐位区分） */
-const layout = computed<LayoutRow[]>(() => {
-  const width = containerWidth.value;
-  if (width <= 0) {
-    return [];
-  }
-  return layoutRows(
-    store.skeleton.map((s) => ({ id: itemKey(s.id, s.path), width: Number(s.width), height: Number(s.height), star: Number(s.star) })),
-    width,
-    store.thumbSize,
-  );
-});
+// 调整栏宽不重复拼接整库 key，详情到达也不重算行。
+const cells = computed(() =>
+  store.skeleton.map((s) => ({
+    id: itemKey(s.id, s.path),
+    width: Number(s.width),
+    height: Number(s.height),
+    star: Number(s.star),
+  })),
+);
+const layout = computed<LayoutRow[]>(() => (containerWidth.value > 0 ? layoutRows(cells.value, containerWidth.value, store.thumbSize) : []));
+const { navigate, reveal } = useGridNav(gridRef, layout, scrollTop, viewportHeight);
+const { rect, highlighted, selecting, cancelMarquee } = useMarquee(gridRef, contentRef, layout);
+defineExpose({ navigate, selecting, cancelMarquee });
+
+watch(
+  () => preview.previewId,
+  (key) => {
+    if (key) reveal(store.indexOfKey(key));
+    else lastTap = { key: null, time: 0 };
+  },
+);
 
 /** 滚动条总高：布局完成即确定，不随滚动变化 */
 const totalHeight = computed(() => {
@@ -123,87 +122,31 @@ const totalHeight = computed(() => {
 });
 
 /** 可见行区间（按 y 二分），上下各扩 OVERSCAN_ROWS 行 */
-const visibleRange = computed<[number, number]>(() => {
+const visibleRange = computed<[number, number]>((previous) => {
   const rows = layout.value;
-  if (rows.length === 0) {
-    return [0, -1];
-  }
+  if (!rows.length) return [0, -1];
   const top = scrollTop.value;
-  const bottom = scrollTop.value + viewportHeight.value;
-  let lo = 0;
-  let hi = rows.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (rows[mid].y + rows[mid].height < top) {
-      lo = mid + 1;
-    } else {
-      hi = mid;
-    }
-  }
-  let end = lo;
-  while (end + 1 < rows.length && rows[end + 1].y <= bottom) {
-    end++;
-  }
-  return [Math.max(0, lo - OVERSCAN_ROWS), Math.min(rows.length - 1, end + OVERSCAN_ROWS)];
+  const bottom = top + viewportHeight.value;
+  const first = firstRowAt(rows, top);
+  let end = first;
+  while (end + 1 < rows.length && rows[end + 1].y <= bottom) end++;
+  const a = Math.max(0, first - OVERSCAN_ROWS);
+  const b = Math.min(rows.length - 1, end + OVERSCAN_ROWS);
+  return previous && previous[0] === a && previous[1] === b ? previous : [a, b];
 });
 
-/** 视口行 + 详情解析：只在这个切片上映射 details，详情到位后占位块换成真实卡片 */
 const renderedRows = computed(() => {
   const [a, b] = visibleRange.value;
-  if (a > b) {
-    return [];
-  }
   return layout.value.slice(a, b + 1).map((row) => ({
     ...row,
-    cells: row.cells.map((c): RenderedCell => ({ ...c, item: store.details.get(c.id) ?? null })),
+    cells: row.cells.map((cell) => ({ ...cell, item: store.details.get(cell.id) })),
   }));
 });
 
-// 视口窗口补数据（首屏由 resetList 负责，这里兜滚动/跳转）
-watchEffect(() => {
-  const [a, b] = visibleRange.value;
-  const rows = layout.value;
-  if (a <= b && a < rows.length) {
-    void store.ensureWindow(rows[a].startIdx, rows[b].endIdx);
-  }
+// 仅窗口或布局变化时请求详情。避免响应写入缓存时再次请求尚未返回的重叠区间。
+watch([visibleRange, layout], ([[a, b], rows]) => {
+  if (a <= b) void store.ensureWindow(rows[a].startIdx, rows[b].endIdx);
 });
-
-// 发布方向键导航所需的行布局（每项的视觉中心 x）
-watchEffect(() => {
-  gridNavRows.value = layout.value.map((row) => {
-    let x = 0;
-    return row.cells.map((cell) => {
-      const cx = x + cell.width / 2;
-      x += cell.width + GRID_GAP;
-      return { id: cell.id, cx };
-    });
-  });
-});
-
-// 键盘移动选中框或预览切图时滚动到可见区域（全选/鼠标选择不滚动视图）；
-// 目标行未渲染时先把容器滚过去（触发渲染）再细调
-watch(
-  () => (store.primarySelected ? itemKey(store.primarySelected.id, store.primarySelected.path) : null),
-  async (key) => {
-    const shouldScroll = consumeKeyboardNavScroll() || preview.previewId === key;
-    if (!shouldScroll || !key || !gridRef.value) {
-      return;
-    }
-    const idx = store.skeleton.findIndex((s) => itemKey(s.id, s.path) === key);
-    if (idx < 0) {
-      return;
-    }
-    const row = layout.value.find((r) => idx >= r.startIdx && idx < r.endIdx);
-    const el = gridRef.value;
-    if (row && (row.y < el.scrollTop || row.y + row.height > el.scrollTop + el.clientHeight)) {
-      el.scrollTop = Math.max(0, row.y - 100);
-    }
-    await nextTick();
-    requestAnimationFrame(() => {
-      document.querySelector(`[data-item-id="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' });
-    });
-  },
-);
 
 // 混合设备（触控笔记本、iPad 接触控板）按实际输入分流：记录卡片上最近一次 pointerdown 的指针类型。
 // 触屏/笔：
@@ -286,21 +229,22 @@ function onMenu(item: Item, e: MouseEvent) {
 </script>
 
 <template>
-  <div ref="gridRef" class="grid-scroll" @scroll.passive="onScroll">
+  <div ref="gridRef" class="grid-scroll" :aria-busy="store.loading || store.windowLoading" @scroll.passive="onScroll">
     <!-- 锁定视图占位：优先于空态与网格（骨架已被清空），密码正确后替换为实际内容 -->
     <LockScreen v-if="store.lockedView" />
     <!-- 主动切换视图已清空旧骨架：远程等待期间显示明确加载态，不继续展示上一视图卡片 -->
     <EmptyState v-else-if="store.loading" text="加载中…" />
+    <EmptyState v-else-if="!store.total && (store.query.keywords.length || store.hasActiveFilters)" text="没有符合搜索或筛选条件的素材" />
     <EmptyState v-else-if="store.total === 0" :text="store.isTrash ? '回收站为空' : '暂无素材，拖入文件开始'" />
 
-    <div v-if="totalHeight > 0" class="grid" :style="{ height: `${totalHeight}px`, '--grid-gap': `${GRID_GAP}px` }">
+    <div v-if="totalHeight > 0" ref="contentRef" class="grid" :class="{ selecting }" :style="{ height: `${totalHeight}px`, '--grid-gap': `${GRID_GAP}px` }">
       <div v-for="row in renderedRows" :key="row.key" class="row" :style="{ transform: `translateY(${row.y}px)` }">
         <template v-for="cell in row.cells" :key="cell.id">
           <ItemCard
             v-if="cell.item"
             :item="cell.item"
             :data-item-id="cell.id"
-            :selected="store.selectionSet.has(cell.id)"
+            :selected="highlighted.has(cell.id)"
             :width="cell.width"
             :height="cell.height"
             @select="onSelect"
@@ -312,17 +256,25 @@ function onMenu(item: Item, e: MouseEvent) {
           <div
             v-else
             class="cell-placeholder"
-            :class="{ selected: store.selectionSet.has(cell.id) }"
-            :style="{ width: `${cell.width}px`, height: `${cell.height + CARD_META_H}px` }"
+            :class="{ selected: highlighted.has(cell.id) }"
+            :style="{ width: `${cell.width}px`, height: `${row.height}px` }"
             :data-item-id="cell.id"
           >
             <span v-if="cell.star > 0" class="star">★{{ cell.star }}</span>
           </div>
         </template>
       </div>
+      <div
+        v-if="rect"
+        class="marquee"
+        :style="{
+          left: rect.left + 'px',
+          top: rect.top + 'px',
+          width: rect.right - rect.left + 'px',
+          height: rect.bottom - rect.top + 'px',
+        }"
+      />
     </div>
-
-    <div v-if="store.windowLoading && !store.loading" class="loading">加载中…</div>
 
     <PromptDialog
       v-if="showTagDialog"
@@ -367,6 +319,7 @@ function onMenu(item: Item, e: MouseEvent) {
   overflow-y: auto;
   /* 恒定预留滚动条槽位：素材数量跨过视口高度时列宽不再跳变（否则 8px 宽度差会重排卡片） */
   scrollbar-gutter: stable;
+  overflow-anchor: none;
   background: var(--bg-0);
   padding: 12px;
 }
@@ -390,11 +343,11 @@ function onMenu(item: Item, e: MouseEvent) {
   flex: none;
   border-radius: 4px;
   background: var(--bg-2);
-  border: 2px solid transparent;
+  outline: 2px solid transparent;
 }
 
 .cell-placeholder.selected {
-  border-color: var(--accent);
+  outline-color: var(--accent);
 }
 
 .cell-placeholder .star {
@@ -406,9 +359,15 @@ function onMenu(item: Item, e: MouseEvent) {
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
 }
 
-.loading {
-  padding: 16px;
-  text-align: center;
-  color: var(--fg-1);
+.selecting {
+  cursor: crosshair;
+}
+
+.marquee {
+  position: absolute;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 </style>

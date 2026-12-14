@@ -16,9 +16,9 @@
 // - 释放/关闭动画（170ms）期间不接收新手势
 // 所有手势落在始终挂载的全屏手势层上（pointer capture），视觉层只是其下 pointer-events:none 的
 // 跟随层——v-if 模式切换不打断进行中的手势（捏合跨 scale=1 不丢跟踪）。
-import { ref, type Ref } from 'vue';
+import { onScopeDispose, ref, type Ref } from 'vue';
 
-const MIN_SCALE = 0.1;
+const MIN_SCALE = 1;
 const MAX_SCALE = 20;
 /** 触发切换的最小位移（CSS px） */
 const SWIPE_MIN = 56;
@@ -68,7 +68,7 @@ export function useZoomPan(opts: ZoomPanOptions) {
   const pointers = new Map<number, { x: number; y: number }>();
   let dragStart: { x: number; y: number; tx: number; ty: number } | null = null;
   /** 捏合进行中：起始指距与起始缩放 */
-  let pinch: { startDist: number; startScale: number } | null = null;
+  let pinch: { startDist: number; startScale: number; x: number; y: number } | null = null;
   /** 本次按压是否已移动（区分点击与拖拽/捏合：移动过则点击关闭不触发） */
   let moved = false;
   /** 最近一次 pointerdown 的指针类型：触屏/笔双击走 pointer 层自判，鼠标走原生 dblclick */
@@ -82,6 +82,15 @@ export function useZoomPan(opts: ZoomPanOptions) {
   /** 长按触发后松手跟发的 click 吞一次（落点在空白边距时防误关预览） */
   let clickGuard = false;
 
+  let animationTimer = 0;
+  function afterSlide(done: () => void) {
+    animationTimer = window.setTimeout(done, SWIPE_ANIM_MS);
+  }
+  onScopeDispose(() => {
+    cancelLongPress();
+    clearTimeout(animationTimer);
+  });
+
   function cancelLongPress(): void {
     if (longPressTimer) {
       clearTimeout(longPressTimer);
@@ -91,6 +100,7 @@ export function useZoomPan(opts: ZoomPanOptions) {
 
   /** 视觉层复位（切图/复位时调用；手指通常已抬起，手势状态一并清零兜底防泄漏） */
   function reset() {
+    clearTimeout(animationTimer);
     scale.value = 1;
     tx.value = 0;
     ty.value = 0;
@@ -150,7 +160,9 @@ export function useZoomPan(opts: ZoomPanOptions) {
   }
 
   function onWheel(e: WheelEvent) {
-    const next = Math.min(Math.max(scale.value * Math.exp(-e.deltaY * 0.002), MIN_SCALE), MAX_SCALE);
+    if (swipeAnim.value || pullAnim.value || pointers.size) return;
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? window.innerHeight : 1;
+    const next = Math.min(Math.max(scale.value * Math.exp(-e.deltaY * unit * 0.002), MIN_SCALE), MAX_SCALE);
     if (next === scale.value) {
       return;
     }
@@ -158,8 +170,8 @@ export function useZoomPan(opts: ZoomPanOptions) {
     const cx = e.clientX - window.innerWidth / 2;
     const cy = e.clientY - window.innerHeight / 2;
     const k = next / scale.value;
-    tx.value = cx - (cx - tx.value) * k;
-    ty.value = cy - (cy - ty.value) * k;
+    tx.value = next === 1 ? 0 : cx - (cx - tx.value) * k;
+    ty.value = next === 1 ? 0 : cy - (cy - ty.value) * k;
     scale.value = next;
   }
 
@@ -178,7 +190,16 @@ export function useZoomPan(opts: ZoomPanOptions) {
       // 第二指落下：转捏合，取消进行中的单指手势（平移/滑动/下拉/长按）
       cancelLongPress();
       const [a, b] = [...pointers.values()];
-      pinch = { startDist: Math.hypot(a.x - b.x, a.y - b.y), startScale: scale.value };
+      const x = (a.x + b.x) / 2 - window.innerWidth / 2;
+      const y = (a.y + b.y) / 2 - window.innerHeight / 2;
+      pinch = {
+        startDist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+        startScale: scale.value,
+        x: (x - tx.value) / scale.value,
+        y: (y - ty.value) / scale.value,
+      };
+      moved = true;
+      lastTap = null;
       dragStart = null;
       dragging.value = false;
       swiping.value = false;
@@ -220,9 +241,8 @@ export function useZoomPan(opts: ZoomPanOptions) {
       // 两指中点为不动点缩放；中点本身的平移带动图片（捏合兼双指拖移）
       const cx = (a.x + b.x) / 2 - window.innerWidth / 2;
       const cy = (a.y + b.y) / 2 - window.innerHeight / 2;
-      const k = next / scale.value;
-      tx.value = cx - (cx - tx.value) * k;
-      ty.value = cy - (cy - ty.value) * k;
+      tx.value = next === 1 ? 0 : cx - pinch.x * next;
+      ty.value = next === 1 ? 0 : cy - pinch.y * next;
       scale.value = next;
       moved = true;
       return;
@@ -296,13 +316,13 @@ export function useZoomPan(opts: ZoomPanOptions) {
       pullAnim.value = true;
       if (shouldClose) {
         pullY.value = window.innerHeight;
-        setTimeout(() => opts.close(), SWIPE_ANIM_MS);
+        afterSlide(opts.close);
       } else {
         pullY.value = 0;
-        setTimeout(() => {
+        afterSlide(() => {
           pullActive.value = false;
           pullAnim.value = false;
-        }, SWIPE_ANIM_MS);
+        });
       }
       return;
     }
@@ -316,23 +336,23 @@ export function useZoomPan(opts: ZoomPanOptions) {
     swipeAnim.value = true;
     if (canNavigate) {
       swipeX.value = -dir * window.innerWidth;
-      setTimeout(() => {
+      afterSlide(() => {
         opts.navigate(dir);
         // 提交后轨道静默复位:新邻图已是中央帧,视觉无缝(watch 随即再清一次,同值无害)
         swipeAnim.value = false;
         swipeX.value = 0;
-      }, SWIPE_ANIM_MS);
+      });
     } else {
       swipeX.value = 0;
-      setTimeout(() => {
+      afterSlide(() => {
         swiping.value = false;
         swipeAnim.value = false;
-      }, SWIPE_ANIM_MS);
+      });
     }
   }
 
   function onPointerCancel(e: PointerEvent) {
-    pointers.delete(e.pointerId);
+    if (!pointers.delete(e.pointerId)) return;
     cancelLongPress();
     longPressLock = false;
     if (pointers.size < 2) {

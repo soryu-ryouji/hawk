@@ -18,6 +18,8 @@ export const IPC = {
   appVersion: 'hawk:app-version',
   updateChannelGet: 'hawk:update-channel-get',
   updateChannelSet: 'hawk:update-channel-set',
+  integrationPort: 'hawk:integration-port',
+  integrationEnable: 'hawk:integration-enable',
   closeActionGet: 'hawk:close-action-get',
   closeActionSet: 'hawk:close-action-set',
   updateCheck: 'hawk:update-check',
@@ -230,6 +232,8 @@ export interface HawkShell {
    *  本地库重启同库，远程查看模式重启无库 daemon */
   restartServer(): Promise<void>;
   /** 本地 API 端口当前值与候选段（设置面板「网络 → 本地服务」） */
+  getIntegrationPort(): Promise<number | null>;
+  setIntegrationEnabled(enabled: boolean): Promise<number | null>;
   getApiPort(): Promise<ApiPortInfo>;
   /** 写入本地 API 端口配置（不重启；前端随后调 restartServer 生效）。返回错误文案或 null */
   setApiPort(port: number): Promise<string | null>;

@@ -35,6 +35,7 @@ const icons = {
   chevronDown: 'M6 9l6 6 6-6',
   chevronLeft: 'M15 18l-6-6 6-6',
   chevronRight: 'M9 18l6-6-6-6',
+  panelRight: 'M3 3h18v18H3zM15 3v18',
   panelLeft: 'M3 3h18v18H3zM9 3v18',
   minus: 'M5 12h14',
   plus: 'M12 5v14M5 12h14',

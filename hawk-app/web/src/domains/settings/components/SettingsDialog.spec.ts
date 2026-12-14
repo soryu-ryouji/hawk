@@ -4,6 +4,7 @@ import { createPinia } from 'pinia';
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { useLibraryStore } from '@/domains/library';
 import { shell } from '@/shared/lib/platform';
+import { useLanSettingsStore } from '../lanSettings';
 import SettingsDialog from './SettingsDialog.vue';
 
 vi.mock(import('@/shared/lib/platform'), async (original) => ({
@@ -48,6 +49,109 @@ describe('网络设置', () => {
     expect(apiPort).not.toHaveBeenCalled();
     expect(wrapper.text()).not.toContain('高级');
     expect(wrapper.text()).not.toContain('本地服务未就绪');
+  });
+
+  it('开关立即生效，关闭失败恢复已确认的状态和地址', async () => {
+    const dto = { ...(await shell.lanGetSettings()), keys: [{ id: 'device', label: '设备', created_at_ms: 1 }] };
+    vi.spyOn(shell, 'lanGetSettings').mockResolvedValue(dto);
+    vi.spyOn(shell, 'lanAddresses').mockResolvedValue(['192.168.0.2']);
+    const save = vi
+      .spyOn(shell, 'lanSaveSettings')
+      .mockResolvedValueOnce({ ...dto, enabled: true, active: true, active_port: 27373 })
+      .mockRejectedValueOnce(new Error('未能关闭'));
+    const wrapper = await openNetwork('admin');
+    expect(wrapper.find('.settings-dialog footer').exists()).toBe(false);
+    const toggle = wrapper.get<HTMLInputElement>('.lan-access input[role="switch"]');
+    await toggle.setValue(true);
+    await flushPromises();
+    expect(save).toHaveBeenCalledExactlyOnceWith({ enabled: true, port: 27372, peer_port: 27375 });
+    expect(wrapper.get('.addrs a').text()).toBe('http://192.168.0.2:27373');
+    expect(wrapper.get('.advanced').text()).toContain('网站端口 27372 不可用，当前使用 27373');
+    expect(wrapper.get<HTMLInputElement>('#settings-web-port').element.value).toBe('27372');
+    await toggle.setValue(false);
+    await flushPromises();
+    expect(toggle.element.checked).toBe(true);
+    expect(wrapper.get('.lan-access [role=alert]').text()).toContain('未能关闭');
+    expect(wrapper.find('.addrs a').exists()).toBe(true);
+  });
+
+  it('已保存但监听失败时显示原因，隐藏不可用的地址', async () => {
+    const dto = { ...(await shell.lanGetSettings()), keys: [{ id: 'device', label: '设备', created_at_ms: 1 }] };
+    vi.spyOn(shell, 'lanGetSettings').mockResolvedValue(dto);
+    vi.spyOn(shell, 'lanSaveSettings').mockResolvedValue({ ...dto, enabled: true, active: false, error: '端口占用' });
+    const wrapper = await openNetwork('admin');
+    await wrapper.get('.lan-access input[role="switch"]').setValue(true);
+    await flushPromises();
+    expect(wrapper.get('.lan-access [role=alert]').text()).toContain('端口占用');
+    expect(wrapper.find('.addrs').exists()).toBe(false);
+  });
+
+  it('端口草稿不受密钥刷新影响，Esc 撤销、回车或失焦仅提交一次', async () => {
+    const dto = await shell.lanGetSettings();
+    const save = vi.spyOn(shell, 'lanSaveSettings').mockImplementation(async (body) => ({ ...dto, ...body }));
+    const api = vi.spyOn(shell, 'setApiPort').mockResolvedValue(null);
+    const wrapper = await openNetwork('admin');
+    await wrapper.findAll('[role=tab]')[1].trigger('click');
+    expect(wrapper.find('.settings-dialog footer').exists()).toBe(false);
+    const web = wrapper.get<HTMLInputElement>('#settings-web-port');
+    web.element.focus();
+    await web.setValue('28000');
+    await useLanSettingsStore().load(true);
+    expect(web.element.value).toBe('28000');
+    expect(useLanSettingsStore().port).toBe(27372);
+    await web.trigger('keydown', { key: 'Escape' });
+    expect(web.element.value).toBe('27372');
+    expect(save).not.toHaveBeenCalled();
+    web.element.focus();
+    await web.setValue('28001');
+    await web.trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+    expect(save).toHaveBeenCalledExactlyOnceWith({ enabled: false, port: 28001, peer_port: 27375 });
+    expect(api).not.toHaveBeenCalled();
+    const peer = wrapper.get<HTMLInputElement>('#settings-peer-port');
+    peer.element.focus();
+    await peer.setValue('28002');
+    peer.element.blur();
+    await flushPromises();
+    expect(save).toHaveBeenLastCalledWith({ enabled: false, port: 28001, peer_port: 28002 });
+    const local = wrapper.get<HTMLInputElement>('#settings-api-port');
+    local.element.focus();
+    await local.setValue('28003');
+    local.element.blur();
+    await flushPromises();
+    expect(api).toHaveBeenCalledExactlyOnceWith(28003);
+    expect(local.element.value).toBe('28003');
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it('无效、冲突或写入失败的端口恢复原值', async () => {
+    const save = vi.spyOn(shell, 'lanSaveSettings').mockRejectedValue(new Error('写入失败'));
+    const api = vi.spyOn(shell, 'setApiPort').mockResolvedValue('不可用');
+    const wrapper = await openNetwork('admin');
+    await wrapper.findAll('[role=tab]')[1].trigger('click');
+    const web = wrapper.get<HTMLInputElement>('#settings-web-port');
+    for (const invalid of ['', '1e4', '65536', '027375', '27371']) {
+      await web.setValue(invalid);
+      await web.trigger('blur');
+      await flushPromises();
+      expect(web.element.value).toBe('27372');
+      expect(wrapper.find('.advanced [role=alert]').exists()).toBe(true);
+    }
+    expect(save).not.toHaveBeenCalled();
+    await web.setValue('28001');
+    await web.trigger('blur');
+    await flushPromises();
+    expect(web.element.value).toBe('27372');
+    expect(wrapper.get('.advanced [role=alert]').text()).toContain('写入失败');
+    const local = wrapper.get<HTMLInputElement>('#settings-api-port');
+    for (const invalid of ['1023', '27375', '28004']) {
+      await local.setValue(invalid);
+      await local.trigger('blur');
+      await flushPromises();
+      expect(local.element.value).toBe('27371');
+    }
+    expect(api).toHaveBeenCalledExactlyOnceWith(28004);
+    expect(wrapper.get('.advanced [role=alert]').text()).toContain('不可用');
   });
 
   it('本地管理员仍可查看高级端口', async () => {

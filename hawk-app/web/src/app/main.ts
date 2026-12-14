@@ -1,6 +1,7 @@
 import { createApp } from 'vue';
 import { createPinia } from 'pinia';
 import App from './App.vue';
+import { useLibraryStore } from '@/domains/library';
 import './styles.css';
 
 // IME 组合态（中文输入法选词）中的 Enter/Escape 不下发给应用：
@@ -32,8 +33,7 @@ function notifyError(scope: string, err: unknown): void {
     return;
   }
   notified.set(key, now);
-  // 延迟取 store：错误可能发生在 pinia 安装完成前（此时只记录日志）
-  import('@/domains/library').then(({ useLibraryStore }) => useLibraryStore().showToast(`界面错误（${scope}）：${detail.slice(0, 120)}`)).catch(() => {});
+  useLibraryStore().showToast(`界面错误（${scope}）：${detail.slice(0, 120)}`);
 }
 
 app.config.errorHandler = (err, _instance, info) => notifyError(info || 'vue', err);

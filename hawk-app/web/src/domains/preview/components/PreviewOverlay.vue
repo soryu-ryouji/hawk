@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
+import Icon from '@/shared/ui/Icon.vue';
 import { useWindowSize } from '@vueuse/core';
 import { api } from '@/shared/api/endpoints';
 import { canCopyImageToClipboard, copyImageToClipboard } from '@/shared/lib/clipboard';
@@ -8,13 +9,13 @@ import { usePreviewStore } from '@/domains/preview';
 import { useContextMenu } from '@/shared/composables/useContextMenu';
 import { useLayout } from '@/shared/composables/useLayout';
 import { useZoomPan } from '../logic/useZoomPan';
-import { itemKey, splitKey } from '@/domains/library';
+import { splitKey } from '@/domains/library';
 import { isRotatableImage } from '@/shared/lib/imageEdit';
 import { saveImageToDisk } from '@/shared/lib/saveImage';
 import { showInFileManagerLabel, hasShell, shell } from '@/shared/lib/platform';
 import type { Item } from '@/shared/types';
 
-const props = defineProps<{ item: Item }>();
+const props = defineProps<{ item: Item | null }>();
 const emit = defineEmits<{ close: []; navigate: [step: 1 | -1] }>();
 
 const store = useLibraryStore();
@@ -37,16 +38,22 @@ const indexText = computed(() => {
   return i >= 0 ? `${i + 1} / ${store.total}` : '';
 });
 
-// 局域网直连：预览直接用原图。
-function displayUrl(id: string): string {
-  return api.fileUrl(id);
+// 始终按目标 key 显示原图，避免慢网络下旧详情与新序号错位。
+const loading = ref(true);
+const failed = ref(false);
+const current = computed(() => preview.previewId ?? '');
+const slots = computed(() => [preview.previewNavId(-1), current.value, preview.previewNavId(1)]);
+
+function onLoad(e: Event) {
+  if ((e.target as HTMLImageElement).dataset.key !== current.value) return;
+  loading.value = false;
+  failed.value = e.type === 'error';
 }
-const imageUrl = computed(() => displayUrl(props.item.id));
 
 /** 复制图片本体到剪贴板（右键菜单与 Ctrl/Cmd+C 共用，实现见 clipboard.ts） */
-async function copyImage() {
+async function copyImage(id: string) {
   try {
-    await copyImageToClipboard(props.item.id);
+    await copyImageToClipboard(id);
     store.showToast('已复制图片');
   } catch (e) {
     store.showToast(`复制图片失败：${e instanceof Error ? e.message : String(e)}`);
@@ -56,6 +63,8 @@ async function copyImage() {
 // 右键/长按菜单：保存图片（仅浏览器端）/ 打开所在文件夹 / 复制文件路径 / 复制图片 / 编辑图片 / 删除。
 // 浏览器（无 hawkShell）隐藏系统相关项；只读查看（viewer）隐藏全部写操作，无可用项时不弹菜单。
 function onMenu(e: MouseEvent) {
+  const item = props.item;
+  if (!item) return;
   const items = [
     // 保存图片：仅浏览器端出现（桌面端文件本就在本机，走「在文件管理器中显示」）；
     // 读操作，viewer 只读也可用——移动端预览层是保存原图的主入口
@@ -64,7 +73,7 @@ function onMenu(e: MouseEvent) {
           {
             label: '保存图片',
             action: () =>
-              void saveImageToDisk(props.item)
+              void saveImageToDisk(item)
                 .then((r) => {
                   if (r === 'saved') {
                     store.showToast('已保存图片');
@@ -76,16 +85,16 @@ function onMenu(e: MouseEvent) {
       : []),
     ...(hasShell
       ? [
-          { label: showInFileManagerLabel, action: () => void shell.showInFinder(props.item.paths[0]) },
-          { label: '复制文件路径', action: () => void shell.copyPath(props.item.paths[0]) },
+          { label: showInFileManagerLabel, action: () => void shell.showInFinder(item.path) },
+          { label: '复制文件路径', action: () => void shell.copyPath(item.path) },
         ]
       : []),
     // 复制图片仅环境支持剪贴板写入时出现（局域网 HTTP 下无 navigator.clipboard，入口直接隐藏）
-    ...(canCopyImageToClipboard() ? [{ label: '复制图片', action: () => void copyImage() }] : []),
+    ...(canCopyImageToClipboard() ? [{ label: '复制图片', action: () => void copyImage(item.id) }] : []),
     // 编辑仅支持 canvas 可重编码的格式(见 imageEdit.ts 白名单),其余不出现该入口;viewer 下禁用
-    ...(isRotatableImage(props.item.ext) && !store.viewerMode ? [{ label: '编辑图片…', action: () => preview.openEditor(props.item) }] : []),
-    ...(!store.viewerMode ? [{ separator: true, label: '' }] : []),
-    ...(!store.viewerMode ? [{ label: store.isTrash ? '恢复图片' : '删除图片', danger: !store.isTrash, action: () => void preview.removePreview() }] : []),
+    ...(isRotatableImage(item.ext) && !store.editLocked && !store.isTrash ? [{ label: '编辑图片…', action: () => preview.openEditor(item) }] : []),
+    ...(!store.editLocked ? [{ separator: true, label: '' }] : []),
+    ...(!store.editLocked ? [{ label: store.isTrash ? '恢复图片' : '删除图片', danger: !store.isTrash, action: () => void preview.removePreview() }] : []),
   ];
   if (items.length === 0) {
     return;
@@ -124,25 +133,12 @@ const {
   onGestureClick,
 } = gestures;
 
-// 预加载相邻展示图。
-function preloadNeighbors() {
-  for (const step of [1, -1] as const) {
-    const key = preview.previewNavId(step);
-    if (key) {
-      new Image().src = displayUrl(splitKey(key).id);
-    }
-  }
+// 复用轨道内的同一张图，缩放前后基准尺寸和图像中心一致。
+const activeImage = ref<HTMLImageElement>();
+function trackImage(el: unknown) {
+  if (el instanceof HTMLImageElement) activeImage.value = el;
 }
 
-onMounted(preloadNeighbors);
-
-// carousel 邻居：key 取自骨架（不依赖详情窗口），取图按内容 id；拖动时左右邻图已经可见（iOS 相册式）
-const prevKey = computed(() => preview.previewNavId(-1));
-const nextKey = computed(() => preview.previewNavId(1));
-const prevUrl = computed(() => (prevKey.value ? displayUrl(splitKey(prevKey.value).id) : null));
-const nextUrl = computed(() => (nextKey.value ? displayUrl(splitKey(nextKey.value).id) : null));
-
-// 缩放>1 的单图平移模式样式（carousel 模式由 trackStyle 负责）；手势层负责 cursor
 const imageStyle = computed(() => ({
   transform: `translate(${tx.value}px, ${ty.value}px) scale(${scale.value})`,
 }));
@@ -159,26 +155,36 @@ const overlayStyle = computed(() => {
     return {};
   }
   const dim = Math.max(0, 1 - pullY.value / 420);
-  return { background: `rgba(0, 0, 0, ${(0.85 * dim).toFixed(3)})` };
+  return { background: `rgba(12, 12, 14, ${(0.96 * dim).toFixed(3)})` };
 });
 
+watch(current, () => {
+  gestures.reset();
+  failed.value = false;
+  loading.value = true;
+});
 watch(
-  () => itemKey(props.item.id, props.item.path),
+  current,
   () => {
-    // 切图复位：手势状态机清零（手指通常已抬起，兜底防泄漏）+ 相邻预加载 + 加载状态
-    gestures.reset();
-    preloadNeighbors();
+    const img = activeImage.value;
+    if (img?.complete) {
+      failed.value = img.naturalWidth === 0;
+      loading.value = false;
+    }
   },
+  { flush: 'post' },
 );
 
 /** 平移模式图像显示区域命中测试：基准 90vw/90vh object-fit: contain，transform 以元素中心为原点 */
 function pointInImage(px: number, py: number): boolean {
-  const iw = Number(props.item.width);
-  const ih = Number(props.item.height);
+  const dimensions = props.item ?? store.skeleton[preview.previewIndex];
+  const iw = Number(dimensions?.width);
+  const ih = Number(dimensions?.height);
   if (!iw || !ih) {
     return true;
   }
-  const fit = Math.min((window.innerWidth * 0.9) / iw, (window.innerHeight * 0.9) / ih);
+  const ratio = narrow.value ? 1 : 0.9;
+  const fit = Math.min((window.innerWidth * ratio) / iw, (window.innerHeight * ratio) / ih);
   const w = iw * fit * scale.value;
   const h = ih * fit * scale.value;
   const cx = window.innerWidth / 2 + tx.value;
@@ -189,7 +195,7 @@ function pointInImage(px: number, py: number): boolean {
 
 <template>
   <Teleport to="body">
-    <div class="overlay" :style="overlayStyle" @wheel.prevent="onWheel" @contextmenu.prevent="onMenu">
+    <div class="overlay" role="dialog" aria-label="图片预览" :style="overlayStyle" @wheel.prevent="onWheel" @contextmenu.prevent="onMenu">
       <!--
         手势层：全屏固定、两种缩放模式共用，承接全部 pointer 手势（单指拖拽/滑动/下拉、双指捏合、点击、双击复位）。
         平移图与 carousel 轨道只是其下 pointer-events:none 的视觉层——v-if 模式切换不打断进行中的手势。
@@ -204,27 +210,34 @@ function pointInImage(px: number, py: number): boolean {
         @dblclick="onDblClick"
         @click="onGestureClick"
       ></div>
-      <!-- 缩放>1：单图平移视觉层 -->
-      <div v-if="scale > 1" class="zoom-layer">
-        <img class="image" :src="imageUrl" :alt="item.name" :style="imageStyle" draggable="false" />
-      </div>
-      <!-- 缩放=1：carousel 视觉层（手势层不位移，内层轨道跟手，iOS 相册式拖动邻图可见） -->
-      <div v-else class="swipe-track">
+      <div class="swipe-track">
         <div class="track-row" :class="{ 'track-anim': swipeAnim || pullAnim }" :style="trackStyle">
-          <img v-if="prevUrl" class="track-img" :src="prevUrl" :key="`p-${prevKey}`" alt="上一张" draggable="false" />
-          <div v-else class="track-img track-slot" />
-          <img class="track-img" :src="imageUrl" :key="item.id" :alt="item.name" draggable="false" />
-          <img v-if="nextUrl" class="track-img" :src="nextUrl" :key="`n-${nextKey}`" alt="下一张" draggable="false" />
-          <div v-else class="track-img track-slot" />
+          <template v-for="(key, i) in slots" :key="key ?? i">
+            <img
+              v-if="key"
+              :ref="i === 1 ? trackImage : undefined"
+              class="track-img"
+              :class="{ image: i === 1 && scale > 1 }"
+              :data-key="key"
+              :src="api.fileUrl(splitKey(key).id)"
+              :alt="i === 1 ? (item?.name ?? '') : ''"
+              :style="i === 1 ? imageStyle : undefined"
+              draggable="false"
+              @load="onLoad"
+              @error="onLoad"
+            />
+            <div v-else class="track-img track-slot" />
+          </template>
         </div>
       </div>
-      <!-- 底部中间：序号 + 左右切换（Eagle 式） -->
+      <div v-if="loading || failed" class="load-status" role="status">{{ failed ? '原图加载失败' : '正在加载原图…' }}</div>
       <div class="pager">
-        <button class="page-btn" title="上一个 (←)" @click.stop="emit('navigate', -1)">‹</button>
+        <button class="page-btn" :disabled="!slots[0]" title="上一个 (←)" @click.stop="emit('navigate', -1)"><Icon name="chevronLeft" :size="17" /></button>
         <span class="page-index">{{ indexText }}</span>
-        <button class="page-btn" title="下一个 (→)" @click.stop="emit('navigate', 1)">›</button>
+        <button class="page-btn" :disabled="!slots[2]" title="下一个 (→)" @click.stop="emit('navigate', 1)"><Icon name="chevronRight" :size="17" /></button>
+        <button v-if="scale > 1" class="reset" title="恢复适应窗口" @click="gestures.reset">{{ Math.round(scale * 100) }}%</button>
       </div>
-      <button v-if="showClose" class="close" title="关闭 (Esc)" @click="emit('close')">×</button>
+      <button v-if="showClose" class="close" title="关闭 (Esc)" @click="emit('close')"><Icon name="close" :size="20" /></button>
     </div>
   </Teleport>
 </template>
@@ -238,9 +251,8 @@ function pointInImage(px: number, py: number): boolean {
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  /* Eagle 式：几乎不透明的磨砂玻璃覆盖底层界面 */
-  background: rgba(0, 0, 0, 0.85);
-  backdrop-filter: blur(24px);
+  background: rgb(12 12 14 / 96%);
+  -webkit-app-region: no-drag;
 }
 
 /* carousel：.swipe-track 只是视觉层（全屏定位承载轨道），手势统一落在 .gesture 上 */
@@ -292,33 +304,20 @@ function pointInImage(px: number, py: number): boolean {
   transition: transform 0.17s ease;
 }
 
-.zoom-layer {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  pointer-events: none;
-}
-
-.zoom-layer .image {
-  grid-area: 1 / 1;
-}
-
-.zoom-layer .image.pending {
-  opacity: 0;
-}
-
 .image {
-  max-width: 90vw;
-  max-height: 90vh;
-  object-fit: contain;
-  transform-origin: center;
-  user-select: none;
-  /* 纯视觉层：手势统一落在 .gesture 上 */
-  pointer-events: none;
+  z-index: 1;
 }
 
+@keyframes show-progress {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
 .load-status {
+  animation: show-progress 0.12s 0.25s both;
   position: absolute;
   bottom: 62px;
   left: 50%;
@@ -332,53 +331,51 @@ function pointInImage(px: number, py: number): boolean {
   pointer-events: none;
 }
 
-.close {
-  position: absolute;
-  top: 12px;
-  right: 16px;
-  width: 32px;
+.close,
+.page-btn,
+.reset {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  padding: 0 8px;
   border: none;
   background: transparent;
-  color: var(--fg-1);
-  font-size: 28px;
-  text-align: center;
+  color: #eee;
+  border-radius: 6px;
 }
-
+.close {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  width: 32px;
+  background: rgb(20 20 24 / 72%);
+}
+.page-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
 @media (hover: hover) {
-  .close:hover {
-    color: #fff;
-    background: transparent;
+  .overlay button:enabled:hover {
+    color: white;
+    background: var(--bg-3);
   }
 }
-
 .pager {
   position: absolute;
-  bottom: 14px;
+  bottom: 12px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 18px;
-  color: var(--fg-0);
+  padding: 3px;
+  gap: 6px;
+  border-radius: 9px;
+  background: rgb(26 26 29 / 88%);
+  border: 1px solid rgb(255 255 255 / 12%);
+  color: #eee;
+  font-variant-numeric: tabular-nums;
 }
-
-.page-btn {
-  border: none;
-  background: transparent;
-  color: var(--fg-1);
-  font-size: 22px;
-  padding: 2px 10px;
-}
-
-@media (hover: hover) {
-  .page-btn:hover {
-    color: #fff;
-    background: transparent;
-  }
-}
-
 .page-index {
-  font-size: 13px;
   min-width: 64px;
   text-align: center;
   user-select: none;

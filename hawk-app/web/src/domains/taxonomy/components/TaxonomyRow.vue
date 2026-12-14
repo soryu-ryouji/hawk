@@ -69,7 +69,7 @@ function lockMenuItems() {
 
 /** 右键：重命名/刷新缓存/删除（只读查看 viewer 无写操作菜单，整体不出） */
 function onContextMenu(e: MouseEvent) {
-  if (store.viewerMode) {
+  if (store.editLocked) {
     return;
   }
   menu.open(
@@ -106,7 +106,18 @@ function confirmDelete() {
 </script>
 
 <template>
-  <div class="tax-row" :class="{ active, 'drop-target': dropTarget }" :data-name="name" @click="onClick" @contextmenu.prevent.stop="onContextMenu">
+  <div
+    class="tax-row"
+    :title="name"
+    tabindex="0"
+    role="button"
+    @keydown.enter.prevent="onClick"
+    @keydown.space.prevent="onClick"
+    :class="{ active, 'drop-target': dropTarget }"
+    :data-name="name"
+    @click="onClick"
+    @contextmenu.prevent.stop="onContextMenu"
+  >
     <Icon :name="kind === 'category' ? 'category' : 'tag'" :size="13" />
     <span class="tax-name">{{ name }}</span>
     <Icon v-if="locked && !unlocked" name="lock" :size="12" class="tax-hidden" />
@@ -132,7 +143,9 @@ function confirmDelete() {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 4px 12px 4px 26px;
+  padding: 5px 8px 5px 20px;
+  border-radius: 5px;
+  margin-left: 6px;
   cursor: pointer;
   overflow: hidden;
 }

@@ -234,7 +234,7 @@ async function addReversePeerKey(target: LanPeer): Promise<{ keyId: string; prof
         peer_id: settings.peer_id,
         name: settings.name,
         library_name: settings.library_name,
-        urls: lanAddresses().map((ip) => 'http://' + ip + ':' + settings.peer_port),
+        urls: settings.peer_active_port ? lanAddresses().map((ip) => 'http://' + ip + ':' + settings.peer_active_port) : [],
         peer_key: key.access_key,
         target_library_id: settings.target_library_id,
       },

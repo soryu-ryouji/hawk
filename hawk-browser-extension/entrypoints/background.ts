@@ -57,9 +57,7 @@ async function recordUsage(id: string, path: string) {
 
 /** 目录按最近使用排序：用过的在前（最近优先），没用过的保持服务端顺序排在后面；每层都排 */
 function sortByLastUse(nodes: FolderNode[], usage: FolderUsage): FolderNode[] {
-  return nodes
-    .map((node) => ({ ...node, children: sortByLastUse(node.children, usage) }))
-    .sort((a, b) => (usage[b.path] ?? 0) - (usage[a.path] ?? 0));
+  return nodes.map((node) => ({ ...node, children: sortByLastUse(node.children, usage) })).sort((a, b) => (usage[b.path] ?? 0) - (usage[a.path] ?? 0));
 }
 
 /** 按最近使用排序后的文件夹树（拖拽保存面板展示用） */
@@ -72,7 +70,10 @@ async function getFolders(): Promise<FoldersResult> {
   if (foldersPending?.key === key) return foldersPending.promise;
   const promise = (async () => {
     const root = await fetchFolderList(target);
-    const folders = { ...root, children: sortByLastUse(root.children, await getUsage(key)) };
+    const folders = {
+      ...root,
+      children: sortByLastUse(root.children, await getUsage(key)),
+    };
     const at = Date.now();
     foldersCache = { key, folders, at };
     const result = { key, folders, targetLabel: target.label };
@@ -119,7 +120,9 @@ export default defineBackground(() => {
   ) {
     browser.webRequest.onBeforeSendHeaders.addListener(
       rewriteRefererFirefox,
-      { urls: REFERER_SITES.flatMap((site) => site.domains.map((d) => `*://*.${d}/*`)) },
+      {
+        urls: REFERER_SITES.flatMap((site) => site.domains.map((d) => `*://*.${d}/*`)),
+      },
       ['blocking', 'requestHeaders'],
     );
   }
@@ -127,8 +130,7 @@ export default defineBackground(() => {
   // 拖拽保存：content script 经消息转发图片地址 / 索取与新建文件夹
   browser.runtime.onMessage.addListener((message: unknown) => {
     if (isSaveMessage(message)) {
-      void saveImage(message.url, message.pageUrl, message.folderPath, message.targetId);
-      return;
+      return saveImage(message.url, message.pageUrl, message.folderPath, message.targetId, message.silent === true);
     }
     if (isMessageOfType(message, GET_FOLDERS_MESSAGE)) {
       // cacheOnly：面板首屏，只回上次的快照，不做网络请求
@@ -152,7 +154,14 @@ function isMessageOfType(message: unknown, type: string): boolean {
   return messageType(message) === type;
 }
 
-function isSaveMessage(message: unknown): message is { type: string; url: string; pageUrl?: string; folderPath?: string; targetId?: string } {
+function isSaveMessage(message: unknown): message is {
+  type: string;
+  url: string;
+  pageUrl?: string;
+  folderPath?: string;
+  targetId?: string;
+  silent?: boolean;
+} {
   return messageType(message) === SAVE_MESSAGE && typeof (message as { url?: unknown }).url === 'string';
 }
 
@@ -164,22 +173,32 @@ function isNotifyMessage(message: unknown): message is { type: string; message: 
   return messageType(message) === NOTIFY_MESSAGE && typeof (message as { message?: unknown }).message === 'string';
 }
 
-async function saveImage(srcUrl: string, pageUrl?: string, folderPath?: string, expected?: string) {
+async function saveImage(srcUrl: string, pageUrl?: string, folderPath?: string, expected?: string, silent = false) {
   try {
     const target = await currentTarget(expected);
     if (!srcUrl.startsWith('data:image/') && !/^https?:\/\//.test(srcUrl)) {
       throw new Error('不支持的图片地址');
     }
     await ensureRefererRewrite(srcUrl);
-    const res = await fetch(srcUrl, { credentials: 'omit' });
+    const res = await fetch(srcUrl, {
+      credentials: 'omit',
+      signal: AbortSignal.timeout(30_000),
+    });
     if (!res.ok) throw new Error('扩展下载失败：HTTP ' + res.status + '（' + new URL(srcUrl).host + '）');
-    await uploadItem(target, { file: await res.blob(), website: pageUrl, folder_path: folderPath });
+    await uploadItem(target, {
+      file: await res.blob(),
+      website: pageUrl,
+      folder_path: folderPath,
+    });
     if (folderPath) {
       void recordUsage(target.target_id, folderPath).catch(() => {});
     }
-    await notify(`已保存到 ${target.label}`);
+    if (!silent) await notify('已保存到 ' + target.label + (folderPath ? ' / ' + folderPath : '')).catch(() => {});
+    return {};
   } catch (e) {
-    await notify(`保存失败：${e instanceof Error ? e.message : String(e)}`);
+    const error = e instanceof Error ? e.message : String(e);
+    if (!silent) await notify('保存失败：' + error).catch(() => {});
+    return { error };
   }
 }
 
@@ -187,9 +206,7 @@ async function saveImage(srcUrl: string, pageUrl?: string, folderPath?: string, 
 // 部分图床校验 Referer（如 pixiv 的 i.pximg.net：非 pixiv 来源一律 403），而
 // service worker 的 fetch 无法设置跨源 Referer（fetch 规范禁止），只能经请求头
 // 改写 API 补上。遇到新防盗链站点往表里加一行即可。
-const REFERER_SITES: { domains: string[]; referer: string }[] = [
-  { domains: ['pximg.net'], referer: 'https://www.pixiv.net/' },
-];
+const REFERER_SITES: { domains: string[]; referer: string }[] = [{ domains: ['pximg.net'], referer: 'https://www.pixiv.net/' }];
 
 /** url 命中站点表时返回对应改写规则 */
 function refererRewriteFor(url: string): { domains: string[]; referer: string } | undefined {
@@ -209,14 +226,20 @@ function installRefererRulesDnr(): Promise<void> {
   const rules: Browser.declarativeNetRequest.Rule[] = REFERER_SITES.map((site, i) => ({
     id: DNR_RULE_BASE + i,
     priority: 1,
-    condition: { requestDomains: site.domains, resourceTypes: ['xmlhttprequest'] },
+    condition: {
+      requestDomains: site.domains,
+      resourceTypes: ['xmlhttprequest'],
+    },
     action: {
       type: 'modifyHeaders',
       requestHeaders: [{ header: 'Referer', operation: 'set', value: site.referer }],
     },
   }));
   refererRulesInstalled ??= browser.declarativeNetRequest
-    .updateSessionRules({ removeRuleIds: rules.map((r) => r.id), addRules: rules })
+    .updateSessionRules({
+      removeRuleIds: rules.map((r) => r.id),
+      addRules: rules,
+    })
     .catch((e: unknown) => {
       refererRulesInstalled = null; // 失败不缓存，下次保存重试
       throw e;

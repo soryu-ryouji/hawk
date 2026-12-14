@@ -11,7 +11,7 @@ import {
   itemKey,
   locationSetChangedOf,
   mergeDetailOnUpdate,
-  nextSelection,
+  nextSelection as select,
   patchSkeletonOnUpdate,
   resolveSort,
   sameNameSet,
@@ -143,6 +143,8 @@ describe('nextSelection', () => {
     { id: 'e', path: 'e.png' },
   ];
   const k = (id: string, path: string) => itemKey(id, path);
+  const nextSelection = (items: typeof skeleton, keys: string[], key: string, mod?: 'range' | 'toggle') =>
+    select(items, keys, key, mod, (id) => items.findIndex((i) => k(i.id, i.path) === id));
 
   it('默认单选替换', () => {
     expect(nextSelection(skeleton, [k('a', 'a.png'), k('b', 'b.png')], k('x', 'c.png'))).toEqual([k('x', 'c.png')]);
@@ -215,7 +217,11 @@ describe('commonFoldersOf', () => {
 
 describe('commonStarOf', () => {
   it('全同分返回该分；混分/空选/无骨架返回 null', () => {
-    const skeleton = [skel('a', '1.png', { star: 3 }), skel('b', '2.png', { star: 3 }), skel('c', '3.png', { star: 5 })];
+    const skeleton = new Map([
+      [itemKey('a', '1.png'), { star: 3 }],
+      [itemKey('b', '2.png'), { star: 3 }],
+      [itemKey('c', '3.png'), { star: 5 }],
+    ]);
     expect(commonStarOf([itemKey('a', '1.png'), itemKey('b', '2.png')], skeleton)).toBe(3);
     expect(commonStarOf([itemKey('a', '1.png'), itemKey('c', '3.png')], skeleton)).toBeNull();
     expect(commonStarOf([], skeleton)).toBeNull();
@@ -225,8 +231,8 @@ describe('commonStarOf', () => {
 describe('selectionTotalSize', () => {
   it('按条目 key 累加骨架 size；未命中按 0', () => {
     const sizes = new Map([
-      [itemKey('x', 'a.png'), 100],
-      [itemKey('x', 'b.png'), 200],
+      [itemKey('x', 'a.png'), { size: 100 }],
+      [itemKey('x', 'b.png'), { size: 200 }],
     ]);
     expect(selectionTotalSize([itemKey('x', 'a.png'), itemKey('x', 'b.png')], sizes)).toBe(300);
     expect(selectionTotalSize([itemKey('x', 'a.png'), itemKey('ghost', 'g.png')], sizes)).toBe(100);

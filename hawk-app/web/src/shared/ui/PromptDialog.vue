@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import type { Directive } from 'vue';
+import SuggestionInput from './SuggestionInput.vue';
 
 const props = defineProps<{
   title: string;
@@ -14,12 +14,14 @@ const emit = defineEmits<{ confirm: [value: string]; cancel: [] }>();
 
 // 预填默认值（重命名场景）：对话框每次条件渲染重建，取一次初值即可
 const text = ref(props.defaultValue ?? '');
-const listId = `dl-${Math.random().toString(36).slice(2)}`;
 // 提交守卫：Enter 按键重复（auto-repeat）在父组件即除对话框前可能多次触发 confirm
 let submitted = false;
 
-const vFocus: Directive<HTMLElement> = {
-  mounted: (el) => el.focus(),
+const vFocus = {
+  mounted(el: HTMLInputElement) {
+    el.focus();
+    el.select();
+  },
 };
 
 function confirm() {
@@ -45,19 +47,17 @@ function onMaskClick(): void {
 <template>
   <Teleport to="body">
     <div class="mask" @click.self="onMaskClick">
-      <div class="dialog">
+      <div class="dialog" role="dialog" aria-modal="true" :aria-label="title" @keydown.esc.stop="!$event.isComposing && emit('cancel')">
         <div class="title">{{ title }}</div>
-        <input
+        <SuggestionInput
+          v-if="suggestions"
           v-model="text"
-          v-focus
-          :list="suggestions?.length ? listId : undefined"
-          :placeholder="placeholder ?? ''"
-          @keydown.enter="confirm"
-          @keydown.esc="emit('cancel')"
+          :options="suggestions"
+          :placeholder="placeholder ?? title"
+          @confirm="confirm"
+          @cancel="emit('cancel')"
         />
-        <datalist v-if="suggestions?.length" :id="listId">
-          <option v-for="s in suggestions" :key="s" :value="s" />
-        </datalist>
+        <input v-else v-model="text" v-focus :placeholder="placeholder ?? ''" @keydown.enter="!$event.isComposing && confirm()" />
         <div class="actions">
           <button @click="emit('cancel')">取消</button>
           <button class="primary" @click="confirm">确定</button>
@@ -79,7 +79,9 @@ function onMaskClick(): void {
 }
 
 .dialog {
-  width: 320px;
+  width: min(360px, 92vw);
+  max-height: 88vh;
+  overflow-y: auto;
   padding: 16px;
   border-radius: 8px;
   background: var(--bg-2);

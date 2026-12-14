@@ -1,89 +1,112 @@
-/* 弹窗（popup）样式：浅色简约，扁平单列。
-   底色用白色是有意的：浏览器弹窗在 Windows 上由系统绘制 1px 边框与圆角阴影，
-   页面盖不住那圈边线——深色内容会在四周留下一条白缝，白底让边线与页面同色即不可见。
-   html 与 body 都要铺底色（内容比视口短时露出的是画布颜色）。 */
-html {
-  color-scheme: light;
-  background: #fff;
-}
-
 body {
   margin: 0;
-  min-width: 300px;
-  background: #fff;
-  color: #1f2328;
-  font: 13px/1.5 system-ui, 'Segoe UI', 'Microsoft YaHei', sans-serif;
-  overflow-x: hidden;
+  color-scheme: dark;
+  background: #242426;
+  color: #ececef;
+  font:
+    13px/1.55 system-ui,
+    'Microsoft YaHei',
+    sans-serif;
 }
-
 main {
-  padding: 12px 14px 12px;
+  width: 284px;
+  padding: 16px;
 }
-
-/* ---- 头部：品牌 + 状态（圆点 + 短文案，超长省略） ---- */
-.head {
+header,
+label {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-
-.brand {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-
-.status {
-  margin-left: auto;
-  display: inline-flex;
   align-items: center;
-  gap: 5px;
-  min-width: 0;
-  overflow: hidden;
-  font-size: 12px;
-  color: #6b7280;
-  white-space: nowrap;
+  gap: 8px;
 }
-
-.status::before {
-  content: '';
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
+header {
+  font-size: 16px;
+  font-weight: 650;
 }
-
-.status-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.status[data-kind='ok'] {
-  color: #1a7f37;
-}
-
-.status[data-kind='err'] {
-  color: #cf222e;
-}
-
 button {
-  width: 100%;
-  box-sizing: border-box;
-  max-width: 100%;
-  padding: 6px 12px;
-  border: 1px solid #d0d7de;
-  border-radius: 6px;
-  background: #f6f7f9;
-  color: #1f2328;
-  font-size: 13px;
+  border: 0;
+  font: inherit;
   cursor: pointer;
+  color: inherit;
+  border-radius: 6px;
+  padding: 7px 10px;
 }
-
-.hint {
-  margin: 0 0 10px;
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button:enabled:hover {
+  filter: brightness(1.12);
+}
+#check {
+  background: #37373a;
+  margin-left: auto;
   font-size: 12px;
-  line-height: 1.5;
-  color: #6b7280;
+  font-weight: 400;
+  padding: 4px 8px;
+}
+#status {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  word-break: break-all;
+}
+#status::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: #aaa;
+}
+#status[data-kind='ok']::before {
+  background: #72d39c;
+}
+#status[data-kind='err']::before {
+  background: #ff847a;
+}
+#collect {
+  background: #356cdb;
+  width: 100%;
+  margin-bottom: 14px;
+  font-weight: 600;
+}
+#error {
+  color: #ffaba4;
+}
+label {
+  justify-content: space-between;
+  padding: 9px 0;
+  cursor: pointer;
+  border-top: 1px solid #38383c;
+}
+input {
+  appearance: none;
+  border: 0;
+  width: 30px;
+  height: 18px;
+  background: #515154;
+  border-radius: 12px;
+  cursor: pointer;
+  margin: 0;
+  padding: 3px;
+}
+input::before {
+  content: '';
+  display: block;
+  width: 12px;
+  height: 12px;
+  background: white;
+  border-radius: 50%;
+  transition: transform 0.12s;
+}
+input:checked {
+  background: #427ce9;
+}
+input:checked::before {
+  transform: translateX(12px);
+}
+.hint {
+  color: #aeafb6;
+  font-size: 12px;
+  margin: 2px 0;
 }

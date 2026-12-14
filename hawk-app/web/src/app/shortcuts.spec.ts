@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { mount } from '@vue/test-utils';
-import { defineComponent, h } from 'vue';
+import { defineComponent, h, useTemplateRef } from 'vue';
 
 const apiMocks = vi.hoisted(() => ({
   itemDelete: vi.fn((_id: string, _path?: string): Promise<void> => Promise.resolve()),
@@ -10,6 +10,7 @@ const apiMocks = vi.hoisted(() => ({
 }));
 vi.mock('@/shared/api/endpoints', () => ({ api: apiMocks }));
 
+import { useContextMenu } from '@/shared/composables/useContextMenu';
 import { useShortcuts } from './shortcuts';
 import { itemKey, useLibraryStore } from '@/domains/library';
 import { usePreviewStore } from '@/domains/preview';
@@ -17,7 +18,7 @@ import type { Item, SkeletonItem } from '@/shared/types';
 
 const ShortcutHost = defineComponent({
   setup() {
-    useShortcuts();
+    useShortcuts(useTemplateRef('grid'));
     return () => h('div');
   },
 });
@@ -69,6 +70,34 @@ afterEach(() => {
 });
 
 describe('预览快捷键', () => {
+  it('Esc 逐层关闭菜单、预览、选择，弹窗或菜单内的 Delete 不删除素材', () => {
+    const store = useLibraryStore();
+    const preview = usePreviewStore();
+    const menu = useContextMenu();
+    const item = fixture('a');
+    const key = itemKey(item.id, item.path);
+    store.skeleton = [skeleton(item)];
+    store.details.set(key, item);
+    const wrapper = mount(ShortcutHost, { attachTo: document.body });
+    preview.openPreview(key);
+    menu.open([], new MouseEvent('contextmenu'));
+    press('Delete');
+    press('Escape');
+    expect(menu.state.visible).toBe(false);
+    expect(preview.previewId).toBe(key);
+    press('Escape');
+    expect(preview.previewId).toBeNull();
+    expect(store.selection).toEqual([key]);
+    const dialog = document.createElement('div');
+    dialog.setAttribute('aria-modal', 'true');
+    document.body.append(dialog);
+    press('Delete');
+    expect(apiMocks.itemDelete).not.toHaveBeenCalled();
+    dialog.remove();
+    press('Escape');
+    expect(store.selection).toEqual([]);
+    wrapper.unmount();
+  });
   it('左右切换同步网格选择，Delete 删除当前预览并显示下一张', async () => {
     const store = useLibraryStore();
     const preview = usePreviewStore();

@@ -6,49 +6,66 @@ import { useLibraryStore } from '@/domains/library';
 import { restoreSelected, trashSelected } from '@/domains/library';
 import { usePreviewStore } from '@/domains/preview';
 import { useContextMenu } from '@/shared/composables/useContextMenu';
-import { gridNavRows, markKeyboardNavScroll, moveGridSelection } from '@/domains/library';
-import { itemKey } from '@/domains/library';
+import type { Ref } from 'vue';
+import type { ItemGrid } from '@/domains/library';
 import { copyImageToClipboard } from '@/shared/lib/clipboard';
 
-export function useShortcuts() {
+export function useShortcuts(grid: Readonly<Ref<InstanceType<typeof ItemGrid> | null>>) {
   const store = useLibraryStore();
   const preview = usePreviewStore();
   const menu = useContextMenu();
 
   useEventListener(window, 'keydown', (e: KeyboardEvent) => {
-    const target = e.target as HTMLElement | null;
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+    if (e.defaultPrevented || e.isComposing || preview.editorTarget) return;
+    if (menu.state.visible) {
+      if (e.key === 'Escape') menu.close();
       return;
     }
-
-    // 图片编辑窗口打开时接管全部按键(窗口自带 Esc/关闭逻辑),全局快捷键一律让行——
-    // 否则 Esc 会关掉底层预览、Delete 会删掉正在编辑的素材
-    if (preview.editorTarget) {
-      return;
-    }
-
-    if (e.key === 'Escape') {
-      if (preview.previewId) {
-        preview.closePreview();
-      } else {
-        menu.close();
+    // 即使焦点还在底层页面，也不让 Delete、全选等穿透对话框。
+    if (document.querySelector('[aria-modal="true"], body > .mask, .drawer-scrim, .mobile-search-mask')) return;
+    if (!preview.previewId && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+      if (e.key.toLowerCase() === 'f' || e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        const field = [...document.querySelectorAll<HTMLInputElement>('.search-box input')].find((el) => el.getClientRects().length);
+        if (field) {
+          field.focus();
+          field.select();
+        } else document.querySelector<HTMLButtonElement>('.mobile-search-btn')?.click();
+        return;
       }
+      if (e.key === ',') {
+        e.preventDefault();
+        document.querySelector<HTMLButtonElement>('.settings-btn')?.click();
+        return;
+      }
+    }
+    if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest('input, textarea, select'))) return;
+
+    if (grid.value?.selecting) {
+      if (e.key === 'Escape') grid.value.cancelMarquee();
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (preview.previewId) preview.closePreview();
+      else store.clearSelection();
       return;
     }
 
     if (e.key === ' ') {
-      e.preventDefault(); // 阻止页面滚动
+      if (e.target instanceof Element && e.target.closest('button:focus-visible, [role="button"]:focus-visible')) return;
+      e.preventDefault();
+      if (e.repeat) return;
       if (preview.previewId) {
         preview.closePreview();
-      } else if (store.primarySelected) {
-        preview.openPreview(itemKey(store.primarySelected.id, store.primarySelected.path));
+      } else if (store.activeKey) {
+        preview.openPreview(store.activeKey);
       }
       return;
     }
 
     if (e.key === 'Delete' || e.key === 'Backspace') {
       // 只读查看（局域网 viewer）与远端受限写：编辑类快捷键禁用
-      if (store.editLocked) {
+      if (store.editLocked || e.repeat) {
         return;
       }
       if (preview.previewId) {
@@ -75,7 +92,7 @@ export function useShortcuts() {
 
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
       e.preventDefault();
-      if (!e.repeat) {
+      if (!preview.previewId && !e.repeat) {
         // 按住不放时 keydown 自动重复：全选幂等，重复触发只是白重建选择集
         store.selectAll();
       }
@@ -91,16 +108,11 @@ export function useShortcuts() {
       return;
     }
 
-    if (e.key.startsWith('Arrow')) {
+    if (e.key.startsWith('Arrow') && !e.altKey && !e.metaKey && !e.ctrlKey) {
       e.preventDefault();
       const dx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
       const dy = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
-      const next = moveGridSelection(gridNavRows.value, store.primarySelected ? itemKey(store.primarySelected.id, store.primarySelected.path) : null, dx, dy);
-      if (next) {
-        // 仅键盘导航允许触发「滚动到选中项」（ItemGrid 的 watcher 消费此标记）
-        markKeyboardNavScroll();
-        store.select(next);
-      }
+      grid.value?.navigate(dx, dy, e.shiftKey);
     }
   });
 }

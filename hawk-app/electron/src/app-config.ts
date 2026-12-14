@@ -21,6 +21,7 @@ interface AppConfig {
   closeAction?: CloseAction;
   /** 本地 daemon 的 API 端口（默认 27371）：严格绑定，被占用由壳层询问用户换端口 */
   apiPort?: number;
+  integrationEnabled?: boolean;
 }
 
 export interface LibraryList {
@@ -50,9 +51,10 @@ export const API_PORT_RANGE: readonly [number, number] = [27371, 27400];
 
 /** 配置默认值（唯一事实源：文件缺失落盘从这里序列化，读取回退也从这里兜底；
  *  有默认值的字段在此声明为必填，新增/调整字段只改 AppConfig 与此处，无独立模板文本可漂移） */
-const DEFAULT_CONFIG: Readonly<{ updateChannel: UpdateChannel; closeAction: CloseAction }> = {
+const DEFAULT_CONFIG: Readonly<{ updateChannel: UpdateChannel; closeAction: CloseAction; integrationEnabled: boolean }> = {
   updateChannel: 'stable',
   closeAction: 'exit',
+  integrationEnabled: true,
 };
 
 /** 确保配置文件存在：缺失即把默认值序列化落盘，已存在则不动（不覆盖手改）。
@@ -106,6 +108,10 @@ export function writeConfig(patch: Partial<AppConfig>): void {
   fs.mkdirSync(CONFIG_DIR, { recursive: true });
   fs.writeFileSync(CONFIG_FILE, stringify(pruneUndefined({ ...readConfig(), ...patch })));
   tightenConfigPermissions();
+}
+
+export function integrationEnabled() {
+  return readConfig().integrationEnabled ?? DEFAULT_CONFIG.integrationEnabled;
 }
 
 /** 更新通道偏好（config.toml 持久化；未设置/损坏回退默认值） */

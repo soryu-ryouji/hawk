@@ -1,0 +1,117 @@
+:host {
+  all: initial;
+}
+dialog {
+  color-scheme: dark;
+  color: #eee;
+  background: #252527;
+  border: 1px solid #434349;
+  border-radius: 12px;
+  width: min(780px, 91vw);
+  padding: 0;
+  box-shadow: 0 14px 64px #0008;
+  font:
+    13px/1.5 system-ui,
+    'Microsoft YaHei',
+    sans-serif;
+}
+dialog[open] {
+  display: flex;
+  flex-direction: column;
+  max-height: 88vh;
+}
+dialog::backdrop {
+  background: #101014aa;
+}
+header,
+footer,
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 18px;
+  flex: none;
+}
+strong {
+  font-size: 15px;
+}
+header,
+footer {
+  background: #2c2c2e;
+  justify-content: space-between;
+}
+button,
+select {
+  color: inherit;
+  background: #38383e;
+  border: 1px solid transparent;
+  padding: 6px 11px;
+  border-radius: 6px;
+  cursor: pointer;
+  font: inherit;
+}
+button:hover {
+  border-color: #81838b;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.close {
+  font-size: 20px;
+  background: transparent;
+  line-height: 1;
+}
+.count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.images {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(130px, 100%), 1fr));
+  gap: 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 18px;
+  min-height: 0;
+}
+.images button {
+  padding: 3px 3px 5px;
+  font-size: 12px;
+  background: #202022;
+  overflow: hidden;
+}
+.images img {
+  display: block;
+  width: 100%;
+  height: 118px;
+  object-fit: contain;
+  margin-bottom: 5px;
+  border-radius: 4px;
+}
+.images button[aria-pressed='true'] {
+  background: #344667;
+  border-color: #669bff;
+}
+p {
+  margin: 0;
+  padding: 12px 18px;
+  color: #c4c5ca;
+  overflow-wrap: anywhere;
+}
+select {
+  min-width: 0;
+  max-width: 70%;
+}
+.save {
+  background: #346ad9;
+  font-weight: 600;
+  white-space: nowrap;
+}
+@media (max-width: 480px) {
+  .toolbar,
+  footer {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}

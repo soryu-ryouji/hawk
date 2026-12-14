@@ -1,16 +1,14 @@
-// 拖拽保存（Eagle 式）：按住图片拖过阈值后，面板锚定在当前指针处向右下展开，左侧大投放区正好压在指针下——
-// 面板出现即可松手存入根目录；右移可投入具体文件夹（按最近使用排序）。
-// 面板内容：
-//   1. 文件夹列表：只显示根目录下的直接子文件夹，不展开层级——拖拽期间 click 被浏览器抑制，
-//      展开项无法收起，干脆不做层级；
-//   2. 「＋ 新建文件夹」投放区：把图片拖到上面 → 命名 → 创建文件夹并把图片存入；平时点击也可只建文件夹。
-// 投到左侧面板存入根目录；Esc 取消。
+// 拖过阈值后在指针下方显示根目录投放区，文件夹列表根据窗口空间决定展开方向。
+// 只在拖动图片时创建界面。目录和输入控件放在关闭的 Shadow DOM 中，避免网页样式和选择器干扰。
 // 原生拖拽残影是大图的不透明拷贝，会盖住面板文字 → dragstart 时用 setDragImage 换成小尺寸、半透明轻虚化的缩略图。
 // 缩略图从原图同步绘制到 canvas：新建 <img> 再去加载同一 URL 在 dragstart 时往往还没解码，元素只有边框大小（残影只剩几个像素）。
 // content script 只负责交互与转发，实际保存/查询/新建经消息交给 background（content script 直连本机服务 会受 CORS 限制）。
 // 面板首屏用 background 存在 storage.local 的目录快照先画，再等实时请求替换：
 // MV3 后台空闲 30 秒即被回收，内存缓存活不过一次间隔，落盘的快照避免了每次拖拽都要等一轮网络。
 import { browser } from 'wxt/browser';
+import { collectPage, foldersInTree, type FolderView } from '../lib/collect';
+import { dragEnabled, quickSave } from '../lib/preferences';
+import type { FolderNode as TreeNode } from '../lib/api';
 
 const SAVE_MESSAGE = 'hawk:save-image';
 const GET_FOLDERS_MESSAGE = 'hawk:get-folders';
@@ -19,26 +17,14 @@ const NOTIFY_MESSAGE = 'hawk:notify';
 
 /** 拖过多少像素后浮出保存面板：面板出现后指针就落在保存区上，误触发会直接入库，阈值要比一般拖拽更大 */
 const DRAG_THRESHOLD = 80;
-/** Eagle 式锚定：面板出现时指针落在左侧大投放区内（松手即保存到根目录）。
- *  锚定偏移与 .hawk-drop-panel 的内边距 / .hawk-drop-zone 的宽度保持一致 */
-const ANCHOR_PAD = 14;
-const ZONE_WIDTH = 220;
-const ANCHOR_INSET_X = 40; // 指针距区块左内缘
-const ANCHOR_INSET_Y = 12; // 指针距区块顶内缘
 /** 拖拽残影缩略图的最大宽高（px） */
 const DRAG_THUMB_MAX = 120;
-
-/** 文件夹树节点（get-folders 消息返回，已按最近使用排序） */
-interface TreeNode {
-  path: string;
-  name: string;
-  children: TreeNode[];
-}
 
 const FOLDER_ICON =
   '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
   '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
 
+let surface: ShadowRoot | null = null;
 let panel: HTMLDivElement | null = null;
 let draggedSrc: string | null = null;
 /** setDragImage 的快照源元素（离屏渲染的小缩略图）；浏览器在 dragstart 之后才截图，须保留到拖拽结束 */
@@ -46,20 +32,71 @@ let dragThumb: HTMLDivElement | null = null;
 let startX = 0;
 let startY = 0;
 let dragging = false;
-let cancelled = false;
 /** 投到「新建文件夹」区块后待保存的图片（命名模式期间面板保留） */
-let pendingSave: { url: string; pageUrl: string } | null = null;
+let pendingSave: { url: string; pageUrl: string; targetId?: string } | null = null;
 /** 本次面板的实时目录是否已到：到了之后首屏快照不再回填，避免旧数据盖掉新数据 */
 let foldersLoaded = false;
-let namingTarget: string | undefined;
 
 export default defineContentScript({
   matches: ['http://*/*', 'https://*/*'],
   allFrames: true, // iframe 里的图片也能拖：面板出现在图片所在的文档内
-  main() {
-    injectStyles();
-    document.addEventListener('dragstart', onDragStart, true);
-    document.addEventListener('dragover', onDragOver, true); // HTML5 拖拽期间只有 dragover 能持续拿到指针位置
+  async main(ctx) {
+    const [drag, quick] = await Promise.all([dragEnabled.getValue(), quickSave.getValue()]);
+    let dragOn = drag;
+    let quickOn = quick;
+    ctx.onInvalidated(
+      dragEnabled.watch((value) => {
+        dragOn = value;
+        if (!value) cancelNaming();
+      }),
+    );
+    ctx.onInvalidated(
+      quickSave.watch((value) => {
+        quickOn = value;
+      }),
+    );
+    browser.runtime.onMessage.addListener((message: unknown) => {
+      if (
+        typeof message !== 'object' ||
+        !message ||
+        !('type' in message) ||
+        message.type !== 'hawk:collect-page' ||
+        !('targetId' in message) ||
+        typeof message.targetId !== 'string'
+      )
+        return;
+      collectPage(message.targetId);
+      return Promise.resolve(true);
+    });
+    ctx.onInvalidated(cancelNaming);
+    ctx.addEventListener(
+      document,
+      'contextmenu',
+      (e) => {
+        if (!quickOn || !e.isTrusted || !e.altKey || e.button !== 2) return;
+        const img = e.composedPath().find((el) => el instanceof HTMLImageElement);
+        if (!(img instanceof HTMLImageElement)) return;
+        const url = img.currentSrc || img.src;
+        if (!url) return;
+        e.preventDefault();
+        e.stopPropagation();
+        void browser.runtime.sendMessage({
+          type: SAVE_MESSAGE,
+          url,
+          pageUrl: location.href,
+        });
+      },
+      { capture: true },
+    );
+    ctx.addEventListener(
+      document,
+      'dragstart',
+      (e) => {
+        if (dragOn && e.isTrusted) onDragStart(e);
+      },
+      { capture: true },
+    );
+    ctx.addEventListener(document, 'dragover', onDragOver, { capture: true });
   },
 });
 
@@ -69,7 +106,12 @@ function onDragStart(e: DragEvent) {
   if (!img || !src) {
     return; // 非图片拖拽（文本、链接等）不介入
   }
-  cleanup();
+  cancelNaming();
+  const host = document.createElement('div');
+  host.style.setProperty('all', 'initial', 'important');
+  surface = host.attachShadow({ mode: 'closed' });
+  injectStyles(surface);
+  document.documentElement.appendChild(host);
   draggedSrc = src;
   setDragThumbnail(e, img);
   startX = e.clientX;
@@ -119,18 +161,24 @@ function setDragThumbnail(e: DragEvent, source: HTMLImageElement) {
     fallback.height = height;
     thumb.appendChild(fallback);
   }
-  document.documentElement.appendChild(thumb);
+  surface?.appendChild(thumb);
   e.dataTransfer.setDragImage(thumb, Math.round(width / 2), Math.round(height / 2)); // 指针落在缩略图中心
   dragThumb = thumb;
 }
 
 /** 缩略图尺寸：按原图固有尺寸等比缩到 DRAG_THUMB_MAX 以内，小图不放大 */
-function thumbnailSize(source: HTMLImageElement): { width: number; height: number } {
+function thumbnailSize(source: HTMLImageElement): {
+  width: number;
+  height: number;
+} {
   const rect = source.getBoundingClientRect();
   const w = source.naturalWidth || rect.width || DRAG_THUMB_MAX;
   const h = source.naturalHeight || rect.height || DRAG_THUMB_MAX;
   const scale = Math.min(1, DRAG_THUMB_MAX / Math.max(w, h));
-  return { width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)) };
+  return {
+    width: Math.max(1, Math.round(w * scale)),
+    height: Math.max(1, Math.round(h * scale)),
+  };
 }
 
 function removeDragThumbnail() {
@@ -139,7 +187,7 @@ function removeDragThumbnail() {
 }
 
 function onDragOver(e: DragEvent) {
-  if (!dragging || panel || cancelled) {
+  if (!dragging || panel || !e.isTrusted) {
     return;
   }
   const dx = e.clientX - startX;
@@ -149,23 +197,16 @@ function onDragOver(e: DragEvent) {
   }
 }
 
-/** Eagle 式锚定：面板自指针处向右下展开，让指针落进左侧大投放区（距区块左内缘 ANCHOR_INSET_X、
- *  顶内缘 ANCHOR_INSET_Y）——出现即可松手保存到根目录；贴近视口边缘时逐轴翻转，指针始终保持在区块内 */
-function positionPanel(x: number, y: number, w: number, h: number): { left: string; top: string } {
-  const MARGIN = 8;
-  let left = x - ANCHOR_PAD - ANCHOR_INSET_X;
-  let top = y - ANCHOR_PAD - ANCHOR_INSET_Y;
-  left = Math.min(Math.max(left, MARGIN), window.innerWidth - w - MARGIN);
-  // 近右缘被钳制后指针滑到区块右侧 → 翻到指针左侧展开（指针改落在区块右内缘处）
-  if (x > left + ANCHOR_PAD + ZONE_WIDTH) {
-    left = Math.max(x - ANCHOR_PAD - ZONE_WIDTH + ANCHOR_INSET_X, MARGIN);
-  }
-  top = Math.min(Math.max(top, MARGIN), window.innerHeight - h - MARGIN);
-  // 近下缘被钳制后指针落到面板之外 → 翻到指针上方展开（指针改落在区块底内缘处）
-  if (y > top + h) {
-    top = Math.max(y + ANCHOR_PAD + ANCHOR_INSET_Y - h, MARGIN);
-  }
-  return { left: `${left}px`, top: `${top}px` };
+// 靠右时交换两栏顺序，锚点仍落在根目录区，目录列表不会被挤出视口。
+function positionPanel(el: HTMLElement, x: number, y: number) {
+  const margin = 8;
+  const width = el.offsetWidth;
+  const height = el.offsetHeight;
+  const flip = x > window.innerWidth / 2;
+  if (flip) el.style.flexDirection = 'row-reverse';
+  const left = flip ? x - width + 52 : x - 52;
+  el.style.left = Math.max(margin, Math.min(left, window.innerWidth - width - margin)) + 'px';
+  el.style.top = Math.max(margin, Math.min(y - 36, window.innerHeight - height - margin)) + 'px';
 }
 
 function showPanel(x: number, y: number) {
@@ -185,7 +226,7 @@ function showPanel(x: number, y: number) {
       <div class="hawk-drop-rows">
         <div class="hawk-drop-hint">加载中…</div>
       </div>
-      <div class="hawk-drop-create" title="拖入图片：新建文件夹并保存；点击：仅新建文件夹">
+      <div class="hawk-drop-create" title="拖入图片以新建文件夹并保存">
         <span class="hawk-drop-create-label">＋ 新建文件夹</span>
         <small>拖入图片即建文件夹并保存</small>
       </div>
@@ -193,17 +234,10 @@ function showPanel(x: number, y: number) {
   makeDroppable(panel.querySelector('.hawk-drop-zone')!, { folderPath: '' }); // 空串 = 存根目录
   const createBlock = panel.querySelector<HTMLElement>('.hawk-drop-create')!;
   makeDroppable(createBlock, {}); // folderPath 缺省 = 进入命名模式（新建文件夹并保存）
-  createBlock.addEventListener('click', () => {
-    if (!dragging) {
-      enterNamingMode(); // 非拖拽时点击 = 只建文件夹
-    }
-  });
-  document.documentElement.appendChild(panel);
+  surface?.appendChild(panel);
 
   // 量出实际尺寸后锚定到指针处，再显示
-  const pos = positionPanel(x, y, panel.offsetWidth, panel.offsetHeight);
-  panel.style.left = pos.left;
-  panel.style.top = pos.top;
+  positionPanel(panel, x, y);
   panel.style.visibility = '';
 
   // 先画上次的目录占位，再拉这次的实时目录替换
@@ -216,12 +250,11 @@ function showPanel(x: number, y: number) {
 }
 
 /** 本页上次画出来的目录：同一页里再拖同步就能画出来，不必等后台（service worker 可能已休眠） */
-type FolderView = { folders: TreeNode; targetLabel: string; key: string };
 let lastFolders: FolderView | null = null;
 
 async function paintCachedFolders() {
   const owner = panel;
-  const cached = await browser.runtime.sendMessage({ type: GET_FOLDERS_MESSAGE, cacheOnly: true }).catch(() => null) as FolderView | null;
+  const cached = (await browser.runtime.sendMessage({ type: GET_FOLDERS_MESSAGE, cacheOnly: true }).catch(() => null)) as FolderView | null;
   if (cached && panel === owner && !foldersLoaded) applyFolders(cached);
 }
 
@@ -230,13 +263,18 @@ async function loadFolders() {
   const rows = owner?.querySelector<HTMLElement>('.hawk-drop-rows');
   if (!owner || !rows) return;
   try {
-    const data = await browser.runtime.sendMessage({ type: GET_FOLDERS_MESSAGE }) as FolderView;
+    const data = (await browser.runtime.sendMessage({
+      type: GET_FOLDERS_MESSAGE,
+    })) as FolderView;
     if (panel !== owner) return;
     foldersLoaded = true;
     applyFolders(data);
   } catch (e) {
     if (panel !== owner) return;
     foldersLoaded = true;
+    lastFolders = null;
+    const target = owner.querySelector('.hawk-drop-target');
+    if (target) target.textContent = '未连接';
     const reason = e instanceof Error ? e.message : String(e);
     rows.innerHTML = `<div class="hawk-drop-hint">${escapeHtml(reason || '加载失败')}</div>`;
   }
@@ -246,11 +284,13 @@ function applyFolders(data: FolderView) {
   if (!panel || panel.querySelector('.hawk-drop-naming')) return;
   const target = panel.querySelector<HTMLElement>('.hawk-drop-target');
   if (target) target.textContent = `${data.targetLabel} · 根目录`;
+  const rows = panel.querySelector<HTMLElement>('.hawk-drop-rows')!;
+  const scrollTop = rows.scrollTop;
   renderFolders(data.folders);
+  rows.scrollTop = scrollTop;
   lastFolders = data;
 }
 
-/** 渲染文件夹列表：只显示根目录下的直接子文件夹（不做层级展开，见文件头注释；已按最近使用排序） */
 function renderFolders(tree: TreeNode) {
   if (!panel) {
     return;
@@ -261,16 +301,16 @@ function renderFolders(tree: TreeNode) {
     rows.innerHTML = '<div class="hawk-drop-hint">（暂无文件夹）</div>';
     return;
   }
-  for (const node of tree.children) {
-    rows.appendChild(makeTreeRow(node));
-  }
+  const fragment = document.createDocumentFragment();
+  for (const node of foldersInTree(tree)) fragment.appendChild(makeTreeRow(node));
+  rows.appendChild(fragment);
 }
 
 function makeTreeRow(node: TreeNode): HTMLElement {
   const row = document.createElement('div');
   row.className = 'hawk-drop-row';
   row.title = node.path;
-  row.insertAdjacentHTML('beforeend', `${FOLDER_ICON}<span class="hawk-drop-row-name">${escapeHtml(node.name)}</span>`);
+  row.insertAdjacentHTML('beforeend', `${FOLDER_ICON}<span class="hawk-drop-row-name">${escapeHtml(node.path)}</span>`);
   makeDroppable(row, { folderPath: node.path });
   return row;
 }
@@ -285,22 +325,23 @@ function enterNamingMode() {
   if (!panel || !block || block.querySelector('input')) {
     return;
   }
-  namingTarget = lastFolders?.key;
   block.classList.add('hawk-drop-naming');
   block.innerHTML = '';
   const input = document.createElement('input');
   input.className = 'hawk-drop-create-input';
-  input.placeholder = pendingSave ? '新文件夹名称（存入该文件夹）' : '文件夹名称';
+  input.placeholder = '输入文件夹名，回车保存';
+  input.addEventListener('blur', cancelNaming);
   block.appendChild(input);
   input.focus();
 
   input.addEventListener('keydown', (e) => {
+    if (!e.isTrusted || e.isComposing) return;
     if (e.key === 'Escape') {
       e.stopPropagation(); // 面板级的 Esc 取消统一走这里
       cancelNaming();
       return;
     }
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && !e.repeat) {
       e.stopPropagation();
       void submitNaming(input.value.trim());
     }
@@ -310,17 +351,20 @@ function enterNamingMode() {
 async function submitNaming(name: string) {
   const pending = pendingSave;
   cancelNaming();
-  if (!name) {
-    return;
-  }
+  if (!name || !pending) return;
   try {
-    const targetId = await browser.runtime.sendMessage({ type: CREATE_FOLDER_MESSAGE, value: name, targetId: namingTarget });
-    if (pending) {
-      await browser.runtime.sendMessage({ type: SAVE_MESSAGE, targetId, url: pending.url, pageUrl: pending.pageUrl, folderPath: name });
-    } else {
-      // 纯新建（点击触发）：刷新列表让新文件夹立即可投放
-      await loadFolders();
-    }
+    const targetId = await browser.runtime.sendMessage({
+      type: CREATE_FOLDER_MESSAGE,
+      value: name,
+      targetId: pending.targetId,
+    });
+    await browser.runtime.sendMessage({
+      type: SAVE_MESSAGE,
+      targetId,
+      url: pending.url,
+      pageUrl: pending.pageUrl,
+      folderPath: name,
+    });
   } catch (e) {
     void browser.runtime.sendMessage({
       type: NOTIFY_MESSAGE,
@@ -345,25 +389,34 @@ function makeDroppable(el: HTMLElement, extra: { folderPath?: string }) {
     }
     el.classList.add('hawk-drop-over');
   });
-  el.addEventListener('dragleave', () => el.classList.remove('hawk-drop-over'));
+  el.addEventListener('dragleave', (e) => {
+    if (!(e.relatedTarget instanceof Node) || !el.contains(e.relatedTarget)) el.classList.remove('hawk-drop-over');
+  });
   el.addEventListener('drop', (e) => {
+    if (!e.isTrusted) return;
     e.preventDefault();
     e.stopPropagation();
     const src = draggedSrc;
     const pageUrl = location.href;
     const folderPath = extra.folderPath;
-    if (!src || cancelled) {
+    if (!src) {
       cleanup();
       return;
     }
     if (folderPath !== undefined) {
       // 投到文件夹行 / 根目录区域：直接保存
       cleanup();
-      void browser.runtime.sendMessage({ type: SAVE_MESSAGE, targetId: lastFolders?.key, url: src, pageUrl, ...(folderPath ? { folderPath } : {}) });
+      void browser.runtime.sendMessage({
+        type: SAVE_MESSAGE,
+        targetId: lastFolders?.key,
+        url: src,
+        pageUrl,
+        ...(folderPath ? { folderPath } : {}),
+      });
       return;
     }
     // 投到「新建文件夹」区块：进入命名模式，面板保留等待输入
-    pendingSave = { url: src, pageUrl };
+    pendingSave = { url: src, pageUrl, targetId: lastFolders?.key };
     draggedSrc = null;
     enterNamingMode();
   });
@@ -383,22 +436,23 @@ function cleanup() {
   }
   dragging = false;
   draggedSrc = null;
-  cancelled = false;
-  panel?.remove();
+  // 移除正在输入的命名框会同步触发 blur。先清空状态，避免再次移除同一节点。
+  const host = surface?.host;
+  surface = null;
   panel = null;
+  host?.remove();
   window.removeEventListener('dragend', cleanup, true);
   window.removeEventListener('keydown', onKeyDown, true);
 }
 
 /** Esc 取消本次拖拽保存（HTML5 拖拽无法编程取消，只能收起面板并忽略 drop） */
 function onKeyDown(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
-    cancelled = true;
+  if (!e.isComposing && e.key === 'Escape') {
     cancelNaming();
   }
 }
 
-function injectStyles() {
+function injectStyles(root: ShadowRoot) {
   const style = document.createElement('style');
   style.textContent = `
 /* 拖拽残影的快照源：离屏渲染的小缩略图；max 尺寸须与 DRAG_THUMB_MAX 一致。
@@ -421,8 +475,12 @@ function injectStyles() {
   max-width: 120px;
   max-height: 120px;
 }
+.hawk-drop-panel, .hawk-drop-panel * { box-sizing:border-box; }
 .hawk-drop-panel {
   position: fixed;
+  width:min(512px,calc(100vw - 16px));
+  height:min(360px,calc(100vh - 16px));
+  overflow:hidden;
   z-index: 2147483647;
   display: flex;
   gap: 12px;
@@ -441,7 +499,8 @@ function injectStyles() {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  width: 220px;
+  width: 43%;
+  min-width:0;
   border: 1.5px dashed #3a4150;
   border-radius: 10px;
   color: #8a8f98;
@@ -452,7 +511,7 @@ function injectStyles() {
   color: #d6d9de;
 }
 .hawk-drop-zone small {
-  max-width: 190px;
+  max-width: 94%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -462,9 +521,8 @@ function injectStyles() {
 .hawk-drop-lists {
   display: flex;
   flex-direction: column;
-  width: 250px;
-  /* 比原先更高，减少滚动；iframe 内以视口为上限 */
-  max-height: min(440px, calc(100vh - 80px));
+  flex:1;
+  min-width:0;
 }
 .hawk-drop-rows {
   flex: 1;
@@ -493,6 +551,7 @@ function injectStyles() {
   background-color: #4d5563;
 }
 .hawk-drop-row {
+  flex:none;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -514,7 +573,7 @@ function injectStyles() {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* 「新建文件夹」投放区：分隔线 + 整行（Eagle 式），可投放也可点击 */
+/* 「新建文件夹」投放区：分隔线 + 整行，拖入后显示命名框 */
 .hawk-drop-create {
   display: flex;
   flex-direction: column;
@@ -565,5 +624,5 @@ function injectStyles() {
 .hawk-drop-over svg {
   color: #fff !important;
 }`;
-  document.documentElement.appendChild(style);
+  root.appendChild(style);
 }

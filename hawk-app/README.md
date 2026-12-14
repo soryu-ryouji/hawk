@@ -31,13 +31,14 @@ npm run hooks:install  # 手动启用版本化 Git hooks（npm install / npm ci 
 
 ## 测试
 
-浏览器测试需要系统 Chrome 和已编译的 daemon。两项测试都创建独立临时库，通过真实 Web 端口登录，结束后关闭服务并清理测试库。浏览器开发时可将 `VITE_HAWK_API` 设为 `http://127.0.0.1:27372`，由 Vite 代理同源 `/api/` 请求。先在桌面端启用局域网网站，再用该库的访问密钥登录。
+浏览器测试需要系统 Chrome 和已编译的 daemon。这些测试都创建独立临时库，通过真实 Web 端口登录，结束后关闭服务并清理测试库。浏览器开发时可将 `VITE_HAWK_API` 设为 `http://127.0.0.1:27372`，由 Vite 代理同源 `/api/` 请求。先在桌面端启用局域网网站，再用该库的访问密钥登录。
 
 ```bash
 npm run test:unit     # Vitest 单测：viewLogic（SSE 决策/排序继承/选择）/importBatch（导入状态机）/layout（齐行布局）/format（显示格式化）+ itemCard/sidebarRows 组件渲染
 npm run test:mobile   # 移动端网页冒烟：Playwright 触屏模拟，验证会话、预览、上传、删除和 SSE
 npm run test:resources  # extraResources 平台隔离回归：update.ps1 只进 Windows 产物，mac/linux 只带 hawk-daemon
 node tools/ui-check.mjs   # UI 端到端自检：真实启动 electron，CDP 断言 DOM/交互/SSE 并截图
+node tools/grid-test.mjs  # 先 npm run build，验证框选、预览、栏宽调整、偏好恢复和搜索建议
 node tools/dnd-test.mjs   # 先 npm run build，验证 Chrome 浏览器拖拽（多选素材拖入侧栏文件夹，断言移动与行高亮）
 ```
 

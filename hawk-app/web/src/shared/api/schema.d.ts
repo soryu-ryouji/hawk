@@ -1954,6 +1954,11 @@ export interface components {
         LanSettingsDto: {
             /** @description 网站监听状态 */
             active: boolean;
+            /**
+             * Format: int32
+             * @description 网站实际监听端口，仅监听成功时返回。生成访问地址使用此值。
+             */
+            active_port?: number;
             enabled: boolean;
             error?: string | null;
             keys: components["schemas"]["LanKeyInfo"][];
@@ -1961,6 +1966,11 @@ export interface components {
             name: string;
             /** @description hawk-app 直连监听状态 */
             peer_active: boolean;
+            /**
+             * Format: int32
+             * @description 直连实际监听端口，仅监听成功时返回。配对地址和二维码使用此值。
+             */
+            peer_active_port?: number;
             peer_error?: string | null;
             peer_id: string;
             /** Format: int32 */

@@ -41,6 +41,7 @@ const dto = {
   ],
   active: false,
   peer_active: true,
+  peer_active_port: 27376,
 };
 
 beforeEach(() => {
@@ -59,7 +60,7 @@ describe('useLanSettingsStore', () => {
     expect(env.lanGetSettings).toHaveBeenCalledTimes(1);
     expect(store.error).toBeNull();
     expect(store.loaded).toBe(true);
-    expect(store.peerPort).toBe('27375');
+    expect(store.peerPort).toBe(27375);
     expect(store.keys).toEqual(dto.keys);
 
     await store.load();
@@ -85,38 +86,55 @@ describe('useLanSettingsStore', () => {
     const store = useLanSettingsStore();
     env.lanGetSettings.mockResolvedValueOnce({ ...dto, keys: [] });
     await store.load();
-    store.enabled = true;
-    store.port = '28001';
     env.lanCreateKey.mockResolvedValue({ ...dto.keys[0], access_key: 'dummy-generated' });
-    env.lanSaveSettings.mockResolvedValue({ ...dto, enabled: true, port: 28001 });
-    expect(await store.save()).toBe(true);
+    env.lanSaveSettings.mockResolvedValue({ ...dto, enabled: true, active: true, active_port: 27372 });
+    expect(await store.save({ enabled: true })).toBe(true);
     expect(env.lanCreateKey).toHaveBeenCalledExactlyOnceWith({ label: '局域网访问' });
-    expect(env.lanSaveSettings).toHaveBeenCalledExactlyOnceWith({ enabled: true, port: 28001, peer_port: 27375 });
+    expect(env.lanSaveSettings).toHaveBeenCalledExactlyOnceWith({ enabled: true, port: 27372, peer_port: 27375 });
     expect(store.keys).toEqual(dto.keys);
   });
 
-  it('密钥变更不覆盖未保存的端口，切换素材库时丢弃旧库结果', async () => {
+  it('密钥事件触发的旧读取不会回滚已应用的更改，原值不重复提交', async () => {
     const store = useLanSettingsStore();
     await store.load();
-    store.port = '28002';
-    env.lanGetSettings.mockResolvedValueOnce({ ...dto, keys: [] });
-    await store.load(true);
-    expect(store.keys).toEqual([]);
-    expect(store.port).toBe('28002');
+    let finish!: (value: typeof dto) => void;
+    env.lanGetSettings.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const refresh = store.load(true);
+    env.lanSaveSettings.mockResolvedValueOnce({ ...dto, port: 28002 });
+    expect(await store.save({ port: 28002 })).toBe(true);
+    finish(dto);
+    await refresh;
+    expect(store.port).toBe(28002);
+    expect(store.loading).toBe(false);
+    expect(await store.save({ port: 28002 })).toBe(true);
+    expect(env.lanSaveSettings).toHaveBeenCalledOnce();
+  });
+
+  it('切换素材库时丢弃旧库的读取与写入结果', async () => {
+    const store = useLanSettingsStore();
+    await store.load();
     const old = store.load(true);
+    env.lanSaveSettings.mockResolvedValueOnce({ ...dto, port: 28002 });
+    const save = store.save({ port: 28002 });
     store.invalidate();
     await old;
+    expect(await save).toBe(false);
+    expect(store.port).toBeUndefined();
     expect(store.keys).toEqual([]);
     expect(store.loaded).toBe(false);
     env.lanGetSettings.mockResolvedValueOnce({ ...dto, target_library_id: 'next', keys: [], port: 28004 });
     await store.load();
     expect(store.targetLibraryId).toBe('next');
-    expect(store.port).toBe('28004');
+    expect(store.port).toBe(28004);
   });
 });
 
 describe('连接密钥弹窗', () => {
-  it('打开二维码时才读取单把明文，关闭弹窗后列表不保留密钥', async () => {
+  it('二维码使用实际直连端口，只有弹窗打开时读取并保留明文', async () => {
     const key = { ...dto.keys[0], access_key: 'only-in-dialog' };
     env.lanGetKey.mockResolvedValue(key);
     qr.mockResolvedValue('qr-image');
@@ -130,7 +148,7 @@ describe('连接密钥弹窗', () => {
       expect(JSON.parse(String(qr.mock.calls[0][0]))).toMatchObject({
         access_key: key.access_key,
         target_library_id: dto.target_library_id,
-        lan_endpoints: ['http://192.168.0.2:27375'],
+        lan_endpoints: ['http://192.168.0.2:27376'],
       });
       expect(document.querySelector('.secret-value')?.textContent).toBe(key.access_key);
       document.querySelector<HTMLButtonElement>('.key-actions .primary')?.click();

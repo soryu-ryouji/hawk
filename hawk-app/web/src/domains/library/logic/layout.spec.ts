@@ -1,7 +1,7 @@
 // layoutRows 齐行布局算法的单元测试：正常装行、fitH 硬顶（全景宽行）、末行规则、
 // 行高夹紧上限、0×0 骨架兜底、空骨架。数学必须与 ItemGrid 虚拟渲染的槽位逐位一致。
 import { describe, expect, it } from 'vitest';
-import { CARD_BORDER, CARD_META_H, GRID_GAP, layoutRows, type SkeletonLike } from './layout';
+import { CARD_META_H, GRID_GAP, layoutRows, type SkeletonLike } from './layout';
 
 const sk = (items: Array<[string, number, number]>): SkeletonLike[] => items.map(([id, width, height]) => ({ id, width, height, star: 0 }));
 
@@ -13,11 +13,11 @@ describe('layoutRows', () => {
     expect(layoutRows([], 800, 160)).toEqual([]);
   });
 
-  it('单行单图：末行保持目标高，行高含 meta 与边框', () => {
+  it('单行单图：末行保持目标高，行高含 meta', () => {
     const rows = layoutRows(sk([['a', 400, 300]]), 800, 160);
     expect(rows).toHaveLength(1);
     expect(rows[0].cells[0]).toEqual({ id: 'a', width: 213, height: 160, star: 0 });
-    expect(rows[0].height).toBe(160 + CARD_META_H + CARD_BORDER);
+    expect(rows[0].height).toBe(160 + CARD_META_H);
     expect(rows[0].startIdx).toBe(0);
     expect(rows[0].endIdx).toBe(1);
     expect(rows[0].y).toBe(0);

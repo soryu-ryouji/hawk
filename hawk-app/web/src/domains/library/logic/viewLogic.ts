@@ -44,10 +44,10 @@ export function selectionUniqueIds(selection: readonly string[]): string[] {
 
 /** 选择集总字节数：按选择集条目 key 查表累加。数据源是骨架（含 size，全量）而非详情
  * （详情只覆盖视口窗口：全选数万条目时仅百来条有详情，按详情聚合必然偏小） */
-export function selectionTotalSize(selection: readonly string[], sizes: ReadonlyMap<string, number>): number {
+export function selectionTotalSize(selection: readonly string[], skeleton: ReadonlyMap<string, Pick<SkeletonItem, 'size'>>): number {
   let sum = 0;
   for (const key of selection) {
-    sum += sizes.get(key) ?? 0;
+    sum += skeleton.get(key)?.size ?? 0;
   }
   return sum;
 }
@@ -69,24 +69,13 @@ function dirOfKey(key: string): string {
 
 /** 选择集的共同评分：全部选中条目同分返回该分，混分/空选返回 null（多选面板评分回显用）
  *  数据源为骨架（star 字段，全量） */
-export function commonStarOf(selection: readonly string[], skeleton: readonly SkeletonItem[]): number | null {
-  if (selection.length === 0) {
-    return null;
-  }
-  const stars = new Map(skeleton.map((s) => [itemKey(s.id, s.path), Number(s.star)]));
+export function commonStarOf(selection: readonly string[], skeleton: ReadonlyMap<string, Pick<SkeletonItem, 'star'>>): number | null {
   let common: number | null = null;
-  let first = true;
   for (const key of selection) {
-    const star = stars.get(key);
-    if (star === undefined) {
-      continue;
-    }
-    if (first) {
-      common = star;
-      first = false;
-    } else if (common !== star) {
-      return null;
-    }
+    const star = skeleton.get(key)?.star;
+    if (star === undefined) continue;
+    if (common === null) common = star;
+    else if (common !== star) return null;
   }
   return common;
 }
@@ -229,12 +218,13 @@ export function nextSelection(
   skeleton: readonly Pick<SkeletonItem, 'id' | 'path'>[],
   selection: readonly string[],
   key: string,
-  mod?: 'range' | 'toggle',
+  mod: 'range' | 'toggle' | undefined,
+  indexOfKey: (id: string) => number,
 ): string[] {
   if (mod === 'range' && selection.length > 0) {
     const anchor = selection[selection.length - 1];
-    const a = skeleton.findIndex((i) => itemKey(i.id, i.path) === anchor);
-    const b = skeleton.findIndex((i) => itemKey(i.id, i.path) === key);
+    const a = indexOfKey(anchor);
+    const b = indexOfKey(key);
     if (a >= 0 && b >= 0) {
       const [from, to] = a < b ? [a, b] : [b, a];
       return skeleton.slice(from, to + 1).map((i) => itemKey(i.id, i.path));

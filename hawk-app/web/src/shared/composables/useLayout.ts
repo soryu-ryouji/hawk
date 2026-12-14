@@ -1,6 +1,4 @@
-// 布局模式：窄屏（手机、iPad 除 12.9" 横屏外全部、拖窄的桌面窗口）返回 narrow=true，宽屏桌面/平板为 wide。
-// 断点取 1200px：三栏布局的最小健康宽度 = 220 侧栏 + ~700 顶栏固有最小内容 + 280 检查器，
-// 低于此宽度中栏被顶栏最小内容撑破页面（grid 的 1fr = minmax(auto,1fr) 随内容最小宽度增长）。
+// 桌面最小窗口宽 960px 仍可容纳三栏（180 + 500 + 240）。触屏在 1200px 以内使用抽屉。
 // 触屏判定 touch：驱动触屏手势（下拉关闭预览、隐藏关闭 ×）；与 narrow 相互独立。
 // 判定 = (pointer: coarse) 或 maxTouchPoints>0——iPad Safari 默认「请求桌面网站」时
 // pointer: coarse 不命中（iPadOS 因支持触控板/鼠标上报精细指针），但 maxTouchPoints 恒大于 0；
@@ -8,7 +6,7 @@
 // 设备/能力判断（Electron 能力、系统文案）走 platform.ts，不要引用本 composable。
 import { onMounted, onUnmounted, ref } from 'vue';
 
-const NARROW_QUERY = '(max-width: 1200px)';
+const NARROW_QUERY = '(max-width: 959px), (pointer: coarse) and (max-width: 1200px)';
 const TOUCH_QUERY = '(pointer: coarse)';
 
 /** 触屏能力综合判定（maxTouchPoints 运行时不变，无需监听其变化） */

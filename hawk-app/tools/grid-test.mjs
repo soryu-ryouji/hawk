@@ -1,0 +1,93 @@
+// npm run build 后执行 node tools/grid-test.mjs。使用临时库与真实 Web 登录，不连接桌面端。
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { startTestWeb } from '../scripts/test-web-server.mjs';
+
+const server = await startTestWeb(
+  Array.from({ length: 120 }, (_, i) => ['素材-' + i + '.png', 240, 240, [70 + i, 90 + ((i * 30) % 100), 110]]),
+  ['春日画册'],
+);
+let browser;
+try {
+  browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 880 } });
+  page.setDefaultTimeout(10000);
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await server.login(page);
+  const cards = page.locator('.card');
+  const selected = page.locator('.card.selected');
+  const grid = page.locator('.grid-scroll');
+  await cards.nth(5).waitFor();
+  await cards.nth(1).click();
+  await cards.nth(4).click({ modifiers: ['Shift'] });
+  await cards.nth(2).click({ modifiers: ['Shift'] });
+  assert.equal(await selected.count(), 2);
+  const { x, y } = await grid.boundingBox();
+  await page.mouse.click(x + 7, y + 20);
+  assert.equal(await selected.count(), 0);
+  await page.mouse.move(x + 7, y + 6);
+  await page.mouse.down();
+  await page.mouse.move(x + 240, y + 80, { steps: 6 });
+  await page.mouse.up();
+  assert.equal(await selected.count(), 2);
+  await page.keyboard.press('Escape');
+  assert.equal(await selected.count(), 0);
+  console.log('✓ Shift 收缩选区、跨卡片框选、空白点击和 Esc 清空');
+
+  await cards.first().dblclick();
+  const image = await page.locator('.track-img').nth(1).elementHandle();
+  await page.mouse.move(720, 440);
+  await page.mouse.wheel(0, -120);
+  await page.locator('.pager .reset').waitFor();
+  assert.ok(await image.evaluate((img) => img.isConnected && img.getBoundingClientRect().width > img.offsetWidth));
+  await page.mouse.click(720, 440, { button: 'right' });
+  await page.locator('.menu').waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.menu').count(), 0);
+  assert.equal(await page.locator('.overlay').count(), 1);
+  await page.keyboard.press('ArrowRight');
+  await page.locator('.page-index').filter({ hasText: '2 / 120' }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.overlay').count(), 0);
+  console.log('✓ 缩放复用原图、菜单与预览分层关闭、键盘切图');
+
+  const handle = page.locator('.col-resize-handle').first();
+  const divider = await handle.boundingBox();
+  await page.mouse.move(divider.x + 2, 240);
+  await page.mouse.down();
+  await page.mouse.move(divider.x + 182, 240, { steps: 12 });
+  await page.mouse.up();
+  const width = async () => (await page.locator('.sidebar').boundingBox()).width;
+  assert.equal(await width(), 400);
+  await page.setViewportSize({ width: 960, height: 760 });
+  await page.waitForFunction(() => document.querySelector('.grid-scroll').clientWidth >= 490 && document.querySelector('.sidebar').offsetWidth <= 220);
+  assert.ok((await page.locator('.inspector').boundingBox()).width >= 240);
+  await page.setViewportSize({ width: 1440, height: 880 });
+  await page.waitForFunction(() => document.querySelector('.sidebar').offsetWidth === 400);
+  await handle.dblclick();
+  assert.equal(await width(), 220);
+  await page.locator('.titlebar [title="隐藏检查器"]').click();
+  await page.locator('.titlebar input[type=range]').focus();
+  await page.keyboard.press('ArrowRight');
+  await page.reload();
+  await cards.first().waitFor();
+  await page.locator('.titlebar [title="显示检查器"]').waitFor();
+  assert.equal(await page.locator('.titlebar input[type=range]').inputValue(), '168');
+  await page.locator('.titlebar [title="显示检查器"]').click();
+  await page.locator('.inspector').waitFor();
+  console.log('✓ 拖拽和双击栏宽、窄窗保护、缩略图与检查器偏好恢复');
+
+  await page.keyboard.press('Control+f');
+  await page.keyboard.insertText('春日');
+  await page.locator('.search-box [role=option]').nth(1).waitFor();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.locator('.crumb.current').filter({ hasText: '春日画册' }).waitFor();
+  assert.equal(await page.locator('.titlebar .search-box input').inputValue(), '');
+  assert.deepEqual(errors, []);
+  console.log('✓ 搜索建议跳转文件夹且不残留关键词');
+} finally {
+  await browser?.close();
+  await server.close();
+}

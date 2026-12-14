@@ -49,6 +49,22 @@ button {
   outline: none;
 }
 
+button:focus-visible,
+[role='button']:focus-visible,
+input[type='range']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+button:disabled {
+  cursor: default;
+}
+input[type='range'] {
+  accent-color: var(--accent);
+}
+body:has(.swipe-track) :is(.titlebar, .sidebar-head, .inspector-head) {
+  -webkit-app-region: no-drag;
+}
+
 input:focus,
 textarea:focus,
 select:focus {
@@ -130,8 +146,7 @@ body.dialog-open .drag-bar {
 }
 
 /* 侧栏开关同时显隐左右两栏（Eagle 式）；列宽由内联 style 统一处理 */
-.app.no-panels .sidebar,
-.app.no-panels .inspector {
+.app.no-panels .sidebar {
   display: none;
 }
 
@@ -150,6 +165,8 @@ body.dialog-open .drag-bar {
   bottom: 0;
   width: 4px;
   cursor: col-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
   z-index: 20;
 }
 
@@ -165,7 +182,7 @@ body.dialog-open .drag-bar {
 }
 
 /* 拖拽期间全局锁定光标并禁用文本选择（手柄外移动也保持 col-resize） */
-body.col-resizing {
+.app.col-resizing {
   cursor: col-resize;
   user-select: none;
 }
@@ -191,7 +208,7 @@ body.col-resizing {
 }
 
 /* ==================== 移动端竖屏适配 ====================
-   断点 1200px（useLayout：narrow 时生效）；.app.mobile 由 App.vue 绑定，body.mobile 由 useLayout 同步
+   断点由 useLayout 的 narrow 决定；.app.mobile 由 App.vue 绑定，body.mobile 由 useLayout 同步
    （浮层经 Teleport 挂到 body，只能用 body.mobile 命中）。桌面布局与交互不变。 */
 
 /* 侧栏外包层仅用于移动端「导航后收抽屉」点击委托，不产生盒子 */
@@ -233,18 +250,10 @@ body.col-resizing {
   transform: none;
 }
 
-.app.mobile .inspector {
-  display: none;
-}
-
-.app.mobile .col-resize-handle {
-  display: none;
-}
-
 /* 窄屏顶栏减负（390px 手机实测）：选中计数/搜索框隐藏——搜索退化为搜索按钮（点开浮层输入，
    见 TitleBar.vue）；排序/筛选按钮与宽屏一致直出（图标统一 filter / arrowUpDown）。
    面包屑只显示当前层级（TitleBar 内 narrow 分支渲染），祖先层级经侧栏抽屉导航 */
-.app.mobile .titlebar .search-box,
+.app.mobile .titlebar .group .search-box,
 /* 选中计数（.selected-count，勿用 .selected——与网格卡片选中态同名会连卡片一起隐藏） */
 .app.mobile .selected-count {
   display: none;
@@ -254,32 +263,6 @@ body.col-resizing {
   max-width: 40vw;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-/* ==================== 触屏横屏适配（wide + touch，如 iPad 横屏） ==================== */
-/* 搜索框挪进检查器顶部条（浏览器端该条是无拖拽需求的空条），顶栏空间留给筛选/排序按钮。
-   窄屏（手机）检查器隐藏，搜索框留在顶栏（上方 .app.mobile 压缩规则不变）。 */
-.app .inspector .inspector-search {
-  display: none;
-}
-
-body.touch .app:not(.mobile) .titlebar .search-box {
-  display: none;
-}
-
-/* 填充顶部条：占满本条（flex:1，输入框拉伸），左右留边距不贴栏边，退出拖拽区 */
-body.touch .app:not(.mobile) .inspector .inspector-search {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  margin: 0 6px;
-  -webkit-app-region: no-drag;
-}
-
-body.touch .app:not(.mobile) .inspector .inspector-search input {
-  width: auto;
-  flex: 1;
-  min-width: 0;
 }
 
 .app.mobile .grid-scroll {
