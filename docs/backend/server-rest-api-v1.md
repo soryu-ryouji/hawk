@@ -34,7 +34,9 @@
 - 时间戳均为 Unix 毫秒
 - 分页参数：`offset`（默认 0）、`limit`（默认 50）
 - 客户端携带 `Accept-Encoding: gzip` 时，JSON/文本响应使用 gzip 压缩；图片与 SSE 不压缩
-- 桌面版默认监听 `27371` 端口（用户可在设置面板「网络 → 本地服务」配置；端口被占用时**不会**静默换端口——daemon 以退出码 4 + `PORT_IN_USE <port>` 退出，app 在启动屏询问换端口），所有请求需携带启动时下发的 token（`Authorization: Bearer <token>`）；SSE 与 `<img>` 直链（thumbnail、file）无法设置请求头，改用查询参数 `?token=`
+- 桌面版本机 API 默认监听 `27371`，端口冲突时由启动屏引导修改。受保护的接口使用 `Authorization: Bearer <token>`。局域网 Web 也接受 `hawk_session` Cookie。显式提供的无效 Bearer 返回 401，即使同时携带有效 Cookie。
+- 图片和 SSE 采用相同的认证方式。桌面端为同源请求注入 Bearer，浏览器自动附带 Cookie。API 不接受 `?token=` 作为登录凭证。
+- daemon 的 `/api/` 下未知路径返回 404，方法不匹配返回 405。`HEAD` 使用对应 `GET` 的权限。
 
 ## app
 
@@ -43,9 +45,10 @@
 | GET  | `/api/v1/app/info` | 获取应用信息 |
 | GET  | `/api/v1/app/startup` | 启动状态与索引构建进度（就绪网关唯一放行端点） |
 | GET  | `/api/v1/app/status` | 后台任务积压（缩略图队列 + 索引管道；SSE 的 `task.progress` 事件为同一快照的推送版） |
-| POST | `/api/v1/app/session` | LAN Web：AccessKey 换有期 Session，以 HttpOnly Cookie 下发（无 Secure） |
+| POST | `/api/v1/app/session` | 仅 Web 端口，提交 `{"access_key":"…"}` 换取 HttpOnly 会话 Cookie，最长 30 天，daemon 重启失效 |
+| DELETE | `/api/v1/app/session` | 仅 Web 端口，携带当前会话 Cookie、同源 Origin 和 `X-Hawk-Client: web`，撤销会话并清除 Cookie |
 | GET  | `/api/v1/app/lan` | 读取局域网网站与 hawk-app 直连配置、本机身份及运行状态（admin 限定；无库返回禁用配置与身份） |
-| GET  | `/api/v1/app/lan/connection-info` | 目标端公开连接信息：本机身份、设备名、库名与直连端口（仅 Peer 端口免 Bearer；不含密钥） |
+| GET  | `/api/v1/app/lan/connection-info` | 目标端公开连接信息：本机身份、设备名、库名与直连端口（仅在 Peer 端口提供，免 Bearer；不含密钥） |
 | PUT  | `/api/v1/app/lan` | 写回 `[web]` 配置并热重绑局域网监听（admin 限定，失败自动回滚） |
 | GET  | `/api/v1/app/lan/peers` | 探测同网段可配对的 hawk-app（admin 限定） |
 | GET  | `/api/v1/app/lan/clients` | 目标端查看当前活跃的 hawk-app 直连设备（admin 限定） |
@@ -230,7 +233,7 @@ daemon 常驻 UDP 发现响应器（`0.0.0.0:27374`，广播），Peer 端口就
 
 - `GET /api/v1/app/lan/connection-info`：Peer 端口免鉴权公开信息 `{protocol:3,peer_id,name,library_name,peer_port,target_library_id}`。
 - `GET /api/v1/app/lan/peers`：admin 发起 UDP probe，返回同网段设备列表。
-- `POST /api/v1/app/lan/pair-requests`：源端创建配对请求；可携带 `reverse`（本机 peer_id/name/library_name/urls/peer_key/target_library_id），请求 id 随机、90 秒过期。
+- `POST /api/v1/app/lan/pair-requests`：源端创建配对请求；可携带 `reverse`（本机 peer_id/name/library_name/urls/peer_key/target_library_id），请求 id 随机，创建 90 秒后统一返回 `expired`，包括已批准和已拒绝的请求。
 - `GET /api/v1/app/lan/pair-requests`：目标端 admin 查看待确认列表。
 - `GET /api/v1/app/lan/pair-requests/{id}`：源端轮询结果，`protocol=3`；批准后返回目标 `access_key`、`peer_id`、`name`、`library_name`。
 - `POST /api/v1/app/lan/pair-requests/{id}/decision`：目标端批准/拒绝（`{allow: bool}`）；批准时创建专用 AccessKey（统一可读写），双向请求返回 `peer`（源端回连 profile），单向请求 `peer=null`。
@@ -884,7 +887,7 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 
 `GET /api/v1/item/file?id=<hash>`
 
-返回原图文件二进制，Content-Type 按扩展名推断（无法识别时为 `application/octet-stream`）。本地/局域网预览浮层直接用它。文件位置取 item 主位置（优先非回收站位置）；文件已缺失时返回 404。成功响应与缩略图同理带 `Cache-Control: immutable`，403、404 等错误响应带 `Cache-Control: no-store`。`<img>` 直链无法设置请求头，与 thumbnail 一样放行查询参数 `?token=`。
+返回原图文件二进制，Content-Type 按扩展名推断（无法识别时为 `application/octet-stream`）。本地/局域网预览浮层直接用它。文件位置取 item 主位置（优先非回收站位置）；文件已缺失时返回 404。成功响应与缩略图同理带 `Cache-Control: immutable`，403、404 等错误响应带 `Cache-Control: no-store`。原图和缩略图使用相同的 Bearer 或 Web 会话认证。
 
 ### refresh_thumbnail
 
@@ -992,7 +995,7 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 
 判定语义（OR 剔除）：条目命中任一未解锁的锁即不可见；同内容多路径时，存在任一「无锁或已解锁」位置即位置维度放行，分类/标签锁与位置无关（item 属性）。锁定文件夹移入回收站后保持锁定（条目随路径迁移）。**锁不是加密**：文件系统层面无保护，仅防止「通过 hawk 查看」；密码哈希（Argon2id）参与同步，拿到 `.hawk/` 的人可离线爆破（慢哈希缓解）。
 
-**解锁票据**：`lock/unlock` 校验密码后发放随机票据（daemon 内存态，重启失效），由各客户端独立持有——解锁状态不随分享的链接扩散。后续请求经 `X-Hawk-Unlock: <t1>,<t2>` 请求头附带；`<img>` 直链与 SSE 无法设头，改用查询参数 `?unlock=<t1>,<t2>`（路径集合与 token 查询参数通道一致）。**不要把带 unlock 参数的图片 URL 分享给他人**（等同分享该内容的解锁能力）。前端丢弃票据即「锁定回去」。
+**解锁票据**：`lock/unlock` 校验密码后发放随机票据（daemon 内存态，重启失效），由各客户端独立持有——解锁状态不随分享的链接扩散。后续请求经 `X-Hawk-Unlock: <t1>,<t2>` 请求头附带；`<img>` 直链与 SSE 无法设头，改用查询参数 `?unlock=<t1>,<t2>`（仅用于解锁，不代替登录凭证）。**不要把带 unlock 参数的图片 URL 分享给他人**（等同分享该内容的解锁能力）。前端丢弃票据即「锁定回去」。
 
 级联跟随与 global_filter 同款：文件夹移动/重命名（含移入回收站，恢复时回归）自动迁移，删除/清空回收站自动清除；分类/标签重命名跟随（目标已锁时合并，保留目标密码）、删除清除。变更广播 `locks.changed`（含外部同步写入的重载）。验证失败全局节流：连续 5 次失败冷却 60s（`429 THROTTLED`）。
 
@@ -1025,9 +1028,9 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 
 ## events
 
-`GET /api/v1/events?token=<token>`
+`GET /api/v1/events`
 
-Server-Sent Events 订阅素材库变更,前端据此增量刷新界面。`EventSource` 无法设置请求头,token 通过查询参数传递。
+Server-Sent Events 订阅素材库变更，前端据此增量刷新界面。浏览器使用会话 Cookie，桌面与原生客户端使用 Bearer。
 
 ### 事件一览
 

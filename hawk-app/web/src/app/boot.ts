@@ -1,8 +1,8 @@
 // 启动相位机与 SSE 桥（装配层）：phase 状态机、runBoot 编排（拉数据 + 连 SSE）、
 // server 重启监听、浏览器路径轮询接线。从 App.vue 抽出，App 只做相位分发与模板。
-// 相位：starting（等 server 就绪）→ ready（主界面）；旁路 setup（未配置库）/ connect（token 门页）/ error。
+// 相位：starting（等 server 就绪）→ ready（主界面）；旁路 setup（未配置库）/ connect（访问密钥门页）/ error。
 import { onMounted, onUnmounted, ref, watch } from 'vue';
-import { initApi, apiConfig, clearStoredCredential, ApiError } from '@/shared/api/client';
+import { initApi, ApiError } from '@/shared/api/client';
 import { api } from '@/shared/api/endpoints';
 import { connectEvents } from '@/shared/api/events';
 import { hasShell, shell } from '@/shared/lib/platform';
@@ -61,10 +61,6 @@ export function useBoot() {
       // 清理由装配层编排，store 之间不互相调用初始化逻辑），再按连接形态分流
       preview.closePreview();
       preview.closeEditor();
-      // 浏览器先以 AccessKey 换 Session Cookie，后续图片/SSE 不再通过 URL 传 token。
-      if (!hasShell) {
-        await api.appSession(apiConfig().credential);
-      }
       const info = await api.appInfo();
       if (seq !== bootSeq) {
         return;
@@ -133,9 +129,8 @@ export function useBoot() {
         return;
       }
       if (e instanceof ApiError && e.code === 'UNAUTHORIZED') {
-        // 浏览器：token 缺失/失效，回门页重新输入。
+        // 浏览器会话失效，回门页重新输入。
         // Electron：token 由主进程持有，用户不该手输；回引导页重新打开库或连接局域网设备。
-        clearStoredCredential(apiConfig().api);
         phase.value = hasShell ? 'setup' : 'connect';
       } else {
         bootError.value = e instanceof Error ? e.message : String(e);
@@ -159,7 +154,6 @@ export function useBoot() {
       return;
     }
     if (message === 'UNAUTHORIZED') {
-      clearStoredCredential(apiConfig().api);
       phase.value = hasShell ? 'setup' : 'connect';
     } else {
       bootError.value = message;

@@ -177,6 +177,8 @@ func randomHex(nBytes int) string {
 
 // ---------- Session ----------
 
+const WebSessionTTL = 30 * 24 * time.Hour
+
 type webSession struct {
 	KeyID     string
 	LibraryID string
@@ -195,7 +197,13 @@ func (s *Sessions) Create(key KeyEntry) string {
 	token := randomHex(32)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.items[token] = webSession{KeyID: key.ID, LibraryID: key.LibraryID, Expires: time.Now().Add(30 * 24 * time.Hour)}
+	now := time.Now()
+	for id, session := range s.items {
+		if !session.Expires.After(now) {
+			delete(s.items, id)
+		}
+	}
+	s.items[token] = webSession{KeyID: key.ID, LibraryID: key.LibraryID, Expires: now.Add(WebSessionTTL)}
 	return token
 }
 
@@ -225,6 +233,7 @@ type Principal string
 const (
 	PrincipalProcessAdmin Principal = "process_admin"
 	PrincipalAccessKey    Principal = "access_key"
+	PrincipalWebSession   Principal = "web_session"
 )
 
 // AccessContext 是一次请求解析出的授权上下文。
@@ -268,10 +277,6 @@ func (c AccessContext) Require(cap library.Capability) error {
 		return nil
 	}
 	return fmt.Errorf("role %s cannot perform %s over %s", c.Role, cap, c.Channel)
-}
-
-func (c AccessContext) IsAdmin() bool {
-	return c.Role == library.RoleAdmin && c.Channel == library.ChannelLoopback
 }
 
 // Identity 是本机在局域网中的稳定标识（不承担密码学身份）。
@@ -321,16 +326,18 @@ func (s *Service) ResolveCredential(credential string, channel library.Channel) 
 	return AccessContext{}, false
 }
 
-func (s *Service) ResolveSession(token string) (string, bool) {
-	return s.Sessions.Resolve(token, s.Identity.LibraryID)
-}
-
-func (s *Service) SessionAccess(keyID string, channel library.Channel) (AccessContext, bool) {
-	key, ok := s.Keys.Get(keyID)
+// ResolveWebSession 每次请求都检查对应密钥，撤销密钥后会话立即失效。
+func (s *Service) ResolveWebSession(token string) (AccessContext, bool) {
+	keyID, ok := s.Sessions.Resolve(token, s.Identity.LibraryID)
 	if !ok {
 		return AccessContext{}, false
 	}
-	return AccessContext{Principal: PrincipalAccessKey, KeyID: key.ID, Role: library.RoleEditor, Channel: channel}, true
+	key, ok := s.Keys.Get(keyID)
+	if !ok || key.LibraryID != s.Identity.LibraryID {
+		s.Sessions.Delete(token)
+		return AccessContext{}, false
+	}
+	return AccessContext{Principal: PrincipalWebSession, KeyID: key.ID, Role: library.RoleEditor, Channel: library.ChannelLanWeb}, true
 }
 
 func (s *Service) CreateWebSession(key KeyEntry) string {

@@ -159,7 +159,12 @@ func TestItemLifecycleHTTP(t *testing.T) {
 	// 缩略图异步生成：轮询到 200
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		resp, err := http.Get(fmt.Sprintf("%s/api/v1/item/thumbnail?id=%s&size=512&token=%s", httpServer.URL, id, token))
+		req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/v1/item/thumbnail?id=%s&size=512", httpServer.URL, id), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
 		if err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode == 200 {
@@ -432,14 +437,10 @@ func TestAuthHeaderVariants(t *testing.T) {
 		}
 	}
 
-	// 查询参数 token 同样去除首尾空白。
-	resp, err := http.Get(local.URL + "/api/v1/app/info?token=" + url.QueryEscape("  "+key+"  "))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != 200 {
-		t.Fatalf("query token status=%d", resp.StatusCode)
+	// URL 中的密钥不能代替 Bearer。
+	status, _ = request(t, local.URL, http.MethodGet, "/api/v1/app/info?token="+url.QueryEscape(key), "", nil)
+	if status != http.StatusUnauthorized {
+		t.Fatalf("query token status=%d", status)
 	}
 }
 

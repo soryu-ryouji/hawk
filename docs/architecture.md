@@ -86,7 +86,11 @@ Electron 退出
   → 回收 hawk-daemon 子进程
 ```
 
-**本地 API 安全**：localhost 端口任何本机进程都能访问，因此所有请求必须携带启动时生成的随机 token。token 只存在于进程环境变量中，不落盘。防护对象是浏览器里的恶意网页（CSRF 直写素材库）——本机同权限进程可直接读写素材目录，等价绕过，不在防护范围。daemon 本地端口由 `apiPort` 决定，默认 27371。端口冲突由启动屏引导处理。
+### API 与权限
+
+`hawk-daemon/openapi.json` 定义对外契约。daemon 在 `internal/api/routes.go` 一起注册方法、路径模板、所需能力和处理函数。Go 的 `ServeMux` 匹配请求后执行对应的鉴权和就绪检查。角色权限与监听器上限取交集，只有本机管理员有管理权限。契约测试核对方法、路径和认证要求，避免新端点漏配或文档漂移。
+
+本机环回端口默认使用 27371。Electron 以进程令牌调用管理接口，为当前 API 同源的图片和事件流补充 Bearer。健康检查和 OpenAPI 文档公开。API 地址中不携带登录凭证。详见[权限与凭证](backend/access-control.md)。
 
 **插件集成**。Electron 在 `127.0.0.1:27401–27410` 中选择一个空闲端口，生命周期与桌面应用一致。插件从本机取得当前库标识、显示名和短期 token，将网页图片下载成 Blob 后通过 multipart 交给 Electron。主进程核对目标并只转发允许的字段，远程设备地址和 AccessKey 留在桌面端。详见[插件接口](backend/server-rest-api-v1.md#浏览器插件集成)。
 
@@ -94,7 +98,7 @@ Electron 退出
 
 daemon 提供两个独立监听器：
 
-- **Web 端口**（默认 27372）：托管 Web 前端，浏览器用 AccessKey 换 HttpOnly Session Cookie；写请求校验 Origin 与 `X-Hawk-Client`。
+- **Web 端口**（默认 27372）：托管 Web 前端，浏览器只在登录时提交 AccessKey，后续请求、图片和 SSE 复用 HttpOnly 会话 Cookie。退出时服务端撤销会话。
 - **Peer 端口**（默认 27375）：给 hawk-app / iOS / Android 直连，Bearer AccessKey，不托管网页。
 
 两个端口都只监听局域网，不做 TLS。访问密钥由目标端签发、按库隔离；局域网密钥统一为 editor，撤销在下一请求生效。

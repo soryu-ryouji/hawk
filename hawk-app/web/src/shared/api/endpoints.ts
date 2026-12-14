@@ -71,7 +71,7 @@ export const api = {
     request<components['schemas']['AppSessionDto']>('POST', '/api/v1/app/session', {
       body: { access_key: accessKey },
     }),
-  /** 局域网 web 查看配置与运行状态（admin 限定，daemon 权威读写） */
+  deleteAppSession: () => request<void>('DELETE', '/api/v1/app/session'),
   /** 保存 [web] 配置并热重绑监听（失败 daemon 侧自动回滚并返回错误） */
   saveAppLan: (body: components['schemas']['PutLanBody']) => request<components['schemas']['LanSettingsDto']>('PUT', '/api/v1/app/lan', { body }),
   /** 目标端待确认的自动配对请求（本机 admin 设置面板轮询） */
@@ -168,7 +168,7 @@ export const api = {
     request<void>('PUT', '/api/v1/view/preference', { body: { scope, order_by: orderBy, order } }),
   viewPreferenceReset: (scope: string) => request<void>('DELETE', '/api/v1/view/preference', { query: { scope } }),
 
-  /** 缩略图 URL：使用启动时换发的 Session Cookie；unlock 仅表达锁可见范围 */
+  /** 缩略图 URL：使用登录时换发的 Session Cookie；unlock 仅表达锁可见范围 */
   thumbnailUrl(id: string, size?: ThumbnailSize): string {
     const { api: base } = apiConfig();
     const unlock = unlockQueryValue();

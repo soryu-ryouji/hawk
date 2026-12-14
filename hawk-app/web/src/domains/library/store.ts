@@ -7,6 +7,7 @@ import { useMediaQuery } from '@vueuse/core';
 import { api, type AppInfo } from '@/shared/api/endpoints';
 import { createViewNavigation, type ViewValidators } from './navigation';
 import {
+  displayPath,
   isGlobalViewKind,
   isUnfilteredView,
   indexSkeletonById,
@@ -520,7 +521,7 @@ export const useLibraryStore = defineStore('library', () => {
   /**
    * item.updated 的统一入口（updateItem 响应与 SSE 共用）。本函数只做状态接线，
    * 全部判定（位置集/分类维度变化、详情合并、骨架补丁、重载时机）为 viewLogic.ts 纯函数。
-   * 位置分布变化时重拉该 hash 全部缓存位置对齐位置级字段（事件载荷只有主位置口径）。
+   * 位置变化时，仅重拉仍存在且事件未提供完整详情的缓存位置。
    */
   function applyUpdatedItem(updated: Item, single: boolean) {
     const indices = skeletonIndexMap.value.get(updated.id) ?? [];
@@ -546,9 +547,12 @@ export const useLibraryStore = defineStore('library', () => {
       }
       details.value = map;
       if (locationSetChanged) {
-        // 各位置条目重拉对齐位置级字段（name/size/mtime 以 detail 为准）
+        // 移动、改名后的旧路径交给骨架重载清除，避免向已不存在的位置发起请求。
+        const remaining = new Set(updated.paths);
         for (const key of keysOfHash) {
-          void refetchLocation(key);
+          if (key !== updatedKey && remaining.has(displayPath(splitKey(key).path))) {
+            void refetchLocation(key);
+          }
         }
       }
     }

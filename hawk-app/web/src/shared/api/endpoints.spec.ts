@@ -1,19 +1,38 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { configureApi } from './client';
+import { configureApi, initApi } from './client';
 import { api } from './endpoints';
 
 vi.mock('@/shared/lib/platform', () => ({ hasShell: false }));
 
-describe('素材二进制提交', () => {
+describe('HTTP 请求', () => {
   const send = vi.fn<typeof fetch>();
 
   beforeEach(() => {
     configureApi({ api: 'http://localhost', credential: 'test' });
-    send.mockReset().mockResolvedValue(Response.json({ status: 'success', data: {} }));
+    send.mockReset().mockImplementation(async () => Response.json({ status: 'success', data: {} }));
     vi.stubGlobal('fetch', send);
   });
 
   afterEach(() => vi.unstubAllGlobals());
+
+  it('浏览器只向同源登录接口提交一次密钥，后续请求与退出使用 Cookie', async () => {
+    vi.stubGlobal('location', { origin: 'http://localhost', search: '?token=unused', hash: '#api=http://other&token=ignored' });
+    initApi();
+    await api.appSession('test-key');
+    await api.startupStatus();
+    await api.deleteAppSession();
+    const requests = send.mock.calls.map(([url, init]) => new Request(url, init));
+    expect(requests.map((r) => [r.method, r.url])).toEqual([
+      ['POST', 'http://localhost/api/v1/app/session'],
+      ['GET', 'http://localhost/api/v1/app/startup'],
+      ['DELETE', 'http://localhost/api/v1/app/session'],
+    ]);
+    expect(await requests[0].json()).toEqual({ access_key: 'test-key' });
+    for (const request of requests) {
+      expect(request.headers.has('Authorization')).toBe(false);
+      expect(request.headers.get('X-Hawk-Client')).toBe('web');
+    }
+  });
 
   it('上传保留文件名和可重复的元数据字段', async () => {
     await api.itemUpload(new File(['content'], '原图.png'), {
@@ -38,6 +57,7 @@ describe('素材二进制提交', () => {
     const [url, init] = send.mock.calls[0];
     expect(String(url)).toBe('http://localhost/api/v1/item/replace');
     const request = new Request(url, init);
+    expect(request.headers.get('Authorization')).toBe('Bearer test');
     expect(request.headers.get('content-type')).toMatch(/^multipart\/form-data; boundary=/);
     expect(request.headers.get('X-Hawk-Client')).toBe('web');
     const form = await request.formData();

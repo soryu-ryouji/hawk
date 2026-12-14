@@ -27,9 +27,9 @@ import SettingsStorage from './SettingsStorage.vue';
 import SettingsUpdate from './SettingsUpdate.vue';
 import SettingsConnection from './SettingsConnection.vue';
 
-const emit = defineEmits<{ close: []; logout: [] }>();
+const emit = defineEmits<{ close: [] }>();
 
-/** 当前分区：外观 / 隐藏项 / 网络 / 存储 / 更新 / 连接（局域网 web 端，含 token 注销） */
+/** 当前分区：外观 / 隐藏项 / 网络 / 存储 / 更新 / 连接（局域网 web 端，含退出登录） */
 const section = ref<'appearance' | 'hiding' | 'network' | 'storage' | 'update' | 'connection'>('appearance');
 
 /** 网络分区内的二级标签：局域网访问 / 高级（端口等低频配置放最右侧） */
@@ -188,7 +188,7 @@ async function saveAdvanced(): Promise<void> {
           </div>
           <SettingsStorage v-if="hasShell" v-show="section === 'storage'" />
           <SettingsUpdate v-if="hasShell" v-show="section === 'update'" />
-          <SettingsConnection v-if="!hasShell" v-show="section === 'connection'" @logout="emit('logout')" />
+          <SettingsConnection v-if="!hasShell" v-show="section === 'connection'" />
         </div>
 
         <div v-if="error" class="dialog-error">{{ error }}</div>

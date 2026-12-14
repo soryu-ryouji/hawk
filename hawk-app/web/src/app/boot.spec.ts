@@ -15,7 +15,6 @@ const env = vi.hoisted(() => ({
   restoredCb: null as null | ((n: { label: string; peer_id?: string }) => void),
   connectionState: { reconnecting: false, label: null as string | null },
   pullError: null as null | { message: string; code?: string; port?: number },
-  clearStoredCredential: vi.fn(),
   lanSettingsLoad: vi.fn(() => Promise.resolve()),
   connectEvents: vi.fn((..._args: unknown[]) => vi.fn()),
 }));
@@ -25,15 +24,12 @@ vi.mock('@/shared/api/client', async (importOriginal) => {
   return {
     ...actual,
     initApi: () => (env.initOk ? { api: 'http://127.0.0.1:1', credential: 't' } : null),
-    apiConfig: () => ({ api: 'http://127.0.0.1:1', credential: 't' }),
-    clearStoredCredential: env.clearStoredCredential,
   };
 });
 
 const apiMocks = vi.hoisted(() => ({
   startupStatus: vi.fn(() => Promise.resolve({ status: 'ready' as const })),
   appInfo: vi.fn(() => Promise.resolve({ role: 'admin', channel: 'loopback', has_library: true })),
-  appSession: vi.fn(() => Promise.resolve({ role: 'viewer', channel: 'lan_web', expires_in: 100 })),
   libraryInfo: vi.fn(() => Promise.resolve({ name: '库', path: '/lib' })),
   viewPreferences: vi.fn(() => Promise.resolve({})),
   itemSkeleton: vi.fn(() => Promise.resolve({ items: [], total_size: 0 })),
@@ -114,7 +110,6 @@ beforeEach(() => {
   env.restoredCb = null;
   env.connectionState = { reconnecting: false, label: null };
   env.pullError = null;
-  env.clearStoredCredential.mockClear();
   env.lanSettingsLoad.mockClear();
   env.connectEvents.mockClear();
   for (const fn of Object.values(apiMocks)) fn.mockClear();
@@ -137,7 +132,7 @@ describe('启动相位机', () => {
     expect(apiMocks.startupStatus).not.toHaveBeenCalled(); // 不对 error 相位发起注定失败的轮询
   });
 
-  it('runBoot 数据拉取 UNAUTHORIZED：Electron 清 token 回引导页 setup', async () => {
+  it('runBoot 数据拉取 UNAUTHORIZED：Electron 回引导页 setup', async () => {
     apiMocks.appInfo.mockImplementationOnce(() => Promise.reject(new ApiError('UNAUTHORIZED', '未授权', 401)));
     const boot = mountBoot();
     expect(boot.phase.value).toBe('starting');
@@ -145,7 +140,6 @@ describe('启动相位机', () => {
     await boot.runBoot();
 
     expect(boot.phase.value).toBe('setup');
-    expect(env.clearStoredCredential).toHaveBeenCalledWith('http://127.0.0.1:1');
   });
 
   it('端口被占用（推送）：错误屏带 code/port，供启动屏显示换端口界面', async () => {
@@ -201,6 +195,19 @@ describe('启动相位机', () => {
     await flush();
     expect(boot.phase.value).toBe('reconnecting');
     expect(boot.recoveryLabel.value).toBe('书房');
+  });
+
+  it('Web 会话失效时回到连接页，登录成功后重新轮询', async () => {
+    env.hasShell = false;
+    apiMocks.startupStatus.mockRejectedValueOnce(new ApiError('UNAUTHORIZED', '会话已失效', 401));
+    const boot = mountBoot();
+    await flush();
+    expect(boot.phase.value).toBe('connect');
+    expect(apiMocks.appInfo).not.toHaveBeenCalled();
+    boot.phase.value = 'starting';
+    await flush();
+    expect(boot.phase.value).toBe('ready');
+    expect(apiMocks.startupStatus).toHaveBeenCalledTimes(2);
   });
 
   it('浏览器路径：就绪即轮询 → boot 编排 → 连接 SSE → ready', async () => {

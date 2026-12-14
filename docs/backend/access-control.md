@@ -15,6 +15,12 @@ hawk 是纯局域网产品：所有访问都从局域网明文 HTTP 进入 daemo
 `admin` 不能通过任何局域网凭证获得；局域网最高为 editor（可读、导入、编辑、删除，不能修改 daemon 配置或密钥）。
 局域网 AccessKey 不再区分只读/读写：所有密钥统一为 editor，配对审批只决定允许或拒绝。
 
+## 路由与认证
+
+- `internal/api/routes.go` 对每个方法和路径模板显式指定访问能力。`HEAD` 与 `GET` 共用策略，`GET /api/v1/library/info` 对编辑者开放，`PATCH` 仅限本机管理员。未知 API 和错误方法分别返回 404 和 405。
+- `/health`、`/openapi/v1.json` 公开。Web 登录只在 Web 端口注册。连接信息、创建配对请求和轮询结果只在 Peer 端口公开。列表与审批需要本机管理员。
+- 受保护的接口只接受 Bearer 或 Web 会话 Cookie。只要请求显式提供 `Authorization`，就必须通过 Bearer 校验。无效或重复的认证头返回 401，URL 中的 `token` 不参与鉴权。
+
 ## 角色与能力
 
 | Capability | 语义 |
@@ -34,7 +40,7 @@ hawk 是纯局域网产品：所有访问都从局域网明文 HTTP 进入 daemo
 - 由目标 daemon 签发，绑定当前素材库（`library_id`）。
 - 明文保存于应用身份目录的 `keys.json`（Unix 0600），管理面列表返回明文，便于随时展示二维码或复制；请求校验仍走 sha256 哈希。
 - 所有密钥统一可读写；没有只读密钥。可在「连接密钥」中删除，下一请求立即失效。
-- 桌面配对由目标端用户现场确认；目标端为源端签发专用密钥。源端可同时签发反向密钥，一次审批双向连接。
+- 桌面配对由目标端用户现场确认；目标端为源端签发专用密钥。源端可同时签发反向密钥，一次审批双向连接。请求创建 90 秒后，无论是否已审批，轮询都只会返回 `expired`。已签发的设备密钥独立生效。
 - 手机端通过二维码（`access_key` + `lan_endpoints`）或手动输入「地址 + 密钥」连接。
 
 ## Web Session
@@ -46,8 +52,9 @@ Set-Cookie: hawk_session=<opaque>; Path=/; HttpOnly; SameSite=Strict; Max-Age=25
 ```
 
 - 无 `Secure`（局域网明文）。
-- 图片/SSE 等无法设置请求头的请求走 Cookie。
-- Cookie 写请求必须同时带 `X-Hawk-Client: web` 与同源 `Origin`，防 CSRF；JS 发起的 API 请求仍用 Bearer，不受影响。
+- 浏览器只在登录时提交密钥。页面刷新、普通 API、图片及 SSE 均复用会话，访问密钥不写入 localStorage。
+- 使用 Cookie 的非 GET/HEAD 请求须同时带 `X-Hawk-Client: web` 与同源 `Origin`，包括使用 POST 的查询接口。
+- `DELETE /api/v1/app/session` 撤销当前会话并清除 Cookie。已建立的 SSE 在发送下一条事件前重新检查会话和设备密钥，失效即断开。会话存放在 daemon 内存，最长有效期 30 天。服务重启、会话到期或关联密钥被撤销后需要重新登录。
 
 ## 锁（文件夹/分类/标签）
 

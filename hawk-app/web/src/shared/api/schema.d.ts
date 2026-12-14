@@ -69,6 +69,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** 仅 Peer 端口公开目标端连接信息，不含密钥。 */
         get: operations["get_lan_connection_info"];
         put?: never;
         post?: never;
@@ -137,7 +138,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 源端轮询配对请求结果（免 Bearer；request_id 为随机不可猜 secret）。 */
+        /** 仅 Peer 端口可用。用随机 request_id 轮询配对结果，自请求创建起 90 秒后失效。 */
         get: operations["get_lan_pair_request_status"];
         put?: never;
         post?: never;
@@ -190,9 +191,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** LAN Web：AccessKey 换有期 Session，并以 HttpOnly/Secure Cookie 下发。 */
+        /** 仅局域网 Web 端口接受 AccessKey，成功后下发 HttpOnly、SameSite=Strict 的 Session Cookie。 */
         post: operations["create_app_session"];
-        delete?: never;
+        /** 仅局域网 Web 端口，注销当前浏览器会话。 */
+        delete: operations["delete_app_session"];
         options?: never;
         head?: never;
         patch?: never;
@@ -758,10 +760,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /**
-         * 改库显示名：写库内 .hawk/config.toml 的 name 键（toml_edit 保注释，保存即热更）；
-         *     非 admin 凭证在 auth 层被拒（非 GET 且不在查询白名单）
-         */
+        /** 本机管理员修改库显示名，保存到 .hawk/config.toml 后生效。 */
         patch: operations["library_update"];
         trace?: never;
     };
@@ -2518,6 +2517,26 @@ export interface operations {
             };
         };
     };
+    delete_app_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已注销当前 Web 会话并清除 Cookie */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessOnly"];
+                };
+            };
+        };
+    };
     startup: {
         parameters: {
             query?: never;
@@ -2652,10 +2671,7 @@ export interface operations {
     };
     events: {
         parameters: {
-            query: {
-                /** @description 访问 token（EventSource 无法设置请求头） */
-                token: string;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;

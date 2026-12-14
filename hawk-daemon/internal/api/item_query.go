@@ -200,9 +200,6 @@ func (s *Server) handleItemAggregate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleItemDuplicates(w http.ResponseWriter, r *http.Request) {
-	if !requireAdmin(w, r) {
-		return
-	}
 	var body struct {
 		Offset int `json:"offset"`
 		Limit  int `json:"limit"`

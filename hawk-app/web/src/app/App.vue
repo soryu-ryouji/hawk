@@ -2,7 +2,6 @@
 // 装配根组件：相位分发（启动/引导/门页/错误 ↔ 主界面）与布局模板。
 // 启动状态机在 app/boot.ts，面板拖拽在 app/panelResize.ts，本组件只做接线与胶水。
 import { ref, watch } from 'vue';
-import { apiConfig, clearStoredCredential } from '@/shared/api/client';
 import { useLibraryStore, FilterBar, ItemGrid, Inspector } from '@/domains/library';
 import { useImporterStore } from '@/domains/import';
 import { usePreviewStore } from '@/domains/preview';
@@ -58,20 +57,13 @@ watch(
   { immediate: true },
 );
 
-// ConnectScreen 验证通过（仅浏览器局域网查看）：token 已注入，重回 starting 等轮询就绪。
+// ConnectScreen 验证通过（仅浏览器局域网查看）：会话已建立，重回 starting 等轮询就绪。
 function onConnected() {
   phase.value = 'starting';
 }
 
 function quitApp() {
   void shell.quitApp();
-}
-
-/** web 端注销 token：清除本浏览器记忆的局域网 token，回门页重新输入（切换只读/可写身份用） */
-function logoutToken() {
-  clearStoredCredential(apiConfig().api);
-  showSettings.value = false;
-  phase.value = 'connect';
 }
 
 /** 触屏窄屏：点击侧栏导航项（智能条目/文件夹/分类/标签）后收起抽屉；鼠标设备保持展开（桌面窄窗可连续切换） */
@@ -157,7 +149,7 @@ useDragImport();
     <PreviewOverlay v-if="preview.previewItem" :item="preview.previewItem" @close="preview.closePreview()" @navigate="preview.navigatePreview($event)" />
     <!-- 图片编辑窗口:网格/预览浮层右键「编辑图片…」打开,层级高于预览浮层 -->
     <ImageEditDialog v-if="preview.editorTarget" :item="preview.editorTarget" @close="preview.closeEditor()" />
-    <SettingsDialog v-if="showSettings" @close="showSettings = false" @logout="logoutToken" />
+    <SettingsDialog v-if="showSettings" @close="showSettings = false" />
     <LanPairRequestPrompt />
     <!-- 导入重复策略对话框（导入中首个重复内容触发，选择整批生效） -->
     <ImportDuplicateDialog />

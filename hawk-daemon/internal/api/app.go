@@ -5,8 +5,8 @@ import (
 	"os"
 	"runtime"
 	"strings"
-	"time"
 
+	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/auth"
 	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/library"
 )
 
@@ -157,6 +157,19 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, status)
 }
 
+const sessionCookieName = "hawk_session"
+
+func setSessionCookie(w http.ResponseWriter, token string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   maxAge,
+	})
+}
+
 func (s *Server) handleAppSession(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		AccessKey string `json:"access_key"`
@@ -170,24 +183,25 @@ func (s *Server) handleAppSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, CodeUnauthorized, "访问密钥无效")
 		return
 	}
-	token := s.Auth.CreateWebSession(key)
-	http.SetCookie(w, &http.Cookie{
-		Name:     "hawk_session",
-		Value:    token,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteStrictMode,
-		MaxAge:   int((30 * 24 * time.Hour).Seconds()),
-	})
+	if previous, err := r.Cookie(sessionCookieName); err == nil {
+		s.Auth.DeleteWebSession(previous.Value)
+	}
+	seconds := int(auth.WebSessionTTL.Seconds())
+	setSessionCookie(w, s.Auth.CreateWebSession(key), seconds)
 	writeOK(w, map[string]any{
 		"role":       library.RoleEditor,
 		"channel":    library.ChannelLanWeb,
-		"expires_in": int64((30 * 24 * time.Hour).Seconds()),
+		"expires_in": seconds,
 	})
 }
 
-// currentAccess 返回请求上下文中的授权信息（测试辅助）。
-func currentAccess(r *http.Request) (string, library.Role) {
-	access := accessFrom(r)
-	return string(access.Channel), access.Role
+func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
+	cookie, err := r.Cookie(sessionCookieName)
+	if err != nil || accessFrom(r).Principal != auth.PrincipalWebSession {
+		writeError(w, http.StatusUnauthorized, CodeUnauthorized, "需要当前 Web 会话")
+		return
+	}
+	s.Auth.DeleteWebSession(cookie.Value)
+	setSessionCookie(w, "", -1)
+	writeSuccess(w)
 }

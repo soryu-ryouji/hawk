@@ -46,9 +46,6 @@ func (s *Server) handleLockList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLockSet(w http.ResponseWriter, r *http.Request) {
-	if !requireAdmin(w, r) {
-		return
-	}
 	var body struct {
 		Dimension   string  `json:"dimension"`
 		Name        string  `json:"name"`
@@ -79,9 +76,6 @@ func (s *Server) handleLockSet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLockRemove(w http.ResponseWriter, r *http.Request) {
-	if !requireAdmin(w, r) {
-		return
-	}
 	var body struct {
 		Dimension string `json:"dimension"`
 		Name      string `json:"name"`

@@ -9,7 +9,7 @@ npm install            # 首次（electron 二进制镜像已配在 .npmrc）
 (cd ../hawk-daemon && go build -o hawk-daemon.exe .)   # 后端二进制（Electron 开发态直接运行它）
 npm run gen:types      # 从 hawk-daemon 的 OpenAPI schema 生成 TS 类型（web/src/shared/api/schema.d.ts）
 npm run dev            # vite + electron 一键起（server 由 electron 拉起）
-npm run dev:web        # 只起前端；配合 VITE_HAWK_API / VITE_HAWK_ADMIN_TOKEN 可纯浏览器调试
+npm run dev:web        # 浏览器调试，启动前将环境变量 VITE_HAWK_API 指向 daemon 的 Web 端口
 npm run build          # vue-tsc --noEmit（web）+ tsc --noEmit（electron）+ vite build
 npm run test:unit      # Vitest 单测（web/src/**/*.spec.ts：纯函数/决策逻辑 + 组件渲染）
 npm run hooks:install  # 手动启用版本化 Git hooks（npm install / npm ci 已自动执行）
@@ -31,12 +31,14 @@ npm run hooks:install  # 手动启用版本化 Git hooks（npm install / npm ci 
 
 ## 测试
 
+浏览器测试需要系统 Chrome 和已编译的 daemon。两项测试都创建独立临时库，通过真实 Web 端口登录，结束后关闭服务并清理测试库。浏览器开发时可将 `VITE_HAWK_API` 设为 `http://127.0.0.1:27372`，由 Vite 代理同源 `/api/` 请求。先在桌面端启用局域网网站，再用该库的访问密钥登录。
+
 ```bash
 npm run test:unit     # Vitest 单测：viewLogic（SSE 决策/排序继承/选择）/importBatch（导入状态机）/layout（齐行布局）/format（显示格式化）+ itemCard/sidebarRows 组件渲染
-npm run test:mobile   # 移动端网页冒烟：临时库 + hawk-daemon 托管 web/dist + 无 preload 探针窗口断言全链路
+npm run test:mobile   # 移动端网页冒烟：Playwright 触屏模拟，验证会话、预览、上传、删除和 SSE
 npm run test:resources  # extraResources 平台隔离回归：update.ps1 只进 Windows 产物，mac/linux 只带 hawk-daemon
 node tools/ui-check.mjs   # UI 端到端自检：真实启动 electron，CDP 断言 DOM/交互/SSE 并截图
-node tools/dnd-test.mjs   # 拖拽端到端复现：真实浏览器 + 真实鼠标事件（多选素材拖入侧栏文件夹，断言移动与行高亮）
+node tools/dnd-test.mjs   # 先 npm run build，验证 Chrome 浏览器拖拽（多选素材拖入侧栏文件夹，断言移动与行高亮）
 ```
 
 ## 打包

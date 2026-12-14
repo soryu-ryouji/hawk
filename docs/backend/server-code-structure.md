@@ -53,7 +53,8 @@ main.go（CLI / 启动 / 信号）
 
 | 文件 | 职责 |
 | ---- | ---- |
-| `internal/api/api.go` | `Server`、路由表、CORS/鉴权/就绪网关/body limit/panic 恢复、能力表、信封与错误 |
+| `internal/api/api.go` | `Server`、CORS、鉴权、就绪检查、请求体限制、异常恢复、信封与错误 |
+| `internal/api/routes.go` | 按方法与路径声明能力和处理函数，隔离 Web 登录、Peer 配对及静态资源 |
 | `internal/api/app.go` | health/startup/status/info/session |
 | `internal/api/library.go` | library info/rename/scan/reindex/rescan/refresh_cache/cleanup_index |
 | `internal/api/folder.go` | 文件夹树与创建/重命名/删除/恢复 |
@@ -135,5 +136,6 @@ Web 端口 AccessKey 换 HttpOnly Cookie → 浏览器静态页 + API
 | ---- | ---- | ---- |
 | 单元/行为 | `internal/library/*_test.go` | 路径、ignore、调色板、扫描/移动/删除、锁 |
 | HTTP 行为 | `internal/api/api_test.go` | item 生命周期、LAN 密钥/Web Session/Peer、配对 |
-| 契约 | `internal/api/openapi_test.go` | 嵌入 schema 与仓库根同步、无 WAN 路径 |
+| 契约 | `internal/api/openapi_test.go` | 嵌入副本同步、daemon 方法与路径双向核对、认证策略一致性 |
+| 访问边界 | `internal/api/routes_test.go` | 监听器隔离、Cookie 登录与撤销、配对过期 |
 | 冒烟 | `tools/smoke.sh` | 临时库 + curl 覆盖主要 HTTP 流程 |

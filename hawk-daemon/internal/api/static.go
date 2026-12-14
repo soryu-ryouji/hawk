@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -13,12 +14,15 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	clean := filepath.Clean("/" + r.URL.Path)
-	if strings.Contains(clean, "..") || strings.Contains(clean, "\\") {
+	// HTTP 路径始终使用斜杠。确认是相对路径后再转换为本机文件名。
+	rel := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+	if rel == "" {
+		rel = "index.html"
+	}
+	if strings.Contains(rel, "\\") || !filepath.IsLocal(rel) {
 		http.NotFound(w, r)
 		return
 	}
-	rel := strings.TrimPrefix(clean, "/")
 	target := filepath.Join(s.WebDist, filepath.FromSlash(rel))
 	info, err := os.Stat(target)
 	if err != nil || info.IsDir() {

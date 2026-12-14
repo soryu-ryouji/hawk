@@ -1,8 +1,7 @@
 // API 连接配置与请求封装：baseURL、Bearer 头、信封解包、ApiError。
-// 连接参数经 URL hash 注入（Electron 主进程），或开发时用 VITE_HAWK_API/TOKEN 环境变量。
+// Electron 从主进程取得连接参数。局域网 Web 始终使用同源 Session Cookie。
 
 import { hasShell } from '@/shared/lib/platform';
-import { loadText, removeKey, saveText, STORAGE_KEYS } from '@/shared/lib/persist';
 
 interface ApiConfig {
   api: string;
@@ -22,44 +21,15 @@ export class ApiError extends Error {
   }
 }
 
-/** 解析连接参数；都缺时返回 null（启动失败态）。浏览器直连 hawk-daemon（局域网 web 查看）时无显式参数，回退同源 */
 export function initApi(): ApiConfig | null {
+  if (!hasShell) {
+    config = { api: location.origin, credential: '' };
+    return config;
+  }
   const hash = new URLSearchParams(location.hash.replace(/^#/, ''));
-  const search = new URLSearchParams(location.search);
-  // Electron 壳必须经 hash 注入（dev 也可用 VITE_HAWK_API）；纯浏览器则假定页面由 hawk-daemon 托管（同源）
-  const api = hash.get('api') || (import.meta.env.VITE_HAWK_API as string | undefined) || (!hasShell ? location.origin : null);
-  if (!api) {
-    config = null;
-    return null;
-  }
-  // token 优先级：hash（Electron 注入）> ?token= 查询参数 > 本地存储（按 api 地址隔离，记住上次验证通过的 token）
-  const credential = hash.get('token') || search.get('token') || loadText(credentialStorageKey(api)) || '';
-  config = { api, credential };
-  if (!hasShell && search.has('token')) {
-    const url = new URL(location.href);
-    url.searchParams.delete('token');
-    history.replaceState(null, '', url);
-  }
+  const api = hash.get('api');
+  config = api ? { api, credential: hash.get('token') || '' } : null;
   return config;
-}
-
-/** token 在 localStorage 的存储键：按 api host 隔离，多素材库/多服务端互不覆盖 */
-export function credentialStorageKey(api: string): string {
-  return STORAGE_KEYS.credential(new URL(api).host);
-}
-
-/** 记住验证通过的 token（局域网查看器下次免输入直连） */
-export function storeCredential(api: string, credential: string): void {
-  saveText(credentialStorageKey(api), credential);
-}
-
-export function clearStoredCredential(api: string): void {
-  removeKey(credentialStorageKey(api));
-}
-
-/** 更新当前连接凭证（ConnectScreen 验证通过后注入） */
-export function setApiCredential(credential: string): void {
-  apiConfig().credential = credential;
 }
 
 // ---- 文件夹/分类/标签锁的解锁票据（内存态；daemon 重启即失效，重新输密码即可） ----
@@ -130,7 +100,7 @@ export async function request<T>(method: string, path: string, opts?: { body?: u
     res = await fetch(url, {
       method,
       headers: {
-        Authorization: `Bearer ${credential}`,
+        ...(credential ? { Authorization: `Bearer ${credential}` } : {}),
         // 浏览器（局域网 Web）Cookie 写请求的 CSRF 校验标记；Electron 本地环回不需要。
         ...(!hasShell ? { 'X-Hawk-Client': 'web' } : {}),
         ...(unlockHeaderValue() ? { 'X-Hawk-Unlock': unlockHeaderValue()! } : {}),

@@ -139,8 +139,8 @@ for _ in $(seq 1 80); do
   sleep 0.25
 done
 check "thumbnail 生成并返回 webp" "$CT" "image/webp"
-check "thumbnail 支持 ?token=" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/v1/item/thumbnail?id=$LOGO_ID&size=512&token=$TOKEN")" 200
-check "thumbnail 错误 token 返回 401" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/v1/item/thumbnail?id=$LOGO_ID&token=wrong")" 401
+check "thumbnail 使用 Bearer" "$(curl -s -H "$AUTH" -o /dev/null -w '%{http_code}' "$BASE/api/v1/item/thumbnail?id=$LOGO_ID&size=512")" 200
+check "thumbnail 仅提供 URL token 返回 401" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/v1/item/thumbnail?id=$LOGO_ID&token=$TOKEN")" 401
 check "thumbnail cache-control" "$(curl -s -D - -o /dev/null -H "$AUTH" "$BASE/api/v1/item/thumbnail?id=$LOGO_ID" | grep -i cache-control | tr -d '\r' | tr 'A-Z' 'a-z')" "cache-control: public, max-age=31536000, immutable"
 
 for _ in $(seq 1 40); do
@@ -192,7 +192,7 @@ done
 check "文件监听自动入库" "$N" 5
 
 # --- SSE ---
-curl -s -N "$BASE/api/v1/events?token=$TOKEN" >"$WORK/sse.log" 2>&1 &
+curl -s -N -H "$AUTH" "$BASE/api/v1/events" >"$WORK/sse.log" 2>&1 &
 SSE_PID=$!
 sleep 0.5
 post_json "$BASE/api/v1/item/update" "{\"id\":\"$SUNSET_ID\",\"star\":5}" >/dev/null

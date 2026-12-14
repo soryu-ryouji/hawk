@@ -1,32 +1,29 @@
 <script setup lang="ts">
-// 局域网 web 查看的连接门页：浏览器直连 hawk-daemon 时无 Electron 注入的 token，
-// 先输入访问 token，验证通过后经 client.storeCredential 记住（localStorage 按 api host 隔离），
-// 之后访问同一地址自动免输入直连。Electron 不走此页（token 由主进程持有）。
+// Web 只在登录时提交一次访问密钥，后续请求由浏览器自动携带会话 Cookie。
 import { ref } from 'vue';
-import { apiConfig, setApiCredential, storeCredential, ApiError } from '@/shared/api/client';
+import { ApiError } from '@/shared/api/client';
 import { api } from '@/shared/api/endpoints';
 
 const emit = defineEmits<{ connect: [] }>();
 
-const token = ref('');
+const accessKey = ref('');
 const busy = ref(false);
 const error = ref<string | null>(null);
 
 async function submit() {
-  const value = token.value.trim();
+  const value = accessKey.value.trim();
   if (!value || busy.value) {
     return;
   }
   busy.value = true;
   error.value = null;
   try {
-    setApiCredential(value);
-    await api.appInfo(); // 验证 token（无效则 401 UNAUTHORIZED）
-    storeCredential(apiConfig().api, value);
+    await api.appSession(value);
+    accessKey.value = '';
     emit('connect');
   } catch (e) {
     if (e instanceof ApiError && e.code === 'UNAUTHORIZED') {
-      error.value = 'token 无效，请确认后重试';
+      error.value = '访问密钥无效，请确认后重试';
     } else {
       error.value = '无法连接素材库服务';
     }
@@ -41,9 +38,9 @@ async function submit() {
     <img class="logo" :src="'./icon.png'" alt="hawk" />
     <div class="connect-card">
       <div class="title">连接素材库</div>
-      <input v-model="token" type="password" placeholder="输入访问 token" autocomplete="off" @keydown.enter="submit" />
+      <input v-model="accessKey" type="password" placeholder="输入访问密钥" autocomplete="off" @keydown.enter="submit" />
       <div v-if="error" class="error">{{ error }}</div>
-      <button class="primary" :disabled="busy || !token.trim()" @click="submit">
+      <button class="primary" :disabled="busy || !accessKey.trim()" @click="submit">
         {{ busy ? '连接中…' : '连接' }}
       </button>
     </div>

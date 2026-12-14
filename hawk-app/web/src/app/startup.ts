@@ -18,7 +18,7 @@ export type { ServerFailure };
 export function useStartup() {
   /** 每次 server 就绪 +1（冷启动、换库、应用设置重启都会触发）；App 据它 (re)boot */
   const readyCount = ref(0);
-  /** 启动/运行失败原因；'UNAUTHORIZED' 为哨兵值（浏览器 token 失效 → ConnectScreen） */
+  /** 启动/运行失败原因；'UNAUTHORIZED' 为哨兵值（浏览器会话失效 → ConnectScreen） */
   const failed = ref<string | null>(null);
   /** 失败详情（Electron）：带 code 时可分流（PORT_IN_USE → 启动屏端口冲突界面） */
   const failure = ref<ServerFailure | null>(null);
@@ -37,6 +37,7 @@ export function useStartup() {
     if (polling || hasShell) {
       return;
     }
+    failed.value = null;
     polling = true;
     while (polling) {
       try {

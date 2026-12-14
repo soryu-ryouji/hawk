@@ -3846,6 +3846,22 @@
       }
     },
     "securitySchemes": {
+      "DaemonBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "本机环回使用管理员令牌，局域网使用当前素材库的 AccessKey。"
+      },
+      "WebSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "hawk_session",
+        "description": "仅局域网 Web 端口接受。非 GET/HEAD 请求须携带同源 Origin 和 X-Hawk-Client: web。"
+      },
+      "LocalAdmin": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "仅本机环回端口接受的 HAWK_ADMIN_TOKEN。"
+      },
       "IntegrationBearer": {
         "type": "http",
         "scheme": "bearer",
@@ -3898,6 +3914,11 @@
         "summary": "读取局域网配置与运行状态（admin 限定）；无库时返回禁用的网站配置及本机身份，供查看方配对。",
         "tags": [
           "app"
+        ],
+        "security": [
+          {
+            "LocalAdmin": []
+          }
         ]
       },
       "put": {
@@ -3927,6 +3948,11 @@
         "summary": "写回 .hawk/config.toml 的 [web] 段并热重绑局域网监听（admin 限定）；绑定失败自动回滚旧配置并返回错误",
         "tags": [
           "app"
+        ],
+        "security": [
+          {
+            "LocalAdmin": []
+          }
         ]
       }
     },
@@ -3948,6 +3974,11 @@
         "summary": "目标端查看当前通过 hawk-app 直连端口活跃的设备（admin 限定）。\n只返回授权列表内 key 的最近活跃时间，不返回 token。",
         "tags": [
           "app"
+        ],
+        "security": [
+          {
+            "LocalAdmin": []
+          }
         ]
       }
     },
@@ -3968,7 +3999,9 @@
         },
         "tags": [
           "app"
-        ]
+        ],
+        "security": [],
+        "summary": "仅 Peer 端口公开目标端连接信息，不含密钥。"
       }
     },
     "/api/v1/app/lan/device-keys": {
@@ -3999,6 +4032,11 @@
         "summary": "创建一把设备访问密钥（局域网 Web 与 Peer 共用同一密钥注册表）。",
         "tags": [
           "app"
+        ],
+        "security": [
+          {
+            "LocalAdmin": []
+          }
         ]
       }
     },
@@ -4031,6 +4069,11 @@
         "summary": "删除一把设备访问密钥（撤销该设备共享）。",
         "tags": [
           "app"
+        ],
+        "security": [
+          {
+            "LocalAdmin": []
+          }
         ]
       }
     },
@@ -4052,6 +4095,11 @@
         "summary": "目标端待处理配对请求列表（仅本机 admin 设置面板轮询）。",
         "tags": [
           "app"
+        ],
+        "security": [
+          {
+            "LocalAdmin": []
+          }
         ]
       },
       "post": {
@@ -4081,7 +4129,8 @@
         "summary": "源端发起自动配对请求（免 Bearer，仅 hawk-app 直连端口）。",
         "tags": [
           "app"
-        ]
+        ],
+        "security": []
       }
     },
     "/api/v1/app/lan/pair-requests/{request_id}": {
@@ -4110,10 +4159,11 @@
             "description": "OK"
           }
         },
-        "summary": "源端轮询配对请求结果（免 Bearer；request_id 为随机不可猜 secret）。",
+        "summary": "仅 Peer 端口可用。用随机 request_id 轮询配对结果，自请求创建起 90 秒后失效。",
         "tags": [
           "app"
-        ]
+        ],
+        "security": []
       }
     },
     "/api/v1/app/lan/pair-requests/{request_id}/decision": {
@@ -4155,6 +4205,11 @@
         "summary": "目标端用户确认/拒绝配对请求（admin 限定）。允许时创建一把该设备专用的直连密钥。",
         "tags": [
           "app"
+        ],
+        "security": [
+          {
+            "LocalAdmin": []
+          }
         ]
       }
     },
@@ -4176,6 +4231,11 @@
         "summary": "探测局域网内可配对的 hawk 设备（admin 限定；源端 app 经本机 daemon 调用）。",
         "tags": [
           "app"
+        ],
+        "security": [
+          {
+            "LocalAdmin": []
+          }
         ]
       }
     },
@@ -4204,9 +4264,34 @@
             "description": "OK"
           }
         },
-        "summary": "LAN Web：AccessKey 换有期 Session，并以 HttpOnly/Secure Cookie 下发。",
+        "summary": "仅局域网 Web 端口接受 AccessKey，成功后下发 HttpOnly、SameSite=Strict 的 Session Cookie。",
         "tags": [
           "app"
+        ],
+        "security": []
+      },
+      "delete": {
+        "operationId": "delete_app_session",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessOnly"
+                }
+              }
+            },
+            "description": "已注销当前 Web 会话并清除 Cookie"
+          }
+        },
+        "summary": "仅局域网 Web 端口，注销当前浏览器会话。",
+        "tags": [
+          "app"
+        ],
+        "security": [
+          {
+            "WebSession": []
+          }
         ]
       }
     },
@@ -4369,17 +4454,6 @@
     "/api/v1/events": {
       "get": {
         "operationId": "events",
-        "parameters": [
-          {
-            "description": "访问 token（EventSource 无法设置请求头）",
-            "in": "query",
-            "name": "token",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -4623,6 +4697,11 @@
         "summary": "仅本机管理员可从本机绝对路径导入，保留源文件修改时间。重名同内容刷新时间，重名不同内容加序号另存。",
         "tags": [
           "item"
+        ],
+        "security": [
+          {
+            "LocalAdmin": []
+          }
         ]
       }
     },
@@ -4818,6 +4897,11 @@
         "summary": "重复图片分组扫描：同一内容 hash 的多个库内位置，分页按组切片",
         "tags": [
           "item"
+        ],
+        "security": [
+          {
+            "LocalAdmin": []
+          }
         ]
       }
     },
@@ -5168,6 +5252,11 @@
         "summary": "索引体检：清除不该在索引里的条目——隐藏文件、ignore 规则命中或扩展名不在白名单内、源文件已删除的残留。\n只摘索引位置不动磁盘文件；移除经流水线单写者（notify_deleted → do_delete），事件广播后 UI 自动收敛。\n与 refresh_cache 的差异：refresh_cache 只对账源文件消失；本端点还清「文件还在但不该入库」的残留\n（早期版本入库的结果——增量扫描靠目录快照跳过 clean 目录，不会再触达它们，只能靠本入口收敛）。\n多路径素材只摘命中位置，其余位置保留时条目仍在。",
         "tags": [
           "library"
+        ],
+        "security": [
+          {
+            "LocalAdmin": []
+          }
         ]
       }
     },
@@ -5215,9 +5304,14 @@
             "description": "OK"
           }
         },
-        "summary": "改库显示名：写库内 .hawk/config.toml 的 name 键（toml_edit 保注释，保存即热更）；\n非 admin 凭证在 auth 层被拒（非 GET 且不在查询白名单）",
+        "summary": "本机管理员修改库显示名，保存到 .hawk/config.toml 后生效。",
         "tags": [
           "library"
+        ],
+        "security": [
+          {
+            "LocalAdmin": []
+          }
         ]
       }
     },
@@ -5249,6 +5343,11 @@
         "summary": "按范围刷新派生缓存（补缺失模式）：对范围内全部 item 派发修复任务——\n补缺失宽高（0 × 0）+ 生成缺失尺寸缩略图 + 提炼缺失调色板，不重建已有文件。\n附带消失对账：范围内源文件已删除但索引残留的位置会被移除（watcher 漏事件的收敛入口）。\n用户遇到显示异常时的手动修复入口；异步执行立即返回，积压经 task.progress(thumbnail) 可见",
         "tags": [
           "library"
+        ],
+        "security": [
+          {
+            "LocalAdmin": []
+          }
         ]
       }
     },
@@ -5270,6 +5369,11 @@
         "summary": "全量重建索引：重算全部哈希，异步执行，立即返回",
         "tags": [
           "library"
+        ],
+        "security": [
+          {
+            "LocalAdmin": []
+          }
         ]
       }
     },
@@ -5301,6 +5405,11 @@
         "summary": "重新扫描：忽略目录快照强制遍历文件做复用判定（不读文件内容），收敛监听漏事件。\n带 path 时只遍历该子树（不做消失对账与快照替换，见 pipeline/scan.rs）。异步执行，立即返回",
         "tags": [
           "library"
+        ],
+        "security": [
+          {
+            "LocalAdmin": []
+          }
         ]
       }
     },
@@ -5332,6 +5441,11 @@
         "summary": "周期兜底扫描设置：写库内 `.hawk/config.toml` 的 `[scan]`（toml_edit 保注释），保存即热生效\n（消费循环每 30s 检查一次配置）。返回更新后的库信息并广播 `library.updated`",
         "tags": [
           "library"
+        ],
+        "security": [
+          {
+            "LocalAdmin": []
+          }
         ]
       }
     },
@@ -5384,6 +5498,11 @@
         "summary": "解除锁（admin 限定；需密码）。变更经 locks.changed 广播",
         "tags": [
           "lock"
+        ],
+        "security": [
+          {
+            "LocalAdmin": []
+          }
         ]
       }
     },
@@ -5418,6 +5537,11 @@
         "summary": "设置/修改锁（admin 限定；已锁条目改密需旧密码）。变更经 locks.changed 广播",
         "tags": [
           "lock"
+        ],
+        "security": [
+          {
+            "LocalAdmin": []
+          }
         ]
       }
     },
@@ -5696,7 +5820,8 @@
         "summary": "就绪探活：无需 token。初始索引完成前返回 503",
         "tags": [
           "app"
-        ]
+        ],
+        "security": []
       }
     },
     "/integration/v1/folders": {
@@ -5846,13 +5971,22 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     }
   },
   "servers": [
     {
       "url": "http://127.0.0.1:27371/"
+    }
+  ],
+  "security": [
+    {
+      "DaemonBearer": []
+    },
+    {
+      "WebSession": []
     }
   ]
 }

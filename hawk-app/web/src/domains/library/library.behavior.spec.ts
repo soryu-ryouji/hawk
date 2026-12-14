@@ -175,20 +175,29 @@ describe('SSE hooks 转发', () => {
 // ---- applyUpdatedItem 编排（详情合并 / 位置重拉 / 重载判定） ----
 
 describe('applyUpdatedItem 编排', () => {
-  it('位置集变化：合并详情、重拉位置级详情、防抖重载', async () => {
+  it('移动后不再向旧路径请求详情，防抖重载骨架', async () => {
     const store = useLibraryStore();
     const kA = itemKey('a', 'a.png');
     store.skeleton = [skel('a', 'a.png')];
     store.details = new Map([[kA, detail('a', 'a.png')]]);
-    mocks.itemDetail.mockImplementationOnce(() => Promise.resolve(detail('a', 'moved/b.png')));
 
     // 事件载荷主位置已变为 b.png（paths 变化 → locationSetChanged）
     store.applyEvent('item.updated', detail('a', 'moved/b.png', { paths: ['moved/b.png'] }));
 
-    expect(mocks.itemDetail).toHaveBeenCalledWith('a', 'a.png'); // 按旧缓存 key 重拉
+    expect(mocks.itemDetail).not.toHaveBeenCalled();
     expect(store.details.get(kA)?.paths).toEqual(['moved/b.png']); // 内容级字段已合并
     await vi.advanceTimersByTimeAsync(200);
     expect(mocks.itemSkeleton).toHaveBeenCalledTimes(1); // 位置集变化必重载
+  });
+
+  it('多位置变更时只重拉仍存在且事件未覆盖的位置', () => {
+    const store = useLibraryStore();
+    const paths = ['first.png', 'second.png', 'removed.png'];
+    store.skeleton = paths.map((path) => skel('a', path));
+    store.details = new Map(paths.map((path) => [itemKey('a', path), detail('a', path)]));
+    mocks.itemDetail.mockResolvedValueOnce(detail('a', 'second.png'));
+    store.applyEvent('items.updated', [detail('a', 'first.png', { paths: ['first.png', 'second.png'] })]);
+    expect(mocks.itemDetail).toHaveBeenCalledExactlyOnceWith('a', 'second.png');
   });
 
   it('评分变化：就地补丁骨架与详情，不重载（无过滤视图）', async () => {

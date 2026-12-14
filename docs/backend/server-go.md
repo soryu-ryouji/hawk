@@ -79,3 +79,5 @@ node tools/sync-openapi.mjs
 ```
 
 Windows 构建命令使用 `go build -o hawk-daemon.exe .`。生成器启动刚构建的 daemon，读取在线契约并将 `type: string, format: binary` 映射为 TypeScript 的 `Blob`。提交时一并包含嵌入副本和 `hawk-app/web/src/shared/api/schema.d.ts`。
+
+`TestOpenAPIDaemonRoutes` 核对契约与各监听器注册的 HTTP 方法、路径模板和认证要求。`/integration/v1/` 由 Electron 实现，单独使用短期插件凭证。修改 daemon 路由时同步更新 `internal/api/routes.go` 及契约中的 `security` 声明。

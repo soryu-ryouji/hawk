@@ -25,6 +25,10 @@ Electron 主进程
 渲染进程收到 `connection-changed` 后统一执行：abort 请求/SSE → 清 store → `GET /app/info` → 重注水。
 当前连接只有 `local | lan` 两种 `kind`。
 
+局域网网页由 daemon 的 Web 端口托管。浏览器只访问同源 API，登录页将 AccessKey 提交给 `POST /api/v1/app/session`，随后用 HttpOnly Cookie 请求列表、原图和 SSE。刷新页面直接检查已有会话。设置中的“退出登录”通过 `DELETE /api/v1/app/session` 撤销会话，成功后重载页面并清除内存状态。daemon 重启后需要重新登录。
+
+素材移动或改名后，前端按 SSE 中的 `paths` 判断哪些缓存位置仍有效。事件已提供完整详情的主位置直接更新，旧路径交给列表刷新清理，只补取仍存在的其他位置详情。
+
 浏览器插件始终连接本机 Electron 的 [集成服务](../backend/server-rest-api-v1.md#浏览器插件集成)，服务独立于 daemon 启停。主进程从当前连接取目标和凭证。纯远程与本地库共存时，远端断线不会把插件请求改投本地库。保存时校验面板的目标标识，成功通知与最近使用记录使用该次操作的目标。
 
 已配对局域网设备保存在 `~/.config/hawk/config.toml` 的 `lanPeers`（含 URL 与 token）；`lanTarget` 记录上次浏览目标。冷启动无论是否有本地库都会尝试恢复：先验证保存地址，失败后通过 UDP 发现同一 `peer_id` 的新地址并再次验证，成功后才切换连接和更新最近连接时间。无本地库且恢复失败时留在设备选择页，保留目标供下次启动重试；有本地库时回落本地连接。主进程每 10 秒对当前目标执行同样的验证与重发现；运行中断线后保持目标并进入恢复等待界面，恢复或换 IP 成功后自动重新注水，不静默回切本地库。只有显式“打开本地素材库”或忘记设备才清目标；仅地址变化时不需要重新配对或让目标端再次确认。
@@ -115,4 +119,4 @@ Go 二进制由 `scripts/build-server.mjs` 按 RID 交叉编译到 `resources/ha
 - 单测：`npm run test:unit`（Vitest）。
 - 类型/构建：`npm run build`。
 - 端到端：`node tools/ui-check.mjs`（vite + electron + daemon + CDP）。
-- 移动端 Web 冒烟：`npm run test:mobile`。
+- 移动端 Web 冒烟使用 `npm run test:mobile`，拖拽回归使用 `node tools/dnd-test.mjs`。两者复用 Playwright、系统 Chrome 和真实 daemon Web 登录流程。

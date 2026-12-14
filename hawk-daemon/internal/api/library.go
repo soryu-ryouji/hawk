@@ -44,9 +44,6 @@ func (s *Server) handleLibraryInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLibraryRename(w http.ResponseWriter, r *http.Request) {
-	if !requireAdmin(w, r) {
-		return
-	}
 	var body struct {
 		Name string `json:"name"`
 	}
@@ -64,9 +61,6 @@ func (s *Server) handleLibraryRename(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLibraryScan(w http.ResponseWriter, r *http.Request) {
-	if !requireAdmin(w, r) {
-		return
-	}
 	var body struct {
 		Periodic *bool  `json:"periodic"`
 		Interval *int64 `json:"interval"`
@@ -93,17 +87,11 @@ func (s *Server) handleLibraryScan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLibraryReindex(w http.ResponseWriter, r *http.Request) {
-	if !requireAdmin(w, r) {
-		return
-	}
 	s.Lib.RequestScan(true)
 	writeSuccess(w)
 }
 
 func (s *Server) handleLibraryRescan(w http.ResponseWriter, r *http.Request) {
-	if !requireAdmin(w, r) {
-		return
-	}
 	var body struct {
 		Path *string `json:"path"`
 	}
@@ -124,9 +112,6 @@ func (s *Server) handleLibraryRescan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRefreshCache(w http.ResponseWriter, r *http.Request) {
-	if !requireAdmin(w, r) {
-		return
-	}
 	var body struct {
 		Type  string  `json:"type"`
 		Value *string `json:"value"`
@@ -166,9 +151,6 @@ func (s *Server) handleRefreshCache(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCleanupIndex(w http.ResponseWriter, r *http.Request) {
-	if !requireAdmin(w, r) {
-		return
-	}
 	stats, err := s.Lib.CleanupIndex()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, CodeInternal, err.Error())

@@ -10,8 +10,6 @@ export const STORAGE_KEYS = {
   thumbSize: 'hawk:thumbSize',
   /** 每素材库的视图记忆 ViewState（JSON），按库路径隔离；损坏/目标已删回退全部素材 */
   lastView: (libPath: string) => `hawk:lastView:${libPath}`,
-  /** 连接凭证（纯字符串），按 api host 隔离；无记忆时为空串 */
-  credential: (host: string) => `hawk:credential:${host}`,
   /** 预览模式隐藏关闭按钮（'1' | '0' 纯字符串，设置面板外观分区开关）；缺失/损坏回退 '0'（显示） */
   hidePreviewClose: 'hawk:hidePreviewClose',
   /** 已 toast 提示过的更新标识 `${channel}@${version}`（纯字符串）；同一版本只提示一次 */
@@ -52,13 +50,5 @@ export function saveText(key: string, value: string): void {
     localStorage.setItem(key, value);
   } catch {
     // 静默：仅本次会话生效
-  }
-}
-
-export function removeKey(key: string): void {
-  try {
-    localStorage.removeItem(key);
-  } catch {
-    // 静默
   }
 }

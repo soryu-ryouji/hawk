@@ -488,16 +488,10 @@ func (s *LANSupervisor) settingsDTO() lanSettingsDTO {
 // ---------- Handlers ----------
 
 func (s *Server) handleLanGet(w http.ResponseWriter, r *http.Request) {
-	if !requireAdmin(w, r) {
-		return
-	}
 	writeOK(w, s.LAN.settingsDTO())
 }
 
 func (s *Server) handleLanPut(w http.ResponseWriter, r *http.Request) {
-	if !requireAdmin(w, r) {
-		return
-	}
 	var body struct {
 		Enabled  bool              `json:"enabled"`
 		Port     int               `json:"port"`
@@ -543,9 +537,6 @@ func (s *Server) handleLanConnectionInfo(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleLanPeers(w http.ResponseWriter, r *http.Request) {
-	if !requireAdmin(w, r) {
-		return
-	}
 	peers, err := s.LAN.Discover()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, CodeInternal, err.Error())
@@ -555,16 +546,10 @@ func (s *Server) handleLanPeers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLanClients(w http.ResponseWriter, r *http.Request) {
-	if !requireAdmin(w, r) {
-		return
-	}
 	writeOK(w, map[string]any{"clients": s.LAN.Clients()})
 }
 
 func (s *Server) handleDeviceKeyCreate(w http.ResponseWriter, r *http.Request) {
-	if !requireAdmin(w, r) {
-		return
-	}
 	var body struct {
 		Label       string `json:"label"`
 		AccessKey   string `json:"access_key"`
@@ -593,9 +578,6 @@ func (s *Server) handleDeviceKeyCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeviceKeyDelete(w http.ResponseWriter, r *http.Request) {
-	if !requireAdmin(w, r) {
-		return
-	}
 	removed, err := s.Auth.Keys.Remove(r.PathValue("key_id"))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, CodeInternal, err.Error())
@@ -664,7 +646,7 @@ func (s *LANSupervisor) createPair(clientName string, reverse *reversePeerDTO) (
 	s.prunePairsLocked(now)
 	pending := 0
 	for _, ticket := range s.pairs {
-		if ticket.State == "pending" && ticket.ExpiresAt.After(now) {
+		if ticket.State == "pending" {
 			pending++
 		}
 	}
@@ -685,56 +667,45 @@ func (s *LANSupervisor) createPair(clientName string, reverse *reversePeerDTO) (
 
 func (s *LANSupervisor) prunePairsLocked(now time.Time) {
 	for id, ticket := range s.pairs {
-		if now.After(ticket.ExpiresAt) && ticket.State == "pending" {
+		if !ticket.ExpiresAt.After(now) {
 			delete(s.pairs, id)
 		}
 	}
 }
 
-func (s *LANSupervisor) pair(id string) (*pairTicket, bool) {
-	s.pairMu.Lock()
-	defer s.pairMu.Unlock()
+func (s *LANSupervisor) pairLocked(id string) (*pairTicket, bool) {
 	s.prunePairsLocked(time.Now())
 	ticket, ok := s.pairs[id]
 	return ticket, ok
 }
 
 func (s *Server) handlePairRequestStatus(w http.ResponseWriter, r *http.Request) {
-	ticket, ok := s.LAN.pair(r.PathValue("request_id"))
+	s.LAN.pairMu.Lock()
+	ticket, ok := s.LAN.pairLocked(r.PathValue("request_id"))
 	if !ok {
+		s.LAN.pairMu.Unlock()
 		writeOK(w, map[string]any{"protocol": pairProtocol, "status": "expired"})
 		return
 	}
-	s.LAN.pairMu.Lock()
-	defer s.LAN.pairMu.Unlock()
-	payload := map[string]any{
-		"protocol": pairProtocol,
-		"status":   ticket.State,
-	}
-	if ticket.State == "approved" {
-		payload["access_key"] = ticket.AccessKey
+	state, accessKey := ticket.State, ticket.AccessKey
+	s.LAN.pairMu.Unlock()
+	payload := map[string]any{"protocol": pairProtocol, "status": state}
+	if state == "approved" {
+		payload["access_key"] = accessKey
 		payload["peer_id"] = s.Auth.Identity.PeerID
 		payload["name"] = s.Auth.Identity.Name
 		payload["library_name"] = s.Lib.LibraryName()
 		payload["target_library_id"] = s.Auth.Identity.LibraryID
 	}
-	if ticket.State == "pending" && time.Now().After(ticket.ExpiresAt) {
-		ticket.State = "expired"
-		payload["status"] = "expired"
-	}
 	writeOK(w, payload)
 }
 
 func (s *Server) handlePairRequestList(w http.ResponseWriter, r *http.Request) {
-	if !requireAdmin(w, r) {
-		return
-	}
 	s.LAN.pairMu.Lock()
-	defer s.LAN.pairMu.Unlock()
-	now := time.Now()
+	s.LAN.prunePairsLocked(time.Now())
 	out := make([]map[string]any, 0)
 	for _, ticket := range s.LAN.pairs {
-		if ticket.State != "pending" || ticket.ExpiresAt.Before(now) {
+		if ticket.State != "pending" {
 			continue
 		}
 		payload := map[string]any{
@@ -748,13 +719,11 @@ func (s *Server) handlePairRequestList(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, payload)
 	}
+	s.LAN.pairMu.Unlock()
 	writeOK(w, map[string]any{"requests": out})
 }
 
 func (s *Server) handlePairRequestDecision(w http.ResponseWriter, r *http.Request) {
-	if !requireAdmin(w, r) {
-		return
-	}
 	var body struct {
 		Allow bool `json:"allow"`
 	}
@@ -762,13 +731,13 @@ func (s *Server) handlePairRequestDecision(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
 		return
 	}
-	ticket, ok := s.LAN.pair(r.PathValue("request_id"))
+	s.LAN.pairMu.Lock()
+	defer s.LAN.pairMu.Unlock()
+	ticket, ok := s.LAN.pairLocked(r.PathValue("request_id"))
 	if !ok {
 		writeError(w, http.StatusNotFound, CodeInvalidParam, "配对请求不存在或已过期")
 		return
 	}
-	s.LAN.pairMu.Lock()
-	defer s.LAN.pairMu.Unlock()
 	if ticket.State != "pending" {
 		writeError(w, http.StatusConflict, CodeInvalidParam, "配对请求已处理")
 		return
