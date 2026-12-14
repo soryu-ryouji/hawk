@@ -356,6 +356,7 @@ func (s *Server) handleItemBatchUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	missing := make([]string, 0)
+	conflicts := make([]string, 0)
 	seen := map[string]struct{}{}
 	ids := make([]string, 0, len(body.IDs))
 	for i, id := range body.IDs {
@@ -381,7 +382,7 @@ func (s *Server) handleItemBatchUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		targetAbs, _ := s.Lib.Paths.ToAbsolute(targetRel)
 		if _, err := os.Stat(targetAbs); err == nil {
-			missing = append(missing, id)
+			conflicts = append(conflicts, filepath.Base(targetRel))
 			continue
 		}
 		oldAbs, _ := s.Lib.Paths.ToAbsolute(loc.LibraryPath)
@@ -423,7 +424,7 @@ func (s *Server) handleItemBatchUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	missing = append(missing, batchMissing...)
-	writeOK(w, map[string]any{"updated": updated, "missing_ids": unique(missing)})
+	writeOK(w, map[string]any{"updated": updated, "missing_ids": unique(missing), "conflicts": conflicts})
 }
 
 func (s *Server) handleItemDelete(w http.ResponseWriter, r *http.Request) {

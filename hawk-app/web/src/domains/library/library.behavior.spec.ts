@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
     (
       _ids: string[],
       _patch: { add_categories?: string[]; add_tags?: string[]; star?: number },
-    ): Promise<{ updated: number; missing_ids: string[]; conflicts?: string[] }> => Promise.resolve({ updated: 0, missing_ids: [] }),
+    ): Promise<{ updated: number; missing_ids: string[]; conflicts: string[] }> => Promise.resolve({ updated: 0, missing_ids: [], conflicts: [] }),
   ),
   itemAggregate: vi.fn((_ids: string[]): Promise<{ common_tags: string[]; common_categories: string[] }> =>
     Promise.resolve({ common_tags: [], common_categories: [] }),
@@ -33,7 +33,7 @@ vi.mock('@/shared/api/endpoints', () => ({ api: mocks }));
 
 import { useLibraryStore, registerTaxonomyHooks } from './store';
 import { useTaxonomyStore } from '@/domains/taxonomy';
-import { trashSelected, setStarForSelected, addCategoryToSelected } from './actions';
+import { trashSelected, setStarForSelected, addCategoryToSelected, moveSelectedToFolder } from './actions';
 import { itemKey } from './logic/viewLogic';
 import type { Item, LibraryInfo, SkeletonItem } from '@/shared/types';
 
@@ -365,7 +365,23 @@ describe('写操作', () => {
     await setStarForSelected(5);
 
     expect(mocks.itemBatchUpdate).toHaveBeenCalledWith(['a'], { star: 5 });
-    expect(store.toast).toBe('已设置评分（a.png、b.png、c.png 等 4 个 因目标文件夹已存在同名文件未移动，2 个未处理）');
+    expect(store.toast).toBe('已设置评分（a.png、b.png、c.png 等 4 个：目标文件夹已存在同名文件，2 个未处理）');
+  });
+
+  it('批量移动：全部同名冲突时显示具体原因且不误报为已移动', async () => {
+    const store = useLibraryStore();
+    store.skeleton = [skel('a', 'source/a.png')];
+    store.selection = [itemKey('a', 'source/a.png')];
+    mocks.itemBatchUpdate.mockResolvedValueOnce({
+      updated: 0,
+      missing_ids: [],
+      conflicts: ['a.png'],
+    });
+
+    await moveSelectedToFolder('target');
+
+    expect(mocks.itemBatchUpdate).toHaveBeenCalledWith(['a'], { paths: ['source/a.png'], folder_path: 'target' });
+    expect(store.toast).toBe('未移动（a.png：目标文件夹已存在同名文件）');
   });
 
   it('addCategoryToSelected：已加载详情中已有该分类的 id 不重复提交', async () => {

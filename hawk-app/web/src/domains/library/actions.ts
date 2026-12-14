@@ -193,6 +193,7 @@ export async function moveSelectedToFolder(path: string) {
     targets.map((t) => t.id),
     { paths: targets.map((t) => t.path), folder_path: path },
     '已移动',
+    '未移动',
   );
   useTaxonomyStore().refreshFoldersSoon();
 }
@@ -217,8 +218,8 @@ export async function removeCategoryFromSelected(name: string) {
   useTaxonomyStore().refreshTaxonomySoon();
 }
 
-/** 批量端点统一入口:missing(内容不存在/移动冲突)在结果中提示,不整体失败 */
-async function batchUpdate(ids: string[], patch: Parameters<typeof api.itemBatchUpdate>[1], doneText: string) {
+/** 批量端点统一入口：内容不存在、移动失败与同名冲突分项提示，不整体失败 */
+async function batchUpdate(ids: string[], patch: Parameters<typeof api.itemBatchUpdate>[1], doneText: string, allSkippedText?: string) {
   const store = useLibraryStore();
   if (ids.length === 0) {
     return;
@@ -226,17 +227,19 @@ async function batchUpdate(ids: string[], patch: Parameters<typeof api.itemBatch
   try {
     const res = await api.itemBatchUpdate(ids, patch);
     const parts: string[] = [];
-    if (res.conflicts?.length) {
+    if (res.conflicts.length > 0) {
       // 同名冲突跳过的项：给出具体文件名与原因，不再只说「未处理」
       const names = res.conflicts.slice(0, 3).join('、');
       const more = res.conflicts.length > 3 ? ` 等 ${res.conflicts.length} 个` : '';
-      parts.push(`${names}${more} 因目标文件夹已存在同名文件未移动`);
+      parts.push(`${names}${more}：目标文件夹已存在同名文件`);
     }
     const skipped = res.missing_ids.length;
     if (skipped > 0) {
       parts.push(`${skipped} 个未处理`);
     }
-    store.showToast(parts.length > 0 ? `${doneText}（${parts.join('，')}）` : doneText);
+    const allSkipped = skipped + res.conflicts.length >= ids.length;
+    const title = allSkipped && allSkippedText ? allSkippedText : doneText;
+    store.showToast(parts.length > 0 ? `${title}（${parts.join('，')}）` : title);
     // 批量写可能改变了选择集的共有特性（加/摘标签分类）→ 立即重拉聚合（不等防抖）
     if (store.selection.length > 1) {
       store.refreshSelectionAggregate();

@@ -156,6 +156,50 @@ func TestItemLifecycleHTTP(t *testing.T) {
 	}
 }
 
+func TestItemBatchMoveConflictResponse(t *testing.T) {
+	server, lib, token := setupAPI(t)
+	httpServer := httptest.NewServer(server.Handler())
+	defer httpServer.Close()
+
+	add := func(folder string, c color.Color) string {
+		t.Helper()
+		payload := map[string]any{
+			"img_base64":  base64.StdEncoding.EncodeToString(makePNG(t, c)),
+			"name":        "same",
+			"folder_path": folder,
+		}
+		status, envelope := request(t, httpServer.URL, http.MethodPost, "/api/v1/item/add", token, payload)
+		if status != 200 || envelope["status"] != "success" {
+			t.Fatalf("add status=%d body=%v", status, envelope)
+		}
+		return envelope["data"].(map[string]any)["item"].(map[string]any)["id"].(string)
+	}
+	sourceID := add("source", color.RGBA{R: 200, G: 20, B: 20, A: 255})
+	add("target", color.RGBA{R: 20, G: 200, B: 20, A: 255})
+
+	status, envelope := request(t, httpServer.URL, http.MethodPost, "/api/v1/item/batch_update", token, map[string]any{
+		"ids":         []string{sourceID},
+		"paths":       []string{"source/same.png"},
+		"folder_path": "target",
+	})
+	if status != 200 {
+		t.Fatalf("batch move status=%d body=%v", status, envelope)
+	}
+	data := envelope["data"].(map[string]any)
+	conflicts, ok := data["conflicts"].([]any)
+	if !ok || len(conflicts) != 1 || conflicts[0] != "same.png" {
+		t.Fatalf("conflicts = %#v, want [same.png]", data["conflicts"])
+	}
+	if missing := data["missing_ids"].([]any); len(missing) != 0 {
+		t.Fatalf("同名冲突不应计入 missing_ids: %#v", missing)
+	}
+	for _, rel := range []string{"source/same.png", "target/same.png"} {
+		if _, err := os.Stat(filepath.Join(lib.Paths.Root, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("冲突时两侧文件都应保留: %s: %v", rel, err)
+		}
+	}
+}
+
 func TestLanKeySessionAndPeer(t *testing.T) {
 	server, lib, token := setupAPI(t)
 	local := httptest.NewServer(server.Handler())

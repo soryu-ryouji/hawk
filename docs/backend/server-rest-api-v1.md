@@ -867,7 +867,7 @@ multipart/form-data 上传新 item（web 端 / iOS 分享扩展用）：客户�
 批量操作不整体失败,逐项跳过:
 
 - **内容不存在**的 id:跳过该项(元数据与移动都不应用),记入 `missing_ids`
-- **移动冲突**(目标位置已有同名文件):跳过该项的移动,记入 `missing_ids`;`add_tags` / `add_categories` / `star` 照常应用
+- **移动冲突**（目标位置已有同名文件）：跳过该项的移动，按文件名记入 `conflicts`（不计入 `missing_ids`）；`add_tags` / `add_categories` / `star` 照常应用
 - **回收站中的 item**(无库内位置):移动不适用,跳过;元数据照常应用
 - **空操作**（如追加的标签已存在，元数据无变化）：跳过落盘与事件，不计入 `updated`
 
@@ -876,11 +876,11 @@ multipart/form-data 上传新 item（web 端 / iOS 分享扩展用）：客户�
 ```json
 {
   "status": "success",
-  "data": { "updated": 498, "missing_ids": ["abc...", "def..."] }
+  "data": { "updated": 498, "missing_ids": ["def..."], "conflicts": ["a.png"] }
 }
 ```
 
-`updated` 为实际变更元数据的 id 数（空操作不计）;`missing_ids` 为上述未达成的 id(去重)。客户端可据此提示「已更新 n 项,m 项未处理」。
+`updated` 为实际变更元数据的 id 数（空操作不计）;`missing_ids` 为内容不存在或其他移动失败的 id(去重)。`conflicts` 为同名冲突而跳过的文件名，客户端据此显示具体文件名与冲突原因，不再笼统提示「未处理」。
 
 事件推送合并为分块的 `items.updated`（每块最多 1000 个 item），不再逐条发 `item.updated`——大批量（数万项）时逐条事件会形成风暴打挂客户端。
 
