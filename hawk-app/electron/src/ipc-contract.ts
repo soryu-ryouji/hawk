@@ -3,6 +3,28 @@
 
 import type { components } from '../../web/src/shared/api/schema';
 
+export type VisualScope = Pick<
+  components['schemas']['ItemListRequest'],
+  'folders' | 'folders_exact' | 'tags' | 'categories' | 'without_tags' | 'without_categories'
+>;
+export type VisualQuery = { text: string } | { id: string } | { image: Uint8Array };
+export interface PluginState {
+  group: 'tools' | 'connections';
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  status?: string;
+  error?: string;
+  port?: number;
+  progress?: number;
+  ready?: boolean;
+}
+export type PluginChange = { op: 'toggle'; id: string; enabled: boolean };
+export interface PluginSnapshot {
+  list: PluginState[];
+}
+
 /** IPC 通道名（invoke/handle 与 send/on 的全集） */
 export const IPC = {
   // ---- 渲染进程 → 主进程（ipcRenderer.invoke / ipcMain.handle） ----
@@ -18,8 +40,9 @@ export const IPC = {
   appVersion: 'hawk:app-version',
   updateChannelGet: 'hawk:update-channel-get',
   updateChannelSet: 'hawk:update-channel-set',
-  integrationPort: 'hawk:integration-port',
-  integrationEnable: 'hawk:integration-enable',
+  plugins: 'hawk:plugins',
+  pluginChange: 'hawk:plugin-change',
+  aiSearch: 'hawk:ai-search',
   closeActionGet: 'hawk:close-action-get',
   closeActionSet: 'hawk:close-action-set',
   updateCheck: 'hawk:update-check',
@@ -232,8 +255,9 @@ export interface HawkShell {
    *  本地库重启同库，远程查看模式重启无库 daemon */
   restartServer(): Promise<void>;
   /** 本地 API 端口当前值与候选段（设置面板「网络 → 本地服务」） */
-  getIntegrationPort(): Promise<number | null>;
-  setIntegrationEnabled(enabled: boolean): Promise<number | null>;
+  plugins(): Promise<PluginSnapshot>;
+  changePlugin(change: PluginChange): Promise<PluginSnapshot>;
+  aiSearch(query: VisualQuery, scope?: VisualScope): Promise<string[]>;
   getApiPort(): Promise<ApiPortInfo>;
   /** 写入本地 API 端口配置（不重启；前端随后调 restartServer 生效）。返回错误文案或 null */
   setApiPort(port: number): Promise<string | null>;

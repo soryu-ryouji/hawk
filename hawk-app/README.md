@@ -2,6 +2,8 @@
 
 桌面应用（Electron 壳 + Vue 3 前端），设计文档见 [../docs/frontend/hawk-app.md](../docs/frontend/hawk-app.md)。
 
+[插件管理和本地 AI 搜索](../docs/frontend/plugins.md)
+
 ## 开发
 
 ```bash

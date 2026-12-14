@@ -1,66 +1,136 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import { shell } from '@/shared/lib/platform';
-import { useLibraryStore } from '@/domains/library';
+import { useIntervalFn } from '@vueuse/core';
+import { usePluginCenter, type PluginEntry } from '../pluginCenter';
+import { errorText } from '@/shared/lib/storeUtil';
+import Icon from '@/shared/ui/Icon.vue';
+import type { PluginState } from '@/shared/types';
 
-const store = useLibraryStore();
-const port = ref<number | null>(null);
-const busy = ref(true);
+const props = defineProps<{ active: boolean }>();
+const { plugins, groups, local, lan } = usePluginCenter();
 const error = ref('');
-
-async function update(enabled?: boolean) {
-  busy.value = true;
+const expanded = ref('');
+onMounted(() => {
+  void plugins.refresh();
+  if (local.value) void lan.load();
+});
+useIntervalFn(() => {
+  if (props.active) void plugins.refresh();
+}, 1500);
+const network = (id: string) => id === 'web' || id === 'peer';
+function subtitle(p: PluginState) {
+  if (p.id === 'ai') return '语义搜索与以图搜图 · 首次下载约 412 MB';
+  if (p.id === 'web') return !lan.keys.length ? '开启后自动创建连接密钥' : '浏览器可凭连接密钥访问';
+  if (p.id === 'peer') return '已停止对外直连和设备发现';
+  return '已停用';
+}
+async function toggle(p: PluginEntry) {
   error.value = '';
+  plugins.error = '';
   try {
-    port.value = enabled === undefined ? await shell.getIntegrationPort() : await shell.setIntegrationEnabled(enabled);
+    await p.toggle();
+    if (p.id === 'ai' && !p.enabled) expanded.value = p.id;
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e);
-  } finally {
-    busy.value = false;
+    error.value = errorText(e);
   }
 }
-onMounted(() => update());
 </script>
-
 <template>
-  <div class="pane">
-    <section class="settings-group">
-      <div class="switch-row">
-        <div>
-          <h3>浏览器图片收集</h3>
-          <p class="hint" role="status">{{ busy ? '正在读取服务状态…' : port ? '本机服务已启动 · 127.0.0.1:' + port : '本机服务已关闭' }}</p>
-        </div>
-        <button type="button" class="switch" role="switch" :aria-checked="!!port" aria-label="浏览器图片收集" :disabled="busy" @click="update(!port)">
-          <span class="track" />
-        </button>
-      </div>
-      <div class="destination">
-        <span>当前素材库</span><strong>{{ store.library?.name || '尚未连接' }}</strong>
+  <div class="pane plugin-pane">
+    <header>
+      <strong>插件管理</strong>
+    </header>
+    <p v-if="error || plugins.error || (!lan.loaded && local && lan.error)" role="alert" class="field-error">{{ error || plugins.error || lan.error }}</p>
+    <section v-for="group in groups" :key="group.label" class="settings-section">
+      <h3 class="settings-section-title">{{ group.label }}</h3>
+      <div v-if="group.items.length" class="settings-group">
+        <article v-for="p in group.items" :key="p.id" :data-plugin="p.id">
+          <div class="line">
+            <button class="summary" type="button" :aria-expanded="expanded === p.id" @click="expanded = expanded === p.id ? '' : p.id">
+              <Icon :name="p.id === 'ai' ? 'search' : p.id === 'mcp' ? 'all' : network(p.id) ? 'globe' : 'inbox'" :size="17" />
+              <span
+                ><strong>{{ p.name }}</strong>
+                <small v-if="p.error" role="alert" class="field-error">{{ p.error }}</small>
+                <small v-else-if="p.enabled"
+                  >{{ p.status || (p.ready ? '已启用' : '等待服务') }}{{ p.port ? ' · ' + (network(p.id) ? '端口 ' : '127.0.0.1:') + p.port : '' }}</small
+                >
+                <small v-else>{{ subtitle(p) }}</small></span
+              >
+              <Icon :name="expanded === p.id ? 'chevronDown' : 'chevronRight'" :size="13" />
+            </button>
+            <button class="switch" type="button" role="switch" :aria-label="p.name" :aria-checked="p.enabled" :disabled="p.disabled" @click="toggle(p)">
+              <span class="track" />
+            </button>
+          </div>
+          <progress v-if="p.progress !== undefined && p.progress < 1" :value="p.progress" max="1" />
+          <div v-if="expanded === p.id" class="more">
+            <p class="hint">{{ p.description }}</p>
+            <p v-if="p.id === 'ai'" class="hint">
+              打开后在顶栏点 AI 输入描述，或把参考图拖到搜索框。也可右键素材选择「查找相似图片」。停用会停止计算并保留本机缓存。
+            </p>
+          </div>
+        </article>
       </div>
     </section>
-    <p v-if="error" class="field-error" role="alert">{{ error }}</p>
-    <p class="hint">开启后，hawk 浏览器扩展可将网页图片保存到当前素材库。切换设备或素材库后，请在扩展中重新选择保存位置。</p>
-    <dl>
-      <dt>保存单张</dt>
-      <dd>右键点击网页图片，选择「保存图片到 hawk」。</dd>
-      <dt>指定文件夹</dt>
-      <dd>拖动网页图片，松开到目标文件夹上。</dd>
-      <dt>批量收集</dt>
-      <dd>点击浏览器工具栏中的 hawk 图标，选择本页图片。</dd>
-    </dl>
   </div>
 </template>
-
 <style scoped>
-.settings-group {
-  flex: none;
-  padding: 16px;
+.plugin-pane {
+  scrollbar-gutter: stable;
+  gap: 16px;
 }
-.switch-row {
+header,
+.line,
+.summary {
+  display: flex;
   align-items: center;
+  gap: 10px;
 }
-h3 {
-  font-size: 14px;
+header {
+  justify-content: space-between;
+}
+header strong {
+  font-size: 15px;
+}
+article {
+  padding: 10px 13px;
+}
+article + article {
+  border-top: 1px solid var(--border);
+}
+.summary {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  border: none;
+  background: none;
+  color: var(--fg-1);
+  padding: 2px;
+  gap: 12px;
+}
+.summary:hover {
+  color: var(--fg-0);
+}
+.summary span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.summary strong {
+  color: var(--fg-0);
+  font-weight: 500;
+}
+small {
+  display: block;
+  font-size: 11px;
+  margin-top: 3px;
+}
+.more {
+  display: grid;
+  justify-items: start;
+  gap: 9px;
+  padding: 5px 0 5px 31px;
+  font-size: 12px;
 }
 .switch {
   border: 0;
@@ -75,32 +145,16 @@ h3 {
   transform: translateX(14px);
   background: white;
 }
-.destination {
-  display: flex;
-  gap: 14px;
-  justify-content: space-between;
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
+progress {
+  width: calc(100% - 32px);
+  height: 5px;
+  margin-left: 32px;
+  accent-color: var(--accent);
 }
-strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-  max-width: 65%;
+.settings-group {
+  flex: none;
 }
-.hint,
-dl {
-  line-height: 1.65;
-}
-dl {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 12px 16px;
-  margin-top: 8px;
-}
-dt {
-  color: var(--fg-1);
+.settings-section {
+  flex: none;
 }
 </style>

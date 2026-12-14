@@ -14,6 +14,9 @@ directories:
 files:
   - electron/out/**/*
   - web/dist/**/*
+  # ONNX Runtime 同时分发多个操作系统的二进制。只打入当前目标需要的绑定和动态库。
+  - "!node_modules/onnxruntime-node/bin/napi-v6/!(${platform})/**/*"
+  - "!node_modules/onnxruntime-node/bin/napi-v6/*/!(${arch})/**/*"
   # 窗口/托盘图标（512px 源图，运行时按平台重采样）
   - build/icon.png
   # 打包前写入的构建标识（git sha，主进程自动更新比较 nightly 新旧用；见 scripts/stamp-build.mjs）
@@ -26,6 +29,8 @@ extraResources:
 # LAN web 查看：hawk-daemon 以物理路径托管该目录（asar 归档内不可读取）
 asarUnpack:
   - web/dist/**/*
+  - node_modules/onnxruntime-node/bin/**/*
+  - node_modules/@img/**/*
 mac:
   category: public.app-category.graphics-design
   # dir：只构建 .app 目录，不做镜像打包（zip 由 CI 负责）

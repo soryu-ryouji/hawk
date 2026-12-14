@@ -367,7 +367,7 @@ try {
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   })()`);
   const pluginSwitch = '.settings-dialog [role=switch][aria-label=浏览器图片收集]';
-  const servicePort = await waitFor(async () => evaljs(`window.hawkShell.getIntegrationPort()`), 5_000);
+  const servicePort = await waitFor(async () => evaljs(`window.hawkShell.plugins().then(p=>p.list.find(x=>x.id==='browser')?.port)`), 5_000);
   await waitFor(async () => evaljs(`document.querySelector('${pluginSwitch}')?.getAttribute('aria-checked') === 'true'`), 5_000);
   const connected = async () => (await fetch('http://127.0.0.1:' + servicePort + '/integration/v1/status', { signal: AbortSignal.timeout(1_000) }).catch(() => null))?.ok ?? false;
   check('插件服务就绪', await connected(), true);
@@ -377,6 +377,7 @@ try {
   await evaljs(`document.querySelector('${pluginSwitch}').click()`);
   await waitFor(async () => evaljs(`document.querySelector('${pluginSwitch}')?.getAttribute('aria-checked') === 'true'`), 5_000);
   check('重新启用插件服务', await connected(), true);
+  await screenshot('ui-plugins.png');
   await evaljs(`[...document.querySelectorAll('.dialog .nav-item')].find((b) => b.textContent.includes('网络'))?.click()`);
   check('网络分区渲染（v-show 切换）', await waitFor(async () => {
     const el = await evaljs(`[...document.querySelectorAll('.pane')].find((p) => p.textContent.includes('启用局域网'))`);

@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useResizeObserver } from '@vueuse/core';
 import { useLibraryStore } from '../store';
+import { usePluginStore } from '@/shared/lib/plugins';
 import { addCategoryToSelected, addTagToSelected, moveSelectedToFolder, restoreSelected, trashSelected } from '../actions';
 import { useTaxonomyStore } from '@/domains/taxonomy';
 import { usePreviewStore } from '@/domains/preview';
@@ -22,6 +23,8 @@ import { firstRowAt, GRID_GAP, layoutRows, type LayoutRow } from '../logic/layou
 import { FolderPickerDialog, CategoryPickerDialog } from '@/domains/taxonomy';
 
 const store = useLibraryStore();
+const plugins = usePluginStore();
+onMounted(() => void plugins.refresh());
 const taxonomy = useTaxonomyStore();
 const preview = usePreviewStore();
 const menu = useContextMenu();
@@ -207,6 +210,9 @@ function onMenu(item: Item, e: MouseEvent) {
     ? [...readItems, ...(!store.editLocked ? [{ label: '恢复', action: () => void restoreSelected() }] : [])]
     : [
         ...readItems,
+        ...(plugins.ai?.enabled && store.role === 'admin'
+          ? [{ label: '查找相似图片', action: () => void store.findVisual({ id: item.id }, '相似 · ' + item.name) }]
+          : []),
         ...(!store.editLocked
           ? [
               { label: '添加标签…', action: () => (showTagDialog.value = true) },
@@ -234,7 +240,7 @@ function onMenu(item: Item, e: MouseEvent) {
     <LockScreen v-if="store.lockedView" />
     <!-- 主动切换视图已清空旧骨架：远程等待期间显示明确加载态，不继续展示上一视图卡片 -->
     <EmptyState v-else-if="store.loading" text="加载中…" />
-    <EmptyState v-else-if="!store.total && (store.query.keywords.length || store.hasActiveFilters)" text="没有符合搜索或筛选条件的素材" />
+    <EmptyState v-else-if="!store.total && (store.visual || store.query.keywords.length || store.hasActiveFilters)" text="没有符合搜索或筛选条件的素材" />
     <EmptyState v-else-if="store.total === 0" :text="store.isTrash ? '回收站为空' : '暂无素材，拖入文件开始'" />
 
     <div v-if="totalHeight > 0" ref="contentRef" class="grid" :class="{ selecting }" :style="{ height: `${totalHeight}px`, '--grid-gap': `${GRID_GAP}px` }">

@@ -8,7 +8,8 @@ import path from 'node:path';
 import { createTray, createWindow, loadMainPage, setQuitting, showMainWindow } from './window';
 import { openLibraryAt, stopServer } from './server';
 import { readConfig } from './app-config';
-import { registerIntegrationIpc, registerIpc } from './ipc';
+import { registerPlugins } from './plugins';
+import { registerIpc } from './ipc';
 import { registerUpdaterIpc } from './updater';
 import { restoreLanSession } from './connections';
 
@@ -31,7 +32,7 @@ app.whenReady().then(async () => {
   createWindow();
   createTray();
 
-  await registerIntegrationIpc();
+  await registerPlugins();
 
   const config = readConfig();
   const libPath = config.libraryPath;

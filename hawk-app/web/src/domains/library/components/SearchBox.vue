@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useSuggestionKeys } from '@/shared/composables/useSuggestionKeys';
 import { useLibraryStore } from '../store';
 import { useTaxonomyStore } from '@/domains/taxonomy';
+import { usePluginStore } from '@/shared/lib/plugins';
+import { readItemsDrop } from '@/shared/lib/dnd';
+import { splitKey } from '../logic/viewLogic';
 import { isMac } from '@/shared/lib/platform';
 import Icon from '@/shared/ui/Icon.vue';
 import type { ViewState } from '@/shared/types';
@@ -13,10 +16,63 @@ const taxonomy = useTaxonomyStore();
 const input = ref<HTMLInputElement>();
 const focused = ref(false);
 const keyword = computed(() => store.searchText.trim().toLowerCase());
-const applied = computed(() => store.query.keywords.join(' '));
+const applied = computed(() => store.visual?.label ?? store.query.keywords.join(' '));
+const plugins = usePluginStore();
+const available = computed(() => plugins.ai?.enabled && store.role === 'admin' && !store.isTrash);
+const aiMode = ref(false);
+const file = ref<HTMLInputElement>();
+const drag = ref(false);
+watch(available, (enabled) => {
+  if (!enabled) {
+    aiMode.value = false;
+    if (store.visual || store.visualBusy) clear();
+  }
+});
+watch(
+  () => store.visual,
+  (v) => {
+    if (v) aiMode.value = true;
+  },
+);
+function toggleMode() {
+  aiMode.value = !aiMode.value;
+  if (store.visual || store.visualBusy) clear();
+  focus();
+}
+async function byFile(image?: File) {
+  if (!image) return;
+  if (!/^image\/(png|jpeg|webp|avif|gif|bmp|tiff)$/i.test(image.type) || image.size > 20 * 1024 * 1024) {
+    store.showToast('请选择 20 MB 以内的图片');
+    return;
+  }
+  try {
+    await store.findVisual({ image: new Uint8Array(await image.arrayBuffer()) }, '相似 · ' + image.name);
+  } catch {
+    store.showToast('无法读取参考图');
+  }
+}
+function drop(e: DragEvent) {
+  drag.value = false;
+  if (!available.value) return;
+  e.stopPropagation();
+  e.preventDefault();
+  const key = readItemsDrop(e)?.[0];
+  if (key) void store.findVisual({ id: splitKey(key).id }, '相似 · ' + splitKey(key).path.split('/').at(-1));
+  else void byFile(e.dataTransfer?.files[0]);
+}
+function dragOver(e: DragEvent) {
+  if (!available.value) return;
+  drag.value = true;
+  e.stopPropagation();
+  e.preventDefault();
+}
+function choose() {
+  void byFile(file.value?.files?.[0]);
+  if (file.value) file.value.value = '';
+}
 const choices = computed(() => {
   const rows: { label: string; type: string; icon: 'folder' | 'tag' | 'category'; view: ViewState }[] = [];
-  if (!focused.value || !keyword.value) return rows;
+  if (aiMode.value || !focused.value || !keyword.value) return rows;
   for (const kind of ['folder', 'category', 'tag'] as const) {
     let count = 0;
     const options = kind === 'folder' ? taxonomy.flatFolders : kind === 'category' ? taxonomy.categories : taxonomy.tagList;
@@ -44,7 +100,10 @@ const {
 });
 function submit(index: number) {
   const option = choices.value[index];
-  if (option) {
+  if (aiMode.value && keyword.value && available.value) {
+    const text = store.searchText.trim();
+    if (!store.visual || text !== store.visual.label) void store.findVisual({ text }, text);
+  } else if (option) {
     store.searchText = '';
     store.query.keywords = [];
     store.setView(option.view);
@@ -56,7 +115,7 @@ function submit(index: number) {
 }
 function clear() {
   store.searchText = '';
-  if (applied.value) store.submitSearch();
+  if (applied.value || store.visualBusy) store.submitSearch();
   input.value?.focus();
 }
 function blur() {
@@ -72,8 +131,19 @@ defineExpose({ focus });
 </script>
 
 <template>
-  <div class="search-box" :class="{ applied: !!applied }">
-    <Icon name="search" :size="14" />
+  <div class="search-box" :class="{ applied: !!applied, drag }" @dragover="dragOver" @dragenter="dragOver" @dragleave="drag = false" @drop="drop">
+    <button
+      v-if="available"
+      type="button"
+      class="mode"
+      :aria-pressed="aiMode"
+      :title="aiMode ? '切换到关键词搜索' : '切换到语义搜索'"
+      @mousedown.prevent
+      @click="toggleMode"
+    >
+      AI
+    </button>
+    <Icon v-else name="search" :size="14" />
     <input
       ref="input"
       v-model="store.searchText"
@@ -83,19 +153,26 @@ defineExpose({ focus });
       :aria-expanded="focused && !!keyword"
       :aria-controls="id"
       :aria-activedescendant="focused && keyword ? id + '-' + active : undefined"
-      placeholder="搜索"
+      :placeholder="drag ? '松开查找相似图片' : store.visualBusy ? '正在搜索…' : aiMode ? '描述要找的图片' : '搜索'"
       autocomplete="off"
       @focus="focused = true"
       @blur="blur"
-      @input="!($event.target as HTMLInputElement).value && applied && clear()"
+      @input="!($event.target as HTMLInputElement).value && (applied || store.visualBusy) && clear()"
       @keydown="onKeydown"
     />
-    <button v-if="store.searchText" class="clear" title="清空搜索" @mousedown.prevent @click="clear"><Icon name="close" :size="13" /></button>
-    <kbd v-else-if="!focused">{{ isMac ? '⌘ F' : 'Ctrl F' }}</kbd>
+    <span v-if="store.visualBusy" role="status" class="busy">搜索中</span>
+    <template v-else-if="available">
+      <input ref="file" hidden type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif,image/bmp,image/tiff" @change="choose" />
+      <button type="button" class="camera" title="以图搜图 · 选择或拖入参考图" @click="file?.click()"><Icon name="photo" :size="15" /></button>
+    </template>
+    <button v-if="store.searchText || store.visualBusy" class="clear" title="清空搜索" @mousedown.prevent @click="clear">
+      <Icon name="close" :size="13" />
+    </button>
+    <kbd v-else-if="!focused && !available">{{ isMac ? '⌘ F' : 'Ctrl F' }}</kbd>
     <div v-if="focused && keyword" :id="id" class="results" role="listbox" @mousedown.prevent>
       <button tabindex="-1" :id="id + '--1'" role="option" :aria-selected="active === -1" @click="submit(-1)">
         <Icon name="search" /><span>{{ store.searchText.trim() }}</span
-        ><small>搜索当前视图</small>
+        ><small>{{ aiMode ? '语义搜索' : '搜索当前视图' }}</small>
       </button>
       <button
         v-for="(option, i) in choices"
@@ -128,6 +205,37 @@ defineExpose({ focus });
   border-radius: 6px;
   background: var(--bg-2);
   color: var(--fg-1);
+}
+.busy {
+  color: var(--fg-1);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.mode,
+.camera {
+  border: 0;
+  padding: 2px 3px;
+  min-width: 0;
+  color: var(--fg-1);
+  background: none;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.camera {
+  display: flex;
+  align-items: center;
+}
+.mode[aria-pressed='true'] {
+  background: var(--accent);
+  color: white;
+  border-radius: 4px;
+}
+.drag {
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-2));
+}
+.drag * {
+  pointer-events: none;
 }
 .search-box:focus-within,
 .applied {

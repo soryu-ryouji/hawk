@@ -34,7 +34,7 @@ const sections = [
   { id: 'appearance', label: '外观', icon: 'all', terms: '缩略图 尺寸 关闭 预览 托盘' },
   { id: 'hiding', label: '隐藏项', icon: 'eyeOff', terms: '全局 文件夹 分类 标签' },
   { id: 'network', label: '网络', icon: 'globe', terms: '局域网 端口 高级 配对 网站 访问 密钥 设备 API', desktop: true },
-  { id: 'plugins', label: '插件', icon: 'inbox', terms: '浏览器 扩展 图片收集 Chrome Firefox Safari', desktop: true },
+  { id: 'plugins', label: '插件', icon: 'inbox', terms: '浏览器 扩展 图片收集 Chrome Firefox Safari AI 语义 以图搜图 远程', desktop: true },
   { id: 'storage', label: '存储', icon: 'folder', terms: '重复 缓存 扫描 清理 文件', desktop: true },
   { id: 'update', label: '更新', icon: 'refresh', terms: '版本 下载 通道', desktop: true },
   { id: 'connection', label: '连接', icon: 'globe', terms: '退出 登录 设备', desktop: false },
@@ -156,7 +156,7 @@ useEventListener(
 
           <!-- 首次访问才挂载，切换分区后保留编辑和下载状态。 -->
           <SettingsAppearance v-show="section === 'appearance'" />
-          <SettingsPlugins v-if="hasShell && visited.has('plugins')" v-show="section === 'plugins'" />
+          <SettingsPlugins :active="section === 'plugins'" v-if="hasShell && visited.has('plugins')" v-show="section === 'plugins'" />
           <SettingsHiding v-if="visited.has('hiding')" v-show="section === 'hiding'" />
           <!-- 远程会话只挂载连接面板，避免隐藏的高级页读取本机端口。 -->
           <div v-if="hasShell && visited.has('network')" v-show="section === 'network'" class="pane network-pane">

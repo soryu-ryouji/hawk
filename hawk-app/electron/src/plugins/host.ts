@@ -1,0 +1,76 @@
+import type { PluginState } from '../ipc-contract';
+export interface Runtime {
+  stop(): void;
+  state(): Partial<Pick<PluginState, 'status' | 'port' | 'error' | 'progress' | 'ready'>>;
+}
+export interface Definition {
+  group: PluginState['group'];
+  id: string;
+  name: string;
+  description: string;
+  defaultOn?: boolean;
+  start(): Runtime | Promise<Runtime>;
+}
+
+// 服务只允许一个运行实例。启动失败隔离，偏好写入失败时释放新实例。
+export class PluginHost {
+  private definitions = new Map<string, Definition>();
+  private running = new Map<string, Runtime>();
+  private errors = new Map<string, string>();
+  private changing = new Set<string>();
+  private closed = false;
+  register(def: Definition) {
+    if (this.definitions.has(def.id)) throw new Error('插件已安装');
+    this.definitions.set(def.id, def);
+  }
+  list(): PluginState[] {
+    return [...this.definitions.values()].map(({ id, group, name, description }) => {
+      const service = this.running.get(id);
+      return { id, group, name, description, enabled: !!service, error: this.errors.get(id), ...service?.state() };
+    });
+  }
+  async boot(enabled: Record<string, boolean>) {
+    await Promise.all(
+      [...this.definitions.values()].map(async (def) => {
+        if (enabled[def.id] ?? def.defaultOn)
+          await this.toggle(def.id, true).catch(() => {
+            /* 已记录到插件状态 */
+          });
+      }),
+    );
+  }
+  async toggle(id: string, enabled: boolean, save?: () => void) {
+    const plugin = this.definitions.get(id);
+    if (!plugin || this.closed || this.changing.has(id)) throw new Error('插件不可用或正在切换');
+    this.changing.add(id);
+    const active = this.running.get(id);
+    try {
+      if (enabled && !active) {
+        const next = await plugin.start();
+        try {
+          if (this.closed) throw new Error('程序已关闭');
+          save?.();
+        } catch (e) {
+          next.stop();
+          throw e;
+        }
+        this.running.set(id, next);
+      } else if (!enabled) {
+        save?.();
+        active?.stop();
+        this.running.delete(id);
+      }
+      this.errors.delete(id);
+    } catch (e) {
+      this.errors.set(id, e instanceof Error ? e.message : String(e));
+      throw e;
+    } finally {
+      this.changing.delete(id);
+    }
+  }
+  close() {
+    this.closed = true;
+    for (const service of this.running.values()) service.stop();
+    this.running.clear();
+  }
+}
