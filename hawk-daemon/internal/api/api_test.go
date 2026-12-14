@@ -252,7 +252,7 @@ func TestLanSettingsReportActualPeerPort(t *testing.T) {
 	defer busy.Close()
 	preferred := busy.Addr().(*net.TCPAddr).Port
 	code, envelope := request(t, local.URL, http.MethodPut, "/api/v1/app/lan", token, map[string]any{
-		"enabled": false, "port": freePort(t), "peer_port": preferred,
+		"enabled": false, "port": freePort(t), "peer_port": preferred, "peer_enabled": true,
 	})
 	if code != http.StatusOK {
 		t.Fatalf("lan put status=%d body=%v", code, envelope)
@@ -261,6 +261,16 @@ func TestLanSettingsReportActualPeerPort(t *testing.T) {
 	actual := lan.Status().Peer.Port
 	if actual == 0 || actual == preferred || data["peer_port"] != float64(preferred) || data["peer_active_port"] != float64(actual) {
 		t.Fatalf("配置端口与实际端口未区分: %v", data)
+	}
+	code, envelope = request(t, local.URL, http.MethodPut, "/api/v1/app/lan", token, map[string]any{
+		"enabled": false, "port": data["port"], "peer_port": preferred, "peer_enabled": false,
+	})
+	if code != 200 || lan.Status().Peer.Active || envelope["data"].(map[string]any)["peer_enabled"] != false {
+		t.Fatal("停用直连未生效")
+	}
+	if conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", actual), time.Second); err == nil {
+		conn.Close()
+		t.Fatal("停用后仍能直连")
 	}
 	if _, ok := data["active_port"]; ok {
 		t.Fatalf("网站已关闭，不应返回监听端口: %v", data)
@@ -333,9 +343,10 @@ func TestLanKeySessionAndPeer(t *testing.T) {
 	webPort := freePort(t)
 	peerPort := freePort(t)
 	status, envelope = request(t, local.URL, http.MethodPut, "/api/v1/app/lan", token, map[string]any{
-		"enabled":   true,
-		"port":      webPort,
-		"peer_port": peerPort,
+		"enabled":      true,
+		"peer_enabled": true,
+		"port":         webPort,
+		"peer_port":    peerPort,
 	})
 	if status != 200 {
 		t.Fatalf("lan put status=%d body=%v", status, envelope)

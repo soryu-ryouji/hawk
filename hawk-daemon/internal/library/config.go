@@ -12,9 +12,10 @@ import (
 
 // WebSettings 是 .hawk/config.toml 的 [web] 段（访问密钥另存于身份目录 keys.json）。
 type WebSettings struct {
-	Enabled  bool
-	Port     int
-	PeerPort int
+	Enabled     bool
+	PeerEnabled bool
+	Port        int
+	PeerPort    int
 }
 
 // ScanSettings 是周期兜底扫描设置。
@@ -66,6 +67,7 @@ interval = 900
 [web]
 enabled = false
 port = 27372
+peer_enabled = true
 peer_port = 27375
 `
 
@@ -185,6 +187,7 @@ func (c *Config) UpdateWeb(web WebSettings) (ConfigChange, error) {
 		section = map[string]any{}
 	}
 	section["enabled"] = web.Enabled
+	section["peer_enabled"] = web.PeerEnabled
 	section["port"] = int64(web.Port)
 	section["peer_port"] = int64(web.PeerPort)
 	doc["web"] = section
@@ -261,7 +264,7 @@ func loadConfig(file string) (ConfigSnapshot, error) {
 	}
 	snapshot := ConfigSnapshot{
 		Scan: ScanSettings{Periodic: true, Interval: 900},
-		Web:  WebSettings{Port: 27372, PeerPort: 27375},
+		Web:  WebSettings{Port: 27372, PeerPort: 27375, PeerEnabled: true},
 	}
 	if name, ok := doc["name"].(string); ok {
 		snapshot.Name = name
@@ -278,6 +281,9 @@ func loadConfig(file string) (ConfigSnapshot, error) {
 		}
 	}
 	if web, ok := doc["web"].(map[string]any); ok {
+		if enabled, ok := web["peer_enabled"].(bool); ok {
+			snapshot.Web.PeerEnabled = enabled
+		}
 		if enabled, ok := web["enabled"].(bool); ok {
 			snapshot.Web.Enabled = enabled
 		}

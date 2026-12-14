@@ -49,7 +49,7 @@ type LANSupervisor struct {
 	peerSeen map[string]int64
 
 	udpConn *net.UDPConn
-	stopCh  chan struct{}
+	closed  bool
 }
 
 type pairTicket struct {
@@ -76,7 +76,6 @@ func NewLANSupervisor(base *Server) *LANSupervisor {
 		base:     base,
 		pairs:    map[string]*pairTicket{},
 		peerSeen: map[string]int64{},
-		stopCh:   make(chan struct{}),
 	}
 	base.LAN = sup
 	return sup
@@ -84,13 +83,16 @@ func NewLANSupervisor(base *Server) *LANSupervisor {
 
 func (s *LANSupervisor) Start() {
 	s.Rebind()
-	go s.discoveryResponder()
 }
 
 func (s *LANSupervisor) Close() {
-	close(s.stopCh)
 	s.mu.Lock()
+	s.closed = true
 	web, peer := s.webServer, s.peerServer
+	if s.udpConn != nil {
+		_ = s.udpConn.Close()
+		s.udpConn = nil
+	}
 	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -99,9 +101,6 @@ func (s *LANSupervisor) Close() {
 	}
 	if peer != nil {
 		_ = peer.Shutdown(ctx)
-	}
-	if s.udpConn != nil {
-		_ = s.udpConn.Close()
 	}
 }
 
@@ -158,6 +157,9 @@ func (s *LANSupervisor) Clients() []lanClientDTO {
 func (s *LANSupervisor) Rebind() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
 
 	config := s.base.Lib.Config.Current()
 	webWanted := config.Web.Enabled && len(s.base.Auth.Keys.List()) > 0
@@ -167,7 +169,13 @@ func (s *LANSupervisor) Rebind() {
 	webChanged := (s.webServer != nil) != webWanted ||
 		(webWanted && s.status.Web.Port != webPort) ||
 		(s.status.Web.Active && !webWanted)
-	peerChanged := s.peerServer == nil || s.status.Peer.Port != peerPort
+	peerChanged := (s.peerServer != nil) != config.Web.PeerEnabled || (config.Web.PeerEnabled && s.status.Peer.Port != peerPort)
+	if !webWanted {
+		s.status.Web.Error = ""
+	}
+	if !config.Web.PeerEnabled {
+		s.status.Peer.Error = ""
+	}
 	if !webChanged && !peerChanged {
 		return
 	}
@@ -188,12 +196,20 @@ func (s *LANSupervisor) Rebind() {
 	if peerChanged {
 		stopServerLocked(&s.peerServer)
 		s.status.Peer = listenerStatus{}
+		if s.udpConn != nil {
+			_ = s.udpConn.Close()
+			s.udpConn = nil
+		}
+		if !config.Web.PeerEnabled {
+			return
+		}
 		server, port, err := s.bind(peerPort, ModePeer, webPort)
 		if err != nil {
 			s.status.Peer.Error = err.Error()
 		} else {
 			s.peerServer = server
 			s.status.Peer = listenerStatus{Active: true, Port: port}
+			s.startDiscoveryLocked()
 		}
 	}
 }
@@ -256,26 +272,22 @@ type discoveryMessage struct {
 	TargetLibID string `json:"target_library_id"`
 }
 
-func (s *LANSupervisor) discoveryResponder() {
+func (s *LANSupervisor) startDiscoveryLocked() {
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: discoveryPort})
 	if err != nil {
 		fmt.Printf("UDP 发现监听失败（端口 %d）: %v\n", discoveryPort, err)
 		return
 	}
-	s.mu.Lock()
 	s.udpConn = conn
-	s.mu.Unlock()
+	go s.discoveryResponder(conn)
+}
+
+func (s *LANSupervisor) discoveryResponder(conn *net.UDPConn) {
 	buf := make([]byte, 4096)
 	for {
-		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
 		n, addr, err := conn.ReadFromUDP(buf)
 		if err != nil {
-			select {
-			case <-s.stopCh:
-				return
-			default:
-				continue
-			}
+			return
 		}
 		var message discoveryMessage
 		if err := json.Unmarshal(buf[:n], &message); err != nil || message.Op != "probe" {
@@ -307,10 +319,6 @@ func (s *LANSupervisor) announce() discoveryMessage {
 
 // Discover 广播 probe 并收集 900ms 内的 announce。
 func (s *LANSupervisor) Discover() ([]lanPeerDTO, error) {
-	status := s.Status()
-	if !status.Peer.Active {
-		return []lanPeerDTO{}, nil
-	}
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
 	if err != nil {
 		return nil, err
@@ -410,6 +418,7 @@ type lanSettingsDTO struct {
 	ActivePort      int            `json:"active_port,omitempty"`
 	Error           string         `json:"error,omitempty"`
 	PeerActive      bool           `json:"peer_active"`
+	PeerEnabled     bool           `json:"peer_enabled"`
 	PeerActivePort  int            `json:"peer_active_port,omitempty"`
 	PeerError       string         `json:"peer_error,omitempty"`
 }
@@ -450,6 +459,7 @@ func (s *LANSupervisor) settingsDTO() lanSettingsDTO {
 		ActivePort:      status.Web.Port,
 		Error:           status.Web.Error,
 		PeerActive:      status.Peer.Active,
+		PeerEnabled:     config.Web.PeerEnabled,
 		PeerActivePort:  status.Peer.Port,
 		PeerError:       status.Peer.Error,
 	}
@@ -463,9 +473,10 @@ func (s *Server) handleLanGet(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLanPut(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Enabled  bool `json:"enabled"`
-		Port     int  `json:"port"`
-		PeerPort int  `json:"peer_port"`
+		Enabled     bool  `json:"enabled"`
+		PeerEnabled *bool `json:"peer_enabled"`
+		Port        int   `json:"port"`
+		PeerPort    int   `json:"peer_port"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
@@ -479,11 +490,15 @@ func (s *Server) handleLanPut(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "网站端口与直连端口不能相同")
 		return
 	}
-	if body.Enabled && len(s.Auth.Keys.List()) == 0 {
+	if body.PeerEnabled == nil {
+		writeError(w, http.StatusBadRequest, CodeInvalidParam, "缺少 peer_enabled")
+		return
+	}
+	if body.Enabled && !s.Lib.Config.Current().Web.Enabled && len(s.Auth.Keys.List()) == 0 {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "启用局域网访问前请至少创建一把访问密钥")
 		return
 	}
-	web := library.WebSettings{Enabled: body.Enabled, Port: body.Port, PeerPort: body.PeerPort}
+	web := library.WebSettings{Enabled: body.Enabled, PeerEnabled: *body.PeerEnabled, Port: body.Port, PeerPort: body.PeerPort}
 	if _, err := s.Lib.Config.UpdateWeb(web); err != nil {
 		writeError(w, http.StatusInternalServerError, CodeInternal, err.Error())
 		return

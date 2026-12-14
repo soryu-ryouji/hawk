@@ -79,6 +79,7 @@ const noopShell: NonNullable<Window['hawkShell']> = {
     library_name: '',
     keys: [],
     active: false,
+    peer_enabled: true,
     peer_active: false,
   }),
   lanSaveSettings: unavailableLanAdmin,

@@ -179,8 +179,11 @@ describe('局域网连接恢复', () => {
   it('反向配对只发送实际监听地址，不使用已被占用的配置端口', async () => {
     env.startedConn = { address: 'http://127.0.0.1:27371', admin_token: 'local' };
     fetchMock
+      .mockResolvedValueOnce(response({ peer_enabled: true }))
       .mockResolvedValueOnce(response({ id: 'key', access_key: 'device-key' }))
-      .mockResolvedValueOnce(response({ peer_id: 'local', name: '本机', library_name: '本地库', peer_port: 27375, peer_active_port: 27377 }))
+      .mockResolvedValueOnce(
+        response({ peer_id: 'local', name: '本机', library_name: '本地库', peer_enabled: true, peer_port: 27375, peer_active_port: 27377 }),
+      )
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce(response({}));
     await expect(
@@ -195,7 +198,7 @@ describe('局域网连接恢复', () => {
         },
       }),
     ).rejects.toThrow();
-    expect(JSON.parse(fetchMock.mock.calls[2][1].body).reverse.urls).toEqual(['http://192.168.1.7:27377']);
+    expect(JSON.parse(fetchMock.mock.calls[3][1].body).reverse.urls).toEqual(['http://192.168.1.7:27377']);
   });
 
   it('无本地 daemon 时使用单向配对，不创建或携带反向密钥', async () => {
@@ -243,7 +246,7 @@ describe('本机局域网密钥', () => {
     await connections.lanCreateKey({ label: '测试' });
     await connections.lanGetKey('k_test');
     await connections.lanDeleteKey('k_test');
-    await connections.lanSaveSettings({ enabled: false, port: 27372, peer_port: 27375 });
+    await connections.lanSaveSettings({ enabled: false, port: 27372, peer_enabled: true, peer_port: 27375 });
     const base = env.startedConn.address + '/api/v1/app/lan';
     expect(fetchMock.mock.calls.map(([url, opts]) => [url, opts.method, opts.headers.Authorization])).toEqual([
       [base + '/device-keys', 'POST', 'Bearer local-admin'],

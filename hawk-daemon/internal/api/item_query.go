@@ -92,9 +92,9 @@ func (s *Server) buildItemQuery(req itemListRequest, r *http.Request) (library.I
 		q.Order = strings.ToLower(strings.TrimSpace(*req.Order))
 	}
 	switch q.OrderBy {
-	case "", "modification_time", "name", "size", "star":
+	case "", "modification_time", "name", "size", "star", "ids":
 	default:
-		return q, &apiError{Code: CodeInvalidParam, Message: "order_by 须为 modification_time/name/size/star"}
+		return q, &apiError{Code: CodeInvalidParam, Message: "order_by 须为 modification_time/name/size/star/ids"}
 	}
 	switch q.Order {
 	case "", "asc", "desc":

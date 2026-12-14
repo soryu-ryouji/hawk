@@ -1728,6 +1728,7 @@ export interface components {
             /** Format: int32 */
             offset?: number;
             order?: string | null;
+            /** @description 支持 modification_time、name、size、star。ids 按传入 ids 顺序返回匹配结果，空列表无结果。 */
             order_by?: string | null;
             /** Format: int32 */
             star?: number | null;
@@ -1971,6 +1972,8 @@ export interface components {
              * @description 直连实际监听端口，仅监听成功时返回。配对地址和二维码使用此值。
              */
             peer_active_port?: number;
+            /** @description 允许其他 Hawk 设备直连和发现该素材库 */
+            peer_enabled: boolean;
             peer_error?: string | null;
             peer_id: string;
             /** Format: int32 */
@@ -2028,6 +2031,7 @@ export interface components {
         };
         PutLanBody: {
             enabled: boolean;
+            peer_enabled: boolean;
             /** Format: int32 */
             peer_port: number;
             /** Format: int32 */

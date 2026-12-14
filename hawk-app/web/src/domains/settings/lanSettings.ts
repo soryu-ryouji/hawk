@@ -15,6 +15,7 @@ export const useLanSettingsStore = defineStore('lanSettings', () => {
   const saving = ref(false);
   const error = ref<string | null>(null);
   const enabled = ref(false);
+  const peerEnabled = ref(false);
   const port = ref<number>();
   const peerPort = ref<number>();
   const keys = ref<LanKeyInfo[]>([]);
@@ -27,6 +28,7 @@ export const useLanSettingsStore = defineStore('lanSettings', () => {
   // 这里只保存 daemon 已确认的值，端口的编辑草稿由输入框持有。
   function apply(dto: LanSettings): void {
     enabled.value = dto.enabled;
+    peerEnabled.value = dto.peer_enabled;
     port.value = dto.port;
     peerPort.value = dto.peer_port;
     keys.value = dto.keys;
@@ -45,7 +47,7 @@ export const useLanSettingsStore = defineStore('lanSettings', () => {
     generation++;
     pending = null;
     saving.value = false;
-    enabled.value = false;
+    enabled.value = peerEnabled.value = false;
     activePort.value = activePeerPort.value = undefined;
     port.value = peerPort.value = undefined;
     error.value = webError.value = peerError.value = null;
@@ -111,14 +113,18 @@ export const useLanSettingsStore = defineStore('lanSettings', () => {
     }
   }
 
+  async function toggle(id: 'web' | 'peer', on: boolean) {
+    if (!(await save(id === 'web' ? { enabled: on } : { peer_enabled: on }))) throw new Error(error.value ?? '无法切换局域网服务');
+  }
+
   async function save(patch: Partial<LanUpdate>): Promise<boolean> {
     if (saving.value || !loaded.value || port.value === undefined || peerPort.value === undefined) return false;
-    const body = { enabled: enabled.value, port: port.value, peer_port: peerPort.value, ...patch };
+    const body = { enabled: enabled.value, peer_enabled: peerEnabled.value, port: port.value, peer_port: peerPort.value, ...patch };
     if (body.port === body.peer_port) {
       error.value = '网站端口与直连端口不能相同';
       return false;
     }
-    if (body.enabled === enabled.value && body.port === port.value && body.peer_port === peerPort.value) return true;
+    if (body.enabled === enabled.value && body.peer_enabled === peerEnabled.value && body.port === port.value && body.peer_port === peerPort.value) return true;
 
     const current = generation;
     saving.value = true;
@@ -147,6 +153,7 @@ export const useLanSettingsStore = defineStore('lanSettings', () => {
     saving,
     error,
     enabled,
+    peerEnabled,
     port,
     peerPort,
     keys,
@@ -160,5 +167,6 @@ export const useLanSettingsStore = defineStore('lanSettings', () => {
     addDeviceKey,
     removeDeviceKey,
     save,
+    toggle,
   };
 });

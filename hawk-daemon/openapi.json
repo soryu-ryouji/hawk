@@ -2188,6 +2188,7 @@
             ]
           },
           "order_by": {
+            "description": "支持 modification_time、name、size、star。ids 按传入 ids 顺序返回匹配结果，空列表无结果。",
             "type": [
               "string",
               "null"
@@ -3021,6 +3022,10 @@
             "maximum": 65535,
             "type": "integer"
           },
+          "peer_enabled": {
+            "description": "允许其他 Hawk 设备直连和发现该素材库",
+            "type": "boolean"
+          },
           "peer_error": {
             "type": [
               "string",
@@ -3054,6 +3059,7 @@
           "library_name",
           "keys",
           "active",
+          "peer_enabled",
           "peer_active"
         ],
         "type": "object"
@@ -3231,6 +3237,9 @@
           "enabled": {
             "type": "boolean"
           },
+          "peer_enabled": {
+            "type": "boolean"
+          },
           "peer_port": {
             "format": "int32",
             "minimum": 0,
@@ -3245,6 +3254,7 @@
         "required": [
           "enabled",
           "port",
+          "peer_enabled",
           "peer_port"
         ],
         "type": "object"

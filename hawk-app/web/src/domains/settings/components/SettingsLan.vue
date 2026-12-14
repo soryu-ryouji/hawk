@@ -29,11 +29,13 @@ async function toggle(event: Event) {
   const input = event.target as HTMLInputElement;
   pendingEnabled.value = input.checked;
   changeError.value = '';
-  const ok = await lan.save({ enabled: input.checked });
-  pendingEnabled.value = undefined;
-  if (!ok) {
-    changeError.value = lan.error ?? '无法更改网站访问设置';
+  try {
+    await lan.toggle('web', input.checked);
+  } catch (e) {
+    changeError.value = errorText(e);
     if (!input.getClientRects().length) store.showToast(changeError.value);
+  } finally {
+    pendingEnabled.value = undefined;
   }
 }
 

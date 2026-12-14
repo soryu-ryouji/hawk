@@ -244,7 +244,7 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.disconnectConnection, () => disconnectCurrent());
   // ---- 局域网互联：发现/配对/连接经本机 daemon + 目标 LAN 端点；token 只在主进程 ----
   ipcMain.handle(IPC.lanGetSettings, () => lanGetSettings());
-  ipcMain.handle(IPC.lanSaveSettings, (_event, { enabled, port, peer_port }: PutLanBody) => lanSaveSettings({ enabled, port, peer_port }));
+  ipcMain.handle(IPC.lanSaveSettings, (_event, body: PutLanBody) => lanSaveSettings(body));
   ipcMain.handle(IPC.lanCreateKey, (_event, { label, access_key }: LanKeyRequest) => lanCreateKey({ label, access_key }));
   ipcMain.handle(IPC.lanGetKey, (_event, id: string) => lanGetKey(id));
   ipcMain.handle(IPC.lanDeleteKey, (_event, id: string) => lanDeleteKey(id));

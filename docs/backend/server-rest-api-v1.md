@@ -196,6 +196,7 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
   "data": {
     "enabled": true,
     "port": 27372,
+    "peer_enabled": true,
     "peer_port": 27375,
     "peer_id": "9f2c1a7b4e8d0356",
     "target_library_id": "885c7a4601d7a6e0",
@@ -219,19 +220,19 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
 
 `PUT /api/v1/app/lan`
 
-写回 `[web]` 的 `enabled/port/peer_port` 并热重绑监听。密钥不再随 `[web]` 表写回，统一走 `device-keys` 端点。仅 admin 可用。
+写回 `[web]` 的 `enabled/port/peer_enabled/peer_port` 并热重绑监听。密钥不再随 `[web]` 表写回，统一走 `device-keys` 端点。仅 admin 可用。
 
 #### 请求
 
 ```json
-{ "enabled": true, "port": 27372, "peer_port": 27375 }
+{ "enabled": true, "port": 27372, "peer_enabled": true, "peer_port": 27375 }
 ```
 
 端口范围为 1–65535，两个端口不能相同。`enabled=true` 前至少存在一把访问密钥。写入成功后返回与 GET 相同的配置和状态，监听失败会保留已写入的配置。
 
 ### 局域网互联
 
-daemon 常驻 UDP 发现响应器（`0.0.0.0:27374`，广播），Peer 端口就绪即应答，不依赖网站开关或已有密钥。公告只含设备名、库名与端口，**不含任何 token**。
+`peer_enabled` 是必填布尔值，新库默认为 `true`。关闭后释放直连端口与 UDP 监听，仍可主动扫描和连接其他设备。开启时 daemon 启动 UDP 发现响应器（`0.0.0.0:27374`，广播），Peer 端口就绪即应答，不依赖网站开关或已有密钥。公告只含设备名、库名与端口，**不含任何 token**。
 
 - `GET /api/v1/app/lan/connection-info`：Peer 端口免鉴权公开信息 `{protocol:3,peer_id,name,library_name,peer_port,target_library_id}`。
 - `GET /api/v1/app/lan/peers`：admin 发起 UDP probe，返回同网段设备列表。
@@ -567,7 +568,7 @@ palette 项：`{ "color": "#344441", "percentage": 3.1 }`——color 为 # 前�
 | min_height / max_height | number | 高度独立区间（像素）：≥ / ≤ 阈值，两者可组合；与宽度条件独立，高未解析（0）时不命中 |
 | color      | string   | 按颜色检索（`#344441`，`#` 可省略，大小写不敏感）；命中条件为调色板任一颜色 CIE76 ΔE ≤ 25，格式非法返回 `INVALID_PARAM` |
 | in_trash   | boolean  | 是否只查回收站中的 item，默认 false                             |
-| order_by   | string   | 排序字段：`modification_time`（默认）/ `name` / `size` / `star` |
+| order_by   | string   | 支持 `modification_time`（默认）、`name`、`size`、`star`。`ids` 按请求中 ID 顺序返回，忽略 `order`，空列表返回空结果，适用于外部排序和骨架分页 |
 | order      | string   | 排序方向：`desc`（默认）/ `asc`                                 |
 | offset     | number   | 分页偏移，默认 0                                                |
 | limit      | number   | 分页大小，默认 50                                               |
@@ -970,7 +971,7 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 - `folder:<库内路径>`（路径 `""` 为库根）——**继承由客户端解析**：沿父链向上查找，子文件夹自己的设置优先于父级
 - `category:<名称>` / `tag:<名称>`——无层级，无条目时回落全局默认（修改时间↓）
 
-服务端只存取原始条目，不理解继承语义。文件夹移动/重命名时 `folder:` 键自动跟随，删除时自动清除。排序值与 `item/list` 的 `order_by`/`order` 同白名单。
+服务端只存取原始条目，不理解继承语义。文件夹移动/重命名时 `folder:` 键自动跟随，删除时自动清除。排序值与 `item/list` 的普通字段相同，临时的 `ids` 排序不写入偏好。
 
 | 方法 | 端点 | 说明 |
 | ---- | ---- | ---- |

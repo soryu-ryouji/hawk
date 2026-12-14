@@ -64,7 +64,7 @@ describe('网络设置', () => {
     const toggle = wrapper.get<HTMLInputElement>('.lan-access input[role="switch"]');
     await toggle.setValue(true);
     await flushPromises();
-    expect(save).toHaveBeenCalledExactlyOnceWith({ enabled: true, port: 27372, peer_port: 27375 });
+    expect(save).toHaveBeenCalledExactlyOnceWith({ enabled: true, port: 27372, peer_enabled: true, peer_port: 27375 });
     expect(wrapper.get('.addrs a').text()).toBe('http://192.168.0.2:27373');
     expect(wrapper.get('.advanced').text()).toContain('网站端口 27372 不可用，当前使用 27373');
     expect(wrapper.get<HTMLInputElement>('#settings-web-port').element.value).toBe('27372');
@@ -106,14 +106,14 @@ describe('网络设置', () => {
     await web.setValue('28001');
     await web.trigger('keydown', { key: 'Enter' });
     await flushPromises();
-    expect(save).toHaveBeenCalledExactlyOnceWith({ enabled: false, port: 28001, peer_port: 27375 });
+    expect(save).toHaveBeenCalledExactlyOnceWith({ enabled: false, port: 28001, peer_enabled: true, peer_port: 27375 });
     expect(api).not.toHaveBeenCalled();
     const peer = wrapper.get<HTMLInputElement>('#settings-peer-port');
     peer.element.focus();
     await peer.setValue('28002');
     peer.element.blur();
     await flushPromises();
-    expect(save).toHaveBeenLastCalledWith({ enabled: false, port: 28001, peer_port: 28002 });
+    expect(save).toHaveBeenLastCalledWith({ enabled: false, port: 28001, peer_enabled: true, peer_port: 28002 });
     const local = wrapper.get<HTMLInputElement>('#settings-api-port');
     local.element.focus();
     await local.setValue('28003');

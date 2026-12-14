@@ -18,12 +18,7 @@ type QueryResult struct {
 func (idx *Index) Query(q ItemQuery) QueryResult {
 	entries, totalSize := idx.filter(q)
 	total := len(entries)
-	orderBy := strings.ToLower(strings.TrimSpace(q.OrderBy))
-	if orderBy == "" {
-		orderBy = "modification_time"
-	}
-	desc := !strings.EqualFold(q.Order, "asc")
-	sortEntries(entries, orderBy, desc)
+	sortEntries(entries, q)
 
 	offset := max(0, q.Offset)
 	limit := q.Limit
@@ -45,12 +40,7 @@ func (idx *Index) Query(q ItemQuery) QueryResult {
 // QuerySkeleton 与 Query 同过滤同排序，不分页，只投影布局字段。
 func (idx *Index) QuerySkeleton(q ItemQuery) ([]ItemSkeletonDTO, int64) {
 	entries, totalSize := idx.filter(q)
-	orderBy := strings.ToLower(strings.TrimSpace(q.OrderBy))
-	if orderBy == "" {
-		orderBy = "modification_time"
-	}
-	desc := !strings.EqualFold(q.Order, "asc")
-	sortEntries(entries, orderBy, desc)
+	sortEntries(entries, q)
 	out := make([]ItemSkeletonDTO, 0, len(entries))
 	for _, entry := range entries {
 		out = append(out, ItemSkeletonDTO{
@@ -147,6 +137,9 @@ func (idx *Index) filter(q ItemQuery) ([]queryEntry, int64) {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
 
+	if q.OrderBy == "ids" && len(q.IDs) == 0 {
+		return nil, 0
+	}
 	ids := make(map[string]struct{}, len(q.IDs))
 	for _, id := range q.IDs {
 		ids[id] = struct{}{}
@@ -357,11 +350,25 @@ func (idx *Index) filter(q ItemQuery) ([]queryEntry, int64) {
 	return entries, totalSize
 }
 
-func sortEntries(entries []queryEntry, orderBy string, desc bool) {
+func sortEntries(entries []queryEntry, q ItemQuery) {
+	orderBy := strings.ToLower(strings.TrimSpace(q.OrderBy))
+	desc := !strings.EqualFold(q.Order, "asc")
+	var rank map[string]int
+	if orderBy == "ids" {
+		rank = make(map[string]int, len(q.IDs))
+		for i, id := range q.IDs {
+			if _, seen := rank[id]; !seen {
+				rank[id] = i
+			}
+		}
+		desc = false
+	}
 	sort.Slice(entries, func(i, j int) bool {
 		a, b := &entries[i], &entries[j]
 		cmp := 0
 		switch orderBy {
+		case "ids":
+			cmp = compareInt(rank[a.item.ID], rank[b.item.ID])
 		case "name":
 			an := strings.ToLower(NameOf(TrashToLibraryPath(a.loc.Path)))
 			bn := strings.ToLower(NameOf(TrashToLibraryPath(b.loc.Path)))

@@ -219,7 +219,8 @@ export async function lanSpeedTest(): Promise<{ latency_ms: number }> {
 type ReversePeerProfile = components['schemas']['LanReversePeerDto'];
 type LanPairedPeer = components['schemas']['LanPairedPeerDto'];
 
-async function addReversePeerKey(target: LanPeer): Promise<{ keyId: string; profile: ReversePeerProfile }> {
+async function addReversePeerKey(target: LanPeer): Promise<{ keyId: string; profile: ReversePeerProfile } | null> {
+  if (!(await lanGetSettings()).peer_enabled) return null;
   const key = await lanCreateKey({
     label: target.name,
     peer_id: target.id,

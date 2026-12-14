@@ -224,7 +224,7 @@ check "创建局域网访问密钥" "${#KEY_SECRET}" 67
 KEY_ID=$(echo "$KEY" | jq -r .data.id)
 check "设置只返回密钥元数据" "$(curl -s -H "$AUTH" "$BASE/api/v1/app/lan" | jq -r '(.data.keys | length == 1) and (.data.keys[0] | has("access_key") | not) and (.data | has("peer_keys") | not)')" true
 check "本机管理员按需查看指定密钥" "$(curl -s -H "$AUTH" "$BASE/api/v1/app/lan/device-keys/$KEY_ID" | jq -r .data.access_key)" "$KEY_SECRET"
-check "启用局域网监听" "$(curl -s -H "$AUTH" -X PUT "$BASE/api/v1/app/lan" -H 'Content-Type: application/json' -d "{\"enabled\":true,\"port\":$LAN_PORT,\"peer_port\":$PEER_PORT}" | jq -r .data.active)" true
+check "启用局域网监听" "$(curl -s -H "$AUTH" -X PUT "$BASE/api/v1/app/lan" -H 'Content-Type: application/json' -d "{\"enabled\":true,\"port\":$LAN_PORT,\"peer_enabled\":true,\"peer_port\":$PEER_PORT}" | jq -r .data.active)" true
 wait_health "http://127.0.0.1:$PEER_PORT"
 check "peer 端口 Bearer 鉴权" "$(curl -s -H "Authorization: Bearer $KEY_SECRET" "http://127.0.0.1:$PEER_PORT/api/v1/app/info" | jq -r .data.channel)" lan_peer
 COOKIE_JAR="$WORK/cookies.txt"

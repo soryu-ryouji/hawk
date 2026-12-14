@@ -26,6 +26,7 @@ import { useLanSettingsStore } from './lanSettings';
 const dto = {
   enabled: false,
   port: 27372,
+  peer_enabled: true,
   peer_port: 27375,
   peer_id: 'peer_local',
   target_library_id: 'lib_local',
@@ -90,7 +91,7 @@ describe('useLanSettingsStore', () => {
     env.lanSaveSettings.mockResolvedValue({ ...dto, enabled: true, active: true, active_port: 27372 });
     expect(await store.save({ enabled: true })).toBe(true);
     expect(env.lanCreateKey).toHaveBeenCalledExactlyOnceWith({ label: '局域网访问' });
-    expect(env.lanSaveSettings).toHaveBeenCalledExactlyOnceWith({ enabled: true, port: 27372, peer_port: 27375 });
+    expect(env.lanSaveSettings).toHaveBeenCalledExactlyOnceWith({ enabled: true, port: 27372, peer_enabled: true, peer_port: 27375 });
     expect(store.keys).toEqual(dto.keys);
   });
 

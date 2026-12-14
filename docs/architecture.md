@@ -96,7 +96,7 @@ Electron 默认在 `127.0.0.1:27401–27410` 中选择一个空闲端口提供�
 
 ### 局域网访问
 
-daemon 提供两个独立监听器：
+daemon 提供两个可独立启停的监听器。`[web].enabled` 控制网站，`[web].peer_enabled` 控制其他设备直连和发现本机。关闭直连仍可主动连接其他设备。
 
 - **Web 端口**（默认 27372）：托管 Web 前端，浏览器只在登录时提交 AccessKey，后续请求、图片和 SSE 复用 HttpOnly 会话 Cookie。退出时服务端撤销会话。
 - **Peer 端口**（默认 27375）：给 hawk-app / iOS / Android 直连，Bearer AccessKey，不托管网页。
@@ -105,7 +105,7 @@ daemon 提供两个独立监听器：
 
 ### 局域网发现与配对
 
-- UDP 27374 广播 probe/announce，公告只含设备名、库名、端口与写能力提示，不含任何 token。
+- 直连监听启动后，通过 UDP 27374 广播 probe/announce，公告只含设备名、库名、端口与写能力提示，不含任何 token。
 - 桌面端之间通过 `POST /api/v1/app/lan/pair-requests` 发起配对，目标端用户确认后签发专用 AccessKey；一次审批可双向保存回连 profile。
 - 手机端通过二维码或手动输入「地址 + AccessKey」直连，二维码载荷只含 `access_key`、`lan_endpoints` 与库标识。
 
