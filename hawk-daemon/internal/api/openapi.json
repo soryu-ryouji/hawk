@@ -277,22 +277,7 @@
         "description": "统一成功信封；data 为空时省略该字段",
         "properties": {
           "data": {
-            "description": "当前连接描述符：纯局域网版本只有本地素材库（mode=local）。",
-            "properties": {
-              "mode": {
-                "description": "local（本地素材库）",
-                "type": "string"
-              },
-              "role": {
-                "$ref": "#/components/schemas/Role",
-                "description": "当前连接角色（本地库 admin；局域网库统一 editor）"
-              }
-            },
-            "required": [
-              "mode",
-              "role"
-            ],
-            "type": "object"
+            "$ref": "#/components/schemas/AppConnectionDto"
           },
           "status": {
             "type": "string"

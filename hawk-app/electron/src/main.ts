@@ -6,7 +6,7 @@ import { app, dialog } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createTray, createWindow, loadMainPage, setQuitting, showMainWindow } from './window';
-import { openLibraryAt, stopServer } from './server';
+import { openLibraryAt, startExtensionDiscovery, stopServer } from './server';
 import { readConfig } from './app-config';
 import { registerIpc } from './ipc';
 import { registerUpdaterIpc } from './updater';
@@ -34,6 +34,7 @@ app.whenReady().then(async () => {
   const config = readConfig();
   const libPath = config.libraryPath;
   if (!libPath || !fs.existsSync(libPath)) {
+    startExtensionDiscovery();
     loadMainPage(); // 素材库未配置或已失效：先进设备选择页
     // 局域网直连不依赖本地 daemon；在线时 connection-changed 会直接带前端进入上次目标。
     void restoreLanSession();

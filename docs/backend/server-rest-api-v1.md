@@ -171,7 +171,9 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
 - `mode=local`：本地素材库，浏览器插件用本地集成 token 读写；
 - `mode=lan`：桌面端局域网直连了另一台 hawk，响应带目标 daemon 的 Peer 地址与该设备的 AccessKey，插件据此直连目标库（与桌面端同一条 `api_base + token` 路径，不经本机 daemon 代理）。
 
-目标由桌面主进程在切换连接时 `PUT` 推给本机 daemon，daemon 只存内存：重启后回落 `mode=local`，由 app 就绪后重推。
+有本地库时，目标由桌面主进程在切换连接时 `PUT` 推给本机 daemon。daemon 只存内存，重启后由 app 就绪时重推。
+
+无本地库时，桌面主进程在同一环回端口提供 `admin-token` 和 `connection` 两个 GET 接口。集成凭证仅用于查询当前连接，有效期 30 分钟。未连接或正在重连时查询返回 503。此模式下不提供 PUT 或素材接口。
 
 #### 响应
 

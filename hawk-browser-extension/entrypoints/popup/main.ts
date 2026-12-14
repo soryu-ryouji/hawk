@@ -32,7 +32,7 @@ async function refreshStatus() {
     // 局域网目标的失败原因（连不上/只读）已经说清楚，只有本机 daemon 连不上才补端口提示
     const hint =
       /fetch|network/i.test(message) && !message.includes('局域网库')
-        ? '连不上本机 hawk（未运行，或端口被其他程序占用）。端口在 hawk 设置 → 网络 → 本地服务里；若改到了 27371–27400 之外，请在下方「高级选项」里填上端口'
+        ? '连不上本机 hawk，请确认桌面端已启动且本地 API 端口未被占用。若端口在 27371–27400 之外，请在下方「高级选项」里填写端口'
         : message;
     setStatus(`未连接 · ${hint}`, 'err');
   }

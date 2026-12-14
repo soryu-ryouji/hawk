@@ -1,5 +1,6 @@
-// hawk daemon REST 客户端：只连接本机 daemon。
-// 请求一律从 background 发起（配合 host_permissions，不受页面 CORS 限制）。
+// 通过本机 hawk 查询当前库，再直连目标 daemon。
+// 请求由扩展后台或弹窗发起。
+import type { components } from '../../hawk-app/web/src/shared/api/schema';
 import { getSettings } from './settings';
 import { discoverLocalBase, resetLocalBase } from './local-discovery';
 
@@ -113,35 +114,38 @@ export interface ResolvedTarget {
   label: string;
 }
 
-/** daemon 的当前连接描述符（GET /api/v1/app/connection，admin 鉴权下发现） */
-interface AppConnection {
-  mode: 'local' | 'lan';
-  role?: 'viewer' | 'importer' | 'editor' | 'admin';
-  api_base?: string;
-  credential?: string;
-  label?: string;
-}
+type AppConnection = components['schemas']['AppConnectionDto'];
 
 /**
- * 目标解析：先找到本机 daemon（端口由 app 决定，默认 27371，自动选择限 27371–27400，
- * 高级选项里的端口覆盖优先，见 local-discovery.ts），再看 app 当前展示的是哪个库——
- * 本地库就用自己的集成 token；局域网库用 app 推给 daemon 的目标地址与设备 AccessKey 直连。
+ * 通过本机发现接口解析当前库。本地库使用集成 token，局域网库使用目标地址与设备 AccessKey 直连。
  */
 export async function resolveLocalTarget(): Promise<ResolvedTarget> {
   const s = await getSettings();
   const base = await discoverLocalBase(parsePort(s.localPort));
-  const adminToken = s.localToken || (await discoverToken(base));
-  const conn = await call<AppConnection>(base, '/api/v1/app/connection', {
-    method: 'GET',
-    token: adminToken,
-  });
+  let token = s.localToken || (await discoverToken(base));
+  const readConnection = () => call<AppConnection>(base, '/api/v1/app/connection', { method: 'GET', token });
+  let conn: AppConnection;
+  try {
+    conn = await readConnection();
+  } catch (error) {
+    // 纯远程切到本地库时，daemon 接管同一端口，原发现凭证随即失效。
+    if (s.localToken || !(error instanceof HttpError) || error.status !== 401) {
+      throw error;
+    }
+    discovered = null;
+    token = await discoverToken(base);
+    conn = await readConnection();
+  }
   if (conn.mode === 'lan') {
     if (!conn.api_base || !conn.credential) {
       throw new Error('本机 hawk 的局域网目标信息不完整，请重新连接该设备');
     }
     return { kind: 'lan', base: conn.api_base, token: conn.credential, label: conn.label || conn.api_base };
   }
-  return { kind: 'local', base, token: adminToken, label: '' };
+  if (conn.mode !== 'local') {
+    throw new Error('无法识别本机 hawk 的当前连接');
+  }
+  return { kind: 'local', base, token, label: '' };
 }
 
 /** 高级选项里的端口（留空/非法 → 不用覆盖，走自动发现） */

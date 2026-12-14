@@ -1192,13 +1192,7 @@ export interface components {
         };
         /** @description 统一成功信封；data 为空时省略该字段 */
         Envelope_AppConnectionDto: {
-            /** @description 当前连接描述符：纯局域网版本只有本地素材库（mode=local）。 */
-            data?: {
-                /** @description local（本地素材库） */
-                mode: string;
-                /** @description 当前连接角色（本地库 admin；局域网库统一 editor） */
-                role: components["schemas"]["Role"];
-            };
+            data?: components["schemas"]["AppConnectionDto"];
             status: string;
         };
         /** @description 统一成功信封；data 为空时省略该字段 */

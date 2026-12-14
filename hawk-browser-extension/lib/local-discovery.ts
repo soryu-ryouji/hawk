@@ -1,4 +1,4 @@
-// 本地 daemon 的地址发现：端口由 hawk app 配置（默认 27371），app 的「自动选择可用端口」
+// 本机 hawk 的地址发现：端口由 hawk app 配置（默认 27371），app 的「自动选择可用端口」
 // 只在 27371–27400 段内挑，插件按同一段顺序探活即零配置接入。
 // 契约跨仓库：hawk-app/electron/src/app-config.ts 的 API_PORT_RANGE（app 填入段外端口时，
 // 用户需在本插件的高级选项里指定端口，覆盖端口优先于自动发现）。
@@ -16,7 +16,7 @@ export function resetLocalBase(): void {
   cached = null;
 }
 
-/** 本地 daemon 的 base URL：overridePort（高级选项）优先，否则在候选段内探活 */
+/** 本机发现接口：overridePort（高级选项）优先，否则在候选段内探活 */
 export async function discoverLocalBase(overridePort?: number): Promise<string> {
   if (overridePort) {
     return `http://127.0.0.1:${overridePort}`;
@@ -33,12 +33,12 @@ export async function discoverLocalBase(overridePort?: number): Promise<string> 
   }
   throw new Error(
     `未找到本机 hawk（已探测 127.0.0.1:${PORT_RANGE[0]}–${PORT_RANGE[1]}）。` +
-      '请先在 hawk 中打开素材库或远程查看；若在 hawk 设置 → 网络 → 本地服务里把端口改到了这段之外，' +
+      '请确认桌面端已启动并打开素材库或连接远程设备。若本地 API 端口在这段之外，' +
       '请把端口填到本插件的「高级选项」中',
   );
 }
 
-/** 探活：能应答 token 发现端点即认定该端口是 hawk-daemon */
+/** 探活：本地库和纯远程模式均提供 token 发现端点 */
 async function probe(base: string): Promise<boolean> {
   try {
     const res = await fetch(`${base}/api/v1/app/admin-token`, { signal: AbortSignal.timeout(500) });

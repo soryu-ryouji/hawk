@@ -2,20 +2,20 @@
 
 hawk 浏览器图片收集插件：右键或拖拽网页图片，保存到 hawk 素材库。Chrome / Firefox / Safari 同一套代码，由 [WXT](https://wxt.dev) 做跨浏览器构建。
 
-纯局域网版本：插件先连本机 hawk daemon，再跟随本机 hawk app 当前展示的库（本地库或局域网直连的远端库）；没有 hawk-server、远程登录或加密会话代理。
+插件先向本机 hawk 查询当前展示的库，再直连该库保存图片。纯远程模式下无需创建本地素材库。
 
 ## 功能
 
 - **右键保存**：右键网页图片 →「保存图片到 hawk」
 - **拖拽保存（Eagle 式）**：按住图片拖过阈值后，面板在指针处展开；左侧大投放区松手即存根目录，右侧可投到文件夹或「＋ 新建文件夹」
-- **零配置本地连接**：在 `127.0.0.1:27371–27400` 段内自动发现本机 daemon，token 自动获取
+- **零配置本地连接**：在 `127.0.0.1:27371–27400` 段内自动发现本机 hawk，token 自动获取
 - **跟随本机 hawk**：本机在看自己的库就存本机库；本机在浏览局域网设备时，素材存进那台设备的库（面板标题与保存通知都会显示目标设备名）
 
 ## 工作原理
 
 - 直连 hawk-daemon，`Authorization: Bearer <token>` 鉴权，接口见 [server-rest-api-v1.md](../docs/backend/server-rest-api-v1.md)
-- **端口自动发现**：hawk app 的本地 API 端口默认 27371，被占用时在 `27371–27400` 段内换一个；插件按同一段顺序探活免鉴权的 `GET /api/v1/app/admin-token` 找到实际端口，结果缓存 60 秒，app 重启后 401 会立即重新探活
-- 本机 daemon 的 token 每次启动随机生成；插件通过 `GET /api/v1/app/admin-token` 自动发现（仅环回地址可读），「高级选项」里的 Token 仅作手动覆盖
+- **端口自动发现**：hawk 的本地 API 端口默认 27371。插件按 `27371–27400` 顺序探测 `GET /api/v1/app/admin-token`，缓存 60 秒。自定义端口超出该范围时，在插件「高级选项」填写端口。
+- 有本地库时由本机 daemon 提供发现接口，无本地库时由桌面主进程提供。切回本地库或重启后，若查询目标返回 401，插件会重新获取自动发现的凭证。手动填写的 Token 不会被替换。
 - 每次请求前查 `GET /api/v1/app/connection` 决定目标：`mode=local` 用本机集成 token；`mode=lan` 时响应带目标 daemon 地址与设备 AccessKey，插件直连那台设备（与桌面端同一条 `api_base + token` 路径）；局域网 AccessKey 统一可读写
 - **面板首屏不走网络**：拖拽面板先用 `storage.local` 里的目录快照（`cacheOnly` 消息）画出来，实时结果回来再替换。MV3 后台空闲 30 秒就被回收，内存缓存活不过一次间隔，落盘快照让每次拖拽都不必再等一轮「探活 → 取 token → 查目标 → 拉目录」
 - 请求一律从 background 发起（`host_permissions` 覆盖本机地址与 http(s) 图片源，不受页面 CORS 限制）

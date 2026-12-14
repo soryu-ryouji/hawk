@@ -10,7 +10,8 @@ import { APP_DIR, DAEMON_IDENTITY_DIR, DAEMON_LOG_FILE } from './paths';
 import { getMainWindow } from './window';
 import { API_PORT_RANGE, getApiPort, getLanTarget, getLibraryRoot, readConfig, setApiPort, setLibraryRoot, writeConfig } from './app-config';
 import { IPC, PORT_IN_USE, type ServerConn, type ServerFailure } from './ipc-contract';
-import { onServerReady, onServerStopped, restoreLanSession } from './connections';
+import { connectionState, currentDescriptor, onServerReady, onServerStopped, restoreLanSession } from './connections';
+import { listenForExtension } from './extension-discovery';
 import { setResourceAuth } from './resource-auth';
 
 const isDev = !app.isPackaged;
@@ -26,6 +27,16 @@ export interface ServerHandle {
 }
 
 let server: ServerHandle | null = null;
+let discovery: ReturnType<typeof listenForExtension> | null = null;
+
+/** 仅在未配置有效本地库的冷启动路径使用，打开本地库时将端口交还给 daemon。 */
+export function startExtensionDiscovery(): void {
+  const port = getApiPort();
+  discovery = listenForExtension(port, () => (connectionState().reconnecting ? null : currentDescriptor()));
+  discovery.on('error', (error) => {
+    console.warn(`浏览器插件发现服务无法监听本机端口 ${port}`, error);
+  });
+}
 /** 已就绪 server 的连接参数（ready 时写入，停服/换库时清空）；页面加载晚于就绪时事件会丢，
  *  渲染进程经 hawk:server-conn / remoteGetConnection 主动拉取兜底 */
 let startedConn: ServerConn | null = null;
@@ -131,7 +142,6 @@ async function notifyReady(): Promise<void> {
 
 /**
  * 拉起 hawk-daemon：监听端口、初始索引后台构建（正规 HTTP 握手，无 stdout 私有协议）。
- * libPath 为 null 即远程查看模式（daemon 无库形态：仅远程管理面与会话代理可用）。
  * 页面已先行加载并显示应用内启动屏，此处不再等待就绪——进度/就绪/错误经 IPC 事件推送：
  *   hawk:server-progress（starting 阶段进度）→ hawk:server-started（就绪，含地址与 admin_token）→ hawk:server-error（失败原因）。
  * spawn 失败、异常退出（stopServer 除外）、停滞 120s 超时就 hawk:server-error。
@@ -263,6 +273,11 @@ function startServer(libPath: string, address: string, admin_token: string): Ser
 }
 
 function beginServerStop(): ServerHandle | null {
+  if (discovery) {
+    discovery.close();
+    discovery.closeAllConnections();
+    discovery = null;
+  }
   startedConn = null;
   onServerStopped();
   const current = server;

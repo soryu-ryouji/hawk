@@ -1,6 +1,5 @@
 // 连接编排：本地库 + 局域网直连（纯 HTTP）。
-// 主进程始终持有本地 daemon 的地址与 admin token；切换局域网目标只是把前端 API base
-// 指向目标 daemon，不再经过本机会话代理或加密隧道。
+// 有本地库时由 daemon 提供插件发现接口，无本地库时由主进程直接提供。局域网请求直达目标 daemon。
 import os from 'node:os';
 import { discoverLanPeers, lanAddresses } from './lan';
 import { getStartedConn } from './server';
@@ -82,7 +81,7 @@ function publishTarget(descriptor: ConnectionDescriptor | null): Promise<void> {
 async function sendTarget(body: AppTargetBody): Promise<void> {
   const conn = getStartedConn();
   if (!conn) {
-    return; // 本地服务未就绪：就绪后 onServerReady 会重推
+    return; // 纯远程模式直接查询 currentDescriptor；本地 daemon 启动后由 onServerReady 重推。
   }
   try {
     const res = await fetch(`${conn.address}/api/v1/app/connection`, {
