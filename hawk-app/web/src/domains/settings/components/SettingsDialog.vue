@@ -35,11 +35,10 @@ const section = ref<'appearance' | 'hiding' | 'network' | 'storage' | 'update' |
 /** 网络分区内的二级标签：局域网访问 / 高级（端口等低频配置放最右侧） */
 type NetworkTab = 'lan-access' | 'advanced';
 const networkTab = ref<NetworkTab>('lan-access');
-const networkTabs = computed<{ id: NetworkTab; label: string }[]>(() => [
+const networkTabs = [
   { id: 'lan-access', label: '局域网访问' },
   { id: 'advanced', label: '高级' },
-]);
-const visibleNetworkTabs = computed(() => networkTabs.value);
+] as const;
 
 function selectNetworkTab(tab: NetworkTab): void {
   networkTab.value = tab;
@@ -50,8 +49,7 @@ function selectNetworkTab(tab: NetworkTab): void {
 const error = ref<string | null>(null);
 
 const store = useLibraryStore();
-/** 当前连接是否 admin：远程浏览/局域网 viewer 下隐藏 admin 限定内容（局域网块），
- *  避免只读 token 调管理端点 403（viewer token cannot access admin settings） */
+/** 只有本地管理员能管理本机网络设置。纯远程会话可能没有启动本机 daemon。 */
 const isAdmin = computed(() => store.role === 'admin');
 
 /** 可保存标签共用 footer 保存入口。 */
@@ -156,11 +154,11 @@ async function saveAdvanced(): Promise<void> {
           <!-- 分区保活挂载（v-show）：网络分区的字段编辑与更新下载进度切分区不丢；web 端不挂载网络/更新 -->
           <SettingsAppearance v-show="section === 'appearance'" />
           <SettingsHiding v-show="section === 'hiding'" />
-          <!-- 网络：二级标签隔离四块配置，避免本机端口 / LAN 共享 / LAN 互联 / 远程访问堆在一页 -->
+          <!-- 远程会话只挂载连接面板，避免隐藏的高级页读取本机端口。 -->
           <div v-if="hasShell" v-show="section === 'network'" class="pane network-pane">
-            <div class="subnav" role="tablist" aria-label="网络设置">
+            <div v-if="isAdmin" class="subnav" role="tablist" aria-label="网络设置">
               <button
-                v-for="tab in visibleNetworkTabs"
+                v-for="tab in networkTabs"
                 :key="tab.id"
                 type="button"
                 role="tab"
@@ -172,19 +170,19 @@ async function saveAdvanced(): Promise<void> {
                 {{ tab.label }}
               </button>
             </div>
-            <div v-show="networkTab === 'lan-access'" class="tab-content lan-access" role="tabpanel">
+            <div v-show="!isAdmin || networkTab === 'lan-access'" class="tab-content lan-access" :role="isAdmin ? 'tabpanel' : undefined">
               <template v-if="isAdmin">
                 <SettingsLanKeys />
                 <SettingsLanDevices />
               </template>
-              <p v-else class="hint">当前浏览的是其他设备的素材库；切回本地素材库后可管理连接密钥与已配对设备。</p>
+              <p v-else class="hint">当前正在浏览其他设备的素材库。打开本地素材库后，可管理本机端口、连接密钥和已配对设备。</p>
               <SettingsLanConnect />
               <template v-if="isAdmin">
                 <h3 class="section-title">局域网网站访问</h3>
                 <SettingsLan ref="lanPane" v-model:error="error" embedded />
               </template>
             </div>
-            <div v-show="networkTab === 'advanced'" class="tab-content" role="tabpanel">
+            <div v-if="isAdmin" v-show="networkTab === 'advanced'" class="tab-content" role="tabpanel">
               <SettingsAdvanced ref="advancedPane" />
             </div>
           </div>

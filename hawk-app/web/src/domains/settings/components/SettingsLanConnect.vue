@@ -25,7 +25,8 @@ const currentPeer = computed(() => store.saved.find((peer) => peer.id === connec
 const visibleDiscovered = computed(() =>
   store.discovered.filter((peer) => {
     const current = connection.isLan.value && peer.id === connection.peerId.value;
-    const paired = store.saved.some((saved) => saved.id === peer.id) || lanSettings.peerKeys.some((key) => key.peer_id === peer.id);
+    // 本机密钥由本地管理员的「连接密钥」面板加载，远程浏览只看已保存的连接。
+    const paired = store.saved.some((saved) => saved.id === peer.id) || (!isLanConnected.value && lanSettings.peerKeys.some((key) => key.peer_id === peer.id));
     return !current && !paired;
   }),
 );
@@ -38,7 +39,6 @@ watch(
 );
 
 onMounted(() => {
-  void lanSettings.load();
   void store.refreshSaved();
 });
 
