@@ -30,16 +30,16 @@ export async function currentTarget(expected?: string): Promise<Target> {
   return target;
 }
 
-async function request(target: Target, path: '/folders' | '/items', body?: Schema['IntegrationItem'] | Schema['IntegrationFolder']) {
+async function request(target: Target, path: '/folders' | '/items', body?: FormData | Schema['IntegrationFolder']) {
   const res = await fetch(target.base + path, {
     method: body ? 'POST' : 'GET',
     redirect: 'error',
     headers: {
       Authorization: 'Bearer ' + target.token,
       'X-Hawk-Target': target.target_id,
-      'Content-Type': 'application/json',
+      ...(body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}),
     },
-    body: JSON.stringify(body),
+    body: body instanceof FormData ? body : JSON.stringify(body),
   });
   const result = await res.json() as { status: string; data?: FolderNode; error?: {message?: string} };
   if (!res.ok || result.status !== 'success') throw new Error(result.error?.message || `hawk 请求失败（HTTP ${res.status}）`);
@@ -56,6 +56,10 @@ export function createFolder(target: Target, name: string) {
   return request(target, '/folders', { name });
 }
 
-export function addItemByBase64(target: Target, img_base64: string, website?: string, folder_path?: string) {
-  return request(target, '/items', { img_base64, website, folder_path });
+export function uploadItem(target: Target, { file, website, folder_path }: Schema['IntegrationItem']) {
+  const form = new FormData();
+  form.append('file', file);
+  if (website) form.append('website', website);
+  if (folder_path) form.append('folder_path', folder_path);
+  return request(target, '/items', form);
 }

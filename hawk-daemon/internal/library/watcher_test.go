@@ -169,9 +169,10 @@ func TestWatcherDirectoryRenameWithoutChildEvents(t *testing.T) {
 	if err := os.Mkdir(oldDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writePNG(t, filepath.Join(oldDir, "a.png"), color.RGBA{R: 255, A: 255})
-	time.Sleep(1100 * time.Millisecond)
-	if err := lib.RunScan(scanOptions{}); err != nil {
+	// 直接建立索引，避免全库扫描先发布 folder.changed，令改名事件落入 200ms 合并窗口。
+	source := filepath.Join(oldDir, "a.png")
+	writePNG(t, source, color.RGBA{R: 255, A: 255})
+	if _, err := lib.UpsertFile(source, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(oldDir, newDir); err != nil {

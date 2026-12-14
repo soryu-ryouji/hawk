@@ -521,34 +521,18 @@
         "type": "object"
       },
       "Envelope_ItemAddResponse": {
-        "description": "统一成功信封；data 为空时省略该字段",
+        "description": "导入成功后返回素材和去重结果",
         "properties": {
           "data": {
-            "properties": {
-              "already_existed": {
-                "type": "boolean"
-              },
-              "item": {
-                "$ref": "#/components/schemas/ItemDto"
-              },
-              "skipped": {
-                "description": "内容已存在且按 skip_existing 跳过：未写入文件、未追加路径（already_existed 旧语义仍保留：\n已写入并关联到既有条目）",
-                "type": "boolean"
-              }
-            },
-            "required": [
-              "item",
-              "already_existed",
-              "skipped"
-            ],
-            "type": "object"
+            "$ref": "#/components/schemas/ItemAddResponse"
           },
           "status": {
             "type": "string"
           }
         },
         "required": [
-          "status"
+          "status",
+          "data"
         ],
         "type": "object"
       },
@@ -1770,8 +1754,11 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "img_base64": {
-            "type": "string"
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "网页图片原始字节。桌面端忽略客户端文件名，由 daemon 识别格式并以内容哈希命名",
+            "minLength": 1
           },
           "website": {
             "type": "string"
@@ -1781,7 +1768,7 @@
           }
         },
         "required": [
-          "img_base64"
+          "file"
         ]
       },
       "IntegrationStatus": {
@@ -1843,12 +1830,6 @@
               "null"
             ]
           },
-          "img_base64": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "name": {
             "type": [
               "string",
@@ -1856,10 +1837,9 @@
             ]
           },
           "path": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "minLength": 1,
+            "description": "daemon 所在机器上的本地文件绝对路径，仅允许本机管理员使用"
           },
           "skip_existing": {
             "description": "内容已存在于库内（不含回收站）时跳过：不写文件、不追加路径，响应 skipped=true",
@@ -1882,7 +1862,11 @@
             ]
           }
         },
-        "type": "object"
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
       },
       "ItemAddResponse": {
         "properties": {
@@ -1893,7 +1877,7 @@
             "$ref": "#/components/schemas/ItemDto"
           },
           "skipped": {
-            "description": "内容已存在且按 skip_existing 跳过：未写入文件、未追加路径（already_existed 旧语义仍保留：\n已写入并关联到既有条目）",
+            "description": "请求指定 skip_existing 且库内已有相同内容，未写入或刷新文件",
             "type": "boolean"
           }
         },
@@ -2412,23 +2396,27 @@
       "ItemReplaceRequest": {
         "properties": {
           "id": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
-          "img_base64": {
-            "type": "string"
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "客户端编辑后的图像字节，实际格式必须与目标扩展名一致",
+            "minLength": 1
           },
           "path": {
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string",
+            "description": "库内相对路径，缺省为主位置"
           }
         },
         "required": [
           "id",
-          "img_base64"
+          "file"
         ],
-        "type": "object"
+        "type": "object",
+        "additionalProperties": false,
+        "description": "替换一个已解锁位置的图像。请求体上限 256 MiB，最多 1000 个表单部分，文本字段值合计不超过 1 MiB。"
       },
       "ItemSkeletonDto": {
         "description": "网格骨架：虚拟布局所需的最低限度信息（ItemDto 的同序轻量投影）",
@@ -2554,59 +2542,54 @@
         "type": "object"
       },
       "ItemUploadForm": {
-        "description": "multipart 表单描述（仅用于 OpenAPI；实现为流式 Multipart 提取）",
+        "description": "上传单个文件及可选元数据。请求体上限 256 MiB，最多 1000 个表单部分，文本字段值合计不超过 1 MiB。",
         "properties": {
           "categories": {
             "description": "分类（可重复出现多次；缺省不设置）",
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
           },
           "file": {
-            "description": "文件内容（必需；文件名只取末段防跨目录，扩展名决定类型）",
+            "description": "文件名取末段。有扩展名时按扩展名入库，无扩展名时识别图像格式并默认以内容哈希命名",
             "format": "binary",
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "folder_path": {
             "description": "目标文件夹（库内相对路径，缺省库根；不存在自动创建）",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "name": {
-            "description": "文件名覆盖（不含扩展名；默认取 file 文件名）",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "覆盖默认文件名，不含扩展名",
+            "type": "string"
           },
           "skip_existing": {
             "description": "内容已在库内（不含回收站）时跳过",
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": "boolean"
           },
           "tags": {
             "description": "标签（可重复出现多次；缺省不设置）",
             "items": {
               "type": "string"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "type": "array"
+          },
+          "website": {
+            "type": "string",
+            "description": "来源网页，记录为 Item.url"
+          },
+          "annotation": {
+            "type": "string",
+            "description": "备注"
           }
         },
         "required": [
           "file"
         ],
-        "type": "object"
+        "type": "object",
+        "additionalProperties": false
       },
       "ItemsAddedPayload": {
         "properties": {
@@ -4637,7 +4620,7 @@
             "description": "OK"
           }
         },
-        "summary": "路径导入 / base64 入库（二选一取内容）。base64 缺省以内容哈希命名（同一张图永远同名同路径）。目标路径已存在且内容相同：不重复写文件，只把修改时间刷到最新并返回该 item（already_existed=true）；同名但内容不同：自动加序号另存（name 2.ext）。skip_existing 时内容已在库内则跳过（不写文件、不追加路径、不刷新时间，skipped=true）",
+        "summary": "仅本机管理员可从本机绝对路径导入，保留源文件修改时间。重名同内容刷新时间，重名不同内容加序号另存。",
         "tags": [
           "item"
         ]
@@ -4957,7 +4940,7 @@
         "operationId": "item_replace",
         "requestBody": {
           "content": {
-            "application/json": {
+            "multipart/form-data": {
               "schema": {
                 "$ref": "#/components/schemas/ItemReplaceRequest"
               }
@@ -4977,7 +4960,7 @@
             "description": "OK"
           }
         },
-        "summary": "内容替换(item/replace):客户端编辑(旋转/裁切等)后的新内容提交存储层。\n内容必须可识别且**格式与文件扩展名一致**（扩展名与内容错位会破坏类型推断与预览）；\n哈希相同则幂等直接返回当前投影；写回保留原 mtime（修正性编辑不改变素材的时序位置）；\n`submit_upsert` 触发 id 漂移闭环（元数据继承迁移/事件/缩略图重建）",
+        "summary": "上传编辑后的二进制图像，按 id 和可选 path 替换单个位置，保留修改时间。内容变化时返回新 id。请求体上限 256 MiB。",
         "tags": [
           "item"
         ]
@@ -5161,7 +5144,7 @@
             "description": "OK"
           }
         },
-        "summary": "multipart/form-data 上传：浏览器/iOS 分享扩展无文件路径可引用（拿到的是内容），\n经本端点以内容入库。字段：file（二进制，必需）/ folder_path / name（可选，默认取 file 文件名）/\nskip_existing（可选，内容已在库内时跳过）/ tags、categories（可选，可重复出现多次）。\n写权限：admin 或局域网 AccessKey（auth 中间件统一拦截）",
+        "summary": "上传二进制文件及元数据。Web、远程桌面、iOS 分享扩展和插件使用此接口，重名与去重规则同 item/add。",
         "tags": [
           "item"
         ]
@@ -5801,7 +5784,7 @@
     "/integration/v1/items": {
       "post": {
         "operationId": "integration_add_item",
-        "summary": "仅桌面端 Electron 环回服务。将 Base64 图片导入指定目录。",
+        "summary": "仅桌面端 Electron 环回服务。接收二进制图片及来源网页、目标目录，请求体上限 256 MiB。",
         "tags": [
           "integration"
         ],
@@ -5836,7 +5819,7 @@
         "requestBody": {
           "required": true,
           "content": {
-            "application/json": {
+            "multipart/form-data": {
               "schema": {
                 "$ref": "#/components/schemas/IntegrationItem"
               }

@@ -555,11 +555,14 @@ try {
   check('侧栏新建根文件夹', folderCreated, true);
 
   // ---- 缩略图即时刷新：导入新图后无需手动刷新，缩略图自动就绪 ----
-  await evaljs(`fetch(new URLSearchParams(location.hash.slice(1)).get('api') + '/api/v1/item/add', {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + new URLSearchParams(location.hash.slice(1)).get('token'), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ img_base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', name: 'thumbcheck' }),
-  })`);
+  await evaljs(`(() => {
+    const form = new FormData();
+    form.append('file', new Blob([new Uint8Array([${[...png(1, 1, [44, 115, 70])].join(',')}])], { type: 'image/png' }), 'thumbcheck.png');
+    const params = new URLSearchParams(location.hash.slice(1));
+    return fetch(params.get('api') + '/api/v1/item/upload', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + params.get('token') }, body: form,
+    });
+  })()`);
   const thumbReady = await waitFor(async () => {
     const img = await evaljs(
       `[...document.querySelectorAll('.card')].find((c) => c.querySelector('.name')?.textContent?.startsWith('thumbcheck.'))?.querySelector('img')`,

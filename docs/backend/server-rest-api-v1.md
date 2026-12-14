@@ -161,16 +161,16 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
 
 ### 浏览器插件集成
 
-由桌面主进程在 `127.0.0.1:27401–27410` 选择一个可用端口提供，跳过已配置的本地 daemon 端口。桌面端和插件需要配套更新。远端继续使用原有素材 API 和配对协议 3。
+由桌面主进程在 `127.0.0.1:27401–27410` 选择一个可用端口提供，跳过已配置的本地 daemon 端口。桌面端、插件与目标 daemon 需要配套更新。
 
 | 方法 | 路径 | 功能 |
 | --- | --- | --- |
 | GET | `/integration/v1/status` | 返回 `data.target_id`、`data.label`、`data.token`，未连接或重连期间返回 503 |
 | GET | `/integration/v1/folders` | 获取当前库目录树 |
 | POST | `/integration/v1/folders` | 传入 `name`，在根目录创建文件夹 |
-| POST | `/integration/v1/items` | 传入 `img_base64`，可选 `folder_path`、`website` |
+| POST | `/integration/v1/items` | 用 `multipart/form-data` 提交一个二进制 `file`，可选 `folder_path`、`website` |
 
-状态接口仅限环回 Host，响应禁用缓存，不开放 CORS。服务信任本机进程。有权访问本机服务的扩展可获得插件凭证，凭证在内存中每 30 分钟轮换。其余接口要求 `Authorization: Bearer <token>` 和 `X-Hawk-Target: <target_id>`。目标变化返回 409，插件提示重新选择位置。POST 使用带长度的 JSON 请求，成功只返回 `{"status":"success"}`。主进程按白名单调用 daemon，禁止客户端指定上游 URL、凭证或本地文件路径。
+状态接口仅限环回 Host，响应禁用缓存，不开放 CORS。服务信任本机进程。有权访问本机服务的扩展可获得插件凭证，凭证在内存中每 30 分钟轮换。其余接口要求 `Authorization: Bearer <token>` 和 `X-Hawk-Target: <target_id>`。目标变化返回 409，插件提示重新选择位置。建目录使用 JSON，图片使用 multipart，两者都需要 `Content-Length`，成功只返回 `{"status":"success"}`。主进程只接受表中列出的字段，拒绝重复字段。图片请求上限为 256 MiB。主进程忽略上传文件名，使用不带扩展名的 `blob` 文件名转交 `item/upload`。插件无法指定上游 URL、凭证或本地文件路径。
 
 ### health
 
@@ -493,8 +493,8 @@ folder 即素材库中的真实目录。对 folder 的操作会直接操作文�
 | POST | `/api/v1/item/aggregate`          | 选择集共有特性聚合：`{ ids }` → 标签/分类交集（多选面板数据源） |
 | GET  | `/api/v1/item/detail`            | 获取单个 item  |
 | GET  | `/api/v1/item/count`             | 获取 item 总数 |
-| POST | `/api/v1/item/add`               | 添加新 item    |
-| POST | `/api/v1/item/upload`             | multipart 上传新 item（web 端） |
+| POST | `/api/v1/item/add`               | 按本机路径导入（仅 admin） |
+| POST | `/api/v1/item/upload`             | multipart 上传文件和元数据 |
 | POST | `/api/v1/item/update`            | 更新 item      |
 | POST | `/api/v1/item/batch_update`      | 批量更新(标签/分类并集、评分/文件夹设置) |
 | POST | `/api/v1/item/delete`            | 移入回收站     |
@@ -684,22 +684,19 @@ palette 项：`{ "color": "#344441", "percentage": 3.1 }`——color 为 # 前�
 
 `POST /api/v1/item/add`
 
-向素材库添加新文件。`path`、`img_base64` 二者必须提供其一，作为文件内容来源；文件写入 `folder_path` 指定的真实目录（缺省为库根目录），随后由索引流水线完成哈希与缩略图。来源网页（图片所在的页面地址）经 `website` 传入并记录为 Item.url。
+仅允许本机环回端口的管理员用 JSON 提交本机文件绝对路径。首次复制时保留源文件的修改时间。局域网 Web 和 Peer 对该接口返回 `403 READ_ONLY`，请使用 `item/upload` 传输内容。
 
-**入库策略前置校验**（写盘前拒绝，避免落盘后又被入库判定剔除）：目标路径命中 `ignore` 规则返回 `INVALID_PARAM`；扩展名不在可见白名单（`.hawk/config.toml` 的 `extensions`）返回 `UNSUPPORTED_FORMAT`。`item/upload` 与 `item/update` 的改名/移动目标同样受此约束。
-
-`path` 导入时保留原文件的创建时间与修改时间（`File.Copy` 默认会重置）：按 `modification_time` 排序与文件管理器观感均以原文件为准；`img_base64` 无原文件时间，取入库时刻。
+`item/add` 和 `item/upload` 共用入库逻辑。目标路径非法或含隐藏目录时返回 `INVALID_PARAM`，命中 `ignore` 或扩展名白名单排除规则时返回 `UNSUPPORTED_FORMAT`。目标文件夹或已存在的内容被锁定时，需要相应解锁票据。
 
 #### 请求
 
 | 参数        | 类型     | 必填   | 说明                                   |
 | ----------- | -------- | ------ | -------------------------------------- |
-| path        | string   | 二选一 | 本地文件路径，导入该文件               |
-| img_base64  | string   | 二选一 | Base64 编码的图像数据                  |
-| name        | string   | 否     | 文件名（不含扩展名）。缺省：`path` 导入取来源文件名，`img_base64` 取内容哈希 |
+| path        | string   | 是     | 本机普通文件的绝对路径，需带扩展名 |
+| name        | string   | 否     | 文件名（不含扩展名），缺省取来源文件名 |
 | folder_path | string   | 否     | 目标文件夹路径，缺省为库根目录         |
 | tags        | string[] | 否     | 标签                                   |
-| categories  | string[] | 否     | 分类（扁平名称校验；浏览器拖拽收集用）   |
+| categories  | string[] | 否     | 分类（扁平名称）   |
 | annotation  | string   | 否     | 备注                                   |
 | website     | string   | 否     | 来源网页（Eagle `website` 同义），记录为 Item.url |
 | skip_existing | boolean | 否     | 内容已存在于库内（不含回收站）时跳过：不写文件、不追加路径，响应 `skipped: true`（默认 false，即始终写入） |
@@ -709,8 +706,6 @@ palette 项：`{ "color": "#344441", "percentage": 3.1 }`——color 为 # 前�
 - **目标路径已存在且内容相同**（同一张图又收了一次）：不重复写文件，把该文件的修改时间刷成当前时间（按 `modification_time` 排序即浮到最新），返回该 item，`already_existed: true`
 - **目标路径已存在但内容不同**（同名文件被别的图占了）：自动加序号另存为 `name 2.ext`、`name 3.ext`…，不再返回 `FILE_EXISTS`（序号到 9999 仍占满才报错）
 - **`skip_existing: true` 且内容已在库内**：直接跳过，既不写文件也不刷新时间
-
-`img_base64` 且未给 `name` 时，缺省名即内容哈希（插件保存场景）：同一张图永远同名同路径，重名只可能是同一内容。
 
 #### 响应
 
@@ -728,7 +723,8 @@ Item 对象，并附带 `already_existed` / `skipped` 标志：
       "id": "9b1f2c...",
       "paths": ["icons/cat.jpg", "posters/2024/cat.jpg"]
     },
-    "already_existed": true
+    "already_existed": true,
+    "skipped": false
   }
 }
 ```
@@ -737,22 +733,26 @@ Item 对象，并附带 `already_existed` / `skipped` 标志：
 
 `POST /api/v1/item/upload`
 
-multipart/form-data 上传新 item（web 端 / iOS 分享扩展用）：客户端无本地文件路径可引用（拿到的是文件内容），经本端点以内容入库。写权限：admin 或任意局域网 AccessKey（统一可读写）。分类/标签可在同一个请求里带上，省去上传后再 `item/update` 的一次往返。重名与重复规则同 `item/add`：同内容只刷新时间，同名不同内容加序号另存。
+Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口。支持本机管理员和局域网 AccessKey。重名、去重与 `item/add` 相同，文件时间取入库时刻。
+
+表单仅接受一个非空 `file`。带扩展名的文件按末段文件名的扩展名入库，支持库允许的非图片素材。无扩展名的文件必须是可识别的图像，服务端从内容推断扩展名，默认用 BLAKE3 哈希命名。插件重复收藏同一张图时可命中同一路径。
 
 #### 请求（multipart/form-data）
 
 | 字段        | 类型   | 必填 | 说明                                   |
 | ----------- | ------ | ---- | -------------------------------------- |
-| file        | binary | 是   | 文件内容；文件名只取末段（防跨目录），扩展名决定入库类型（与 path 导入同语义，不校验内容） |
+| file        | binary | 是   | 原始文件字节，需提供 multipart 文件名 |
 | folder_path | text   | 否   | 目标文件夹路径，缺省为库根目录         |
-| name        | text   | 否   | 文件名（不含扩展名），缺省取 file 文件名 |
+| name        | text   | 否   | 覆盖默认文件名（不含扩展名） |
 | skip_existing | text | 否   | 传 `"true"` 时内容已在库内则跳过（同 item/add） |
+| website     | text   | 否   | 来源网页，记录为 `Item.url` |
+| annotation  | text   | 否   | 备注 |
 | tags        | text   | 否   | 标签：同一字段名重复出现多次（multipart 无数组类型） |
 | categories  | text   | 否   | 分类：同上；名称归一化去重（与 `item/add` 同语义） |
 
 #### 响应
 
-与 `item/add` 相同（Item + `already_existed`）。请求体上限 256MB。
+与 `item/add` 相同，返回 `item`、`already_existed` 和 `skipped`。上传和替换的整个请求体上限均为 256 MiB，包含 multipart 边界和元数据。每个请求最多 1000 个表单部分，文本字段值合计不超过 1 MiB。仅 `tags` 与 `categories` 可重复，其他字段重复或出现未知字段返回 `400 INVALID_PARAM`。
 
 ### update
 
@@ -912,20 +912,20 @@ multipart/form-data 上传新 item（web 端 / iOS 分享扩展用）：客户�
 
 内容哈希几乎必然变化 → **id 漂移**：素材参数（标签/评分/备注/分类/来源）按路径继承迁移，事件（`item.removed` 旧 id + `item.added` 新 id）与缩略图/调色板重建由索引流水线闭环（见「Item 对象」的 id 漂移说明）。响应即新 Item 对象（新 id），客户端应切换到新 id 继续引用。
 
-#### 请求
+#### 请求（multipart/form-data）
 
 | 参数       | 类型   | 必填 | 说明                                                       |
 | ---------- | ------ | ---- | ---------------------------------------------------------- |
 | id         | string | 是   | item id                                                    |
 | path       | string | 否   | 指定操作的文件位置（同内容多路径时），缺省为主路径         |
-| img_base64 | string | 是   | 新内容的 Base64 编码                                       |
+| file       | binary | 是   | 单个非空文件，直接提交编辑结果的原始字节，忽略上传文件名 |
 
 约束：
 
-- 目标位置必须在库内，回收站中的 item 先恢复再替换，否则 `INVALID_PARAM`
+- 目标位置必须在库内且已解锁。锁定时返回 `403 LOCKED`。回收站中的 item 先恢复再替换，否则 `INVALID_PARAM`
 - 内容必须是可识别的图像，且**格式与文件扩展名一致**（如 `.png` 文件只接受 PNG 内容），否则 `UNSUPPORTED_FORMAT`
 - 内容哈希与当前 id 相同时为幂等 no-op，直接返回当前 Item，不触发漂移
-- 写回时**保留原文件的修改时间与创建时间**：旋转等修正性编辑不改变素材的时序位置（`modification_time` 排序不受编辑影响）
+- 先写同目录临时文件，写入成功后再替换，**保留原文件的修改时间**：旋转等修正性编辑不改变素材的时序位置（`modification_time` 排序不受编辑影响）
 
 #### 响应
 

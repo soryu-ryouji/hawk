@@ -46,6 +46,7 @@ func TestOpenAPIConnectionPaths(t *testing.T) {
 		"/api/v1/item/list",
 		"/api/v1/item/add",
 		"/api/v1/item/upload",
+		"/api/v1/item/replace",
 		"/api/v1/app/lan",
 		"/api/v1/app/lan/pair-requests",
 		"/api/v1/events",

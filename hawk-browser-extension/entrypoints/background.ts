@@ -1,6 +1,6 @@
 // 后台下载网页图片，经本机 hawk-app 保存。内容脚本只接收目录和显示信息。
 import { browser } from 'wxt/browser';
-import { addItemByBase64, createFolder, fetchFolderList, currentTarget, type FolderNode } from '../lib/api';
+import { uploadItem, createFolder, fetchFolderList, currentTarget, type FolderNode } from '../lib/api';
 import { notify } from '../lib/notify';
 
 const MENU_ID = 'hawk-save-image';
@@ -167,15 +167,13 @@ function isNotifyMessage(message: unknown): message is { type: string; message: 
 async function saveImage(srcUrl: string, pageUrl?: string, folderPath?: string, expected?: string) {
   try {
     const target = await currentTarget(expected);
-    let image: string;
-    if (srcUrl.startsWith('data:image/')) {
-      image = srcUrl.slice(srcUrl.indexOf(',') + 1);
-    } else if (/^https?:\/\//.test(srcUrl)) {
-      image = await downloadAsBase64(srcUrl);
-    } else {
+    if (!srcUrl.startsWith('data:image/') && !/^https?:\/\//.test(srcUrl)) {
       throw new Error('不支持的图片地址');
     }
-    await addItemByBase64(target, image, pageUrl, folderPath);
+    await ensureRefererRewrite(srcUrl);
+    const res = await fetch(srcUrl, { credentials: 'omit' });
+    if (!res.ok) throw new Error('扩展下载失败：HTTP ' + res.status + '（' + new URL(srcUrl).host + '）');
+    await uploadItem(target, { file: await res.blob(), website: pageUrl, folder_path: folderPath });
     if (folderPath) {
       void recordUsage(target.target_id, folderPath).catch(() => {});
     }
@@ -241,20 +239,4 @@ function rewriteRefererFirefox(details: { url: string; requestHeaders?: { name: 
   const headers = (details.requestHeaders ?? []).filter((h) => h.name.toLowerCase() !== 'referer');
   headers.push({ name: 'Referer', value: rule.referer });
   return { requestHeaders: headers };
-}
-
-/** 浏览器网络栈下载并转 base64；分块拼接避免 String.fromCharCode 栈溢出，大图也在 service worker 可承受范围 */
-async function downloadAsBase64(url: string): Promise<string> {
-  await ensureRefererRewrite(url);
-  const res = await fetch(url, { credentials: 'omit' });
-  if (!res.ok) {
-    throw new Error(`扩展下载失败：HTTP ${res.status}（${new URL(url).host}）`);
-  }
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  let binary = '';
-  const CHUNK = 0x8000;
-  for (let i = 0; i < bytes.length; i += CHUNK) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
-  }
-  return btoa(binary);
 }

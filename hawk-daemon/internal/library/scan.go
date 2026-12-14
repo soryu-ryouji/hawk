@@ -1,17 +1,13 @@
 package library
 
 import (
-	"encoding/hex"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/zeebo/blake3"
 )
 
 type scanOptions struct {
@@ -285,7 +281,7 @@ func (l *Library) hashFiles(files []scanFile) []scanResult {
 		go func() {
 			defer wg.Done()
 			for file := range jobs {
-				hash, err := hashFile(file.Abs)
+				hash, err := HashFile(file.Abs)
 				results <- scanResult{File: file, Hash: hash, Err: err}
 				progressMu.Lock()
 				processed++
@@ -309,20 +305,6 @@ func (l *Library) hashFiles(files []scanFile) []scanResult {
 		out = append(out, result)
 	}
 	return out
-}
-
-func hashFile(abs string) (string, error) {
-	f, err := os.Open(abs)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	hasher := blake3.New()
-	buf := make([]byte, 1024*1024)
-	if _, err := io.CopyBuffer(hasher, f, buf); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
 // applyFileLocked 把一条文件结果应用到索引。调用方必须持有 writeMu。

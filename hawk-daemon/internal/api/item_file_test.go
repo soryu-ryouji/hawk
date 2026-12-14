@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"image/color"
@@ -44,14 +43,10 @@ func TestLockedItemMediaAndDetailHTTP(t *testing.T) {
 	httpServer := httptest.NewServer(server.Handler())
 	defer httpServer.Close()
 
-	encoded := base64.StdEncoding.EncodeToString(makePNG(t, color.RGBA{R: 20, G: 80, B: 200, A: 255}))
+	data := makePNG(t, color.RGBA{R: 20, G: 80, B: 200, A: 255})
 	add := func(folder, name string) map[string]any {
 		t.Helper()
-		status, envelope := request(t, httpServer.URL, http.MethodPost, "/api/v1/item/add", token, map[string]any{
-			"img_base64":  encoded,
-			"folder_path": folder,
-			"name":        name,
-		})
+		status, envelope := sendFile(t, httpServer.URL, "upload", token, name+".png", data, url.Values{"folder_path": {folder}})
 		if status != http.StatusOK {
 			t.Fatalf("add %s/%s status=%d body=%v", folder, name, status, envelope)
 		}
@@ -76,6 +71,10 @@ func TestLockedItemMediaAndDetailHTTP(t *testing.T) {
 	})
 	if status != http.StatusOK {
 		t.Fatalf("lock set status=%d body=%v", status, envelope)
+	}
+	status, envelope = sendFile(t, httpServer.URL, "replace", token, "blob", makePNG(t, color.Black), url.Values{"id": {id}, "path": {secondPath}})
+	if status != http.StatusForbidden || envelope["error"].(map[string]any)["code"] != CodeLocked {
+		t.Fatalf("locked replace=%d %v", status, envelope)
 	}
 	status, envelope = request(t, httpServer.URL, http.MethodPost, "/api/v1/lock/unlock", token, map[string]any{
 		"dimension": "folder",

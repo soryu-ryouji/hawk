@@ -23,7 +23,7 @@ export default defineConfig({
     ],
     // 本机 Electron 集成服务及网页图片源——内容一律经浏览器网络栈
     // （真实 Chrome TLS 指纹 + 用户代理与会话，服务端无代理无会话拿不到），
-    // 下载后转 base64 提交，服务端不再自行下载
+    // 下载后将 Blob 作为 multipart 文件提交，服务端不再自行下载
     host_permissions: ['http://*/*', 'https://*/*'],
     icons: {
       16: '/icons/16.png',

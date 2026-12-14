@@ -20,25 +20,32 @@ function fail(res: ServerResponse, status: number, message: string) {
   res.writeHead(status).end(JSON.stringify({ status: 'error', error: { message } }));
 }
 
-// 只接受插件需要的字段。尤其不能把 daemon 的本地文件 path 参数透传给 /item/add。
-async function readBody(req: IncomingMessage, item: boolean): Promise<Schema['IntegrationItem'] | Schema['IntegrationFolder'] | null> {
+// 保留插件字段白名单，丢弃外部提供的文件名，统一由 daemon 按内容识别图像与命名。
+async function readBody(req: IncomingMessage, item: boolean): Promise<FormData | Schema['IntegrationFolder'] | null> {
   const length = Number(req.headers['content-length']);
-  if (!(length > 0 && length <= (item ? 256 * 1024 * 1024 : 8192)) || req.headers['content-type']?.split(';')[0] !== 'application/json') return null;
-  const body = await json(req).catch(() => null);
-  if (!body || typeof body !== 'object') return null;
+  if (!(length > 0 && length <= (item ? 256 * 1024 * 1024 : 8192))) return null;
+  const contentType = req.headers['content-type'] ?? '';
+  const mediaType = contentType.split(';')[0].trim().toLowerCase();
   if (!item) {
-    return 'name' in body && typeof body.name === 'string' && Object.keys(body).length === 1 ? { name: body.name } : null;
+    if (mediaType !== 'application/json') return null;
+    const body = await json(req).catch(() => null);
+    return body && typeof body === 'object' && 'name' in body && typeof body.name === 'string' && Object.keys(body).length === 1 ? { name: body.name } : null;
   }
-  if (Object.keys(body).some((key) => !['img_base64', 'folder_path', 'website'].includes(key))) return null;
-  const { img_base64, folder_path, website } = body as Record<string, unknown>;
-  if (
-    typeof img_base64 !== 'string' ||
-    !img_base64 ||
-    (folder_path !== undefined && typeof folder_path !== 'string') ||
-    (website !== undefined && typeof website !== 'string')
-  )
-    return null;
-  return { img_base64, folder_path, website };
+  if (mediaType !== 'multipart/form-data') return null;
+  const form = await new Response(req, { headers: { 'Content-Type': contentType } }).formData().catch(() => null);
+  if (!form) return null;
+  const upload = new FormData();
+  for (const [key, value] of form) {
+    if (upload.has(key)) return null;
+    if (key === 'file' && typeof value !== 'string' && value.size > 0) {
+      upload.append(key, value, 'blob');
+    } else if ((key === 'website' || key === 'folder_path') && typeof value === 'string') {
+      upload.append(key, value);
+    } else {
+      return null;
+    }
+  }
+  return upload.has('file') ? upload : null;
 }
 
 function createIntegrationServer(current: Current): Server {
@@ -79,13 +86,13 @@ function createIntegrationServer(current: Current): Server {
       return res.end(JSON.stringify(reply));
     }
     if (req.headers['x-hawk-target'] !== target_id) return fail(res, 409, '素材库已切换，请重新选择保存位置');
-    const path = list ? '/folder/list' : item ? '/item/add' : '/folder/create';
+    const path = list ? '/folder/list' : item ? '/item/upload' : '/folder/create';
     const upstream = await fetch(target.api_base + '/api/v1' + path, {
       method: req.method,
       redirect: 'error',
       signal: AbortSignal.timeout(30_000),
-      headers: { Authorization: 'Bearer ' + target.credential, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      headers: { Authorization: 'Bearer ' + target.credential, ...(body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}) },
+      body: body instanceof FormData ? body : JSON.stringify(body),
     });
     const result = (await upstream.json()) as { status: string; data?: Schema['FolderNode']; error?: { message?: string } };
     if (!upstream.ok || result.status !== 'success') {

@@ -2,13 +2,13 @@ package api
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -90,24 +90,62 @@ func request(t *testing.T, base, method, path, token string, body any) (int, map
 	return resp.StatusCode, envelope
 }
 
+func sendFile(t *testing.T, base, endpoint, token, filename string, data []byte, fields url.Values) (int, map[string]any) {
+	t.Helper()
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	for key, values := range fields {
+		for _, value := range values {
+			if err := writer.WriteField(key, value); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	part, err := writer.CreateFormFile("file", filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = part.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err = writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, base+"/api/v1/item/"+endpoint, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var envelope map[string]any
+	if err = json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, envelope
+}
+
 func TestItemLifecycleHTTP(t *testing.T) {
 	server, lib, token := setupAPI(t)
 	httpServer := httptest.NewServer(server.Handler())
 	defer httpServer.Close()
 
 	data := makePNG(t, color.RGBA{R: 200, G: 20, B: 20, A: 255})
-	payload := map[string]any{
-		"img_base64": base64.StdEncoding.EncodeToString(data),
-		"name":       "sample",
-		"tags":       []string{"red"},
-		"categories": []string{"test"},
-	}
-	status, envelope := request(t, httpServer.URL, http.MethodPost, "/api/v1/item/add", token, payload)
+	status, envelope := sendFile(t, httpServer.URL, "upload", token, "sample.png", data, url.Values{
+		"tags": {"red", "bright"}, "categories": {"test", "sample"}, "annotation": {"备注"}, "website": {"https://example.org/test"},
+	})
 	if status != 200 || envelope["status"] != "success" {
 		t.Fatalf("add status=%d body=%v", status, envelope)
 	}
 	item := envelope["data"].(map[string]any)["item"].(map[string]any)
 	id := item["id"].(string)
+	if item["url"] != "https://example.org/test" || item["annotation"] != "备注" || len(item["tags"].([]any)) != 2 || len(item["categories"].([]any)) != 2 {
+		t.Fatalf("multipart metadata=%v", item)
+	}
 
 	status, envelope = request(t, httpServer.URL, http.MethodPost, "/api/v1/item/list", token, map[string]any{"tags": []string{"red"}})
 	if status != 200 {
@@ -163,12 +201,7 @@ func TestItemBatchMoveConflictResponse(t *testing.T) {
 
 	add := func(folder string, c color.Color) string {
 		t.Helper()
-		payload := map[string]any{
-			"img_base64":  base64.StdEncoding.EncodeToString(makePNG(t, c)),
-			"name":        "same",
-			"folder_path": folder,
-		}
-		status, envelope := request(t, httpServer.URL, http.MethodPost, "/api/v1/item/add", token, payload)
+		status, envelope := sendFile(t, httpServer.URL, "upload", token, "same.png", makePNG(t, c), url.Values{"folder_path": {folder}})
 		if status != 200 || envelope["status"] != "success" {
 			t.Fatalf("add status=%d body=%v", status, envelope)
 		}
@@ -286,6 +319,18 @@ func TestLanKeySessionAndPeer(t *testing.T) {
 	}
 	if peerInfo["role"] != "editor" {
 		t.Fatalf("局域网凭证应为 editor，实际 %v", peerInfo["role"])
+	}
+
+	// 局域网凭证只能上传客户端提供的内容，不能引用服务器文件路径。
+	for _, base := range []string{peerBase, webBase} {
+		status, envelope = request(t, base, http.MethodPost, "/api/v1/item/add", secret, map[string]any{"path": lib.Paths.ConfigFile})
+		if status != http.StatusForbidden {
+			t.Fatalf("%s path import=%d %v", base, status, envelope)
+		}
+		status, envelope = sendFile(t, base, "upload", secret, "blob", makePNG(t, color.White), url.Values{"website": {"https://example.org"}})
+		if status != http.StatusOK {
+			t.Fatalf("%s upload=%d %v", base, status, envelope)
+		}
 	}
 
 	// 配对请求走 Peer（免 Bearer），管理员在本地端口审批
@@ -419,12 +464,9 @@ func TestItemAddDuplicateHTTP(t *testing.T) {
 	httpServer := httptest.NewServer(server.Handler())
 	defer httpServer.Close()
 
-	first := map[string]any{
-		"img_base64":  base64.StdEncoding.EncodeToString(makePNG(t, color.RGBA{R: 10, G: 20, B: 30, A: 255})),
-		"name":        "shot",
-		"folder_path": "web",
-	}
-	status, envelope := request(t, httpServer.URL, http.MethodPost, "/api/v1/item/add", token, first)
+	first := makePNG(t, color.RGBA{R: 10, G: 20, B: 30, A: 255})
+	fields := url.Values{"folder_path": {"web"}}
+	status, envelope := sendFile(t, httpServer.URL, "upload", token, "shot.png", first, fields)
 	if status != 200 {
 		t.Fatalf("首次入库 status=%d body=%v", status, envelope)
 	}
@@ -437,7 +479,7 @@ func TestItemAddDuplicateHTTP(t *testing.T) {
 
 	// 同一张图再收一次：不报 FILE_EXISTS，同一条素材，时间刷到最新，不产生第二个文件
 	time.Sleep(20 * time.Millisecond)
-	status, envelope = request(t, httpServer.URL, http.MethodPost, "/api/v1/item/add", token, first)
+	status, envelope = sendFile(t, httpServer.URL, "upload", token, "shot.png", first, fields)
 	if status != 200 {
 		t.Fatalf("重复入库 status=%d body=%v", status, envelope)
 	}
@@ -457,12 +499,8 @@ func TestItemAddDuplicateHTTP(t *testing.T) {
 	}
 
 	// 同名不同内容：加序号另存，不覆盖、不报错
-	second := map[string]any{
-		"img_base64":  base64.StdEncoding.EncodeToString(makePNG(t, color.RGBA{R: 200, G: 1, B: 1, A: 255})),
-		"name":        "shot",
-		"folder_path": "web",
-	}
-	status, envelope = request(t, httpServer.URL, http.MethodPost, "/api/v1/item/add", token, second)
+	second := makePNG(t, color.RGBA{R: 200, G: 1, B: 1, A: 255})
+	status, envelope = sendFile(t, httpServer.URL, "upload", token, "shot.png", second, fields)
 	if status != 200 {
 		t.Fatalf("同名不同内容入库 status=%d body=%v", status, envelope)
 	}
@@ -476,13 +514,8 @@ func TestItemAddDuplicateHTTP(t *testing.T) {
 	// skip_existing：命中库内内容直接跳过，不刷新时间
 	_, before := listItems(t, httpServer.URL, token)
 	time.Sleep(20 * time.Millisecond)
-	skipBody := map[string]any{
-		"img_base64":    first["img_base64"],
-		"name":          "shot",
-		"folder_path":   "web",
-		"skip_existing": true,
-	}
-	status, envelope = request(t, httpServer.URL, http.MethodPost, "/api/v1/item/add", token, skipBody)
+	fields.Set("skip_existing", "true")
+	status, envelope = sendFile(t, httpServer.URL, "upload", token, "shot.png", first, fields)
 	if status != 200 || envelope["data"].(map[string]any)["skipped"] != true {
 		t.Fatalf("skip_existing status=%d body=%v", status, envelope)
 	}
@@ -490,11 +523,9 @@ func TestItemAddDuplicateHTTP(t *testing.T) {
 		t.Fatalf("skip_existing 不应刷新时间：before=%v after=%v", before[id], after[id])
 	}
 
-	// base64 未给 name：以内容哈希命名，同一张图重复收藏稳定命中同一路径
-	nameless := map[string]any{
-		"img_base64": base64.StdEncoding.EncodeToString(makePNG(t, color.RGBA{R: 3, G: 4, B: 5, A: 255})),
-	}
-	status, envelope = request(t, httpServer.URL, http.MethodPost, "/api/v1/item/add", token, nameless)
+	// 无扩展名的插件图片按内容识别，重复收藏命中同一路径。
+	nameless := makePNG(t, color.RGBA{R: 3, G: 4, B: 5, A: 255})
+	status, envelope = sendFile(t, httpServer.URL, "upload", token, "blob", nameless, nil)
 	if status != 200 {
 		t.Fatalf("缺省命名入库 status=%d body=%v", status, envelope)
 	}
@@ -503,7 +534,7 @@ func TestItemAddDuplicateHTTP(t *testing.T) {
 		t.Fatalf("缺省命名 path = %v，want %v", item["path"], want)
 	}
 	time.Sleep(20 * time.Millisecond)
-	status, envelope = request(t, httpServer.URL, http.MethodPost, "/api/v1/item/add", token, nameless)
+	status, envelope = sendFile(t, httpServer.URL, "upload", token, "blob", nameless, nil)
 	if status != 200 || envelope["data"].(map[string]any)["already_existed"] != true {
 		t.Fatalf("缺省命名重复入库 status=%d body=%v", status, envelope)
 	}

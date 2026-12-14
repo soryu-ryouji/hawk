@@ -44,6 +44,7 @@ def gray_noise(w, h):
     return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
 
 lib = sys.argv[1]
+open(os.path.join(os.path.dirname(lib), 'dot.png'), 'wb').write(png(1, 1, (3, 4, 5)))
 open(os.path.join(lib, 'sunset.png'), 'wb').write(png(4, 2, (255, 0, 0)))
 open(os.path.join(lib, '海报', 'cat.png'), 'wb').write(png(2, 4, (0, 255, 0)))
 open(os.path.join(lib, '海报', 'logo.png'), 'wb').write(gray_noise(800, 800))
@@ -154,16 +155,18 @@ check "颜色检索异色不命中" "$(post_json "$BASE/api/v1/item/list" '{"col
 check "非法颜色值返回 400" "$(post_json "$BASE/api/v1/item/list" '{"color":"red"}' -o /dev/null -w '%{http_code}')" 400
 
 # --- add / upload / skip ---
-TINY_PNG="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-ADD=$(post_json "$BASE/api/v1/item/add" "{\"img_base64\":\"$TINY_PNG\",\"name\":\"dot\",\"folder_path\":\"海报\",\"tags\":[\"imported\"]}")
-check "add base64 成功" "$(echo "$ADD" | jq -r .data.item.name)" dot
+IMPORT_JSON=$(python3 -c 'import json, os, sys; print(json.dumps(dict(path=os.path.abspath(sys.argv[1]), folder_path="海报", tags=["imported"])))' "$WORK/dot.png")
+ADD=$(post_json "$BASE/api/v1/item/add" "$IMPORT_JSON")
+check "本机路径导入成功" "$(echo "$ADD" | jq -r .data.item.name)" dot
 check "add already_existed=false" "$(echo "$ADD" | jq -r .data.already_existed)" false
 DOT_ID=$(echo "$ADD" | jq -r .data.item.id)
-ADD2=$(post_json "$BASE/api/v1/item/add" "{\"img_base64\":\"$TINY_PNG\",\"name\":\"dot2\"}")
-check "同内容 add already_existed=true" "$(echo "$ADD2" | jq -r .data.already_existed)" true
+ADD2=$(curl -s -H "$AUTH" -F 'file=@-;filename=dot2.png' "$BASE/api/v1/item/upload" < "$WORK/dot.png")
+check "同内容上传 already_existed=true" "$(echo "$ADD2" | jq -r .data.already_existed)" true
 check "同内容共享 item" "$(echo "$ADD2" | jq -r '.data.item.paths | length')" 2
-SKIP=$(post_json "$BASE/api/v1/item/add" "{\"img_base64\":\"$TINY_PNG\",\"name\":\"dot3\",\"skip_existing\":true}")
+SKIP=$(curl -s -H "$AUTH" -F 'file=@-;filename=blob' -F skip_existing=true "$BASE/api/v1/item/upload" < "$WORK/dot.png")
 check "skip_existing 跳过重复" "$(echo "$SKIP" | jq -r .data.skipped)" true
+REPLACED=$(curl -s -H "$AUTH" -F "id=$DOT_ID" -F path=dot2.png -F 'file=@-;filename=blob' "$BASE/api/v1/item/replace" < "$WORK/dot.png")
+check "二进制同内容替换保留 id" "$(echo "$REPLACED" | jq -r .data.id)" "$DOT_ID"
 
 # --- folder ---
 post_json "$BASE/api/v1/folder/create" '{"name":"图标","parent_path":""}' >/dev/null

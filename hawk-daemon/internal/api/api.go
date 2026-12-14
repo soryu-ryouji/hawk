@@ -194,10 +194,12 @@ func (s *Server) recover(next http.Handler) http.Handler {
 	})
 }
 
+const maxRequestBytes = 256 << 20
+
 func (s *Server) bodyLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil {
-			r.Body = http.MaxBytesReader(w, r.Body, 256*1024*1024)
+			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -386,7 +388,6 @@ var postReadPaths = map[string]bool{
 
 var importPaths = map[string]bool{
 	"/api/v1/folder/create": true,
-	"/api/v1/item/add":      true,
 	"/api/v1/item/upload":   true,
 }
 
@@ -417,6 +418,7 @@ var managePaths = map[string]bool{
 	"/api/v1/app/lan/device-keys":   true,
 	"/api/v1/app/lan/pair-requests": true,
 	"/api/v1/app/lan/peers":         true,
+	"/api/v1/item/add":              true, // 读取 daemon 所在机器的本地文件
 	"/api/v1/item/duplicates":       true,
 	"/api/v1/library/cleanup_index": true,
 	"/api/v1/library/refresh_cache": true,

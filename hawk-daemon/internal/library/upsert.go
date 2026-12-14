@@ -31,7 +31,7 @@ func (l *Library) UpsertFile(abs, knownHash string, forceHash bool) (*UpsertResu
 	}
 	hash := knownHash
 	if hash == "" || forceHash {
-		hash, err = hashFile(abs)
+		hash, err = HashFile(abs)
 		if err != nil {
 			return nil, fmt.Errorf("计算哈希失败: %w", err)
 		}
@@ -470,22 +470,13 @@ func (l *Library) RefreshCache(scope RefreshScope) (dispatched, removed int, err
 // FileAbs 返回位置对应的绝对路径。
 func (l *Library) FileAbs(rel string) (string, bool) { return l.Paths.ToAbsolute(rel) }
 
-// FileMtime 返回文件修改时间（毫秒）。
-func FileMtime(abs string) int64 {
-	info, err := os.Stat(abs)
-	if err != nil {
-		return 0
-	}
-	return UnixMillis(info.ModTime())
-}
-
 // NormalizeFilePath 用于 API 目标路径拼接。
 func NormalizeFilePath(folderPath, name, ext string) string {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return ""
 	}
-	if ext == "" {
+	if ext == "" || strings.EqualFold(filepath.Ext(name), "."+ext) {
 		return filepath.ToSlash(filepath.Join(folderPath, name))
 	}
 	return filepath.ToSlash(filepath.Join(folderPath, name+"."+ext))

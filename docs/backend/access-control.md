@@ -8,7 +8,7 @@ hawk 是纯局域网产品：所有访问都从局域网明文 HTTP 进入 daemo
 | 入口 | 凭证 | 角色上限 | 用途 |
 | ---- | ---- | -------- | ---- |
 | 本地环回（Electron / CLI） | `HAWK_ADMIN_TOKEN` | admin | 本机桌面 UI、管理设置 |
-| Electron 环回（浏览器插件） | 短期插件 token + 当前库标识 | 仅目录查询、根目录建文件夹和 Base64 图片导入 | 桌面端持有真实凭证并请求目标 daemon |
+| Electron 环回（浏览器插件） | 短期插件 token + 当前库标识 | 仅目录查询、根目录建文件夹和 二进制图片上传 | 桌面端持有真实凭证并请求目标 daemon |
 | 局域网 Web 端口 | AccessKey 换 HttpOnly Session Cookie，或直接 Bearer | editor | 手机/平板浏览器 |
 | 局域网 Peer 端口 | Bearer AccessKey | editor | hawk-app / iOS / Android |
 
@@ -20,9 +20,9 @@ hawk 是纯局域网产品：所有访问都从局域网明文 HTTP 进入 daemo
 | Capability | 语义 |
 | ---------- | ---- |
 | Read | 浏览、查询、事件、文件、缩略图 |
-| Import | 新增素材、创建导入目标目录 |
+| Import | 上传文件内容（`item/upload`）、创建导入目标目录 |
 | Edit | 修改、替换、删除、恢复、组织素材 |
-| Manage | 修改 daemon 服务与访问控制配置 |
+| Manage | 修改 daemon 服务与访问控制配置、按本机文件路径导入（`item/add`） |
 
 | 角色 | 能力 |
 | ---- | ---- |
@@ -54,6 +54,7 @@ Set-Cookie: hawk_session=<opaque>; Path=/; HttpOnly; SameSite=Strict; Max-Age=25
 锁不是传输加密，是 daemon 强制的可见性边界：
 
 - 未解锁锁覆盖的条目在列表/骨架查询中被排除；内容直连（thumbnail/file/detail）返回 403 `LOCKED`。
+- 导入到受锁目录、导入已锁定内容以及替换受锁位置的文件时，需要在 `X-Hawk-Unlock` 中提交有效票据。
 - 密码以 Argon2id PHC 存储；解锁成功发放内存票据，请求经 `X-Hawk-Unlock` 或 `?unlock=` 附带。
 - 连续 5 次失败冷却 60 秒。
 - 文件系统层面无保护；拿到 `.hawk/locks.toml` 可离线爆破（慢哈希缓解）。

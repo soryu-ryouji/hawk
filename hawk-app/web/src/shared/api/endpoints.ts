@@ -47,6 +47,22 @@ export interface ItemBatchPatch {
   folder_path?: string;
 }
 
+type Schema = components['schemas'];
+
+function fileForm({ file, ...fields }: Schema['ItemUploadForm'] | Schema['ItemReplaceRequest']): FormData {
+  const form = new FormData();
+  form.append('file', file);
+  for (const [key, value] of Object.entries(fields)) {
+    if (value === undefined) continue;
+    if (Array.isArray(value)) {
+      for (const entry of value) form.append(key, entry);
+    } else {
+      form.append(key, String(value));
+    }
+  }
+  return form;
+}
+
 export const api = {
   appInfo: () => request<AppInfo>('GET', '/api/v1/app/info'),
   startupStatus: () => request<StartupInfo>('GET', '/api/v1/app/startup'),
@@ -98,20 +114,11 @@ export const api = {
   itemCount: () => request<number>('GET', '/api/v1/item/count'),
   /** 重复图片分组扫描（admin）：按内容 hash 汇总同一 item 的多个位置，分页按组返回 */
   itemDuplicates: (params: DuplicateScanRequest) => request<DuplicateScanResponse>('POST', '/api/v1/item/duplicates', { body: params }),
-  itemAddByPath: (path: string, opts?: { name?: string; folder_path?: string; tags?: string[]; skip_existing?: boolean }) =>
-    request<{ item: Item; already_existed: boolean; skipped: boolean }>('POST', '/api/v1/item/add', {
-      body: { path, name: opts?.name, folder_path: opts?.folder_path, tags: opts?.tags, skip_existing: opts?.skip_existing },
-    }),
-  /** multipart 上传（浏览器端无文件路径，拖拽/文件选择器的内容入库）；写权限由 admin 或局域网 AccessKey 提供；
-   * skip_existing：内容已在库内时跳过（不写文件不追加路径），响应 skipped=true */
-  itemUpload: (file: File, opts?: { folder_path?: string; name?: string; skip_existing?: boolean }) => {
-    const form = new FormData();
-    form.append('file', file, file.name);
-    if (opts?.folder_path) form.append('folder_path', opts.folder_path);
-    if (opts?.name) form.append('name', opts.name);
-    if (opts?.skip_existing) form.append('skip_existing', 'true');
-    return request<{ item: Item; already_existed: boolean; skipped: boolean }>('POST', '/api/v1/item/upload', { body: form });
-  },
+  /** 仅本机管理员可以让 daemon 按绝对路径读取本机文件。 */
+  itemAddByPath: (path: string, opts?: Omit<Schema['ItemAddRequest'], 'path'>) =>
+    request<Schema['ItemAddResponse']>('POST', '/api/v1/item/add', { body: { ...opts, path } }),
+  itemUpload: (file: File, opts?: Omit<Schema['ItemUploadForm'], 'file'>) =>
+    request<Schema['ItemAddResponse']>('POST', '/api/v1/item/upload', { body: fileForm({ ...opts, file }) }),
   // undefined 键会被 JSON.stringify 省略,即「不更新该字段」;置空传空字符串/空数组
   itemUpdate: (id: string, patch: ItemPatch, path?: string) => request<Item>('POST', '/api/v1/item/update', { body: { id, path, ...patch } }),
   /** 批量更新;missing_ids 为内容不存在或移动失败的 id(其余字段照常应用);
@@ -127,7 +134,7 @@ export const api = {
    * 内容替换(item/replace):客户端编辑(旋转/裁切等)后的新内容提交存储层。
    * 内容哈希变化 → id 漂移,响应为新 Item(新 id),调用方应切换到新 id 继续引用。
    */
-  itemReplace: (id: string, imgBase64: string, path?: string) => request<Item>('POST', '/api/v1/item/replace', { body: { id, path, img_base64: imgBase64 } }),
+  itemReplace: (id: string, file: Blob, path?: string) => request<Item>('POST', '/api/v1/item/replace', { body: fileForm({ id, path, file }) }),
 
   trashClear: () => request<void>('POST', '/api/v1/trash/clear'),
 

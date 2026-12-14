@@ -77,9 +77,13 @@ export const useImporterStore = defineStore('importer', () => {
     return true;
   }
 
+  function canImportByPath() {
+    return hasShell && library.role === 'admin';
+  }
+
   /** 拖拽导入统一入口：document 级平铺（targetFolder 缺省 → 当前视图文件夹，网格 drop 的行为）
    *  与侧栏结构化（targetFolder 指定 → 在目标下重建拖入目录树，文件按映射路径入库）。
-   *  Electron 逐文件 item/add（路径导入，保留时间戳），浏览器逐文件 multipart upload；
+   *  本机库逐文件 item/add（路径导入，保留时间戳），浏览器和远端库逐文件 multipart upload；
    *  重复策略首问后整批生效。fallbackFiles：entries 不可用的拖拽源退回的平铺文件列表
    *  （无目录信息，直落目标文件夹） */
   async function importEntries(entries: FileSystemEntry[], targetFolder?: string, fallbackFiles?: File[] | null) {
@@ -103,7 +107,7 @@ export const useImporterStore = defineStore('importer', () => {
         files.push(...fallbackFiles.filter((file) => !file.name.startsWith('.')).map((file) => ({ file, relPath: file.name })));
       }
       // Electron 下拿不到绝对路径的条目（异常情形）剔除，避免逐项报「文件不存在」
-      if (hasShell) {
+      if (canImportByPath()) {
         for (let i = files.length - 1; i >= 0; i--) {
           if (!shell.getPathForFile(files[i].file)) {
             files.splice(i, 1);
@@ -145,7 +149,7 @@ export const useImporterStore = defineStore('importer', () => {
    *  远端库（app 正在浏览的远端会话）读不到本机路径：即使有 hawkShell 也走 multipart 上传——
    *  远端受限写白名单同样放行 item/upload */
   async function runBatch(files: DroppedFile[], folderOf: (relPath: string) => string, verb: string) {
-    const byPath = hasShell && library.role === 'admin';
+    const byPath = canImportByPath();
     await runImportBatch(files, {
       importOne: (f, skipExisting) => {
         const folder = folderOf(f.relPath) || undefined;

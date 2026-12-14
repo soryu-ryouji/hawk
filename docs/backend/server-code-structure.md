@@ -37,6 +37,7 @@ main.go（CLI / 启动 / 信号）
 | `internal/library/query.go` | `item/list`/`skeleton` 的过滤、排序、分页与 DTO 投影 |
 | `internal/library/scan.go` | 全库/子树扫描、并行哈希、应用结果、消失对账 |
 | `internal/library/watcher.go` | fsnotify 递归监听、防抖、rename 配对、配置/注册表热更 |
+| `internal/library/import.go` | 图像格式识别、按流计算哈希、重名处理、排他创建与替换文件 |
 | `internal/library/upsert.go` | 单文件入库/移动/删除、元数据应用、回收站、索引体检 |
 | `internal/library/thumbnail.go` | WebP 512/1024 生成、缩略图 worker、调色板/宽高回写 |
 | `internal/library/color.go` | CIELAB、ΔE、median-cut 调色板 |
@@ -57,7 +58,9 @@ main.go（CLI / 启动 / 信号）
 | `internal/api/library.go` | library info/rename/scan/reindex/rescan/refresh_cache/cleanup_index |
 | `internal/api/folder.go` | 文件夹树与创建/重命名/删除/恢复 |
 | `internal/api/item_query.go` | item list/skeleton/detail/count/aggregate/duplicates |
-| `internal/api/item_write.go` | item add/upload/update/batch_update/delete/restore/replace |
+| `internal/api/file_form.go` | 单文件表单解析、接收时计算哈希、按请求大小选择缓存方式 |
+| `internal/api/item_import.go` | 本机路径导入、multipart 上传和编辑保存，校验参数与权限 |
+| `internal/api/item_write.go` | item update/batch_update/delete/restore |
 | `internal/api/item_file.go` | thumbnail/file/refresh_thumbnail |
 | `internal/api/taxonomy.go` | category/tag/view/global_filter |
 | `internal/api/locks.go` | 锁列表/设锁/解除/解锁与票据解析 |
@@ -107,6 +110,8 @@ handler 校验参数 → 真实文件操作（写盘/rename，先 SuppressPath �
   → Library 写方法（writeMu 内更新索引、SQLite）
   → SSE 事件 → 响应最新 DTO
 ```
+
+`item/upload` 和 `item/replace` 共用单文件表单解析。daemon 通过 `MaxBytesReader` 限制请求体，`MultipartReader` 按部件读取。接收文件时同步计算 BLAKE3，超过 8 MiB 或长度未知的请求将文件暂存到库外缓存目录，请求结束即清理。替换前按具体位置检查锁和格式，先写同目录临时文件，再重命名到目标路径。
 
 ### 缩略图/调色板
 

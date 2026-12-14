@@ -5,7 +5,7 @@ import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import { api } from '@/shared/api/endpoints';
 import { ApiError } from '@/shared/api/client';
-import { blobToBase64, rotateImage, type RotateAngle } from '@/shared/lib/imageEdit';
+import { rotateImage, type RotateAngle } from '@/shared/lib/imageEdit';
 import { loadText, saveText, STORAGE_KEYS } from '@/shared/lib/persist';
 import { itemKey, restoreSelected, trashSelected, useLibraryStore } from '@/domains/library';
 import { errorText } from '@/shared/lib/storeUtil';
@@ -110,7 +110,7 @@ export const usePreviewStore = defineStore('preview', () => {
       }
       const rotated = await rotateImage(await res.blob(), angle, item.ext);
       // replace 按 id+path 定位写回该位置（同内容多位置时只改当前条目对应的文件）
-      const updated = await api.itemReplace(item.id, await blobToBase64(rotated), item.path);
+      const updated = await api.itemReplace(item.id, rotated, item.path);
       const map = new Map(library.details);
       map.delete(key);
       map.set(itemKey(updated.id, updated.path), updated);

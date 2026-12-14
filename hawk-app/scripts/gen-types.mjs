@@ -1,12 +1,14 @@
 // 从运行中的 hawk-daemon（Go 版）拉取 OpenAPI schema，生成 TS 类型到 web/src/shared/api/schema.d.ts。
 // 用法：npm run gen:types（需先在 hawk-daemon/ 执行 go build -o hawk-daemon.exe .）
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import openapiTS, { astToString, COMMENT_HEADER } from 'openapi-typescript';
+import ts from 'typescript';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const tmp = path.join(root, 'tools', '.tmp');
+const tmp = path.join(root, 'tools', '.tmp', 'gen-types');
 const lib = path.join(tmp, 'gen-types-lib');
 const identity = path.join(tmp, 'gen-types-identity');
 const cache = path.join(tmp, 'gen-types-cache');
@@ -47,13 +49,14 @@ try {
   }
 
   const schema = await (await fetch(`${base}/openapi/v1.json`)).json();
-  const schemaFile = path.join(tmp, 'openapi.json');
-  fs.writeFileSync(schemaFile, JSON.stringify(schema, null, 2));
-
-  // .bin 下的 shim 在 Windows 上是 shell 脚本，直接定位包内真实 CLI 文件，绕开 exports 条件映射
-  const cli = path.join(root, 'node_modules', 'openapi-typescript', 'bin', 'cli.js');
+  const ast = await openapiTS(schema, {
+    // OpenAPI 用 string/binary 表示文件。Fetch 的 FormData 接受 Blob（包括 File）。
+    transform(field) {
+      if (field.type === 'string' && field.format === 'binary') return ts.factory.createTypeReferenceNode('Blob');
+    },
+  });
   const out = path.join(root, 'web', 'src', 'shared', 'api', 'schema.d.ts');
-  execFileSync(process.execPath, [cli, schemaFile, '-o', out]);
+  fs.writeFileSync(out, COMMENT_HEADER + astToString(ast));
   console.log(`已生成 ${out}`);
 } finally {
   if (server.exitCode === null && server.signalCode === null) {

@@ -449,7 +449,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 路径导入 / base64 入库（二选一取内容）。base64 缺省以内容哈希命名（同一张图永远同名同路径）。目标路径已存在且内容相同：不重复写文件，只把修改时间刷到最新并返回该 item（already_existed=true）；同名但内容不同：自动加序号另存（name 2.ext）。skip_existing 时内容已在库内则跳过（不写文件、不追加路径、不刷新时间，skipped=true） */
+        /** 仅本机管理员可从本机绝对路径导入，保留源文件修改时间。重名同内容刷新时间，重名不同内容加序号另存。 */
         post: operations["item_add"];
         delete?: never;
         options?: never;
@@ -624,12 +624,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * 内容替换(item/replace):客户端编辑(旋转/裁切等)后的新内容提交存储层。
-         *     内容必须可识别且**格式与文件扩展名一致**（扩展名与内容错位会破坏类型推断与预览）；
-         *     哈希相同则幂等直接返回当前投影；写回保留原 mtime（修正性编辑不改变素材的时序位置）；
-         *     `submit_upsert` 触发 id 漂移闭环（元数据继承迁移/事件/缩略图重建）
-         */
+        /** 上传编辑后的二进制图像，按 id 和可选 path 替换单个位置，保留修改时间。内容变化时返回新 id。请求体上限 256 MiB。 */
         post: operations["item_replace"];
         delete?: never;
         options?: never;
@@ -718,12 +713,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * multipart/form-data 上传：浏览器/iOS 分享扩展无文件路径可引用（拿到的是内容），
-         *     经本端点以内容入库。字段：file（二进制，必需）/ folder_path / name（可选，默认取 file 文件名）/
-         *     skip_existing（可选，内容已在库内时跳过）/ tags、categories（可选，可重复出现多次）。
-         *     写权限：admin 或局域网 AccessKey（auth 中间件统一拦截）
-         */
+        /** 上传二进制文件及元数据。Web、远程桌面、iOS 分享扩展和插件使用此接口，重名与去重规则同 item/add。 */
         post: operations["item_upload"];
         delete?: never;
         options?: never;
@@ -1086,7 +1076,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 仅桌面端 Electron 环回服务。将 Base64 图片导入指定目录。 */
+        /** 仅桌面端 Electron 环回服务。接收二进制图片及来源网页、目标目录，请求体上限 256 MiB。 */
         post: operations["integration_add_item"];
         delete?: never;
         options?: never;
@@ -1272,17 +1262,9 @@ export interface components {
             };
             status: string;
         };
-        /** @description 统一成功信封；data 为空时省略该字段 */
+        /** @description 导入成功后返回素材和去重结果 */
         Envelope_ItemAddResponse: {
-            data?: {
-                already_existed: boolean;
-                item: components["schemas"]["ItemDto"];
-                /**
-                 * @description 内容已存在且按 skip_existing 跳过：未写入文件、未追加路径（already_existed 旧语义仍保留：
-                 *     已写入并关联到既有条目）
-                 */
-                skipped: boolean;
-            };
+            data: components["schemas"]["ItemAddResponse"];
             status: string;
         };
         /** @description 统一成功信封；data 为空时省略该字段 */
@@ -1631,7 +1613,11 @@ export interface components {
             name: string;
         };
         IntegrationItem: {
-            img_base64: string;
+            /**
+             * Format: binary
+             * @description 网页图片原始字节。桌面端忽略客户端文件名，由 daemon 识别格式并以内容哈希命名
+             */
+            file: Blob;
             website?: string;
             folder_path?: string;
         };
@@ -1648,9 +1634,9 @@ export interface components {
             annotation?: string | null;
             categories?: string[] | null;
             folder_path?: string | null;
-            img_base64?: string | null;
             name?: string | null;
-            path?: string | null;
+            /** @description daemon 所在机器上的本地文件绝对路径，仅允许本机管理员使用 */
+            path: string;
             /** @description 内容已存在于库内（不含回收站）时跳过：不写文件、不追加路径，响应 skipped=true */
             skip_existing?: boolean;
             tags?: string[] | null;
@@ -1660,10 +1646,7 @@ export interface components {
         ItemAddResponse: {
             already_existed: boolean;
             item: components["schemas"]["ItemDto"];
-            /**
-             * @description 内容已存在且按 skip_existing 跳过：未写入文件、未追加路径（already_existed 旧语义仍保留：
-             *     已写入并关联到既有条目）
-             */
+            /** @description 请求指定 skip_existing 且库内已有相同内容，未写入或刷新文件 */
             skipped: boolean;
         };
         ItemAggregateRequest: {
@@ -1796,10 +1779,16 @@ export interface components {
         ItemRefreshThumbnailRequest: {
             id: string;
         };
+        /** @description 替换一个已解锁位置的图像。请求体上限 256 MiB，最多 1000 个表单部分，文本字段值合计不超过 1 MiB。 */
         ItemReplaceRequest: {
             id: string;
-            img_base64: string;
-            path?: string | null;
+            /**
+             * Format: binary
+             * @description 客户端编辑后的图像字节，实际格式必须与目标扩展名一致
+             */
+            file: Blob;
+            /** @description 库内相对路径，缺省为主位置 */
+            path?: string;
         };
         /** @description 网格骨架：虚拟布局所需的最低限度信息（ItemDto 的同序轻量投影） */
         ItemSkeletonDto: {
@@ -1835,23 +1824,27 @@ export interface components {
             tags?: string[] | null;
             url?: string | null;
         };
-        /** @description multipart 表单描述（仅用于 OpenAPI；实现为流式 Multipart 提取） */
+        /** @description 上传单个文件及可选元数据。请求体上限 256 MiB，最多 1000 个表单部分，文本字段值合计不超过 1 MiB。 */
         ItemUploadForm: {
             /** @description 分类（可重复出现多次；缺省不设置） */
-            categories?: string[] | null;
+            categories?: string[];
             /**
              * Format: binary
-             * @description 文件内容（必需；文件名只取末段防跨目录，扩展名决定类型）
+             * @description 文件名取末段。有扩展名时按扩展名入库，无扩展名时识别图像格式并默认以内容哈希命名
              */
-            file: string;
+            file: Blob;
             /** @description 目标文件夹（库内相对路径，缺省库根；不存在自动创建） */
-            folder_path?: string | null;
-            /** @description 文件名覆盖（不含扩展名；默认取 file 文件名） */
-            name?: string | null;
+            folder_path?: string;
+            /** @description 覆盖默认文件名，不含扩展名 */
+            name?: string;
             /** @description 内容已在库内（不含回收站）时跳过 */
-            skip_existing?: boolean | null;
+            skip_existing?: boolean;
             /** @description 标签（可重复出现多次；缺省不设置） */
-            tags?: string[] | null;
+            tags?: string[];
+            /** @description 来源网页，记录为 Item.url */
+            website?: string;
+            /** @description 备注 */
+            annotation?: string;
         };
         ItemsAddedPayload: {
             ids: string[];
@@ -3122,7 +3115,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ItemReplaceRequest"];
+                "multipart/form-data": components["schemas"]["ItemReplaceRequest"];
             };
         };
         responses: {
@@ -3823,7 +3816,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["IntegrationItem"];
+                "multipart/form-data": components["schemas"]["IntegrationItem"];
             };
         };
         responses: {

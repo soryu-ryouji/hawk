@@ -74,6 +74,8 @@ Electron 主进程的开发态直接运行 `hawk-daemon/hawk-daemon(.exe)`（`HA
 
 ```bash
 node tools/sync-openapi.mjs
-cd hawk-daemon && go test ./...
-cd hawk-app && npm run gen:types
+(cd hawk-daemon && go test ./... && go build -o hawk-daemon .)
+(cd hawk-app && npm run gen:types)
 ```
+
+Windows 构建命令使用 `go build -o hawk-daemon.exe .`。生成器启动刚构建的 daemon，读取在线契约并将 `type: string, format: binary` 映射为 TypeScript 的 `Blob`。提交时一并包含嵌入副本和 `hawk-app/web/src/shared/api/schema.d.ts`。

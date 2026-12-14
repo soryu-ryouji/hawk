@@ -1,0 +1,213 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/library"
+)
+
+type importOptions struct {
+	Name         string   `json:"name"`
+	FolderPath   string   `json:"folder_path"`
+	Tags         []string `json:"tags"`
+	Categories   []string `json:"categories"`
+	Annotation   *string  `json:"annotation"`
+	Website      *string  `json:"website"`
+	SkipExisting bool     `json:"skip_existing"`
+}
+
+type itemAddResponse struct {
+	Item           library.ItemDTO `json:"item"`
+	AlreadyExisted bool            `json:"already_existed"`
+	Skipped        bool            `json:"skipped"`
+}
+
+func (s *Server) handleItemAdd(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Path string `json:"path"`
+		importOptions
+	}
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&body) != nil || decoder.Decode(new(any)) != io.EOF || !filepath.IsAbs(body.Path) {
+		writeError(w, http.StatusBadRequest, CodeInvalidParam, "请提供有效的本地文件绝对路径和导入参数")
+		return
+	}
+	file, err := os.Open(body.Path)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, CodeInvalidParam, "无法打开源文件")
+		return
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		writeError(w, http.StatusBadRequest, CodeInvalidParam, "源路径必须是普通文件")
+		return
+	}
+	if library.ExtOf(info.Name()) == "" {
+		writeError(w, http.StatusBadRequest, CodeUnsupportedFormat, "源文件缺少扩展名")
+		return
+	}
+	hash, err := library.HashReader(file)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, CodeInvalidParam, "读取源文件失败")
+		return
+	}
+	s.importItem(w, r, body.importOptions, file, hash, info.Name(), info.ModTime())
+}
+
+func optionalField(form url.Values, key string) *string {
+	if !form.Has(key) {
+		return nil
+	}
+	value := form.Get(key)
+	return &value
+}
+
+func (s *Server) handleItemUpload(w http.ResponseWriter, r *http.Request) {
+	upload := s.readFileForm(w, r, "name", "folder_path", "skip_existing", "tags", "categories", "website", "annotation")
+	if upload == nil {
+		return
+	}
+	defer upload.close()
+	form := upload.fields
+	skip := form.Get("skip_existing")
+	if form.Has("skip_existing") && skip != "true" && skip != "false" {
+		writeError(w, http.StatusBadRequest, CodeInvalidParam, "skip_existing 必须为 true 或 false")
+		return
+	}
+	opts := importOptions{
+		Name: form.Get("name"), FolderPath: form.Get("folder_path"), SkipExisting: skip == "true",
+		Tags: form["tags"], Categories: form["categories"],
+		Website: optionalField(form, "website"), Annotation: optionalField(form, "annotation"),
+	}
+	s.importItem(w, r, opts, upload.file, upload.hash, upload.filename, time.Time{})
+}
+
+func (s *Server) importItem(w http.ResponseWriter, r *http.Request, opts importOptions, file io.ReadSeeker, hash, filename string, mtime time.Time) {
+	folder := strings.TrimSpace(opts.FolderPath)
+	name := strings.TrimSpace(opts.Name)
+	ext := library.ExtOf(filename)
+	if ext == "" {
+		// Blob 没有可信文件名。只接受可识别的图像，并以哈希作为缺省名。
+		ext = library.ImageExtension(file)
+		if ext == "" {
+			writeError(w, http.StatusBadRequest, CodeUnsupportedFormat, "无法识别图像格式")
+			return
+		}
+	} else if name == "" {
+		name = library.NameOf(filename)
+	}
+	if name == "" {
+		name = hash
+	}
+	if folder != "" && (!library.IsValidLibraryPath(folder) || library.IsInTrash(folder) || library.IsHidden(folder)) {
+		writeError(w, http.StatusBadRequest, CodeInvalidParam, "非法目标目录")
+		return
+	}
+	if !library.IsValidName(name) || library.IsHidden(name) {
+		writeError(w, http.StatusBadRequest, CodeInvalidParam, "非法文件名")
+		return
+	}
+	rel := library.NormalizeFilePath(folder, name, ext)
+	if !s.Lib.Config.IsFileIncluded(rel) {
+		writeError(w, http.StatusBadRequest, CodeUnsupportedFormat, "目标路径被 ignore 规则或扩展名白名单排除")
+		return
+	}
+	existed := s.Lib.Index.HasLibraryLocation(hash)
+	if s.lockGuard(r).FolderViewLocked(folder) || (existed && !s.itemVisible(r, hash)) {
+		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
+		return
+	}
+	if opts.SkipExisting && existed {
+		dto, _ := s.Lib.Index.GetDTO(hash)
+		writeOK(w, itemAddResponse{Item: dto, AlreadyExisted: true, Skipped: true})
+		return
+	}
+	result, err := s.Lib.ImportFile(file, hash, rel, mtime)
+	if errors.Is(err, os.ErrExist) {
+		writeError(w, http.StatusBadRequest, CodeFileExists, "同名文件过多，无法生成新的文件名")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, CodeInternal, fmt.Sprintf("导入文件失败: %v", err))
+		return
+	}
+	dto := result.DTO
+	if opts.Tags != nil || opts.Categories != nil || opts.Annotation != nil || opts.Website != nil {
+		dto, _, err = s.Lib.ApplyMetadata(hash, func(item *library.Item) {
+			if opts.Tags != nil {
+				item.Tags = library.NormalizeNameList(opts.Tags)
+			}
+			if opts.Categories != nil {
+				item.Categories = library.NormalizeNameList(opts.Categories)
+			}
+			if opts.Annotation != nil {
+				item.Annotation = strings.TrimSpace(*opts.Annotation)
+			}
+			if opts.Website != nil {
+				item.URL = strings.TrimSpace(*opts.Website)
+			}
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, CodeInternal, err.Error())
+			return
+		}
+	}
+	writeOK(w, itemAddResponse{Item: dto, AlreadyExisted: existed})
+}
+
+func (s *Server) handleItemReplace(w http.ResponseWriter, r *http.Request) {
+	upload := s.readFileForm(w, r, "id", "path")
+	if upload == nil {
+		return
+	}
+	defer upload.close()
+	form := upload.fields
+	id := strings.TrimSpace(form.Get("id"))
+	loc, ok := s.Lib.Index.FindLocation(id, optionalField(form, "path"), boolPtr(false))
+	if !ok {
+		writeError(w, http.StatusBadRequest, CodeInvalidParam, "目标位置不在库内")
+		return
+	}
+	_, categories, tags, ok := s.Lib.Index.LockProjection(id)
+	if !ok || !s.lockGuard(r).EntryVisible(loc.Path, categories, tags) {
+		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
+		return
+	}
+	ext := library.ExtOf(loc.Path)
+	if ext == "jpeg" {
+		ext = "jpg"
+	}
+	if ext == "tif" {
+		ext = "tiff"
+	}
+	if ext == "" || library.ImageExtension(upload.file) != ext {
+		writeError(w, http.StatusBadRequest, CodeUnsupportedFormat, "内容格式与文件扩展名不一致")
+		return
+	}
+	if s.Lib.Index.Contains(upload.hash) && !s.itemVisible(r, upload.hash) {
+		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
+		return
+	}
+	if upload.hash == id {
+		dto, _ := s.Lib.Index.GetDTO(id)
+		writeOK(w, dto)
+		return
+	}
+	result, err := s.Lib.ReplaceFile(upload.file, upload.hash, loc.Path)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, CodeInternal, err.Error())
+		return
+	}
+	writeOK(w, result.DTO)
+}

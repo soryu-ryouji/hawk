@@ -2,7 +2,7 @@ import { request } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startIntegration } from './integration';
 import type { ConnectionDescriptor } from './ipc-contract';
-import { currentTarget, fetchFolderList, createFolder, addItemByBase64 } from '../../../hawk-browser-extension/lib/api';
+import { currentTarget, fetchFolderList, createFolder, uploadItem } from '../../../hawk-browser-extension/lib/api';
 
 const peer = {
   api_base: 'http://192.168.1.8:27375',
@@ -52,10 +52,18 @@ describe('本机插件集成', () => {
     expect(info.label).toBe(peer.label);
     await fetchFolderList(info);
     await createFolder(info, '收藏');
-    await addItemByBase64(info, 'YQ==', 'https://example.org', '收藏');
-    expect(upstream.mock.calls.map(([url]) => url)).toEqual(['/folder/list', '/folder/create', '/item/add'].map((path) => peer.api_base + '/api/v1' + path));
+    const bytes = new Uint8Array([0, 0xff, 0x80, 0x41]);
+    await uploadItem(info, { file: new File([bytes], '不可信.png'), website: 'https://example.org', folder_path: '收藏' });
+    expect(upstream.mock.calls.map(([url]) => url)).toEqual(['/folder/list', '/folder/create', '/item/upload'].map((path) => peer.api_base + '/api/v1' + path));
     expect(upstream.mock.calls[2][1]).toMatchObject({ method: 'POST', headers: { Authorization: 'Bearer test-key' }, redirect: 'error' });
-    expect(JSON.parse(upstream.mock.calls[2][1].body)).toEqual({ img_base64: 'YQ==', website: 'https://example.org', folder_path: '收藏' });
+    const init = upstream.mock.calls[2][1];
+    expect(init.headers).not.toHaveProperty('Content-Type');
+    const form: FormData = init.body;
+    expect(form.get('website')).toBe('https://example.org');
+    expect(form.get('folder_path')).toBe('收藏');
+    const file = form.get('file') as File;
+    expect(file.name).toBe('blob');
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes);
   });
 
   it('同一端口切换库、断开和远端 401 均不重放写入', async () => {
@@ -70,7 +78,7 @@ describe('本机插件集成', () => {
     expect(upstream).not.toHaveBeenCalled();
     target = peer;
     upstream.mockResolvedValueOnce(Response.json({ status: 'error', error: { message: '授权已失效' } }, { status: 401 }));
-    await expect(addItemByBase64(await currentTarget(), 'YQ==')).rejects.toThrow('授权已失效');
+    await expect(uploadItem(await currentTarget(), { file: new Blob(['a']) })).rejects.toThrow('授权已失效');
     expect(upstream).toHaveBeenCalledOnce();
   });
 
@@ -89,8 +97,16 @@ describe('本机插件集成', () => {
     const info = await currentTarget();
     const headers = { Authorization: 'Bearer ' + info.token, 'X-Hawk-Target': info.target_id, 'Content-Type': 'application/json' };
     expect((await fetch(base + '/lan', { headers })).status).toBe(404);
-    const bad = await fetch(base + '/items', { method: 'POST', headers, body: JSON.stringify({ path: 'private.png', img_base64: 'YQ==' }) });
+    const bad = await fetch(base + '/items', { method: 'POST', headers, body: JSON.stringify({ path: 'private.png' }) });
     expect(bad.status).toBe(400);
+    const auth = { Authorization: headers.Authorization, 'X-Hawk-Target': info.target_id };
+    for (const key of ['path', 'name', 'tags', 'file', 'website']) {
+      const form = new FormData();
+      form.append('file', new Blob(['a']));
+      form.append('website', 'https://example.org');
+      form.append(key, 'unexpected');
+      expect((await fetch(base + '/items', { method: 'POST', headers: auth, body: form })).status).toBe(400);
+    }
     expect(upstream).not.toHaveBeenCalled();
   });
 });

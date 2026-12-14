@@ -43,9 +43,9 @@ hawk 是纯局域网素材管理工具，前后端通过 HTTP API 通信。桌�
 
 ## 核心原则
 
-**1. 前端只认识 HTTP API**
+**1. 素材读写统一走 HTTP API**
 
-Web 前端不依赖 Electron IPC，只通过 REST API 通信。
+Web 和桌面渲染进程通过 HTTP 读取和修改素材，通过 SSE 接收变更。桌面专有能力由 preload 提供，例如选择素材库和取得本机文件路径。
 
 **2. 后端不依赖 Electron**
 
@@ -53,11 +53,13 @@ Web 前端不依赖 Electron IPC，只通过 REST API 通信。
 
 **3. API 契约先行**
 
-REST API 由 `hawk-daemon/openapi.json` 固化契约；Go handler 与 DTO 按它实现，契约测试校验嵌入副本同步。TypeScript 类型从 schema 生成（`npm run gen:types`），前后端不允许手写对接口。
+REST API 由 `hawk-daemon/openapi.json` 固化契约；Go handler 与 DTO 按它实现，契约测试校验嵌入副本同步。TypeScript 类型从 schema 生成（`npm run gen:types`），二进制文件字段映射为 `Blob`。桌面端、Web 和插件复用这些类型。
 
 **4. 编辑计算归客户端，server 归存储与管理**
 
 图片编辑（旋转、裁切等）的解码/变换/重编码在客户端完成（Web 标准 canvas 能力），server 只提供存储层能力（`item/replace` 内容替换：校验、哈希、写盘、id 漂移闭环）。
+
+本机管理员可通过 `item/add` 传绝对路径，让 daemon 在本机复制文件。其他导入走 `item/upload`。上传和编辑保存均使用 `multipart/form-data`，图片作为 `file` 二进制文件传输。原图和缩略图由 HTTP 直接返回文件内容。
 
 **5. 局域网明文，不做传输加密**
 
@@ -86,7 +88,7 @@ Electron 退出
 
 **本地 API 安全**：localhost 端口任何本机进程都能访问，因此所有请求必须携带启动时生成的随机 token。token 只存在于进程环境变量中，不落盘。防护对象是浏览器里的恶意网页（CSRF 直写素材库）——本机同权限进程可直接读写素材目录，等价绕过，不在防护范围。daemon 本地端口由 `apiPort` 决定，默认 27371。端口冲突由启动屏引导处理。
 
-**插件集成**。Electron 在 `127.0.0.1:27401–27410` 中选择一个空闲端口，生命周期与桌面应用一致。插件从本机取得当前库标识、显示名和短期 token，下载网页图片后交给 Electron。主进程核对目标并只转发允许的字段，远程设备地址和 AccessKey 留在桌面端。详见[插件接口](backend/server-rest-api-v1.md#浏览器插件集成)。
+**插件集成**。Electron 在 `127.0.0.1:27401–27410` 中选择一个空闲端口，生命周期与桌面应用一致。插件从本机取得当前库标识、显示名和短期 token，将网页图片下载成 Blob 后通过 multipart 交给 Electron。主进程核对目标并只转发允许的字段，远程设备地址和 AccessKey 留在桌面端。详见[插件接口](backend/server-rest-api-v1.md#浏览器插件集成)。
 
 ### 局域网访问
 
@@ -95,7 +97,7 @@ daemon 提供两个独立监听器：
 - **Web 端口**（默认 27372）：托管 Web 前端，浏览器用 AccessKey 换 HttpOnly Session Cookie；写请求校验 Origin 与 `X-Hawk-Client`。
 - **Peer 端口**（默认 27375）：给 hawk-app / iOS / Android 直连，Bearer AccessKey，不托管网页。
 
-两个端口都只监听局域网，不做 TLS。访问密钥由目标端签发、按库隔离；每把密钥独立 viewer/editor 角色，删除或降权在下一请求生效。
+两个端口都只监听局域网，不做 TLS。访问密钥由目标端签发、按库隔离；局域网密钥统一为 editor，撤销在下一请求生效。
 
 ### 局域网发现与配对
 
