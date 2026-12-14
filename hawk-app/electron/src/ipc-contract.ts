@@ -1,6 +1,8 @@
 // IPC 契约：主进程 handler、preload 暴露、web 前端消费的三方对齐点（单一定义）。
 // 通道名一律经 IPC 常量引用，不手写字符串；web 端 types.ts 从本文件 re-export。
 
+import type { components } from '../../web/src/shared/api/schema';
+
 /** IPC 通道名（invoke/handle 与 send/on 的全集） */
 export const IPC = {
   // ---- 渲染进程 → 主进程（ipcRenderer.invoke / ipcMain.handle） ----
@@ -46,6 +48,10 @@ export const IPC = {
   lanPairRequests: 'hawk:lan-pair-requests',
   lanClients: 'hawk:lan-clients',
   lanGetSettings: 'hawk:lan-get-settings',
+  lanSaveSettings: 'hawk:lan-save-settings',
+  lanCreateKey: 'hawk:lan-create-key',
+  lanGetKey: 'hawk:lan-get-key',
+  lanDeleteKey: 'hawk:lan-delete-key',
   lanDecidePairRequest: 'hawk:lan-decide-pair-request',
   // ---- 主进程 → 渲染进程（webContents.send / ipcRenderer.on） ----
   winMaximized: 'hawk:win-maximized',
@@ -169,12 +175,7 @@ export interface LanPeer {
 }
 
 /** 目标端待确认的自动配对请求（仅展示字段，无访问凭证） */
-export interface LanPairRequest {
-  id: string;
-  client_name: string;
-  created_at_ms: number;
-  expires_at_ms: number;
-}
+export type LanPairRequest = components['schemas']['LanPairRequestDto'];
 
 /** 当前活跃的局域网直连设备（目标端展示用；不含 token） */
 export interface LanClient {
@@ -187,31 +188,11 @@ export interface LanClient {
   url?: string | null;
 }
 
-export interface LanAccessKey {
-  id: string;
-  label: string;
-  access_key: string;
-  created_at_ms: number;
-  peer_id?: string | null;
-  library_name?: string | null;
-  url?: string | null;
-}
-
-/** 本机 LAN 配置（主进程经 Loopback admin 读取） */
-export interface LanSettings {
-  enabled: boolean;
-  port: number;
-  peer_port: number;
-  peer_id: string;
-  target_library_id: string;
-  name: string;
-  library_name: string;
-  keys: LanAccessKey[];
-  peer_keys: LanAccessKey[];
-  active: boolean;
-  peer_active: boolean;
-  peer_error?: string | null;
-}
+// 本机 LAN 设置只返回密钥元数据。创建或按 ID 查看时才传递单把明文。
+export type LanAccessKey = components['schemas']['LanAccessKeyDto'];
+export type LanSettings = components['schemas']['LanSettingsDto'];
+export type PutLanBody = components['schemas']['PutLanBody'];
+export type LanKeyRequest = components['schemas']['LanDeviceKeyCreateBody'];
 
 /** 已配对并保存在本机的局域网设备（token 只在主进程配置中，不送往渲染层） */
 export interface LanPeerProfile {
@@ -319,6 +300,10 @@ export interface HawkShell {
   disconnectConnection(): Promise<ConnectionDescriptor | null>;
   /** 读取本机 LAN 配置；主进程始终使用 Loopback admin，不受当前浏览连接影响 */
   lanGetSettings(): Promise<LanSettings>;
+  lanSaveSettings(body: PutLanBody): Promise<LanSettings>;
+  lanCreateKey(body: LanKeyRequest): Promise<LanAccessKey>;
+  lanGetKey(id: string): Promise<LanAccessKey>;
+  lanDeleteKey(id: string): Promise<void>;
   /** 探测同网段可配对的 hawk 设备（经本机 daemon 的 UDP 发现） */
   lanDiscover(): Promise<{ peers: LanPeer[] }>;
   /** 向目标设备发起自动配对请求，等待目标端用户确认后保存连接并切换 */

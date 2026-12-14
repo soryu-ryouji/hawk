@@ -31,9 +31,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 读取局域网配置与运行状态（admin 限定）；无库时返回禁用的网站配置及本机身份，供查看方配对。 */
+        /** 本机管理员读取 LAN 配置、监听状态和当前库的密钥元数据。 */
         get: operations["get_lan"];
-        /** 写回 .hawk/config.toml 的 [web] 段并热重绑局域网监听（admin 限定）；绑定失败自动回滚旧配置并返回错误 */
+        /** 本机管理员更新 LAN 开关和端口，密钥由 device-keys 管理。 */
         put: operations["put_lan"];
         post?: never;
         delete?: never;
@@ -103,7 +103,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** 本机管理员按 ID 查看当前库的一把密钥，用于显示二维码或复制。响应禁止缓存。 */
+        get: operations["get_lan_device_key"];
         put?: never;
         post?: never;
         /** 删除一把设备访问密钥（撤销该设备共享）。 */
@@ -1340,17 +1341,7 @@ export interface components {
         };
         /** @description 统一成功信封；data 为空时省略该字段 */
         Envelope_LanAccessKeyDto: {
-            data?: {
-                /** @description 完整访问密钥；仅本机 admin 可读，设置面板据此展示二维码与复制 */
-                access_key: string;
-                /** Format: int64 */
-                created_at_ms: number;
-                id: string;
-                label: string;
-                library_name?: string | null;
-                peer_id?: string | null;
-                url?: string | null;
-            };
+            data?: components["schemas"]["LanAccessKeyDto"];
             status: string;
         };
         /** @description 统一成功信封；data 为空时省略该字段 */
@@ -1419,9 +1410,7 @@ export interface components {
         };
         /** @description 统一成功信封；data 为空时省略该字段 */
         Envelope_LanPairRequestsDto: {
-            data?: {
-                requests: components["schemas"]["LanPairRequestDto"][];
-            };
+            data?: components["schemas"]["LanPairRequestsDto"];
             status: string;
         };
         /** @description 统一成功信封；data 为空时省略该字段 */
@@ -1433,25 +1422,7 @@ export interface components {
         };
         /** @description 统一成功信封；data 为空时省略该字段 */
         Envelope_LanSettingsDto: {
-            data?: {
-                /** @description 网站监听状态 */
-                active: boolean;
-                enabled: boolean;
-                error?: string | null;
-                keys: components["schemas"]["LanAccessKeyDto"][];
-                library_name: string;
-                name: string;
-                /** @description hawk-app 直连监听状态 */
-                peer_active: boolean;
-                peer_error?: string | null;
-                peer_id: string;
-                peer_keys: components["schemas"]["LanAccessKeyDto"][];
-                /** Format: int32 */
-                peer_port: number;
-                /** Format: int32 */
-                port: number;
-                target_library_id: string;
-            };
+            data?: components["schemas"]["LanSettingsDto"];
             status: string;
         };
         /** @description 统一成功信封；data 为空时省略该字段 */
@@ -1854,16 +1825,9 @@ export interface components {
         LanAccessChangedPayload: {
             changed: boolean;
         };
-        LanAccessKeyDto: {
-            /** @description 完整访问密钥；创建与列表接口都返回，供设置面板随时展示二维码/复制 */
+        LanAccessKeyDto: components["schemas"]["LanKeyInfo"] & {
+            /** @description 仅创建或按 ID 查看时返回，请勿缓存。 */
             access_key: string;
-            /** Format: int64 */
-            created_at_ms: number;
-            id: string;
-            label: string;
-            library_name?: string | null;
-            peer_id?: string | null;
-            url?: string | null;
         };
         LanClientDto: {
             key_id: string;
@@ -1893,6 +1857,12 @@ export interface components {
             /** @description 自定义密钥；留空自动生成，至少 12 个字符 */
             access_key?: string;
             label: string;
+            /** @description 桌面配对时记录的设备信息 */
+            peer_id?: string;
+            /** @description 桌面配对时记录的设备信息 */
+            library_name?: string;
+            /** @description 桌面配对时记录的设备信息 */
+            url?: string;
         };
         LanDeviceKeyDeletedDto: {
             deleted: boolean;
@@ -1931,6 +1901,8 @@ export interface components {
             /** Format: int64 */
             created_at_ms: number;
             id: string;
+            /** Format: int64 */
+            expires_at_ms: number;
         };
         LanPairRequestStatusDto: {
             access_key?: string | null;
@@ -1984,14 +1956,13 @@ export interface components {
             active: boolean;
             enabled: boolean;
             error?: string | null;
-            keys: components["schemas"]["LanAccessKeyDto"][];
+            keys: components["schemas"]["LanKeyInfo"][];
             library_name: string;
             name: string;
             /** @description hawk-app 直连监听状态 */
             peer_active: boolean;
             peer_error?: string | null;
             peer_id: string;
-            peer_keys: components["schemas"]["LanAccessKeyDto"][];
             /** Format: int32 */
             peer_port: number;
             /** Format: int32 */
@@ -2047,22 +2018,10 @@ export interface components {
         };
         PutLanBody: {
             enabled: boolean;
-            keys?: components["schemas"]["PutLanKey"][];
-            peer_keys?: components["schemas"]["PutLanKey"][];
             /** Format: int32 */
             peer_port: number;
             /** Format: int32 */
             port: number;
-        };
-        PutLanKey: {
-            access_key: string;
-            /** Format: int64 */
-            created_at_ms?: number;
-            id: string;
-            label: string;
-            library_name?: string | null;
-            peer_id?: string | null;
-            url?: string | null;
         };
         RefreshCacheRequest: {
             /** @description folder | category | tag | library */
@@ -2219,6 +2178,16 @@ export interface components {
             order: string;
             order_by: string;
         };
+        /** @description 局域网 Web 与 Peer 共用的密钥元数据，不包含密钥明文。 */
+        LanKeyInfo: {
+            /** Format: int64 */
+            created_at_ms: number;
+            id: string;
+            label: string;
+            library_name?: string | null;
+            peer_id?: string | null;
+            url?: string | null;
+        };
     };
     responses: never;
     parameters: never;
@@ -2356,6 +2325,36 @@ export interface operations {
             };
         };
     };
+    get_lan_device_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 设备密钥 id */
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_LanAccessKeyDto"];
+                };
+            };
+            /** @description 当前素材库中不存在该密钥（KEY_NOT_FOUND） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     delete_lan_device_key: {
         parameters: {
             query?: never;
@@ -2376,6 +2375,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Envelope_LanDeviceKeyDeletedDto"];
                 };
+            };
+            /** @description 当前素材库中不存在该密钥（KEY_NOT_FOUND） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

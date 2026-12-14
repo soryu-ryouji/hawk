@@ -58,7 +58,7 @@ type pairTicket struct {
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
 	State      string // pending / approved / denied
-	AccessKey  string
+	KeyID      string
 	Reverse    *reversePeerDTO
 }
 
@@ -121,10 +121,10 @@ func (s *LANSupervisor) Clients() []lanClientDTO {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now().UnixMilli()
-	keys := s.base.Auth.Keys.List(s.base.Auth.Identity.LibraryID)
+	keys := s.base.Auth.Keys.List()
 	out := make([]lanClientDTO, 0)
 	for keyID, lastSeen := range s.peerSeen {
-		var key *auth.KeyEntry
+		var key *auth.KeyInfo
 		for i := range keys {
 			if keys[i].ID == keyID {
 				key = &keys[i]
@@ -156,13 +156,13 @@ func (s *LANSupervisor) Clients() []lanClientDTO {
 
 // Rebind 按当前配置收敛两个监听器。
 func (s *LANSupervisor) Rebind() {
-	config := s.base.Lib.Config.Current()
-	webWanted := config.Web.Enabled && len(s.base.Auth.Keys.List(s.base.Auth.Identity.LibraryID)) > 0
-	webPort := config.Web.Port
-	peerPort := config.Web.PeerPort
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	config := s.base.Lib.Config.Current()
+	webWanted := config.Web.Enabled && len(s.base.Auth.Keys.List()) > 0
+	webPort := config.Web.Port
+	peerPort := config.Web.PeerPort
 
 	webChanged := (s.webServer != nil) != webWanted ||
 		(webWanted && s.status.Web.Port != webPort) ||
@@ -391,30 +391,25 @@ func broadcastAddresses() []net.IP {
 
 // ---------- DTO ----------
 
+// 仅本机管理员创建或单独查看时返回明文。
 type lanAccessKeyDTO struct {
-	ID          string  `json:"id"`
-	Label       string  `json:"label"`
-	AccessKey   string  `json:"access_key"`
-	CreatedAtMS int64   `json:"created_at_ms"`
-	PeerID      *string `json:"peer_id,omitempty"`
-	LibraryName *string `json:"library_name,omitempty"`
-	URL         *string `json:"url,omitempty"`
+	auth.KeyInfo
+	AccessKey string `json:"access_key"`
 }
 
 type lanSettingsDTO struct {
-	Enabled         bool              `json:"enabled"`
-	Port            int               `json:"port"`
-	PeerPort        int               `json:"peer_port"`
-	PeerID          string            `json:"peer_id"`
-	TargetLibraryID string            `json:"target_library_id"`
-	Name            string            `json:"name"`
-	LibraryName     string            `json:"library_name"`
-	Keys            []lanAccessKeyDTO `json:"keys"`
-	PeerKeys        []lanAccessKeyDTO `json:"peer_keys"`
-	Active          bool              `json:"active"`
-	Error           string            `json:"error,omitempty"`
-	PeerActive      bool              `json:"peer_active"`
-	PeerError       string            `json:"peer_error,omitempty"`
+	Enabled         bool           `json:"enabled"`
+	Port            int            `json:"port"`
+	PeerPort        int            `json:"peer_port"`
+	PeerID          string         `json:"peer_id"`
+	TargetLibraryID string         `json:"target_library_id"`
+	Name            string         `json:"name"`
+	LibraryName     string         `json:"library_name"`
+	Keys            []auth.KeyInfo `json:"keys"`
+	Active          bool           `json:"active"`
+	Error           string         `json:"error,omitempty"`
+	PeerActive      bool           `json:"peer_active"`
+	PeerError       string         `json:"peer_error,omitempty"`
 }
 
 type lanClientDTO struct {
@@ -440,34 +435,6 @@ func (s *LANSupervisor) settingsDTO() lanSettingsDTO {
 	config := s.base.Lib.Config.Current()
 	status := s.Status()
 	identity := s.base.Auth.Identity
-	keys := s.base.Auth.Keys.List(identity.LibraryID)
-	keyDTOs := make([]lanAccessKeyDTO, 0, len(keys))
-	seen := make(map[string]struct{}, len(keys))
-	for _, key := range keys {
-		if _, ok := seen[key.ID]; ok {
-			continue
-		}
-		seen[key.ID] = struct{}{}
-		dto := lanAccessKeyDTO{
-			ID:          key.ID,
-			Label:       key.Label,
-			AccessKey:   key.Secret,
-			CreatedAtMS: key.CreatedAtMS,
-		}
-		if key.PeerID != "" {
-			v := key.PeerID
-			dto.PeerID = &v
-		}
-		if key.LibraryName != "" {
-			v := key.LibraryName
-			dto.LibraryName = &v
-		}
-		if key.URL != "" {
-			v := key.URL
-			dto.URL = &v
-		}
-		keyDTOs = append(keyDTOs, dto)
-	}
 	return lanSettingsDTO{
 		Enabled:         config.Web.Enabled,
 		Port:            config.Web.Port,
@@ -476,8 +443,7 @@ func (s *LANSupervisor) settingsDTO() lanSettingsDTO {
 		TargetLibraryID: identity.LibraryID,
 		Name:            identity.Name,
 		LibraryName:     s.base.Lib.LibraryName(),
-		Keys:            keyDTOs,
-		PeerKeys:        keyDTOs,
+		Keys:            s.base.Auth.Keys.List(),
 		Active:          status.Web.Active,
 		Error:           status.Web.Error,
 		PeerActive:      status.Peer.Active,
@@ -493,11 +459,9 @@ func (s *Server) handleLanGet(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLanPut(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Enabled  bool              `json:"enabled"`
-		Port     int               `json:"port"`
-		PeerPort int               `json:"peer_port"`
-		Keys     []lanAccessKeyDTO `json:"keys"`
-		PeerKeys []lanAccessKeyDTO `json:"peer_keys"`
+		Enabled  bool `json:"enabled"`
+		Port     int  `json:"port"`
+		PeerPort int  `json:"peer_port"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
@@ -511,7 +475,7 @@ func (s *Server) handleLanPut(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "网站端口与直连端口不能相同")
 		return
 	}
-	if body.Enabled && len(s.Auth.Keys.List(s.Auth.Identity.LibraryID)) == 0 {
+	if body.Enabled && len(s.Auth.Keys.List()) == 0 {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "启用局域网访问前请至少创建一把访问密钥")
 		return
 	}
@@ -549,32 +513,41 @@ func (s *Server) handleLanClients(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, map[string]any{"clients": s.LAN.Clients()})
 }
 
-func (s *Server) handleDeviceKeyCreate(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Label       string `json:"label"`
-		AccessKey   string `json:"access_key"`
-		PeerID      string `json:"peer_id"`
-		LibraryName string `json:"library_name"`
-		URL         string `json:"url"`
+// 手动签发、配对批准与撤销都会影响网站监听状态，先更新监听再通知设置页。
+func (s *Server) lanKeysChanged() {
+	if s.LAN != nil {
+		s.LAN.Rebind()
 	}
+	s.Lib.Bus.Publish(library.EventLanAccessChanged, map[string]bool{"changed": true})
+}
+
+func (s *Server) handleDeviceKeyCreate(w http.ResponseWriter, r *http.Request) {
+	var body auth.KeyRequest
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
 		return
 	}
-	if strings.TrimSpace(body.Label) == "" {
-		writeError(w, http.StatusBadRequest, CodeInvalidParam, "设备密钥名称不能为空")
-		return
-	}
-	entry, secret, err := s.Auth.Keys.Create(s.Auth.Identity.LibraryID, body.Label, body.AccessKey, body.PeerID, body.LibraryName, body.URL)
+	entry, err := s.Auth.Keys.Create(body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
 		return
 	}
-	s.Lib.Bus.Publish(library.EventLanAccessChanged, map[string]bool{"changed": true})
-	if s.LAN != nil {
-		s.LAN.Rebind()
+	s.lanKeysChanged()
+	writeDeviceKey(w, entry)
+}
+
+func (s *Server) handleDeviceKeyGet(w http.ResponseWriter, r *http.Request) {
+	key, ok := s.Auth.Keys.Get(r.PathValue("key_id"))
+	if !ok {
+		writeError(w, http.StatusNotFound, CodeKeyNotFound, "设备密钥不存在")
+		return
 	}
-	writeOK(w, accessKeyDTO(entry, secret))
+	writeDeviceKey(w, key)
+}
+
+func writeDeviceKey(w http.ResponseWriter, key auth.KeyEntry) {
+	w.Header().Set("Cache-Control", "no-store")
+	writeOK(w, lanAccessKeyDTO{KeyInfo: key.KeyInfo, AccessKey: key.Secret})
 }
 
 func (s *Server) handleDeviceKeyDelete(w http.ResponseWriter, r *http.Request) {
@@ -584,36 +557,11 @@ func (s *Server) handleDeviceKeyDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !removed {
-		writeError(w, http.StatusNotFound, CodeInvalidParam, "设备密钥不存在")
+		writeError(w, http.StatusNotFound, CodeKeyNotFound, "设备密钥不存在")
 		return
 	}
-	s.Lib.Bus.Publish(library.EventLanAccessChanged, map[string]bool{"changed": true})
-	if s.LAN != nil {
-		s.LAN.Rebind()
-	}
+	s.lanKeysChanged()
 	writeOK(w, map[string]bool{"deleted": true})
-}
-
-func accessKeyDTO(entry auth.KeyEntry, secret string) lanAccessKeyDTO {
-	dto := lanAccessKeyDTO{
-		ID:          entry.ID,
-		Label:       entry.Label,
-		AccessKey:   secret,
-		CreatedAtMS: entry.CreatedAtMS,
-	}
-	if entry.PeerID != "" {
-		v := entry.PeerID
-		dto.PeerID = &v
-	}
-	if entry.LibraryName != "" {
-		v := entry.LibraryName
-		dto.LibraryName = &v
-	}
-	if entry.URL != "" {
-		v := entry.URL
-		dto.URL = &v
-	}
-	return dto
 }
 
 // ---------- 配对 ----------
@@ -687,11 +635,17 @@ func (s *Server) handlePairRequestStatus(w http.ResponseWriter, r *http.Request)
 		writeOK(w, map[string]any{"protocol": pairProtocol, "status": "expired"})
 		return
 	}
-	state, accessKey := ticket.State, ticket.AccessKey
+	state, keyID := ticket.State, ticket.KeyID
 	s.LAN.pairMu.Unlock()
 	payload := map[string]any{"protocol": pairProtocol, "status": state}
 	if state == "approved" {
-		payload["access_key"] = accessKey
+		key, ok := s.Auth.Keys.Get(keyID)
+		if !ok {
+			writeOK(w, map[string]any{"protocol": pairProtocol, "status": "expired"})
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		payload["access_key"] = key.Secret
 		payload["peer_id"] = s.Auth.Identity.PeerID
 		payload["name"] = s.Auth.Identity.Name
 		payload["library_name"] = s.Lib.LibraryName()
@@ -714,9 +668,6 @@ func (s *Server) handlePairRequestList(w http.ResponseWriter, r *http.Request) {
 			"created_at_ms": ticket.CreatedAt.UnixMilli(),
 			"expires_at_ms": ticket.ExpiresAt.UnixMilli(),
 		}
-		if ticket.Reverse != nil {
-			payload["reverse"] = ticket.Reverse
-		}
 		out = append(out, payload)
 	}
 	s.LAN.pairMu.Unlock()
@@ -731,8 +682,14 @@ func (s *Server) handlePairRequestDecision(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
 		return
 	}
+	approved := false
 	s.LAN.pairMu.Lock()
-	defer s.LAN.pairMu.Unlock()
+	defer func() {
+		s.LAN.pairMu.Unlock()
+		if approved {
+			s.lanKeysChanged()
+		}
+	}()
 	ticket, ok := s.LAN.pairLocked(r.PathValue("request_id"))
 	if !ok {
 		writeError(w, http.StatusNotFound, CodeInvalidParam, "配对请求不存在或已过期")
@@ -744,28 +701,27 @@ func (s *Server) handlePairRequestDecision(w http.ResponseWriter, r *http.Reques
 	}
 	if !body.Allow {
 		ticket.State = "denied"
+		ticket.Reverse = nil
 		writeOK(w, map[string]any{"status": "denied", "peer": nil})
 		return
 	}
-	if len(s.Auth.Keys.List(s.Auth.Identity.LibraryID)) >= 32 {
+	if len(s.Auth.Keys.List()) >= 32 {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "直连访问密钥已达上限")
 		return
 	}
-	_, secret, err := s.Auth.Keys.Create(
-		s.Auth.Identity.LibraryID,
-		ticket.ClientName,
-		"",
-		reversePeerID(ticket.Reverse),
-		reverseLibraryName(ticket.Reverse),
-		firstURL(ticket.Reverse),
-	)
+	key, err := s.Auth.Keys.Create(auth.KeyRequest{
+		Label:       ticket.ClientName,
+		PeerID:      reversePeerID(ticket.Reverse),
+		LibraryName: reverseLibraryName(ticket.Reverse),
+		URL:         firstURL(ticket.Reverse),
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, CodeInternal, err.Error())
 		return
 	}
 	ticket.State = "approved"
-	ticket.AccessKey = secret
-	s.Lib.Bus.Publish(library.EventLanAccessChanged, map[string]bool{"changed": true})
+	ticket.KeyID = key.ID
+	approved = true
 	var peer *lanPairedPeerDTO
 	if ticket.Reverse != nil {
 		peer = &lanPairedPeerDTO{
@@ -777,6 +733,8 @@ func (s *Server) handlePairRequestDecision(w http.ResponseWriter, r *http.Reques
 			TargetLibraryID: ticket.Reverse.TargetLibraryID,
 		}
 	}
+	ticket.Reverse = nil
+	w.Header().Set("Cache-Control", "no-store")
 	writeOK(w, map[string]any{"status": "approved", "peer": peer})
 }
 

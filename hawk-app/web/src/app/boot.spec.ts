@@ -41,7 +41,7 @@ const apiMocks = vi.hoisted(() => ({
 vi.mock('@/shared/api/endpoints', () => ({ api: apiMocks }));
 
 vi.mock('@/shared/api/events', () => ({ connectEvents: env.connectEvents }));
-vi.mock('@/domains/settings', () => ({ useLanSettingsStore: () => ({ load: env.lanSettingsLoad }) }));
+vi.mock('@/domains/settings', () => ({ useLanSettingsStore: () => ({ load: env.lanSettingsLoad, invalidate: vi.fn() }) }));
 
 vi.mock('@/shared/lib/platform', () => ({
   get hasShell() {

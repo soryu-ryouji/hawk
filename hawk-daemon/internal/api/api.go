@@ -38,6 +38,7 @@ func (m ListenerMode) Channel() library.Channel {
 const (
 	CodeInvalidParam      = "INVALID_PARAM"
 	CodeItemNotFound      = "ITEM_NOT_FOUND"
+	CodeKeyNotFound       = "KEY_NOT_FOUND"
 	CodeFolderNotFound    = "FOLDER_NOT_FOUND"
 	CodeFileExists        = "FILE_EXISTS"
 	CodeUnsupportedFormat = "UNSUPPORTED_FORMAT"

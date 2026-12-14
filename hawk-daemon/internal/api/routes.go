@@ -28,6 +28,7 @@ func (s *Server) apiRoutes() []route {
 		{"GET /api/v1/app/lan/peers", library.CapManage, s.handleLanPeers},
 		{"GET /api/v1/app/lan/clients", library.CapManage, s.handleLanClients},
 		{"POST /api/v1/app/lan/device-keys", library.CapManage, s.handleDeviceKeyCreate},
+		{"GET /api/v1/app/lan/device-keys/{key_id}", library.CapManage, s.handleDeviceKeyGet},
 		{"DELETE /api/v1/app/lan/device-keys/{key_id}", library.CapManage, s.handleDeviceKeyDelete},
 		{"GET /api/v1/app/lan/pair-requests", library.CapManage, s.handlePairRequestList},
 		{"POST /api/v1/app/lan/pair-requests/{request_id}/decision", library.CapManage, s.handlePairRequestDecision},

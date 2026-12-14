@@ -1,17 +1,25 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
+import { flushPromises, mount } from '@vue/test-utils';
+import SettingsLanKeys from './components/SettingsLanKeys.vue';
+
+const qr = vi.hoisted(() => vi.fn());
+vi.mock('qrcode', () => ({ toDataURL: qr }));
 
 const env = vi.hoisted(() => ({
   lanGetSettings: vi.fn(),
-  appLan: vi.fn(),
+  lanSaveSettings: vi.fn(),
+  lanCreateKey: vi.fn(),
+  lanDeleteKey: vi.fn(),
+  lanGetKey: vi.fn(),
+  lanAddresses: vi.fn(),
 }));
 
 vi.mock('@/shared/lib/platform', () => ({
   hasShell: true,
-  shell: { lanGetSettings: env.lanGetSettings },
+  shell: env,
 }));
-vi.mock('@/shared/api/endpoints', () => ({ api: { appLan: env.appLan } }));
 
 import { useLanSettingsStore } from './lanSettings';
 
@@ -27,37 +35,135 @@ const dto = {
     {
       id: 'key_local',
       label: '配对设备',
-      access_key: '',
       created_at_ms: 1,
       peer_id: 'peer_remote',
     },
   ],
-  peer_keys: [],
   active: false,
   peer_active: true,
 };
 
 beforeEach(() => {
   setActivePinia(createPinia());
-  env.lanGetSettings.mockReset();
-  env.appLan.mockReset();
+  vi.resetAllMocks();
+  env.lanAddresses.mockResolvedValue(['192.168.0.2']);
   env.lanGetSettings.mockResolvedValue(dto);
 });
 
 describe('useLanSettingsStore', () => {
-  it('本机 LAN 配置只走 Loopback IPC，不调用当前浏览库的 app/lan', async () => {
+  it('本机 LAN 配置走 Loopback IPC，多个面板同时加载只请求一次', async () => {
     const store = useLanSettingsStore();
 
-    await store.load();
+    await Promise.all([store.load(), store.load(), store.load()]);
 
     expect(env.lanGetSettings).toHaveBeenCalledTimes(1);
-    expect(env.appLan).not.toHaveBeenCalled();
     expect(store.error).toBeNull();
     expect(store.loaded).toBe(true);
     expect(store.peerPort).toBe('27375');
-    expect(store.peerKeys).toEqual(dto.keys);
+    expect(store.keys).toEqual(dto.keys);
 
     await store.load();
     expect(env.lanGetSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it('创建返回明文供弹窗使用，密钥列表只保留一份元数据', async () => {
+    const store = useLanSettingsStore();
+    const key = { ...dto.keys[0], access_key: 'test-secret-1234' };
+    // 先收到事件重载，随后才收到创建响应。
+    await store.load();
+    env.lanCreateKey.mockResolvedValue(key);
+    expect(await store.addDeviceKey(key.label)).toEqual(key);
+    expect(env.lanCreateKey).toHaveBeenCalledWith({ label: key.label });
+    expect(store.keys).toEqual(dto.keys);
+    expect(JSON.stringify(store.$state)).not.toContain(key.access_key);
+    expect(await store.removeDeviceKey(key.id)).toBe(true);
+    expect(env.lanDeleteKey).toHaveBeenCalledWith(key.id);
+    expect(store.keys).toEqual([]);
+  });
+
+  it('首次开启 Web 自动签发一把密钥，保存设置只传开关和端口', async () => {
+    const store = useLanSettingsStore();
+    env.lanGetSettings.mockResolvedValueOnce({ ...dto, keys: [] });
+    await store.load();
+    store.enabled = true;
+    store.port = '28001';
+    env.lanCreateKey.mockResolvedValue({ ...dto.keys[0], access_key: 'dummy-generated' });
+    env.lanSaveSettings.mockResolvedValue({ ...dto, enabled: true, port: 28001 });
+    expect(await store.save()).toBe(true);
+    expect(env.lanCreateKey).toHaveBeenCalledExactlyOnceWith({ label: '局域网访问' });
+    expect(env.lanSaveSettings).toHaveBeenCalledExactlyOnceWith({ enabled: true, port: 28001, peer_port: 27375 });
+    expect(store.keys).toEqual(dto.keys);
+  });
+
+  it('密钥变更不覆盖未保存的端口，切换素材库时丢弃旧库结果', async () => {
+    const store = useLanSettingsStore();
+    await store.load();
+    store.port = '28002';
+    env.lanGetSettings.mockResolvedValueOnce({ ...dto, keys: [] });
+    await store.load(true);
+    expect(store.keys).toEqual([]);
+    expect(store.port).toBe('28002');
+    const old = store.load(true);
+    store.invalidate();
+    await old;
+    expect(store.keys).toEqual([]);
+    expect(store.loaded).toBe(false);
+    env.lanGetSettings.mockResolvedValueOnce({ ...dto, target_library_id: 'next', keys: [], port: 28004 });
+    await store.load();
+    expect(store.targetLibraryId).toBe('next');
+    expect(store.port).toBe('28004');
+  });
+});
+
+describe('连接密钥弹窗', () => {
+  it('打开二维码时才读取单把明文，关闭弹窗后列表不保留密钥', async () => {
+    const key = { ...dto.keys[0], access_key: 'only-in-dialog' };
+    env.lanGetKey.mockResolvedValue(key);
+    qr.mockResolvedValue('qr-image');
+    const pane = mount(SettingsLanKeys);
+    try {
+      await flushPromises();
+      expect(env.lanGetKey).not.toHaveBeenCalled();
+      await pane.get('button[title="显示二维码"]').trigger('click');
+      await flushPromises();
+      expect(env.lanGetKey).toHaveBeenCalledExactlyOnceWith(key.id);
+      expect(JSON.parse(String(qr.mock.calls[0][0]))).toMatchObject({
+        access_key: key.access_key,
+        target_library_id: dto.target_library_id,
+        lan_endpoints: ['http://192.168.0.2:27375'],
+      });
+      expect(document.querySelector('.secret-value')?.textContent).toBe(key.access_key);
+      document.querySelector<HTMLButtonElement>('.key-actions .primary')?.click();
+      await flushPromises();
+      expect(document.querySelector('.key-dialog')).toBeNull();
+      expect(JSON.stringify(useLanSettingsStore().$state)).not.toContain(key.access_key);
+    } finally {
+      pane.unmount();
+    }
+  });
+
+  it('密钥留空时由 daemon 随机生成，禁止过短的自定义值', async () => {
+    env.lanCreateKey.mockResolvedValue({ id: 'new', label: '新设备', access_key: 'generated-secret', created_at_ms: 2 });
+    const pane = mount(SettingsLanKeys);
+    try {
+      await flushPromises();
+      await pane.get('.create-btn').trigger('click');
+      const button = document.querySelector<HTMLButtonElement>('.key-actions .primary')!;
+      const input = document.querySelector<HTMLInputElement>('#lan-key-secret')!;
+      input.value = 'too short';
+      input.dispatchEvent(new Event('input'));
+      await flushPromises();
+      expect(button.disabled).toBe(true);
+      input.value = '';
+      input.dispatchEvent(new Event('input'));
+      await flushPromises();
+      expect(button.disabled).toBe(false);
+      button.click();
+      await flushPromises();
+      expect(env.lanCreateKey).toHaveBeenCalledExactlyOnceWith({ label: '连接密钥 2' });
+      expect(document.querySelector('.secret-value')?.textContent).toBe('generated-secret');
+    } finally {
+      pane.unmount();
+    }
   });
 });

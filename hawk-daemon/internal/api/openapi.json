@@ -800,48 +800,7 @@
         "description": "统一成功信封；data 为空时省略该字段",
         "properties": {
           "data": {
-            "properties": {
-              "access_key": {
-                "description": "完整访问密钥；仅本机 admin 可读，设置面板据此展示二维码与复制",
-                "type": "string"
-              },
-              "created_at_ms": {
-                "format": "int64",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "id": {
-                "type": "string"
-              },
-              "label": {
-                "type": "string"
-              },
-              "library_name": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "peer_id": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "url": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "id",
-              "label",
-              "access_key",
-              "created_at_ms"
-            ],
-            "type": "object"
+            "$ref": "#/components/schemas/LanAccessKeyDto"
           },
           "status": {
             "type": "string"
@@ -1076,18 +1035,7 @@
         "description": "统一成功信封；data 为空时省略该字段",
         "properties": {
           "data": {
-            "properties": {
-              "requests": {
-                "items": {
-                  "$ref": "#/components/schemas/LanPairRequestDto"
-                },
-                "type": "array"
-              }
-            },
-            "required": [
-              "requests"
-            ],
-            "type": "object"
+            "$ref": "#/components/schemas/LanPairRequestsDto"
           },
           "status": {
             "type": "string"
@@ -1128,79 +1076,7 @@
         "description": "统一成功信封；data 为空时省略该字段",
         "properties": {
           "data": {
-            "properties": {
-              "active": {
-                "description": "网站监听状态",
-                "type": "boolean"
-              },
-              "enabled": {
-                "type": "boolean"
-              },
-              "error": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "keys": {
-                "items": {
-                  "$ref": "#/components/schemas/LanAccessKeyDto"
-                },
-                "type": "array"
-              },
-              "library_name": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              },
-              "peer_active": {
-                "description": "hawk-app 直连监听状态",
-                "type": "boolean"
-              },
-              "peer_error": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "peer_id": {
-                "type": "string"
-              },
-              "peer_keys": {
-                "items": {
-                  "$ref": "#/components/schemas/LanAccessKeyDto"
-                },
-                "type": "array"
-              },
-              "peer_port": {
-                "format": "int32",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "port": {
-                "format": "int32",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "target_library_id": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "enabled",
-              "port",
-              "peer_port",
-              "peer_id",
-              "target_library_id",
-              "name",
-              "library_name",
-              "keys",
-              "peer_keys",
-              "active",
-              "peer_active"
-            ],
-            "type": "object"
+            "$ref": "#/components/schemas/LanSettingsDto"
           },
           "status": {
             "type": "string"
@@ -2631,48 +2507,23 @@
         "type": "object"
       },
       "LanAccessKeyDto": {
-        "properties": {
-          "access_key": {
-            "description": "完整访问密钥；创建与列表接口都返回，供设置面板随时展示二维码/复制",
-            "type": "string"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/LanKeyInfo"
           },
-          "created_at_ms": {
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "library_name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "peer_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "url": {
-            "type": [
-              "string",
-              "null"
+          {
+            "type": "object",
+            "properties": {
+              "access_key": {
+                "description": "仅创建或按 ID 查看时返回，请勿缓存。",
+                "type": "string"
+              }
+            },
+            "required": [
+              "access_key"
             ]
           }
-        },
-        "required": [
-          "id",
-          "label",
-          "access_key",
-          "created_at_ms"
-        ],
-        "type": "object"
+        ]
       },
       "LanClientDto": {
         "properties": {
@@ -2775,6 +2626,18 @@
           },
           "label": {
             "type": "string"
+          },
+          "peer_id": {
+            "type": "string",
+            "description": "桌面配对时记录的设备信息"
+          },
+          "library_name": {
+            "type": "string",
+            "description": "桌面配对时记录的设备信息"
+          },
+          "url": {
+            "type": "string",
+            "description": "桌面配对时记录的设备信息"
           }
         },
         "required": [
@@ -2922,12 +2785,18 @@
           },
           "id": {
             "type": "string"
+          },
+          "expires_at_ms": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "id",
           "client_name",
-          "created_at_ms"
+          "created_at_ms",
+          "expires_at_ms"
         ],
         "type": "object"
       },
@@ -3124,7 +2993,7 @@
           },
           "keys": {
             "items": {
-              "$ref": "#/components/schemas/LanAccessKeyDto"
+              "$ref": "#/components/schemas/LanKeyInfo"
             },
             "type": "array"
           },
@@ -3146,12 +3015,6 @@
           },
           "peer_id": {
             "type": "string"
-          },
-          "peer_keys": {
-            "items": {
-              "$ref": "#/components/schemas/LanAccessKeyDto"
-            },
-            "type": "array"
           },
           "peer_port": {
             "format": "int32",
@@ -3176,7 +3039,6 @@
           "name",
           "library_name",
           "keys",
-          "peer_keys",
           "active",
           "peer_active"
         ],
@@ -3355,18 +3217,6 @@
           "enabled": {
             "type": "boolean"
           },
-          "keys": {
-            "items": {
-              "$ref": "#/components/schemas/PutLanKey"
-            },
-            "type": "array"
-          },
-          "peer_keys": {
-            "items": {
-              "$ref": "#/components/schemas/PutLanKey"
-            },
-            "type": "array"
-          },
           "peer_port": {
             "format": "int32",
             "minimum": 0,
@@ -3382,48 +3232,6 @@
           "enabled",
           "port",
           "peer_port"
-        ],
-        "type": "object"
-      },
-      "PutLanKey": {
-        "properties": {
-          "access_key": {
-            "type": "string"
-          },
-          "created_at_ms": {
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "library_name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "peer_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "url": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "label",
-          "access_key"
         ],
         "type": "object"
       },
@@ -3843,6 +3651,46 @@
           "order"
         ],
         "type": "object"
+      },
+      "LanKeyInfo": {
+        "properties": {
+          "created_at_ms": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "library_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "peer_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "created_at_ms"
+        ],
+        "type": "object",
+        "description": "局域网 Web 与 Peer 共用的密钥元数据，不包含密钥明文。"
       }
     },
     "securitySchemes": {
@@ -3911,7 +3759,7 @@
             "description": "OK"
           }
         },
-        "summary": "读取局域网配置与运行状态（admin 限定）；无库时返回禁用的网站配置及本机身份，供查看方配对。",
+        "summary": "本机管理员读取 LAN 配置、监听状态和当前库的密钥元数据。",
         "tags": [
           "app"
         ],
@@ -3945,7 +3793,7 @@
             "description": "OK"
           }
         },
-        "summary": "写回 .hawk/config.toml 的 [web] 段并热重绑局域网监听（admin 限定）；绑定失败自动回滚旧配置并返回错误",
+        "summary": "本机管理员更新 LAN 开关和端口，密钥由 device-keys 管理。",
         "tags": [
           "app"
         ],
@@ -4064,6 +3912,9 @@
               }
             },
             "description": "OK"
+          },
+          "404": {
+            "description": "当前素材库中不存在该密钥（KEY_NOT_FOUND）"
           }
         },
         "summary": "删除一把设备访问密钥（撤销该设备共享）。",
@@ -4073,6 +3924,44 @@
         "security": [
           {
             "LocalAdmin": []
+          }
+        ]
+      },
+      "get": {
+        "operationId": "get_lan_device_key",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_LanAccessKeyDto"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "当前素材库中不存在该密钥（KEY_NOT_FOUND）"
+          }
+        },
+        "summary": "本机管理员按 ID 查看当前库的一把密钥，用于显示二维码或复制。响应禁止缓存。",
+        "tags": [
+          "app"
+        ],
+        "security": [
+          {
+            "LocalAdmin": []
+          }
+        ],
+        "parameters": [
+          {
+            "description": "设备密钥 id",
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ]
       }

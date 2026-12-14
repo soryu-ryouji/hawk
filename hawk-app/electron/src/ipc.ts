@@ -22,9 +22,13 @@ import {
   lanPairRequests,
   lanClients,
   lanGetSettings,
+  lanSaveSettings,
+  lanCreateKey,
+  lanGetKey,
+  lanDeleteKey,
   lanDecidePairRequest,
 } from './connections';
-import type { LanPeer } from './ipc-contract';
+import type { LanPeer, LanKeyRequest, PutLanBody } from './ipc-contract';
 import { changeCacheParent, currentCacheParent } from './cache';
 import { lanAddresses } from './lan';
 import { IPC } from './ipc-contract';
@@ -193,6 +197,10 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.disconnectConnection, () => disconnectCurrent());
   // ---- 局域网互联：发现/配对/连接经本机 daemon + 目标 LAN 端点；token 只在主进程 ----
   ipcMain.handle(IPC.lanGetSettings, () => lanGetSettings());
+  ipcMain.handle(IPC.lanSaveSettings, (_event, { enabled, port, peer_port }: PutLanBody) => lanSaveSettings({ enabled, port, peer_port }));
+  ipcMain.handle(IPC.lanCreateKey, (_event, { label, access_key }: LanKeyRequest) => lanCreateKey({ label, access_key }));
+  ipcMain.handle(IPC.lanGetKey, (_event, id: string) => lanGetKey(id));
+  ipcMain.handle(IPC.lanDeleteKey, (_event, id: string) => lanDeleteKey(id));
   ipcMain.handle(IPC.lanDiscover, () => lanDiscover());
   ipcMain.handle(IPC.lanPair, (_event, input: { peer: LanPeer }) => lanPair(input));
   ipcMain.handle(IPC.lanConnect, (_event, peerId: unknown) => {

@@ -4,7 +4,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { shell } from '@/shared/lib/platform';
 import { errorText } from '@/shared/lib/storeUtil';
-import { useLanSettingsStore, type LanAccessKey } from '../lanSettings';
+import { useLanSettingsStore, type LanAccessKey, type LanKeyInfo } from '../lanSettings';
 import Icon from '@/shared/ui/Icon.vue';
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue';
 import LanKeyDialog from './LanKeyDialog.vue';
@@ -15,7 +15,7 @@ const error = ref('');
 const busyId = ref<string | null>(null);
 const dialog = ref<{ existing: LanAccessKey | null } | null>(null);
 /** 待删除的密钥（null = 未打开确认框） */
-const pendingRemove = ref<LanAccessKey | null>(null);
+const pendingRemove = ref<LanKeyInfo | null>(null);
 
 const urls = computed(() => addresses.value.map((addr) => 'http://' + addr + ':' + lan.peerPort));
 const keys = computed(() => [...lan.keys].sort((a, b) => b.created_at_ms - a.created_at_ms));
@@ -35,12 +35,23 @@ function openCreate(): void {
   dialog.value = { existing: null };
 }
 
-function openView(key: LanAccessKey): void {
+async function openView(key: LanKeyInfo): Promise<void> {
+  if (busyId.value) return;
+  busyId.value = key.id;
   error.value = '';
-  dialog.value = { existing: key };
+  try {
+    const existing = await shell.lanGetKey(key.id);
+    if (lan.keys.some((entry) => entry.id === existing.id)) {
+      dialog.value = { existing };
+    }
+  } catch (e) {
+    error.value = '读取密钥失败：' + errorText(e);
+  } finally {
+    busyId.value = null;
+  }
 }
 
-function removeKey(key: LanAccessKey): void {
+function removeKey(key: LanKeyInfo): void {
   error.value = '';
   pendingRemove.value = key;
 }
@@ -69,7 +80,7 @@ function formatDate(ms: number): string {
   <section class="keys">
     <div class="keys-head">
       <h3 class="section-title">连接密钥</h3>
-      <button class="create-btn" @click="openCreate">创建密钥</button>
+      <button class="create-btn" :disabled="!!busyId" @click="openCreate">创建密钥</button>
     </div>
 
     <p v-if="error" class="error">{{ error }}</p>
@@ -89,10 +100,10 @@ function formatDate(ms: number): string {
           </div>
         </div>
         <div class="row-actions">
-          <button class="icon-btn" title="显示二维码" @click="openView(key)">
+          <button class="icon-btn" title="显示二维码" :disabled="!!busyId" @click="openView(key)">
             <Icon name="qrcode" :size="15" />
           </button>
-          <button class="icon-btn" title="删除密钥" :disabled="busyId !== null" @click="removeKey(key)">
+          <button class="icon-btn" title="删除密钥" :disabled="!!busyId" @click="removeKey(key)">
             <Icon name="trash" :size="13" />
           </button>
         </div>

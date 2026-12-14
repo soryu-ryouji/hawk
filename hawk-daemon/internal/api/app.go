@@ -178,7 +178,7 @@ func (s *Server) handleAppSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
 		return
 	}
-	key, ok := s.Auth.Keys.Resolve(s.Auth.Identity.LibraryID, strings.TrimSpace(body.AccessKey))
+	key, ok := s.Auth.Keys.Resolve(strings.TrimSpace(body.AccessKey))
 	if !ok {
 		writeError(w, http.StatusUnauthorized, CodeUnauthorized, "访问密钥无效")
 		return

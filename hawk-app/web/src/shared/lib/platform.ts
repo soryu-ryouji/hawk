@@ -19,6 +19,10 @@ export const fileManagerName = platform === 'darwin' ? 'Finder' : platform === '
 /** 「在 xxx 中显示」菜单/提示文案 */
 export const showInFileManagerLabel = `在${fileManagerName}中显示`;
 
+async function unavailableLanAdmin(): Promise<never> {
+  throw new Error('请在桌面端管理本机连接密钥和局域网设置');
+}
+
 /** 浏览器端 no-op 壳：每个方法返回类型化空值，语义同「能力不存在」 */
 const noopShell: NonNullable<Window['hawkShell']> = {
   platform,
@@ -72,10 +76,13 @@ const noopShell: NonNullable<Window['hawkShell']> = {
     name: '',
     library_name: '',
     keys: [],
-    peer_keys: [],
     active: false,
     peer_active: false,
   }),
+  lanSaveSettings: unavailableLanAdmin,
+  lanCreateKey: unavailableLanAdmin,
+  lanGetKey: unavailableLanAdmin,
+  lanDeleteKey: unavailableLanAdmin,
   lanDiscover: async () => ({ peers: [] }),
   lanPair: async () => ({ api_base: '', credential: '', label: '', remote: false, kind: 'local' }),
   lanConnect: async () => ({ api_base: '', credential: '', label: '', remote: false, kind: 'local' }),

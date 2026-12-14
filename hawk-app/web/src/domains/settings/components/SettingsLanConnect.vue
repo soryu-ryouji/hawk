@@ -3,14 +3,12 @@
 // 局域网访问统一可读写；token 由主进程保存，本组件只见设备展示信息。
 import { computed, onMounted, ref, watch } from 'vue';
 import { useLanStore } from '@/domains/lan';
-import { useLanSettingsStore } from '../lanSettings';
 import { ipcMessage, useConnectionLabel } from '@/shared/connection';
 import { shell } from '@/shared/lib/platform';
 import Icon from '@/shared/ui/Icon.vue';
 import type { LanPeer } from '@/shared/types';
 
 const store = useLanStore();
-const lanSettings = useLanSettingsStore();
 const connection = useConnectionLabel();
 const savedMessage = ref<string | null>(null);
 const url = ref('');
@@ -25,8 +23,8 @@ const currentPeer = computed(() => store.saved.find((peer) => peer.id === connec
 const visibleDiscovered = computed(() =>
   store.discovered.filter((peer) => {
     const current = connection.isLan.value && peer.id === connection.peerId.value;
-    // 本机密钥由本地管理员的「连接密钥」面板加载，远程浏览只看已保存的连接。
-    const paired = store.saved.some((saved) => saved.id === peer.id) || (!isLanConnected.value && lanSettings.peerKeys.some((key) => key.peer_id === peer.id));
+    // 入站授权只允许对方访问本机。是否已能连到对方，以本机保存的出站连接为准。
+    const paired = store.saved.some((saved) => saved.id === peer.id);
     return !current && !paired;
   }),
 );

@@ -7,167 +7,12 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/library"
 )
-
-// KeyEntry 是一把局域网访问密钥（明文存于 keys.json，供管理面展示二维码/复制）。
-// 局域网访问一律可读可写，权限只有“能否管理 daemon”这一层，由 admin 凭证独占。
-type KeyEntry struct {
-	ID        string `json:"id"`
-	LibraryID string `json:"library_id"`
-	Label     string `json:"label"`
-	Hash      string `json:"hash"`
-	// Secret 是密钥明文，仅供本机 admin 管理面展示二维码/复制；校验仍走 Hash。
-	Secret      string `json:"secret,omitempty"`
-	CreatedAtMS int64  `json:"created_at_ms"`
-	PeerID      string `json:"peer_id,omitempty"`
-	LibraryName string `json:"library_name,omitempty"`
-	URL         string `json:"url,omitempty"`
-}
-
-// KeyStore 持久化 keys.json；保存明文与 sha256 验证子（明文仅供本机 admin 管理面）。
-type KeyStore struct {
-	file string
-
-	mu      sync.Mutex
-	entries []KeyEntry
-}
-
-func OpenKeyStore(dir string) (*KeyStore, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("身份目录创建失败 %s: %w", dir, err)
-	}
-	file := filepath.Join(dir, "keys.json")
-	store := &KeyStore{file: file}
-	data, err := os.ReadFile(file)
-	if err == nil {
-		_ = json.Unmarshal(data, &store.entries)
-	}
-	return store, nil
-}
-
-func (s *KeyStore) List(libraryID string) []KeyEntry {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]KeyEntry, 0)
-	for _, entry := range s.entries {
-		if entry.LibraryID == libraryID {
-			out = append(out, entry)
-		}
-	}
-	return out
-}
-
-func (s *KeyStore) Get(id string) (KeyEntry, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, entry := range s.entries {
-		if entry.ID == id {
-			return entry, true
-		}
-	}
-	return KeyEntry{}, false
-}
-
-// Create 签发一把局域网访问密钥；custom 为空时自动生成。返回条目与明文。
-func (s *KeyStore) Create(libraryID, label, custom, peerID, libraryName, rawURL string) (KeyEntry, string, error) {
-	key := strings.TrimSpace(custom)
-	if key == "" {
-		key = GenerateKey()
-	} else if len([]rune(key)) < 12 {
-		return KeyEntry{}, "", fmt.Errorf("自定义密钥至少 12 个字符")
-	}
-	hash := HashKey(key)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, entry := range s.entries {
-		if entry.Hash == hash {
-			return KeyEntry{}, "", fmt.Errorf("该密钥与现有密钥重复")
-		}
-	}
-	entry := KeyEntry{
-		ID:          "k_" + randomHex(8),
-		LibraryID:   libraryID,
-		Label:       strings.TrimSpace(label),
-		Hash:        hash,
-		Secret:      key,
-		CreatedAtMS: time.Now().UnixMilli(),
-		PeerID:      strings.TrimSpace(peerID),
-		LibraryName: strings.TrimSpace(libraryName),
-		URL:         strings.TrimSpace(rawURL),
-	}
-	s.entries = append(s.entries, entry)
-	if err := s.saveLocked(); err != nil {
-		return KeyEntry{}, "", err
-	}
-	return entry, key, nil
-}
-
-func (s *KeyStore) Remove(id string) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.entries {
-		if s.entries[i].ID == id {
-			s.entries = append(s.entries[:i], s.entries[i+1:]...)
-			if err := s.saveLocked(); err != nil {
-				return false, err
-			}
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// Resolve 用密钥明文验证并返回条目。libraryID 为空表示不限库。
-func (s *KeyStore) Resolve(libraryID, credential string) (KeyEntry, bool) {
-	hash := HashKey(credential)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, entry := range s.entries {
-		if libraryID != "" && entry.LibraryID != libraryID {
-			continue
-		}
-		if subtle.ConstantTimeCompare([]byte(entry.Hash), []byte(hash)) == 1 {
-			return entry, true
-		}
-	}
-	return KeyEntry{}, false
-}
-
-func (s *KeyStore) saveLocked() error {
-	data, err := json.MarshalIndent(s.entries, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := s.file + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return fmt.Errorf("访问密钥写入失败: %w", err)
-	}
-	if err := os.Rename(tmp, s.file); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("访问密钥替换失败: %w", err)
-	}
-	return nil
-}
-
-// HashKey 返回 sha256 十六进制。
-func HashKey(key string) string {
-	sum := sha256.Sum256([]byte(key))
-	return hex.EncodeToString(sum[:])
-}
-
-// GenerateKey 生成 hk- 前缀的 256 位随机密钥。
-func GenerateKey() string {
-	return "hk-" + randomHex(32)
-}
 
 func randomHex(nBytes int) string {
 	buf := make([]byte, nBytes)
@@ -297,7 +142,7 @@ type Service struct {
 }
 
 func NewService(adminToken, identityDir string, identity Identity) (*Service, error) {
-	keys, err := OpenKeyStore(identityDir)
+	keys, err := OpenKeyStore(identityDir, identity.LibraryID)
 	if err != nil {
 		return nil, err
 	}
@@ -320,7 +165,7 @@ func (s *Service) ResolveCredential(credential string, channel library.Channel) 
 	if channel == library.ChannelLoopback && subtle.ConstantTimeCompare([]byte(credential), []byte(s.AdminToken)) == 1 {
 		return AccessContext{Principal: PrincipalProcessAdmin, Role: library.RoleAdmin, Channel: channel}, true
 	}
-	if key, ok := s.Keys.Resolve(s.Identity.LibraryID, credential); ok {
+	if key, ok := s.Keys.Resolve(credential); ok {
 		return AccessContext{Principal: PrincipalAccessKey, KeyID: key.ID, Role: library.RoleEditor, Channel: channel}, true
 	}
 	return AccessContext{}, false
@@ -333,7 +178,7 @@ func (s *Service) ResolveWebSession(token string) (AccessContext, bool) {
 		return AccessContext{}, false
 	}
 	key, ok := s.Keys.Get(keyID)
-	if !ok || key.LibraryID != s.Identity.LibraryID {
+	if !ok {
 		s.Sessions.Delete(token)
 		return AccessContext{}, false
 	}

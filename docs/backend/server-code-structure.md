@@ -76,7 +76,8 @@ main.go（CLI / 启动 / 信号）
 
 | 文件 | 职责 |
 | ---- | ---- |
-| `internal/auth/auth.go` | AccessKey（`keys.json`，存明文 + sha256 验证子；明文仅 admin 管理面读取）、Web Session、角色/通道能力交集、本机身份 |
+| `internal/auth/keys.go` | 按素材库管理 AccessKey，负责签发、元数据列表、单把读取、验证和撤销（`keys.json`） |
+| `internal/auth/auth.go` | Web Session、角色与通道能力交集、本机身份 |
 
 ## 关键流程
 

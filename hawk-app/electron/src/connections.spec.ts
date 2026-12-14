@@ -208,3 +208,26 @@ describe('局域网连接恢复', () => {
     expect(env.profiles[0].peer_key).toBe('hk_new');
   });
 });
+
+describe('本机局域网密钥', () => {
+  it('密钥管理固定使用本机管理员，不向当前浏览的远端发送密钥', async () => {
+    vi.useFakeTimers();
+    seedTarget();
+    env.startedConn = { address: 'http://127.0.0.1:27371', admin_token: 'local-admin' };
+    fetchMock.mockResolvedValue(response({ role: 'editor', channel: 'lan_peer', has_library: true }));
+    await connections.lanConnect('peer');
+    expect(connections.currentDescriptor()?.kind).toBe('lan');
+    fetchMock.mockClear();
+    await connections.lanCreateKey({ label: '测试' });
+    await connections.lanGetKey('k_test');
+    await connections.lanDeleteKey('k_test');
+    await connections.lanSaveSettings({ enabled: false, port: 27372, peer_port: 27375 });
+    const base = env.startedConn.address + '/api/v1/app/lan';
+    expect(fetchMock.mock.calls.map(([url, opts]) => [url, opts.method, opts.headers.Authorization])).toEqual([
+      [base + '/device-keys', 'POST', 'Bearer local-admin'],
+      [base + '/device-keys/k_test', 'GET', 'Bearer local-admin'],
+      [base + '/device-keys/k_test', 'DELETE', 'Bearer local-admin'],
+      [base, 'PUT', 'Bearer local-admin'],
+    ]);
+  });
+});

@@ -1,6 +1,7 @@
 // 连接编排：本地库 + 局域网直连（纯 HTTP）。
 // 桌面端与插件共享同一个当前目标，局域网请求直达目标 daemon。
 import os from 'node:os';
+import type { components } from '../../web/src/shared/api/schema';
 import { discoverLanPeers, lanAddresses } from './lan';
 import { getStartedConn } from './server';
 import { getMainWindow } from './window';
@@ -21,6 +22,8 @@ import {
   type ConnectionNotice,
   type ConnectionState,
   type LanAccessKey,
+  type LanKeyRequest,
+  type PutLanBody,
   type LanClient,
   type LanPairRequest,
   type LanPeer,
@@ -163,6 +166,24 @@ export async function lanGetSettings(): Promise<LanSettings> {
   return daemonCall<LanSettings>('GET', '/api/v1/app/lan');
 }
 
+export function lanSaveSettings(body: PutLanBody): Promise<LanSettings> {
+  return daemonCall<LanSettings>('PUT', '/api/v1/app/lan', body);
+}
+
+const deviceKeysPath = '/api/v1/app/lan/device-keys';
+
+export function lanCreateKey(body: LanKeyRequest): Promise<LanAccessKey> {
+  return daemonCall<LanAccessKey>('POST', deviceKeysPath, body);
+}
+
+export function lanGetKey(id: string): Promise<LanAccessKey> {
+  return daemonCall<LanAccessKey>('GET', deviceKeysPath + '/' + encodeURIComponent(id));
+}
+
+export async function lanDeleteKey(id: string): Promise<void> {
+  await daemonCall('DELETE', deviceKeysPath + '/' + encodeURIComponent(id));
+}
+
 export async function lanDiscover(): Promise<{ peers: LanPeer[] }> {
   // 无本地库时不会启动 daemon；发现与直连都必须仍然可用。
   if (!getStartedConn()) {
@@ -195,33 +216,18 @@ export async function lanSpeedTest(): Promise<{ latency_ms: number }> {
   return { latency_ms: samples[Math.floor(samples.length / 2)] };
 }
 
-interface ReversePeerProfile {
-  peer_id: string;
-  name: string;
-  library_name: string;
-  urls: string[];
-  peer_key: string;
-  target_library_id: string;
-}
-
-interface LanPairedPeer {
-  id: string;
-  name: string;
-  library_name: string;
-  url: string;
-  peer_key: string;
-  target_library_id: string;
-}
+type ReversePeerProfile = components['schemas']['LanReversePeerDto'];
+type LanPairedPeer = components['schemas']['LanPairedPeerDto'];
 
 async function addReversePeerKey(target: LanPeer): Promise<{ keyId: string; profile: ReversePeerProfile }> {
-  const key = await daemonCall<LanAccessKey>('POST', '/api/v1/app/lan/device-keys', {
+  const key = await lanCreateKey({
     label: target.name,
     peer_id: target.id,
     library_name: target.library_name,
     url: target.url,
   });
   try {
-    const settings = await daemonCall<LanSettings>('GET', '/api/v1/app/lan');
+    const settings = await lanGetSettings();
     return {
       keyId: key.id,
       profile: {
@@ -234,13 +240,9 @@ async function addReversePeerKey(target: LanPeer): Promise<{ keyId: string; prof
       },
     };
   } catch (error) {
-    await removeReversePeerKey(key.id).catch(() => {});
+    await lanDeleteKey(key.id).catch(() => {});
     throw error;
   }
-}
-
-async function removeReversePeerKey(keyId: string): Promise<void> {
-  await daemonCall('DELETE', '/api/v1/app/lan/device-keys/' + encodeURIComponent(keyId));
 }
 
 export async function lanPairRequests(): Promise<{ requests: LanPairRequest[] }> {
@@ -357,7 +359,7 @@ export async function lanPair(input: { peer: LanPeer }): Promise<ConnectionDescr
     throw new Error('等待对方确认超时，请重新发起配对');
   } finally {
     if (!approved && reverse) {
-      await removeReversePeerKey(reverse.keyId).catch(() => {});
+      await lanDeleteKey(reverse.keyId).catch(() => {});
     }
   }
 }

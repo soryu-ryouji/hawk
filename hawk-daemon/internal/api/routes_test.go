@@ -9,12 +9,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/auth"
 )
 
 func TestRouteBoundaries(t *testing.T) {
 	local, lib, admin := setupAPI(t)
 	lan := NewLANSupervisor(local)
-	_, key, err := local.Auth.Keys.Create(lib.LibraryKey(), "browser", "", "", "", "")
+	entry, err := local.Auth.Keys.Create(auth.KeyRequest{Label: "browser"})
+	key := entry.Secret
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +68,8 @@ func TestRouteBoundaries(t *testing.T) {
 
 func TestWebSessionLifecycle(t *testing.T) {
 	local, lib, _ := setupAPI(t)
-	key, secret, err := local.Auth.Keys.Create(lib.LibraryKey(), "browser", "", "", "", "")
+	key, err := local.Auth.Keys.Create(auth.KeyRequest{Label: "browser"})
+	secret := key.Secret
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +134,7 @@ func TestPairExpiry(t *testing.T) {
 	peer.LAN = lan
 	handler := peer.Handler()
 	for _, state := range []string{"pending", "approved", "denied"} {
-		lan.pairs["id"] = &pairTicket{ID: "id", State: state, AccessKey: "secret", ExpiresAt: time.Now().Add(-time.Second)}
+		lan.pairs["id"] = &pairTicket{ID: "id", State: state, KeyID: "key", ExpiresAt: time.Now().Add(-time.Second)}
 		r := httptest.NewRequest("GET", "/api/v1/app/lan/pair-requests/id", nil)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
@@ -142,7 +146,7 @@ func TestPairExpiry(t *testing.T) {
 
 func TestWebLogoutStopsExistingEventStream(t *testing.T) {
 	local, lib, _ := setupAPI(t)
-	key, _, err := local.Auth.Keys.Create(lib.LibraryKey(), "browser", "", "", "", "")
+	key, err := local.Auth.Keys.Create(auth.KeyRequest{Label: "browser"})
 	if err != nil {
 		t.Fatal(err)
 	}

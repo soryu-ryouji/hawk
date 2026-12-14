@@ -44,19 +44,8 @@ function onMaskUp(e: PointerEvent): void {
   downOnMask = false;
 }
 
-const secretValid = computed(() => secret.value.trim().length >= 12);
+const secretValid = computed(() => !secret.value.trim() || [...secret.value.trim()].length >= 12);
 const canCreate = computed(() => name.value.trim().length > 0 && secretValid.value && !busy.value);
-
-function randomSecret(): string {
-  const bytes = new Uint8Array(32);
-  crypto.getRandomValues(bytes);
-  return 'hk-' + [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-function generateSecret(): void {
-  secret.value = randomSecret();
-  error.value = '';
-}
 
 async function create(): Promise<void> {
   if (!canCreate.value) {
@@ -70,6 +59,7 @@ async function create(): Promise<void> {
       error.value = lan.error ?? '创建密钥失败';
       return;
     }
+    secret.value = '';
     result.value = key;
   } finally {
     busy.value = false;
@@ -83,10 +73,6 @@ async function renderQr(): Promise<void> {
   }
   qrDataUrl.value = '';
   qrError.value = '';
-  if (!key.access_key) {
-    qrError.value = '该密钥创建于旧版本，明文不可恢复；删除后重新创建即可显示二维码。';
-    return;
-  }
   if (props.urls.length === 0) {
     qrError.value = '未检测到局域网地址；请确认本机已连接网络。';
     return;
@@ -177,14 +163,9 @@ useEventListener(
           </div>
           <div class="key-field">
             <label class="key-label" for="lan-key-secret">密钥</label>
-            <div class="secret-row">
-              <input id="lan-key-secret" v-model="secret" type="text" autocomplete="off" spellcheck="false" placeholder="至少 12 个字符" @pointerdown.stop />
-              <button class="dice-btn" type="button" title="随机生成密钥" @click="generateSecret">
-                <Icon name="dice" :size="16" />
-              </button>
-            </div>
+            <input id="lan-key-secret" v-model="secret" type="text" autocomplete="off" spellcheck="false" placeholder="留空自动生成" @pointerdown.stop />
           </div>
-          <p class="key-hint">自定义密钥至少 12 个字符；点右侧筛子按钮随机生成。</p>
+          <p class="key-hint">确认时自动生成随机密钥，也可以输入至少 12 个字符的自定义密钥。</p>
           <p v-if="error" class="key-error">{{ error }}</p>
         </div>
 
@@ -195,8 +176,8 @@ useEventListener(
             <div v-else class="qr-placeholder">{{ qrError || '正在生成二维码…' }}</div>
           </div>
           <div class="secret-line">
-            <code class="secret-value">{{ result.access_key || '明文不可恢复' }}</code>
-            <button v-if="result.access_key" class="copy-btn" title="复制密钥" @click="copyKey">
+            <code class="secret-value">{{ result.access_key }}</code>
+            <button class="copy-btn" title="复制密钥" @click="copyKey">
               <Icon name="copy" :size="14" />
             </button>
           </div>
@@ -288,16 +269,6 @@ useEventListener(
   outline: 1px solid var(--accent);
   outline-offset: -1px;
 }
-.secret-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.secret-row input {
-  flex: 1;
-  min-width: 0;
-}
-.dice-btn,
 .copy-btn {
   display: inline-flex;
   align-items: center;

@@ -72,15 +72,6 @@ export const api = {
       body: { access_key: accessKey },
     }),
   deleteAppSession: () => request<void>('DELETE', '/api/v1/app/session'),
-  /** 保存 [web] 配置并热重绑监听（失败 daemon 侧自动回滚并返回错误） */
-  saveAppLan: (body: components['schemas']['PutLanBody']) => request<components['schemas']['LanSettingsDto']>('PUT', '/api/v1/app/lan', { body }),
-  /** 目标端待确认的自动配对请求（本机 admin 设置面板轮询） */
-  appLanPairRequests: () => request<components['schemas']['LanPairRequestsDto']>('GET', '/api/v1/app/lan/pair-requests'),
-  appLanClients: () => request<components['schemas']['LanClientsDto']>('GET', '/api/v1/app/lan/clients'),
-  createLanDeviceKey: (body: components['schemas']['LanDeviceKeyCreateBody']) =>
-    request<components['schemas']['LanAccessKeyDto']>('POST', '/api/v1/app/lan/device-keys', { body }),
-  deleteLanDeviceKey: (keyId: string) =>
-    request<components['schemas']['LanDeviceKeyDeletedDto']>('DELETE', '/api/v1/app/lan/device-keys/' + encodeURIComponent(keyId)),
   libraryInfo: () => request<LibraryInfo>('GET', '/api/v1/library/info'),
   /** 改库显示名（写库内 config.toml 的 name，daemon 热更并广播 library.updated 事件）；返回更新后的库信息 */
   libraryRename: (name: string) => request<LibraryInfo>('PATCH', '/api/v1/library/info', { body: { name } }),

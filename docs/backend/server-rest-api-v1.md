@@ -21,7 +21,7 @@
 }
 ```
 
-错误码：`INVALID_PARAM`、`ITEM_NOT_FOUND`、`FOLDER_NOT_FOUND`、`FILE_EXISTS`、`UNSUPPORTED_FORMAT`、`CATEGORY_NOT_FOUND`、`CATEGORY_EXISTS`、`TAG_NOT_FOUND`、`INTERNAL`、`READ_ONLY`（凭证能力不足，403）、`UNAUTHORIZED`（token 缺失或无效，401）、`NOT_READY`（初始索引构建中，503；唯一放行端点为 `app/startup`）、`LOCKED`（未解锁锁覆盖，403）、`THROTTLED`（解锁失败冷却，429）
+错误码：`INVALID_PARAM`、`ITEM_NOT_FOUND`、`KEY_NOT_FOUND`（当前库中找不到该密钥，404）、`FOLDER_NOT_FOUND`、`FILE_EXISTS`、`UNSUPPORTED_FORMAT`、`CATEGORY_NOT_FOUND`、`CATEGORY_EXISTS`、`TAG_NOT_FOUND`、`INTERNAL`、`READ_ONLY`（凭证能力不足，403）、`UNAUTHORIZED`（token 缺失或无效，401）、`NOT_READY`（初始索引构建中，503；唯一放行端点为 `app/startup`）、`LOCKED`（未解锁锁覆盖，403）、`THROTTLED`（解锁失败冷却，429）
 
 ### ID 规范
 
@@ -52,7 +52,8 @@
 | PUT  | `/api/v1/app/lan` | 写回 `[web]` 配置并热重绑局域网监听（admin 限定，失败自动回滚） |
 | GET  | `/api/v1/app/lan/peers` | 探测同网段可配对的 hawk-app（admin 限定） |
 | GET  | `/api/v1/app/lan/clients` | 目标端查看当前活跃的 hawk-app 直连设备（admin 限定） |
-| POST | /api/v1/app/lan/device-keys | 创建一把设备访问密钥（admin；不触碰网站密钥/开关） |
+| POST | /api/v1/app/lan/device-keys | 签发当前素材库的访问密钥（admin） |
+| GET | /api/v1/app/lan/device-keys/{key_id} | 按需读取单把密钥（admin） |
 | DELETE | /api/v1/app/lan/device-keys/{key_id} | 删除设备密钥并撤销共享（admin） |
 | POST | `/api/v1/app/lan/pair-requests` | 源端发起双向配对请求（免 Bearer，仅直连端口） |
 | GET  | `/api/v1/app/lan/pair-requests` | 目标端待确认配对请求列表（admin 限定） |
@@ -185,7 +186,7 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
 
 `GET /api/v1/app/lan`
 
-读取局域网配置与监听状态。**仅 admin 可用**；响应里的密钥列表返回完整明文，供设置面板展示二维码或复制。
+仅本机 admin 可读取局域网配置与监听状态。Web 与 Peer 共用当前素材库的 `keys` 列表，其中只包含元数据。
 
 #### 响应
 
@@ -201,9 +202,8 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
     "name": "studio-mac",
     "library_name": "我的素材库",
     "keys": [
-      { "id": "key_a1b2", "label": "我的手机", "access_key": "hk-...", "created_at_ms": 1760000000000 }
+      { "id": "k_a1b2", "label": "我的手机", "created_at_ms": 1760000000000 }
     ],
-    "peer_keys": [ /* 与 keys 同源 */ ],
     "active": true,
     "peer_active": true,
     "peer_error": null
@@ -222,7 +222,7 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
 #### 请求
 
 ```json
-{ "enabled": true, "port": 27372, "peer_port": 27375, "keys": [], "peer_keys": [] }
+{ "enabled": true, "port": 27372, "peer_port": 27375 }
 ```
 
 校验：端口 1–65535 且不能相同；`enabled=true` 前至少存在一把访问密钥。
@@ -234,13 +234,15 @@ daemon 常驻 UDP 发现响应器（`0.0.0.0:27374`，广播），Peer 端口就
 - `GET /api/v1/app/lan/connection-info`：Peer 端口免鉴权公开信息 `{protocol:3,peer_id,name,library_name,peer_port,target_library_id}`。
 - `GET /api/v1/app/lan/peers`：admin 发起 UDP probe，返回同网段设备列表。
 - `POST /api/v1/app/lan/pair-requests`：源端创建配对请求；可携带 `reverse`（本机 peer_id/name/library_name/urls/peer_key/target_library_id），请求 id 随机，创建 90 秒后统一返回 `expired`，包括已批准和已拒绝的请求。
-- `GET /api/v1/app/lan/pair-requests`：目标端 admin 查看待确认列表。
-- `GET /api/v1/app/lan/pair-requests/{id}`：源端轮询结果，`protocol=3`；批准后返回目标 `access_key`、`peer_id`、`name`、`library_name`。
+- `GET /api/v1/app/lan/pair-requests` 供目标端 admin 查看待确认列表，省略回连密钥。
+- `GET /api/v1/app/lan/pair-requests/{id}` 供源端轮询结果。批准后返回目标 `access_key`、`peer_id`、`name`、`library_name`（`protocol=3`）。密钥已撤销时返回 `expired`。
 - `POST /api/v1/app/lan/pair-requests/{id}/decision`：目标端批准/拒绝（`{allow: bool}`）；批准时创建专用 AccessKey（统一可读写），双向请求返回 `peer`（源端回连 profile），单向请求 `peer=null`。
 - `GET /api/v1/app/lan/clients`：admin 查看当前活跃直连设备（key_id/label/last_seen_ms/online/peer_id/library_name/url），30 秒窗口内视为在线。
-- `POST/DELETE /api/v1/app/lan/device-keys`：访问密钥的独立管理面；创建体 `{label, access_key?}`（`access_key` 留空自动生成，自定义至少 12 字符），创建与列表都返回完整明文（admin 限定）。
+- 本机 admin 使用 `POST /api/v1/app/lan/device-keys` 创建密钥，请求体为 `{label, access_key?}`。留空由 daemon 随机生成，自定义值至少 12 个字符。
+- 本机 admin 使用 `GET /api/v1/app/lan/device-keys/{key_id}` 查看指定密钥。创建和查看都只返回一把密钥的元数据与 `access_key`，响应带 `Cache-Control: no-store`。
+- 本机 admin 使用 `DELETE /api/v1/app/lan/device-keys/{key_id}` 撤销访问。查看或删除不存在或属于其他素材库的密钥均返回 404 `KEY_NOT_FOUND`。
 
-密钥创建/删除广播 SSE `lan.access.changed`；客户端重拉 `app/lan`。
+网站开关启用时，撤销最后一把密钥会暂停网站监听，手动创建或配对签发新密钥会恢复监听。daemon 更新监听状态后广播 SSE `lan.access.changed`，客户端重新读取 `app/lan`。
 
 ## library
 

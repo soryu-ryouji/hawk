@@ -1,18 +1,12 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
-import { api } from '@/shared/api/endpoints';
+import type { components } from '@/shared/api/schema';
 import { errorText } from '@/shared/lib/storeUtil';
 import { shell } from '@/shared/lib/platform';
 
-export interface LanAccessKey {
-  id: string;
-  label: string;
-  access_key: string;
-  created_at_ms: number;
-  peer_id?: string | null;
-  library_name?: string | null;
-  url?: string | null;
-}
+export type LanAccessKey = components['schemas']['LanAccessKeyDto'];
+export type LanKeyInfo = components['schemas']['LanKeyInfo'];
+type LanSettings = components['schemas']['LanSettingsDto'];
 
 export const useLanSettingsStore = defineStore('lanSettings', () => {
   const loaded = ref(false);
@@ -22,8 +16,7 @@ export const useLanSettingsStore = defineStore('lanSettings', () => {
   const enabled = ref(false);
   const port = ref('27372');
   const peerPort = ref('27375');
-  const keys = ref<LanAccessKey[]>([]);
-  const peerKeys = ref<LanAccessKey[]>([]);
+  const keys = ref<LanKeyInfo[]>([]);
   const active = ref(false);
   const peerActive = ref(false);
   const peerError = ref<string | null>(null);
@@ -37,53 +30,66 @@ export const useLanSettingsStore = defineStore('lanSettings', () => {
     return /^\d+$/.test(value.trim()) && Number(value) >= 1 && Number(value) <= 65535;
   }
 
-  function apply(dto: {
-    enabled: boolean;
-    port: number;
-    peer_port: number;
-    keys: LanAccessKey[];
-    peer_keys: LanAccessKey[];
-    active: boolean;
-    peer_active: boolean;
-    peer_error?: string | null;
-    target_library_id: string;
-  }): void {
-    enabled.value = dto.enabled;
-    port.value = String(dto.port);
-    peerPort.value = String(dto.peer_port);
-    keys.value = dto.keys.map((key) => ({ ...key }));
-    // LAN Web 与原生 Peer 已统一为同一 AccessKey；peer_keys 仅为旧 DTO 字段。
-    peerKeys.value = dto.keys.map((key) => ({ ...key }));
+  function apply(dto: LanSettings, keepForm = false): void {
+    if (!keepForm) {
+      enabled.value = dto.enabled;
+      port.value = String(dto.port);
+      peerPort.value = String(dto.peer_port);
+    }
+    keys.value = dto.keys;
     active.value = dto.active;
     peerActive.value = dto.peer_active;
     peerError.value = dto.peer_error ?? null;
     targetLibraryId.value = dto.target_library_id;
   }
 
-  async function load(force = false): Promise<void> {
-    if (loaded.value && !force) {
-      return;
+  // 三个设置面板会同时挂载，共享一次读取。切库或收到更新时作废旧请求。
+  let pending: Promise<void> | null = null;
+
+  function invalidate() {
+    pending = null;
+    loaded.value = false;
+    loading.value = false;
+    keys.value = [];
+    targetLibraryId.value = '';
+  }
+
+  function load(force = false): Promise<void> {
+    if (!force) {
+      if (pending) return pending;
+      if (loaded.value) return Promise.resolve();
     }
     loading.value = true;
     error.value = null;
-    try {
-      // 本机管理面必须走 Loopback IPC；远程浏览时当前 API 属于对端，不能用来读取本机 LAN 配置。
-      apply(await shell.lanGetSettings());
-      loaded.value = true;
-    } catch (e) {
-      error.value = `读取设置失败：${errorText(e)}`;
-    } finally {
-      loading.value = false;
-    }
+    const request = shell
+      .lanGetSettings()
+      .then((dto) => {
+        if (pending !== request) return;
+        // 密钥变更不覆盖用户正在编辑的网站开关和端口。
+        apply(dto, loaded.value && dto.target_library_id === targetLibraryId.value);
+        loaded.value = true;
+      })
+      .catch((e) => {
+        if (pending === request) error.value = `读取设置失败：${errorText(e)}`;
+      })
+      .finally(() => {
+        if (pending === request) {
+          pending = null;
+          loading.value = false;
+        }
+      });
+    pending = request;
+    return request;
   }
 
-  /** 设备访问密钥走独立端点，和网站访问密钥/网站开关完全解耦。accessKey 为空时由 daemon 自动生成。 */
+  /** 签发与配对共用同一个注册表。明文只交给弹窗，列表仅缓存元数据。 */
   async function addDeviceKey(label: string, accessKey = ''): Promise<LanAccessKey | null> {
     error.value = null;
     try {
-      const key = await api.createLanDeviceKey(accessKey ? { label, access_key: accessKey } : { label });
-      peerKeys.value.unshift(key);
-      keys.value.unshift(key);
+      const key = await shell.lanCreateKey(accessKey ? { label, access_key: accessKey } : { label });
+      const { access_key: _secret, ...info } = key;
+      // 签发会同时广播 lan.access.changed，事件可能早于创建响应。
+      keys.value = [info, ...keys.value.filter((entry) => entry.id !== info.id)];
       return key;
     } catch (e) {
       error.value = '创建设备密钥失败：' + errorText(e);
@@ -94,10 +100,8 @@ export const useLanSettingsStore = defineStore('lanSettings', () => {
   async function removeDeviceKey(id: string): Promise<boolean> {
     error.value = null;
     try {
-      await api.deleteLanDeviceKey(id);
-      // LAN Web / 原生 Peer / 远程设置共用同一 AccessKey 注册表，本地两个视图同步移除。
+      await shell.lanDeleteKey(id);
       keys.value = keys.value.filter((key) => key.id !== id);
-      peerKeys.value = peerKeys.value.filter((key) => key.id !== id);
       return true;
     } catch (e) {
       error.value = '删除设备密钥失败：' + errorText(e);
@@ -117,25 +121,14 @@ export const useLanSettingsStore = defineStore('lanSettings', () => {
       error.value = '网站端口与 hawk-app 直连端口不能相同';
       return false;
     }
-    // 首次启用：先在服务端创建一把访问密钥，监听器才会真正启动。
-    if (enabled.value && keys.value.length === 0) {
-      const created = await addDeviceKey('局域网访问');
-      if (!created) {
-        return false;
-      }
-    }
     saving.value = true;
     error.value = null;
     try {
-      apply(
-        await api.saveAppLan({
-          enabled: enabled.value,
-          port: Number(port.value.trim()),
-          peer_port: Number(peerPort.value.trim()),
-          keys: [],
-          peer_keys: [],
-        }),
-      );
+      const body = { enabled: enabled.value, port: Number(port.value), peer_port: Number(peerPort.value) };
+      if (body.enabled && keys.value.length === 0 && !(await addDeviceKey('局域网访问'))) {
+        return false;
+      }
+      apply(await shell.lanSaveSettings(body));
       loaded.value = true;
       return true;
     } catch (e) {
@@ -155,7 +148,6 @@ export const useLanSettingsStore = defineStore('lanSettings', () => {
     port,
     peerPort,
     keys,
-    peerKeys,
     active,
     peerActive,
     peerError,
@@ -164,6 +156,7 @@ export const useLanSettingsStore = defineStore('lanSettings', () => {
     peerPortValid,
     PORT_ERROR,
     load,
+    invalidate,
     addDeviceKey,
     removeDeviceKey,
     save,

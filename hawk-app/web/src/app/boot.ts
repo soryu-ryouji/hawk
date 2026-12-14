@@ -56,6 +56,7 @@ export function useBoot() {
     const taxonomy = useTaxonomyStore();
     const preview = usePreviewStore();
     const lanSettings = useLanSettingsStore();
+    lanSettings.invalidate();
     try {
       // 换库/断开远程/应用设置重启复用本入口：先清上一库的预览/编辑浮层会话状态（跨 store 会话
       // 清理由装配层编排，store 之间不互相调用初始化逻辑），再按连接形态分流

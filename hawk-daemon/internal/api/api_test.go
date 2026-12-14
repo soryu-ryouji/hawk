@@ -262,14 +262,40 @@ func TestLanKeySessionAndPeer(t *testing.T) {
 	lan := NewLANSupervisor(server)
 	lib.OnWebChanged = lan.Rebind
 
-	// 管理面列表返回完整明文，供设置面板随时展示二维码/复制。
+	// 设置只提供元数据，只有本机管理员按 ID 查看时才能拿到明文。
 	status, envelope = request(t, local.URL, http.MethodGet, "/api/v1/app/lan", token, nil)
 	if status != 200 {
 		t.Fatalf("lan settings status=%d body=%v", status, envelope)
 	}
 	keys := envelope["data"].(map[string]any)["keys"].([]any)
-	if len(keys) != 1 || keys[0].(map[string]any)["access_key"] != secret {
-		t.Fatalf("密钥列表应返回完整明文: %v", keys)
+	if len(keys) != 1 || keys[0].(map[string]any)["id"] != keyData["id"] {
+		t.Fatalf("设备密钥元数据不匹配: %v", keys)
+	}
+	if bytes.Contains(mustJSON(t, envelope), []byte(secret)) || bytes.Contains(mustJSON(t, envelope), []byte("peer_keys")) {
+		t.Fatal("设置包含明文或重复的密钥列表")
+	}
+	path := "/api/v1/app/lan/device-keys/" + keyData["id"].(string)
+	reqKey, err := http.NewRequest(http.MethodGet, local.URL+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqKey.Header.Set("Authorization", "Bearer "+token)
+	detail, err := http.DefaultClient.Do(reqKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detail.Body.Close()
+	var shown struct {
+		Data lanAccessKeyDTO `json:"data"`
+	}
+	if err := json.NewDecoder(detail.Body).Decode(&shown); err != nil {
+		t.Fatal(err)
+	}
+	if detail.StatusCode != 200 || detail.Header.Get("Cache-Control") != "no-store" || shown.Data.AccessKey != secret {
+		t.Fatal("按 ID 查看密钥失败或响应可缓存")
+	}
+	if code, _ := request(t, local.URL, http.MethodGet, path, secret, nil); code != 403 {
+		t.Fatalf("非管理员查看密钥: %d", code)
 	}
 
 	lan.Start()
@@ -338,14 +364,25 @@ func TestLanKeySessionAndPeer(t *testing.T) {
 		}
 	}
 
+	// 删除最后一把密钥时关闭网站。再次配对签发第一把密钥后应恢复监听。
+	status, _ = request(t, local.URL, http.MethodDelete, path, token, nil)
+	if status != 200 || lan.Status().Web.Active {
+		t.Fatal("最后一把密钥删除后网站仍在监听或删除失败")
+	}
+
 	// 配对请求走 Peer（免 Bearer），管理员在本地端口审批
 	status, envelope = request(t, peerBase, http.MethodPost, "/api/v1/app/lan/pair-requests", "", map[string]any{
 		"client_name": "other",
+		"reverse":     map[string]any{"peer_id": "other-id", "name": "other", "peer_key": "reverse-secret", "urls": []string{"http://example.com"}, "library_name": "other-lib", "target_library_id": "other-lib-id"},
 	})
 	if status != 200 {
 		t.Fatalf("pair create status=%d body=%v", status, envelope)
 	}
 	requestID := envelope["data"].(map[string]any)["request_id"].(string)
+	status, envelope = request(t, local.URL, http.MethodGet, "/api/v1/app/lan/pair-requests", token, nil)
+	if status != 200 || bytes.Contains(mustJSON(t, envelope), []byte("reverse-secret")) {
+		t.Fatal("配对审批列表包含密钥或请求失败")
+	}
 	status, envelope = request(t, local.URL, http.MethodPost,
 		"/api/v1/app/lan/pair-requests/"+requestID+"/decision", token, map[string]any{"allow": true})
 	if status != 200 {
@@ -354,6 +391,25 @@ func TestLanKeySessionAndPeer(t *testing.T) {
 	status, envelope = request(t, peerBase, http.MethodGet, "/api/v1/app/lan/pair-requests/"+requestID, "", nil)
 	if status != 200 || envelope["data"].(map[string]any)["status"] != "approved" {
 		t.Fatalf("pair status=%d body=%v", status, envelope)
+	}
+	if !lan.Status().Web.Active {
+		t.Fatal("通过配对签发第一把密钥后未恢复网站监听")
+	}
+	if code, _ := request(t, webBase, http.MethodGet, "/api/v1/app/info", secret, nil); code != http.StatusUnauthorized {
+		t.Fatalf("原密钥在网站重启后仍可用: %d", code)
+	}
+	paired, ok := server.Auth.Keys.Resolve(envelope["data"].(map[string]any)["access_key"].(string))
+	if !ok {
+		t.Fatal("配对密钥不可用")
+	}
+	status, _ = request(t, local.URL, http.MethodDelete, "/api/v1/app/lan/device-keys/"+paired.ID, token, nil)
+	if status != 200 {
+		t.Fatalf("撤销失败: %d", status)
+	}
+	status, envelope = request(t, peerBase, http.MethodGet, "/api/v1/app/lan/pair-requests/"+requestID, "", nil)
+	data := envelope["data"].(map[string]any)
+	if status != 200 || data["status"] != "expired" || data["access_key"] != nil {
+		t.Fatal("已撤销的配对不应再发放密钥")
 	}
 }
 

@@ -78,7 +78,7 @@ UDP 明文可被同网段伪造，因此不能作为授权依据；真正的授�
 协议要点：
 
 - 请求 id 为随机高熵值，90 秒过期；待确认请求数量上限 8，重复点击会新增请求，客户端应避免连点。
-- 目标端确认后通过独立设备密钥面创建 peer key，不需要预先创建网站密钥或生成配对码。
+- 目标端确认后为源设备签发专用 AccessKey，与手动创建的密钥在同一列表管理。配对无需启用网站或预先生成配对码。
 - 目标端可随时删除设备撤销共享；密钥创建/删除广播 `lan.access.changed`。
 - 预创建连接密钥是目标端主动授权：源端仅需地址和密钥即可建立直连；密钥泄露风险由目标端「连接密钥」列表收敛。
 - 移动端仍通过二维码携带 token 授权，不走桌面配对协议。
@@ -112,7 +112,7 @@ UDP 明文可被同网段伪造，因此不能作为授权依据；真正的授�
 | 配对准入 | 目标端用户现场确认请求；请求 id 随机、90 秒过期，待确认数量上限 |
 | 访问凭证 | 每个授权设备独立 peer key，删除即撤销 |
 | 网络边界 | 仅局域网直连，不做传输加密；跨网段由用户自行组网 |
-| 本地存储 | token 存在应用级 `config.toml`（Unix 下 0600）；本机签发的密钥明文存 `keys.json`（仅 admin 列表可读） |
+| 本地存储 | 对方签发的重连密钥存入应用级 `config.toml`，本机签发的密钥明文存入身份目录的 `keys.json`。管理列表只返回元数据 |
 | 权限隔离 | 局域网凭证统一可读写，但不能修改 daemon 配置或密钥 |
 
 锁（文件夹/分类/标签）仍是 daemon 强制的可见性过滤，与传输无关。
@@ -122,7 +122,7 @@ UDP 明文可被同网段伪造，因此不能作为授权依据；真正的授�
 | 位置 | 内容 |
 | ---- | ---- |
 | `hawk-daemon/internal/api/lan.go` | 双监听 supervisor、UDP 发现、配对请求、设备密钥、在线状态 |
-| `hawk-daemon/internal/auth/auth.go` | AccessKey / Web Session |
+| `hawk-daemon/internal/auth/keys.go`、`auth.go` | AccessKey / Web Session |
 | `hawk-app/electron/src/integration.ts` | 本机插件凭证与目录、图片请求转发 |
 | `hawk-app/electron/src/connections.ts` | 源端发现编排、双向/单向配对、回连 profile、连接描述符、健康检查 |
 | `hawk-app/electron/src/lan.ts` | 本机地址与 daemon 不可用时的 UDP source 探测 |
