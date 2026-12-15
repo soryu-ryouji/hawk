@@ -4,6 +4,7 @@ import { useIntervalFn } from '@vueuse/core';
 import { usePluginCenter, type PluginEntry } from '../pluginCenter';
 import { errorText } from '@/shared/lib/storeUtil';
 import Icon from '@/shared/ui/Icon.vue';
+import VisionSettings from './VisionSettings.vue';
 import SearchModels from './SearchModels.vue';
 import type { PluginState } from '@/shared/types';
 
@@ -71,6 +72,7 @@ useIntervalFn(() => {
 const network = (id: string) => id === 'web' || id === 'peer';
 function subtitle(p: PluginState) {
   if (p.remote) return p.status;
+  if (p.vision) return '生成描述、标签、分类和名称 · ' + p.vision.model;
   if (p.commands) return 'v' + p.version + ' · ' + p.commands.length + ' 个命令 · 已停用';
   if (p.id === 'ai') return '语义搜索与以图搜图 · ' + (p.models?.find((m) => m.id === p.model)?.name ?? '选择模型');
   if (p.id === 'mcp') return '向本机 AI 客户端开放检索与整理工具';
@@ -83,7 +85,7 @@ async function toggle(p: PluginEntry) {
   plugins.error = '';
   try {
     await p.toggle();
-    if ((p.id === 'ai' || p.id === 'mcp') && !p.enabled) expanded.value = p.id;
+    if ((p.id === 'ai' || p.id === 'mcp' || p.vision) && !p.enabled) expanded.value = p.id;
   } catch (e) {
     error.value = errorText(e);
   }
@@ -130,11 +132,13 @@ async function toggle(p: PluginEntry) {
           <progress v-if="p.progress !== undefined && p.progress < 1" :value="p.progress" max="1" />
           <div v-if="expanded === p.id" class="more">
             <p class="hint">{{ p.description }}</p>
-            <template v-if="p.commands">
+            <VisionSettings v-if="p.vision" :settings="p.vision" />
+            <template v-else-if="p.commands">
               <code>{{ p.id }} · v{{ p.version }}</code>
               <div class="config" v-for="cmd in p.commands" :key="cmd.id">
                 <span>{{ cmd.title }}</span>
-                <small v-if="cmd.scope === 'selection'">素材右键菜单</small>
+                <small v-if="cmd.scope === 'suggest'">素材右键菜单 · 预览后应用</small>
+                <small v-else-if="cmd.scope === 'selection'">素材右键菜单</small>
                 <small v-else-if="cmd.scope === 'search'">顶栏搜索建议</small>
                 <button v-else type="button" :disabled="library.editLocked || !p.enabled || running" @click="run(p.id, cmd.id)">运行</button>
               </div>

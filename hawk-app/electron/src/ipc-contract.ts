@@ -8,7 +8,7 @@ export type VisualQuery = { text: string } | { id: string } | { image: Uint8Arra
 export interface PluginCommand {
   id: string;
   title: string;
-  scope: 'selection' | 'library' | 'search';
+  scope: 'selection' | 'library' | 'search' | 'suggest';
 }
 export interface CommandRequest {
   plugin: string;
@@ -22,7 +22,18 @@ export interface AnalysisOptions {
   ocr: boolean;
   regions: boolean;
 }
+export interface MetadataSuggestion {
+  description: string;
+  tags: string[];
+  category: string;
+  name: string;
+}
+export interface VisionSettings {
+  endpoint: string;
+  model: string;
+}
 export interface PluginState {
+  vision?: VisionSettings & { hasKey: boolean; available?: string[] };
   analysis?: AnalysisOptions;
   models?: { id: string; name: string; mb: number; external: boolean; repository: string }[];
   model?: string;
@@ -42,6 +53,8 @@ export interface PluginState {
   ready?: boolean;
 }
 export type PluginChange =
+  | { op: 'vision'; settings: VisionSettings; key?: string }
+  | { op: 'visionModels'; endpoint: string; key?: string }
   | { op: 'analysis'; key: keyof AnalysisOptions; enabled: boolean }
   | { op: 'addModel'; source: string }
   | { op: 'selectModel'; id: string }
@@ -71,6 +84,7 @@ export const IPC = {
   plugins: 'hawk:plugins',
   pluginChange: 'hawk:plugin-change',
   pluginRun: 'hawk:plugin-run',
+  cancelPlugin: 'hawk:cancel-plugin',
   mcpCopy: 'hawk:mcp-copy',
   aiSearch: 'hawk:ai-search',
   closeActionGet: 'hawk:close-action-get',
@@ -287,6 +301,7 @@ export interface HawkShell {
   /** 本地 API 端口当前值与候选段（设置面板「网络 → 本地服务」） */
   plugins(): Promise<PluginSnapshot>;
   runPlugin(request: CommandRequest): Promise<unknown>;
+  cancelPlugin(plugin: string): void;
   changePlugin(change: PluginChange): Promise<PluginSnapshot>;
   copyMcpConfig(): Promise<void>;
   aiSearch(query: VisualQuery, scope?: VisualScope): Promise<string[]>;

@@ -9,12 +9,16 @@ interface HawkItem {
   categories: string[];
   star: number;
 }
-interface HawkCommand {
-  id: string;
-  title: string;
-  scope: 'selection' | 'library' | 'search';
-  run(context: { ids: string[]; input: string }): unknown | Promise<unknown>;
+interface HawkSuggestion {
+  description?: string;
+  tags?: string[];
+  category?: string;
+  name?: string;
 }
+type HawkCommand = { id: string; title: string } & (
+  | { scope: 'selection' | 'library' | 'search'; run(context: { ids: string[]; input: string }): unknown | Promise<unknown> }
+  | { scope: 'suggest'; run(context: { ids: [string] }): HawkSuggestion | Promise<HawkSuggestion> }
+);
 declare const hawk: {
   define(plugin: { id: string; name: string; version: string; description: string; commands: HawkCommand[] }): void;
   search(filter?: {
@@ -29,7 +33,7 @@ declare const hawk: {
     offset?: number;
     limit?: number;
   }): Promise<HawkItem[]>;
-  /** 仅本地 AI 索引就绪时提供 */
+  /** 本地 AI 索引就绪或连接远程库时提供 */
   visual_search?(query: ({ text: string } | { id: string }) & { limit?: number }): Promise<HawkItem[]>;
   /** 512 像素 WebP 的 Base64 字符串 */
   thumbnail(query: { id: string }): Promise<string>;

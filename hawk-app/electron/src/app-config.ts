@@ -23,6 +23,7 @@ interface AppConfig {
   apiPort?: number;
   plugins?: Record<string, boolean>;
   mcpToken?: string;
+  vision?: import('./ipc-contract').VisionSettings & { secret?: string };
   aiModel?: string;
   aiAnalysis?: import('./ipc-contract').AnalysisOptions;
   aiModels?: import('./plugins/model-catalog').Model[];

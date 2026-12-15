@@ -1,4 +1,14 @@
-import type { PluginState, CommandRequest, PluginCommand } from '../ipc-contract';
+import { z } from 'zod';
+import type { PluginState, CommandRequest, PluginCommand, MetadataSuggestion } from '../ipc-contract';
+const field = z.string().trim().max(80);
+const suggestion: z.ZodType<MetadataSuggestion> = z
+  .object({
+    description: z.string().trim().max(2000).default(''),
+    tags: z.array(field).max(20).default([]),
+    category: field.default(''),
+    name: field.default(''),
+  })
+  .refine((value) => !!(value.description || value.tags.some(Boolean) || value.category || value.name));
 export interface Runtime {
   run?(request: CommandRequest, signal?: AbortSignal): Promise<unknown>;
   stop(): void;
@@ -39,7 +49,11 @@ export class PluginHost {
     if (!service?.run || !command) throw new Error('插件已停用或命令不存在');
     if (command.scope === 'selection' && !request.ids?.length) throw new Error('请先选择素材');
     if (command.scope === 'search' && !request.input?.trim()) throw new Error('请先输入搜索内容');
-    return service.run(request, signal);
+    if (command.scope !== 'suggest') return service.run(request, signal);
+    if (request.ids?.length !== 1) throw new Error('每次建议需指定一张素材');
+    const result = suggestion.safeParse(await service.run(request, signal));
+    if (!result.success) throw new Error('整理建议格式无效，请检查模型或插件输出');
+    return result.data;
   }
   list(): PluginState[] {
     return [...this.definitions.values()].map(({ id, group, name, description, commands, version }) => {

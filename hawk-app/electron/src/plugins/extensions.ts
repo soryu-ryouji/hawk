@@ -17,7 +17,7 @@ const manifest = z.strictObject({
   version: z.string().regex(/^\d+\.\d+\.\d+$/),
   description: z.string().trim().min(1).max(320),
   commands: z
-    .array(z.strictObject({ id: commandId, title, scope: z.enum(['selection', 'library', 'search']) }))
+    .array(z.strictObject({ id: commandId, title, scope: z.enum(['selection', 'library', 'search', 'suggest']) }))
     .min(1)
     .max(24)
     .refine((arr) => new Set(arr.map((c) => c.id)).size === arr.length, '命令 ID 不能重复'),
@@ -28,7 +28,7 @@ const sourceSchema = z
   .refine((s) => Buffer.byteLength(s) <= 512 * 1024, '脚本不能超过 512 KB');
 const installed = z.strictObject({ meta: manifest, source: sourceSchema });
 export const commandRequest = z.strictObject({
-  plugin: extensionId,
+  plugin: z.union([extensionId, z.literal('organize')]),
   command: commandId,
   ids: itemIds.optional(),
   input: z.string().max(4096).optional(),
@@ -96,15 +96,16 @@ export class Extensions {
             running = true;
             try {
               if (request.ids) await access.requireIds(request.ids);
-              const searching = meta.commands.find((c) => c.id === request.command)?.scope === 'search';
-              const tools = libraryTools(access, this.getSearch(access), request.view).filter((t) => !searching || !t.write);
+              const scope = meta.commands.find((c) => c.id === request.command)?.scope;
+              const readOnly = scope === 'search' || scope === 'suggest';
+              const tools = libraryTools(access, this.getSearch(access), request.view).filter((t) => !readOnly || !t.write);
               const result = await runWorker(
                 { source, command: request.command, ids: request.ids, input: request.input, methods: tools.map((t) => t.name) },
                 signal,
                 tools,
               );
               access.check();
-              if (searching) {
+              if (scope === 'search') {
                 const parsed = rankedIds.safeParse(result);
                 if (!parsed.success) throw new Error('搜索插件需返回不超过 200 个素材 ID 的数组');
                 if (!parsed.data.length) return [];

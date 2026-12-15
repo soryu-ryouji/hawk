@@ -8,6 +8,7 @@ import { setAiProvider } from '../server';
 import { startIntegration } from '../integration';
 import { PluginHost } from './host';
 import { Extensions, commandRequest } from './extensions';
+import { organizer } from './organize';
 import { startAi } from './ai';
 import { catalog, modelId, parseModel, presets } from './model-catalog';
 import { LibraryAccess, active } from './library';
@@ -66,6 +67,8 @@ export async function registerPlugins() {
       };
     },
   });
+  const organize = organizer(integrationTarget, config.vision);
+  host.register(organize.definition);
   let mcp: Awaited<ReturnType<typeof startMcp>> | undefined;
   let secret = config.mcpToken;
   const getSearch: SearchProvider = (access) => (access.target.kind === 'lan' ? remoteSearch(access) : ai?.state().ready ? ai.search : undefined);
@@ -91,12 +94,26 @@ export async function registerPlugins() {
     },
   });
   extensions.load();
-  ipcMain.handle(IPC.pluginRun, (_event, request: unknown) => host.run(commandRequest.parse(request)));
+  const jobs = new Map<string, AbortController>();
+  ipcMain.handle(IPC.pluginRun, async (event, request: unknown) => {
+    const input = commandRequest.parse(request);
+    const key = event.sender.id + '/' + input.plugin;
+    if (jobs.has(key)) throw new Error('此插件已有命令在运行');
+    const job = new AbortController();
+    jobs.set(key, job);
+    try {
+      return await host.run(input, job.signal);
+    } finally {
+      jobs.delete(key);
+    }
+  });
+  ipcMain.on(IPC.cancelPlugin, (event, plugin: string) => jobs.get(event.sender.id + '/' + plugin)?.abort());
   app.once('will-quit', () => host.close());
   await host.boot(config.plugins ?? {});
   const snapshot = async (): Promise<PluginSnapshot> => {
     const target = integrationTarget();
     const list = host.list();
+    list.find((p) => p.id === organize.definition.id)!.vision = organize.state();
     if (target?.kind === 'lan') {
       const remote = await remoteAiState(new LibraryAccess(target, integrationTarget, AbortSignal.timeout(4500)));
       return { list: list.map((p) => (p.id === 'ai' ? remote : p)) };
@@ -171,6 +188,12 @@ export async function registerPlugins() {
           models = next;
         }
         return snapshot();
+      }
+      if (change.op === 'vision' || change.op === 'visionModels') {
+        const available = await organize.change(change);
+        const result = await snapshot();
+        if (available) result.list.find((p) => p.id === organize.definition.id)!.vision!.available = available;
+        return result;
       }
       if (change.op === 'install') {
         await extensions.install(change.source);

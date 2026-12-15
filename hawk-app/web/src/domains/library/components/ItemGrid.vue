@@ -14,6 +14,7 @@ import type { Item } from '@/shared/types';
 import ItemCard from './ItemCard.vue';
 import EmptyState from '@/shared/ui/EmptyState.vue';
 import LockScreen from './LockScreen.vue';
+import SuggestionDialog from './SuggestionDialog.vue';
 import PromptDialog from '@/shared/ui/PromptDialog.vue';
 import { isRotatableImage } from '@/shared/lib/imageEdit';
 import { saveImageToDisk } from '@/shared/lib/saveImage';
@@ -193,10 +194,15 @@ function onSelect(item: Item, e: MouseEvent) {
   store.select(key, mod);
 }
 
-async function runPlugin(plugin: string, command: string) {
+const review = ref<{ plugin: string; command: string; title: string; keys: string[] }>();
+async function runPlugin(plugin: string, command: string, reviewTitle?: string) {
   const ids = selectionUniqueIds(store.selection);
   if (!ids.length || ids.length > 50) {
     store.showToast('请选中 1 到 50 张素材');
+    return;
+  }
+  if (reviewTitle) {
+    review.value = { plugin, command, title: reviewTitle, keys: [...store.selection] };
     return;
   }
   try {
@@ -240,8 +246,11 @@ function onMenu(item: Item, e: MouseEvent) {
               ...plugins.snapshot.list.flatMap((p) =>
                 p.enabled && p.commands
                   ? p.commands
-                      .filter((c) => c.scope === 'selection')
-                      .map((c) => ({ label: p.name + ' · ' + c.title, action: () => void runPlugin(p.id, c.id) }))
+                      .filter((c) => c.scope === 'selection' || c.scope === 'suggest')
+                      .map((c) => ({
+                        label: p.name + ' · ' + c.title,
+                        action: () => void runPlugin(p.id, c.id, c.scope === 'suggest' ? p.name + ' · ' + c.title : undefined),
+                      }))
                   : [],
               ),
               { label: '添加标签…', action: () => (showTagDialog.value = true) },
@@ -311,6 +320,7 @@ function onMenu(item: Item, e: MouseEvent) {
       />
     </div>
 
+    <SuggestionDialog v-if="review" v-bind="review" @close="review = undefined" />
     <PromptDialog
       v-if="showTagDialog"
       title="添加标签"

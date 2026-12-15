@@ -16,7 +16,7 @@ import type {
   ApiPortInfo,
 } from '../../../electron/src/ipc-contract';
 
-export type { PluginState, PluginChange, PluginSnapshot, VisualQuery } from '../../../electron/src/ipc-contract';
+export type { MetadataSuggestion, PluginState, PluginChange, PluginSnapshot, VisualQuery } from '../../../electron/src/ipc-contract';
 // IPC 契约类型从 electron/src/ipc-contract.ts 单一定义处 re-export（三处对齐改一处）
 export type { LibraryHistoryItem, UpdateChannel, CloseAction, UpdateInfo, UpdateProgress };
 export type { ConnectionDescriptor, ConnectionKind, LanClient, LanPairRequest, LanPeer, LanPeerProfile };
