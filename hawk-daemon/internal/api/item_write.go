@@ -13,15 +13,18 @@ import (
 
 func (s *Server) handleItemUpdate(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ID         string   `json:"id"`
-		Path       *string  `json:"path"`
-		Name       *string  `json:"name"`
-		Tags       []string `json:"tags"`
-		Categories []string `json:"categories"`
-		FolderPath *string  `json:"folder_path"`
-		Star       *int     `json:"star"`
-		Annotation *string  `json:"annotation"`
-		URL        *string  `json:"url"`
+		ID               string   `json:"id"`
+		AddTags          []string `json:"add_tags"`
+		AddCategories    []string `json:"add_categories"`
+		AppendAnnotation *string  `json:"append_annotation"`
+		Path             *string  `json:"path"`
+		Name             *string  `json:"name"`
+		Tags             []string `json:"tags"`
+		Categories       []string `json:"categories"`
+		FolderPath       *string  `json:"folder_path"`
+		Star             *int     `json:"star"`
+		Annotation       *string  `json:"annotation"`
+		URL              *string  `json:"url"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
@@ -29,6 +32,10 @@ func (s *Server) handleItemUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(body.ID) == "" {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "缺少 id")
+		return
+	}
+	if (body.Annotation != nil && body.AppendAnnotation != nil) || (body.Tags != nil && body.AddTags != nil) || (body.Categories != nil && body.AddCategories != nil) {
+		writeError(w, http.StatusBadRequest, CodeInvalidParam, "同一字段不能同时覆盖和追加")
 		return
 	}
 	loc, ok := s.Lib.Index.FindLocation(body.ID, body.Path, boolPtr(false))
@@ -66,8 +73,24 @@ func (s *Server) handleItemUpdate(w http.ResponseWriter, r *http.Request) {
 			s.Lib.MovePath(oldAbs, targetAbs)
 		}
 	}
-	if body.Tags != nil || body.Categories != nil || body.Star != nil || body.Annotation != nil || body.URL != nil {
+	if body.AddTags != nil || body.AddCategories != nil || body.AppendAnnotation != nil || body.Tags != nil || body.Categories != nil || body.Star != nil || body.Annotation != nil || body.URL != nil {
 		_, _, err := s.Lib.ApplyMetadata(body.ID, func(item *library.Item) {
+			// 在库的写锁内读取并追加，预览期间其他客户端提交的修改也会保留。
+			if body.AppendAnnotation != nil {
+				note := strings.TrimSpace(*body.AppendAnnotation)
+				if note != "" && !strings.Contains("\n"+item.Annotation+"\n", "\n"+note+"\n") {
+					if item.Annotation != "" {
+						item.Annotation += "\n"
+					}
+					item.Annotation += note
+				}
+			}
+			if body.AddTags != nil {
+				item.Tags = library.NormalizeNameList(append(item.Tags, body.AddTags...))
+			}
+			if body.AddCategories != nil {
+				item.Categories = library.NormalizeNameList(append(item.Categories, body.AddCategories...))
+			}
 			if body.Tags != nil {
 				item.Tags = library.NormalizeNameList(body.Tags)
 			}

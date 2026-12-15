@@ -1857,6 +1857,12 @@ export interface components {
             total_size: number;
         };
         ItemUpdateRequest: {
+            /** @description 在素材现有分类中追加并去重，不可与 categories 同时设置。 */
+            add_categories?: string[];
+            /** @description 在素材现有标签中追加并去重，不可与 tags 同时设置。 */
+            add_tags?: string[];
+            /** @description 另起一行追加备注，已有相同完整段落时跳过，不可与 annotation 同时设置。 */
+            append_annotation?: string;
             annotation?: string | null;
             categories?: string[] | null;
             folder_path?: string | null;

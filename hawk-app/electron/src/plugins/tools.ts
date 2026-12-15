@@ -78,6 +78,18 @@ export function libraryTools(access: LibraryAccess, search?: Search, view: Visua
       },
       true,
     ),
+    tool(
+      'annotate',
+      '向一张素材追加描述，可同时合并标签和分类。不会覆盖原始内容，已有的相同段落和标签不重复添加。',
+      {
+        id,
+        append_annotation: z.string().trim().min(1).max(2000),
+        add_tags: names.optional(),
+        add_categories: names.optional(),
+      },
+      (input) => access.annotate(input),
+      true,
+    ),
   ];
   if (search)
     tools.push(

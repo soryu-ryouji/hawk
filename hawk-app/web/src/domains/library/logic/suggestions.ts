@@ -1,23 +1,18 @@
 import type { ItemPatch } from '@/shared/api/endpoints';
-import type { Item, MetadataSuggestion } from '@/shared/types';
+import type { MetadataSuggestion } from '@/shared/types';
 
-export function suggestionPatch(
-  item: Pick<Item, 'tags' | 'categories' | 'name' | 'annotation'>,
-  suggestion: MetadataSuggestion,
-  fields: Record<keyof MetadataSuggestion, boolean>,
-) {
+// 只发送被勾选的增量。库主机在写锁内合并，不用预览时的旧元数据覆盖后续编辑。
+export function suggestionPatch(suggestion: MetadataSuggestion, fields: Record<keyof MetadataSuggestion, boolean>) {
   const change: ItemPatch = {};
   const description = suggestion.description.trim();
-  if (fields.description && description && !('\n' + (item.annotation ?? '') + '\n').includes('\n' + description + '\n')) {
-    change.annotation = item.annotation ? item.annotation + '\n' + description : description;
-  }
+  if (fields.description && description) change.append_annotation = description;
   if (fields.tags) {
-    const tags = [...new Set([...item.tags, ...suggestion.tags.map((tag) => tag.trim()).filter(Boolean)])];
-    if (tags.length > item.tags.length) change.tags = tags;
+    const tags = [...new Set(suggestion.tags.map((tag) => tag.trim()).filter(Boolean))];
+    if (tags.length) change.add_tags = tags;
   }
   const category = suggestion.category.trim();
-  if (fields.category && category && !item.categories.includes(category)) change.categories = [...item.categories, category];
+  if (fields.category && category) change.add_categories = [category];
   const name = suggestion.name.trim();
-  if (fields.name && name && name !== item.name) change.name = name;
+  if (fields.name && name) change.name = name;
   return change;
 }

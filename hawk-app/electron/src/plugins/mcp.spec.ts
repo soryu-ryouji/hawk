@@ -47,6 +47,7 @@ it('MCP 跟随本地和远端库，拒绝网页来源、越权写入与重连期
       'hawk_search',
       'hawk_thumbnail',
       'hawk_organize',
+      'hawk_annotate',
       'hawk_list_commands',
       'hawk_run_command',
     ]);
@@ -60,7 +61,7 @@ it('MCP 跟随本地和远端库，拒绝网页来源、越权写入与重连期
     expect(write).toHaveBeenCalledOnce();
     expect(calls.some((c) => c.path?.includes('global_filter'))).toBe(false);
     current = { ...current, id: 'different-library', credential: 'different-local' };
-    expect((await client.listTools()).tools).toHaveLength(5);
+    expect((await client.listTools()).tools).toHaveLength(6);
     const local = current;
     const remote: Target = {
       ...local,
@@ -80,6 +81,14 @@ it('MCP 跟随本地和远端库，拒绝网页来源、越权写入与重连期
     expect(thumbnail.content).toMatchObject([{ type: 'image', mimeType: 'image/webp' }]);
     expect((await update('a')).isError).not.toBe(true);
     expect(write).toHaveBeenCalledTimes(2);
+    const annotate = (id: string) =>
+      client.callTool({ name: 'hawk_annotate', arguments: { id, append_annotation: '白底的蓝色正方形', add_tags: ['几何图形'] } });
+    expect((await annotate('locked')).isError).toBe(true);
+    expect(calls.filter((c) => c.path?.endsWith('item/update'))).toHaveLength(0);
+    const annotated = await annotate('a');
+    expect(annotated.isError).not.toBe(true);
+    expect(JSON.stringify(annotated)).not.toContain('私密备注');
+    expect(calls.filter((c) => c.path?.endsWith('item/update'))).toHaveLength(1);
     expect(calls.every((c) => c.path?.startsWith('/remote/api/v1/') && c.auth === 'Bearer peer-key')).toBe(true);
     // 即使两台设备复用同一密钥，选中项校验后切库也不能继续写入。
     onSkeleton = () => {

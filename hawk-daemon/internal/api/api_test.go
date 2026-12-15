@@ -199,6 +199,37 @@ func TestItemLifecycleHTTP(t *testing.T) {
 	}
 }
 
+func TestAppendMetadata(t *testing.T) {
+	server, lib, token := setupAPI(t)
+	httpServer := httptest.NewServer(server.Handler())
+	defer httpServer.Close()
+	status, env := sendFile(t, httpServer.URL, "upload", token, "merge.png", makePNG(t, color.White), url.Values{})
+	if status != 200 {
+		t.Fatal(env)
+	}
+	id := env["data"].(map[string]any)["item"].(map[string]any)["id"].(string)
+	update := func(patch map[string]any, want int) {
+		t.Helper()
+		patch["id"] = id
+		status, result := request(t, httpServer.URL, http.MethodPost, "/api/v1/item/update", token, patch)
+		if status != want {
+			t.Fatalf("status=%d, response=%v", status, result)
+		}
+	}
+	update(map[string]any{"annotation": "手写笔记", "tags": []string{"手工"}, "categories": []string{"参考"}}, 200)
+	suggestion := map[string]any{"append_annotation": "  晚霞\n山脉  ", "add_tags": []string{" 手工 ", "日落", "日落"}, "add_categories": []string{"风景"}}
+	update(suggestion, 200)
+	update(map[string]any{"append_annotation": "其他客户端备注", "add_tags": []string{"远程"}}, 200)
+	update(suggestion, 200)
+	update(map[string]any{"annotation": "覆盖", "append_annotation": "追加", "name": "不要改名"}, 400)
+	update(map[string]any{"tags": []string{}, "add_tags": []string{"冲突"}}, 400)
+	update(map[string]any{"categories": []string{}, "add_categories": []string{"冲突"}}, 400)
+	item, ok := lib.Index.ItemSnapshot(id)
+	if !ok || item.Annotation != "手写笔记\n晚霞\n山脉\n其他客户端备注" || fmt.Sprint(item.Tags) != "[手工 日落 远程]" || fmt.Sprint(item.Categories) != "[参考 风景]" {
+		t.Fatalf("合并结果不符 %#v", item)
+	}
+}
+
 func TestItemBatchMoveConflictResponse(t *testing.T) {
 	server, lib, token := setupAPI(t)
 	httpServer := httptest.NewServer(server.Handler())

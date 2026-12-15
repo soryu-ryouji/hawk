@@ -81,7 +81,7 @@ tags = ["nature", "sunset"]
 | ---- | ---- |
 | Item 增加 `categories: string[]` | 分类名字列表 |
 | `item/add` 增加 `categories?: string[]` | 初始分类（浏览器拖拽收集用；名称校验，整体替换语义） |
-| `item/update` 增加 `categories?: string[]` | 整体替换（自动登记注册表） |
+| `item/update` 的 `categories` 和 `add_categories` | 分别用于替换和追加分类，二者互斥，均自动登记注册表 |
 | `item/list` 增加 `categories?: string[]` | 分类过滤（精确匹配）；`categories_match`：`any`（默认，命中任一）/ `all`（全部命中） |
 | `item/list` 增加 `exclude_categories?: string[]` | 排除：任一命中即剔除 |
 | `item/list` 增加 `exclude_tags?: string[]` | 排除：任一命中即剔除（`tags` 参数维持 AND 语义不变） |

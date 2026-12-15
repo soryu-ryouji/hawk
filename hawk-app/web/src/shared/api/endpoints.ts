@@ -25,15 +25,7 @@ export type AppInfo = Omit<components['schemas']['AppInfo'], 'role' | 'channel'>
 };
 export type ThumbnailSize = 512 | 1024;
 
-export interface ItemPatch {
-  name?: string;
-  tags?: string[];
-  categories?: string[];
-  star?: number;
-  annotation?: string;
-  url?: string;
-  folder_path?: string;
-}
+export type ItemPatch = Omit<components['schemas']['ItemUpdateRequest'], 'id' | 'path'>;
 
 /** 批量更新(item/batch_update):标签/分类为并集追加,评分/文件夹为设置；
  *  paths 与 ids 等长平行（元素为 null 取主位置）：同内容多位置的选中集按位置移动 */

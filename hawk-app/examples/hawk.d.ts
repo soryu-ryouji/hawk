@@ -37,6 +37,8 @@ declare const hawk: {
   visual_search?(query: ({ text: string } | { id: string }) & { limit?: number }): Promise<HawkItem[]>;
   /** 512 像素 WebP 的 Base64 字符串 */
   thumbnail(query: { id: string }): Promise<string>;
+  /** 保留原备注和标签，追加新描述 */
+  annotate(patch: { id: string; append_annotation: string; add_tags?: string[]; add_categories?: string[] }): Promise<{ id: string }>;
   organize(patch: {
     ids: string[];
     add_tags?: string[];

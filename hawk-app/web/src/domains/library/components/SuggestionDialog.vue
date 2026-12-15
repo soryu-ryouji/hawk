@@ -78,10 +78,7 @@ async function apply() {
       if (!active()) break;
       row.error = '';
       try {
-        const item = await api.itemDetail(row.id, row.path);
-        if (!active()) break;
-        if (item.path !== row.path) throw new Error('文件位置已变更，请重新选择');
-        const patch = suggestionPatch(item, { ...row.suggestion!, tags: row.tags.split(/[,，\n]/) }, fields);
+        const patch = suggestionPatch({ ...row.suggestion!, tags: row.tags.split(/[,，\n]/) }, fields);
         if (!Object.keys(patch).length) {
           row.error = '没有新内容可应用';
           continue;

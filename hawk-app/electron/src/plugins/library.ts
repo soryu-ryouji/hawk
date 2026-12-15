@@ -91,6 +91,11 @@ export class LibraryAccess {
     this.check();
     return bytes;
   }
+  async annotate(body: Pick<Schema['ItemUpdateRequest'], 'id' | 'append_annotation' | 'add_tags' | 'add_categories'>) {
+    await this.requireIds([body.id]);
+    await this.get<Schema['ItemDto']>('item/update', body);
+    return { id: body.id };
+  }
   async organize(body: Schema['ItemBatchUpdateRequest']) {
     await this.requireIds(body.ids);
     return this.get<Schema['ItemBatchUpdateResponse']>('item/batch_update', body);

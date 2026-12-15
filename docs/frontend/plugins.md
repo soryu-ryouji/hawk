@@ -32,7 +32,7 @@ hawk.define({
 - `scope: 'selection'` 注册到素材右键菜单。选区按内容 ID 去重，每次 1 到 50 个。使用 `scope: 'library'` 可在插件详情直接运行。命令的 `run({ ids, input })` 可以返回字符串或 JSON，MCP 可通过 `input` 附带文本。
 - `scope: 'suggest'` 在素材右键菜单提供整理建议。桌面端按内容去重后逐张调用，`ids` 只包含一个 ID。命令只有只读方法，返回对象可包含 `description`、`tags`（字符串数组）、`category` 和 `name`，至少一项非空。Hawk 负责校验、展示可编辑的批量预览和应用更改。MCP 调用只返回建议。
 - `scope: 'search'` 将命令加入顶栏搜索建议。选中建议后才会执行，`input` 是搜索词。返回按相关性排列的素材 ID 数组，最多 200 个。搜索命令仅提供只读方法，在当前视图内执行，结果经可见性校验和去重。MCP 也可通过 `hawk_run_command` 传入 `input` 查询。
-- `hawk.search`、`hawk.thumbnail`、`hawk.organize` 和可选的 `hawk.visual_search` 与下方 MCP 工具共用参数和素材范围。缩略图返回 Base64。方法返回 Promise，异步操作需要 `await`。用 `if (hawk.visual_search)` 检查方法是否存在。连接远程库时，即使主机尚未建立索引也会提供此方法，请捕获查询失败并提示用户在库主机检查 AI 状态。
+- `hawk.search`、`hawk.thumbnail`、`hawk.annotate`、`hawk.organize` 和可选的 `hawk.visual_search` 与下方 MCP 工具共用参数和素材范围。缩略图返回 Base64。方法返回 Promise，异步操作需要 `await`。用 `if (hawk.visual_search)` 检查方法是否存在。连接远程库时，即使主机尚未建立索引也会提供此方法，请捕获查询失败并提示用户在库主机检查 AI 状态。
 - 安装包上限 512 KB。安装时在没有素材库方法的 [QuickJS](https://github.com/justjake/quickjs-emscripten) 环境中读取清单。每次调用新建独立环境，脚本不能直接使用 Node、DOM、网络、系统文件或其他插件的变量。每次命令最多调用 64 次 API，总时长上限 45 秒，返回消息最多 65,536 个字符。运行状态不跨命令保留。
 - 已安装的脚本与清单存放在 `~/.config/hawk/plugins/`。启用即允许命令读取并整理当前本地或远程库中的可见素材，MCP 客户端也能执行。请检查来源。插件使用 Hawk 的 JS 接口，不能直接导入 Eagle 插件包。
 
@@ -47,7 +47,7 @@ AI 整理负责从画面生成可编辑的描述和标签。普通的 AI 搜索�
 1. 在「设置 → 插件 → AI 整理」配置支持图片输入和 JSON Schema 结构化输出的 [OpenAI 兼容服务](https://docs.ollama.com/api/openai-compatibility)。默认使用本机 Ollama 的 `http://127.0.0.1:11434/v1` 和 [qwen3-vl:4b](https://ollama.com/library/qwen3-vl:4b)。模型需在服务端准备好，例如启动 Ollama 后运行 `ollama pull qwen3-vl:4b`。Hawk 不会自动安装或启动外部服务。
 2. 可以手动填模型 ID，也可点击「读取模型」从服务列表选择。列表包含服务提供的所有类型，需自行选择视觉模型。更改后点击「应用配置」并开启插件。
 3. 选择 1 到 50 张图片，右键选择「AI 整理 · 生成整理建议」。逐张核对和编辑，勾选需要的字段和图片后应用。默认追加描述到备注末尾并合并标签，分类和文件重命名需另行勾选。多位置图片只处理一次，重命名只作用于预览列出的文件位置。生成失败可以继续生成，已写入的项目不会重复提交。
-4. 如已启用 MCP，可以通过 `hawk_run_command` 传入 `{"plugin":"organize","command":"describe","ids":["素材 ID"]}` 获取同样的建议。
+4. 如已启用 MCP，可以通过 `hawk_run_command` 传入 `{"plugin":"organize","command":"describe","ids":["素材 ID"]}` 获取同样的建议。核对后可用 `hawk_annotate` 追加描述和标签。桌面预览、MCP 和外部插件的追加操作由库主机在写入时合并，保留其他设备在预览期间添加的内容。
 
 **数据范围**　整理插件默认停用。执行命令时，使用当前桌面端配置的服务，即使素材来自远程库。每张图片只发送一份最长边 512 像素的 JPEG 和提示词。关闭预览会中断后续请求，已经发出的图片无法收回。选择外部服务可能产生费用，服务商也可能保留输入。仅允许本机 HTTP 或 HTTPS 地址，密钥使用 Electron 系统密钥存储加密，更换服务地址后需重新填写。
 
@@ -103,6 +103,7 @@ AI 整理负责从画面生成可编辑的描述和标签。普通的 AI 搜索�
 | `hawk_search` | 按关键词、标签、分类、文件夹、格式或 ID 查询。用 `offset` 翻页，每页最多 50 条 |
 | `hawk_thumbnail` | 读取指定素材的 512 像素 WebP 缩略图 |
 | `hawk_organize` | 为最多 50 个 ID 增删标签和分类、设置星级 |
+| `hawk_annotate` | 传入单个 `id`、`append_annotation`（最多 2000 字符），可同时传入 `add_tags` 和 `add_categories`。只返回素材 ID，已有相同段落时不重复追加 |
 | `hawk_visual_search` | AI 索引就绪后，传入 `text` 或 `id` 查找相似图片 |
 | `hawk_list_commands` | 查看已启用的插件、命令和使用范围 |
 | `hawk_run_command` | 传入 `plugin`、`command` 及可选的 `ids`、`input` 执行命令 |

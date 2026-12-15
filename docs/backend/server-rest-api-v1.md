@@ -796,6 +796,9 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 | name        | string   | 否   | 重命名文件（同步修改真实文件名）                   |
 | tags        | string[] | 否   | 标签（整体替换）                                   |
 | categories  | string[] | 否   | 分类（整体替换，自动登记注册表）               |
+| add_categories | string[] | 否 | 追加分类并去重，与 `categories` 互斥 |
+| add_tags | string[] | 否 | 追加标签并去重，与 `tags` 互斥 |
+| append_annotation | string | 否 | 另起一行追加备注，与 `annotation` 互斥 |
 | folder_path | string   | 否   | 移动到新文件夹（移动真实文件）                     |
 | star        | number   | 否   | 评分 0–5                                           |
 | annotation  | string   | 否   | 备注                                               |
@@ -805,15 +808,17 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 
 更新后的 Item 对象。
 
+追加操作在素材库写锁内读取最新值、合并并保存。空白备注和已有的相同完整段落不会重复追加。同一字段同时请求替换和追加会在文件操作前返回 `400 INVALID_PARAM`。
+
 ### batch_update
 
 `POST /api/v1/item/batch_update`
 
 对一批 item 应用同一组更新,一次请求完成(多选打标签/评分/移动等批量场景,避免逐条 `item/update` 的 N 次往返)。所有 id 串行经索引流水线应用,响应一次性返回。
 
-语义与 `item/update` 的差异:
+批量元数据修改规则
 
-- `add_tags` / `add_categories` 是**并集追加**(保留已有),不是整体替换
+- `add_tags` / `add_categories` 与单条更新一样合并去重，保留已有内容
 - `remove_tags` / `remove_categories` 是**并集移除**（多选面板的共有特性摘除）
 - `star` / `folder_path` 是**设置**(与 `item/update` 同语义)
 
