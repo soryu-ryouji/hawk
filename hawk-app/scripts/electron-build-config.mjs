@@ -10,6 +10,6 @@ export const ELECTRON_BUILD_COMMON = {
   bundle: true,
   platform: 'node',
   target: 'node22', // Electron 内嵌 Node 的保守基线（仅影响语法降级，不影响 API 可用性）
-  external: ['electron', '@modelcontextprotocol/sdk/*', 'onnxruntime-node', 'sharp', 'zod', '@huggingface/tokenizers'],
+  external: ['electron', '@gutenye/*', '@modelcontextprotocol/sdk/*', 'onnxruntime-node', 'sharp', 'zod', '@huggingface/tokenizers'],
   logLevel: 'warning',
 };

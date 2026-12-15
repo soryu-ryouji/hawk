@@ -33,6 +33,7 @@ asarUnpack:
   - web/dist/**/*
   - node_modules/onnxruntime-node/bin/**/*
   - node_modules/@img/**/*
+  - node_modules/@gutenye/ocr-models/assets/**/*
 mac:
   category: public.app-category.graphics-design
   # dir：只构建 .app 目录，不做镜像打包（zip 由 CI 负责）

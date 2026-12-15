@@ -24,6 +24,7 @@ interface AppConfig {
   plugins?: Record<string, boolean>;
   mcpToken?: string;
   aiModel?: string;
+  aiAnalysis?: import('./ipc-contract').AnalysisOptions;
   aiModels?: import('./plugins/model-catalog').Model[];
 }
 

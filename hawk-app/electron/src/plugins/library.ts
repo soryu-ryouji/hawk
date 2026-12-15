@@ -85,8 +85,8 @@ export class LibraryAccess {
   aiSearch(input: Schema['AiSearchRequest']) {
     return this.get<Schema['AiSearchResult']>('ai/search', input, 40000);
   }
-  async thumbnail(id: string) {
-    const res = await this.request('item/thumbnail?size=512&id=' + encodeURIComponent(id));
+  async thumbnail(id: string, size: 512 | 1024 = 512) {
+    const res = await this.request('item/thumbnail?size=' + size + '&id=' + encodeURIComponent(id));
     const bytes = Buffer.from(await res.arrayBuffer());
     this.check();
     return bytes;

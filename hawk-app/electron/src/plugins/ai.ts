@@ -4,12 +4,12 @@ import { ELECTRON_DIR } from '../paths';
 import { scope, type Current, local } from './library';
 import { modelDir, prepareModel } from './model';
 import type { Model } from './model-catalog';
-import type { VisualQuery, VisualScope } from '../ipc-contract';
+import type { AnalysisOptions, VisualQuery, VisualScope } from '../ipc-contract';
 import type { Runtime } from './host';
 
 import { scopeSchema, querySchema } from './tools';
 
-export function startAi(current: Current, model: Model) {
+export function startAi(current: Current, model: Model, analysis: AnalysisOptions) {
   const dir = modelDir(model);
   const lifecycle = new AbortController();
   let state: ReturnType<Runtime['state']> = { status: '正在校验模型…', ready: false };
@@ -49,7 +49,7 @@ export function startAi(current: Current, model: Model) {
       state = { error: '索引进程已停止，请重新启用。', ready: false };
       reset();
     });
-    child.postMessage({ target, dir, size: model.size, thresholds: model.thresholds, db: path.join(dir, scope(target) + '.sqlite') });
+    child.postMessage({ target, dir, analysis, size: model.size, thresholds: model.thresholds, db: path.join(dir, scope(target) + '.sqlite') });
   }
   const fail = (e: unknown) => {
     state = { error: e instanceof Error ? e.message : String(e), ready: false };

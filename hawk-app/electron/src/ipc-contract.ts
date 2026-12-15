@@ -17,7 +17,12 @@ export interface CommandRequest {
   input?: string;
   view?: VisualScope;
 }
+export interface AnalysisOptions {
+  ocr: boolean;
+  regions: boolean;
+}
 export interface PluginState {
+  analysis?: AnalysisOptions;
   models?: { id: string; name: string; mb: number; external: boolean; repository: string }[];
   model?: string;
   /** 由当前连接的库主机提供，客户端只读。 */
@@ -36,8 +41,10 @@ export interface PluginState {
   ready?: boolean;
 }
 export type PluginChange =
+  | { op: 'analysis'; key: keyof AnalysisOptions; enabled: boolean }
   | { op: 'addModel'; source: string }
-  | { op: 'selectModel' | 'removeModel'; id: string }
+  | { op: 'selectModel'; id: string }
+  | { op: 'removeModel'; id: string }
   | { op: 'install'; source: string }
   | { op: 'remove'; id: string }
   | { op: 'toggle'; id: string; enabled: boolean };

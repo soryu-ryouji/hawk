@@ -19,6 +19,7 @@ export async function registerPlugins() {
   const config = readConfig();
   let ai: ReturnType<typeof startAi> | undefined;
   let models = catalog(config.aiModels);
+  let analysis = { ocr: config.aiAnalysis?.ocr !== false, regions: config.aiAnalysis?.regions === true };
   let selected = config.aiModel ?? modelId(presets[0]);
   host.register({
     id: 'browser',
@@ -52,7 +53,7 @@ export async function registerPlugins() {
     start() {
       const model = models.find((m) => modelId(m) === selected);
       if (!model) throw new Error('请重新选择搜索模型');
-      const service = startAi(localTarget, model);
+      const service = startAi(localTarget, model, analysis);
       setAiProvider(service);
       ai = service;
       return {
@@ -102,6 +103,7 @@ export async function registerPlugins() {
     }
     const local = list.find((p) => p.id === 'ai')!;
     local.model = selected;
+    local.analysis = analysis;
     local.models = models.map((m, i) => ({
       id: modelId(m),
       name: m.name,
@@ -137,17 +139,23 @@ export async function registerPlugins() {
     if (busy) throw new Error('插件正在切换');
     busy = true;
     try {
-      if (change.op === 'addModel' || change.op === 'removeModel' || change.op === 'selectModel') {
+      if (change.op === 'analysis' || change.op === 'addModel' || change.op === 'removeModel' || change.op === 'selectModel') {
         if (integrationTarget()?.kind === 'lan') throw new Error('请在库主机上管理模型');
-        if (change.op === 'selectModel') {
-          if (!models.some((m) => modelId(m) === change.id)) throw new Error('未找到模型');
-          if (selected !== change.id) {
+        if (change.op === 'selectModel' || change.op === 'analysis') {
+          if (change.op === 'selectModel') {
+            if (!models.some((m) => modelId(m) === change.id)) throw new Error('未找到模型');
+            if (selected === change.id) return snapshot();
             writeConfig({ aiModel: change.id });
             selected = change.id;
-            if (ai) {
-              await host.toggle('ai', false);
-              await host.toggle('ai', true);
-            }
+          } else {
+            if (!['ocr', 'regions'].includes(change.key) || typeof change.enabled !== 'boolean') throw new Error('无效分析选项');
+            const next = { ...analysis, [change.key]: change.enabled };
+            writeConfig({ aiAnalysis: next });
+            analysis = next;
+          }
+          if (ai) {
+            await host.toggle('ai', false);
+            await host.toggle('ai', true);
           }
         } else {
           let next;

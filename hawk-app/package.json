@@ -31,6 +31,8 @@
     "format:check": "prettier --check \"web/src/**/*.{ts,vue,css}\" \"electron/src/**/*.ts\""
   },
   "dependencies": {
+    "@gutenye/ocr-models": "^1.4.2",
+    "@gutenye/ocr-node": "^1.4.9",
     "@huggingface/tokenizers": "^0.2.0",
     "@jitl/quickjs-singlefile-cjs-release-sync": "^0.32.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -44,6 +46,10 @@
     "zod": "^4.6.7"
   },
   "overrides": {
+    "@gutenye/ocr-node": {
+      "sharp": "$sharp",
+      "onnxruntime-node": "$onnxruntime-node"
+    },
     "js-yaml": "^4.3.2"
   },
   "devDependencies": {

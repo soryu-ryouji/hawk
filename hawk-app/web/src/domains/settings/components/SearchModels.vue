@@ -6,6 +6,10 @@ import { usePluginStore } from '@/shared/lib/plugins';
 
 const props = defineProps<{ plugin: PluginState }>();
 const store = usePluginStore();
+const features = [
+  { key: 'ocr', label: '识别图片文字', hint: '在本机识别中英文，适合截图、海报和文档。' },
+  { key: 'regions', label: '分析局部画面', hint: '额外分析大图中的局部区域，索引会占用更多时间和空间。' },
+] as const;
 const input = ref<HTMLInputElement>();
 const models = computed(() => props.plugin.models ?? []);
 const options = computed(() => models.value.map((m) => ({ value: m.id, label: m.name + ' · ' + m.mb + ' MB' })));
@@ -28,16 +32,34 @@ async function add() {
   <div class="models">
     <div class="model-row">
       <span>搜索模型</span>
-      <SelectBox
-        class="picker"
-        :options="options"
-        :disabled="store.busy"
-        :model-value="plugin.model ?? ''"
-        placeholder="选择搜索模型"
-        @update:model-value="store.change({ op: 'selectModel', id: $event })"
-      />
+      <div class="picker">
+        <SelectBox
+          :options="options"
+          :disabled="store.busy"
+          :model-value="plugin.model ?? ''"
+          placeholder="选择搜索模型"
+          @update:model-value="store.change({ op: 'selectModel', id: $event })"
+        />
+      </div>
     </div>
-    <p class="hint">224 建库更快，384 保留更多画面细节。开启时切换会下载模型并建立独立索引，切回可复用缓存。</p>
+    <p class="hint">输入尺寸越大，细节越丰富，建库越慢。各模型单独建库，切回时可复用索引。</p>
+    <div class="model-row" v-for="feature in features" :key="feature.key">
+      <div>
+        {{ feature.label }}
+        <p class="hint">{{ feature.hint }}</p>
+      </div>
+      <button
+        class="switch"
+        type="button"
+        role="switch"
+        :aria-label="feature.label"
+        :aria-checked="!!plugin.analysis?.[feature.key]"
+        :disabled="store.busy"
+        @click="store.change({ op: 'analysis', key: feature.key, enabled: !plugin.analysis?.[feature.key] })"
+      >
+        <span class="track" />
+      </button>
+    </div>
     <div v-for="m in models.filter((m) => m.external)" :key="m.id" class="model-row">
       <span>{{ m.name }} · {{ m.repository }}</span>
       <button v-if="plugin.model !== m.id" :disabled="store.busy" @click="store.change({ op: 'removeModel', id: m.id })">移除清单</button>
@@ -46,11 +68,28 @@ async function add() {
     <div class="model-row">
       <input hidden type="file" accept=".json" ref="input" @change="add" />
       <button :disabled="store.busy" @click="input?.click()">导入模型清单…</button>
-      <span>仅导入可信来源的 SigLIP 2 ONNX 模型</span>
+      <small class="hint">仅导入可信来源的 SigLIP 2 ONNX 模型</small>
     </div>
   </div>
 </template>
 <style scoped>
+.switch {
+  border: none;
+  padding: 0;
+  background: none;
+}
+.switch[aria-checked='true'] .track {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.switch[aria-checked='true'] .track::after {
+  transform: translateX(14px);
+}
+.model-row > div:not(.picker) {
+  flex: 1;
+  min-width: 120px;
+  color: var(--fg-1);
+}
 .models {
   display: grid;
   width: 100%;
@@ -64,13 +103,13 @@ async function add() {
   flex-wrap: wrap;
   overflow-wrap: anywhere;
 }
-.model-row span {
+.model-row span:not(.track) {
   min-width: 0;
 }
 .model-row:not(:first-child) {
   color: var(--fg-2);
 }
 .picker {
-  width: min(100%, 265px);
+  width: min(100%, 268px);
 }
 </style>
