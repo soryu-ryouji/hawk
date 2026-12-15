@@ -47,6 +47,13 @@ export function currentDescriptor(): ConnectionDescriptor | null {
   return lanConn ?? (restoring ? null : localDescriptor());
 }
 
+// 本机提供给其他设备查询的索引始终绑定本机 daemon，独立于当前窗口正在浏览的设备。
+export function localTarget() {
+  const descriptor = localDescriptor();
+  const id = getLibraryRoot();
+  return descriptor && id ? { ...descriptor, id } : null;
+}
+
 // 浏览器采集、MCP 与扩展命令只跟随当前就绪的库。断线等待时不能回落本地库。
 export function integrationTarget() {
   const conn = currentDescriptor();

@@ -99,6 +99,8 @@ func (s *Server) apiRoutes() []route {
 		)
 	case ModePeer:
 		routes = append(routes,
+			route{"GET /api/v1/ai/status", library.CapRead, s.handleAIStatus},
+			route{"POST /api/v1/ai/search", library.CapRead, s.handleAISearch},
 			route{"GET /api/v1/app/lan/connection-info", public, s.handleLanConnectionInfo},
 			route{"POST /api/v1/app/lan/pair-requests", public, s.handlePairRequestCreate},
 			route{"GET /api/v1/app/lan/pair-requests/{request_id}", public, s.handlePairRequestStatus},

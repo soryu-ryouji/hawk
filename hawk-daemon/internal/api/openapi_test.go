@@ -100,6 +100,8 @@ func TestOpenAPIDaemonRoutes(t *testing.T) {
 				want = security{}
 			case r.capability == library.CapManage:
 				want = security{{"LocalAdmin": {}}}
+			case r.pattern == "GET /api/v1/ai/status" || r.pattern == "POST /api/v1/ai/search":
+				want = security{{"DaemonBearer": {}}}
 			case r.pattern == "DELETE /api/v1/app/session":
 				want = security{{"WebSession": {}}}
 			}

@@ -244,6 +244,7 @@ func (s *LANSupervisor) bind(port int, mode ListenerMode, otherPort int) (*http.
 	}
 	handler := NewServer(s.base.Lib, s.base.Auth, mode, s.base.WebDist)
 	handler.LAN = s
+	handler.AI = s.base.AI
 	server := &http.Server{Handler: handler.Handler()}
 	go func() {
 		if serveErr := server.Serve(listener); serveErr != nil && serveErr != http.ErrServerClosed {

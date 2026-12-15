@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+    "/api/v1/ai/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 在目标设备的本地索引中搜索（仅设备直连） */
+        post: operations["ai_search"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取目标设备 AI 搜索状态（仅设备直连） */
+        get: operations["ai_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/app/info": {
         parameters: {
             query?: never;
@@ -1105,6 +1139,41 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description 提供描述、库内素材 ID 或参考图三者之一 */
+        AiSearchRequest: {
+            text?: string;
+            id?: string;
+            /** @description 去除元数据的 WebP 参考图，最长边 512 像素，解码后文件不超过 1 MiB */
+            image?: string;
+            view?: components["schemas"]["AiSearchView"];
+        } & (unknown | unknown | unknown);
+        AiSearchResult: {
+            /** @description 按相关性降序排列的素材 ID，排除库内参考图本身 */
+            ids: string[];
+        };
+        AiSearchView: {
+            folders?: string[];
+            tags?: string[];
+            categories?: string[];
+            folders_exact?: boolean;
+            without_tags?: boolean;
+            without_categories?: boolean;
+        };
+        AiStatus: {
+            enabled: boolean;
+            ready: boolean;
+            progress?: number;
+        };
+        Envelope_AiSearchResult: {
+            /** @constant */
+            status: "success";
+            data: components["schemas"]["AiSearchResult"];
+        };
+        Envelope_AiStatus: {
+            /** @constant */
+            status: "success";
+            data: components["schemas"]["AiStatus"];
+        };
         AppInfo: {
             /** @description 当前请求进入 daemon 的通道（loopback/lan_web/lan_peer） */
             channel: string;
@@ -2211,6 +2280,85 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    ai_search: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_AiSearchResult"];
+                };
+            };
+            /** @description 查询参数无效或参考图不可用 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 需要有效的直连密钥 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 素材库或 AI 服务未就绪 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ai_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_AiStatus"];
+                };
+            };
+            /** @description 需要有效的直连密钥 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 素材库或 AI 服务未就绪 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     info: {
         parameters: {
             query?: never;

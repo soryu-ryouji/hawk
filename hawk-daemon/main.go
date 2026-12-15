@@ -87,6 +87,7 @@ func main() {
 	}
 
 	server := api.NewServer(lib, svc, api.ModeLocal, *webDist)
+	server.AI = api.NewAIProvider(envInt("HAWK_AI_PORT", 0), os.Getenv("HAWK_AI_TOKEN"))
 	lan := api.NewLANSupervisor(server)
 	lib.OnWebChanged = lan.Rebind
 	lan.Start()

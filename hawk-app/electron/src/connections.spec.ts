@@ -82,6 +82,7 @@ describe('局域网连接恢复', () => {
     fetchMock.mockResolvedValue(response({ has_library: true }));
     await connections.restoreLanSession();
     expect(connections.integrationTarget()).toMatchObject({ id: 'peer', credential: 'hk_saved' });
+    expect(connections.localTarget()).toMatchObject({ id: 'library', credential: 'local', kind: 'local' });
     fetchMock.mockRejectedValue(new Error('offline'));
     await vi.advanceTimersByTimeAsync(10_000);
     expect(connections.integrationTarget()).toBeNull();

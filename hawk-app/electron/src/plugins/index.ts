@@ -3,7 +3,8 @@ import { startMcp } from './mcp';
 import { app, clipboard, ipcMain } from 'electron';
 import { IPC, type PluginSnapshot, type PluginChange, type VisualQuery, type VisualScope } from '../ipc-contract';
 import { readConfig, writeConfig, getApiPort } from '../app-config';
-import { integrationTarget } from '../connections';
+import { integrationTarget, localTarget } from '../connections';
+import { setAiProvider } from '../server';
 import { startIntegration } from '../integration';
 import { PluginHost } from './host';
 import { Extensions, commandRequest } from './extensions';
@@ -43,12 +44,14 @@ export async function registerPlugins() {
     name: 'AI 搜索',
     description: '用中英文描述或参考图查找相似素材。首次下载约 412 MB 模型，图片与索引保留在本机。',
     start() {
-      const service = startAi(integrationTarget);
+      const service = startAi(localTarget);
+      setAiProvider(service);
       ai = service;
       return {
         state: service.state,
         stop() {
           ai = undefined;
+          setAiProvider(undefined);
           service.stop();
         },
       };
@@ -97,7 +100,7 @@ export async function registerPlugins() {
     );
   });
   ipcMain.handle(IPC.aiSearch, (_event, query: VisualQuery, filter?: VisualScope) => {
-    if (!ai) throw new Error('请先启用 AI 搜索');
+    if (integrationTarget()?.kind !== 'local' || !ai) throw new Error('请先启用 AI 搜索');
     return ai.search(query, filter);
   });
   let busy = false;

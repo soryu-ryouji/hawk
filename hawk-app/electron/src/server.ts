@@ -11,7 +11,14 @@ import { getMainWindow } from './window';
 import { API_PORT_RANGE, getApiPort, getLanTarget, getLibraryRoot, readConfig, setApiPort, setLibraryRoot, writeConfig } from './app-config';
 import { IPC, PORT_IN_USE, type ServerConn, type ServerFailure } from './ipc-contract';
 import { restoreLanSession } from './connections';
+import { startAiBridge } from './plugins/bridge';
+import type { startAi } from './plugins/ai';
 import { setResourceAuth } from './resource-auth';
+
+let aiProvider: ReturnType<typeof startAi> | undefined;
+export function setAiProvider(service: typeof aiProvider) {
+  aiProvider = service;
+}
 
 const isDev = !app.isPackaged;
 
@@ -135,7 +142,7 @@ async function notifyReady(): Promise<void> {
  *   hawk:server-progress（starting 阶段进度）→ hawk:server-started（就绪，含地址与 admin_token）→ hawk:server-error（失败原因）。
  * spawn 失败、异常退出（stopServer 除外）、停滞 120s 超时就 hawk:server-error。
  */
-function startServer(libPath: string, address: string, admin_token: string): ServerHandle {
+async function startServer(libPath: string, address: string, admin_token: string): Promise<ServerHandle> {
   lastFailure = null; // 新的一次拉起：清掉上一轮失败（页面挂载时的拉取兜底不应看到旧错）
   const { command, args } = resolveServerCommand();
   // 全局缓存父目录（设置面板「存储」配置；未配置用系统默认）
@@ -155,12 +162,17 @@ function startServer(libPath: string, address: string, admin_token: string): Ser
   // 闭包级标志：有意停止（换库/应用设置重启）时抑制 exit 广播——旧子进程终止可能晚于
   // 新 server 的拉起，全局标志会被新一轮复位，造成误报异常退出
   let intentionalExit = false;
+  const bridge = await startAiBridge(() => (startedConn?.admin_token === admin_token ? aiProvider : undefined)).catch((e) => {
+    console.warn('远程 AI 接口不可用', e);
+    return undefined;
+  });
   const child = spawn(command, spawnArgs, {
-    env: { ...process.env, HAWK_ADMIN_TOKEN: admin_token },
+    env: { ...process.env, HAWK_ADMIN_TOKEN: admin_token, HAWK_AI_TOKEN: '', HAWK_AI_PORT: '', ...bridge?.env },
     stdio: ['ignore', 'pipe', 'pipe'], // stdout 落日志文件（tracing info 级是远程排障主力），stderr 报错
     // GUI 进程拉起控制台子进程：不隐藏会在 Windows 上弹出黑窗口
     windowsHide: true,
   });
+  child.once('close', () => bridge?.stop());
   // daemon 日志落盘（每次拉起截断重写，只看当次会话）；日志失败不阻断启动
   let logStream: fs.WriteStream | null = null;
   try {

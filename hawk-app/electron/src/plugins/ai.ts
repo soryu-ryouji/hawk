@@ -74,7 +74,7 @@ export function startAi(current: Current) {
     })
     .catch(fail);
   return {
-    state: () => state,
+    state: () => (state.ready && credential !== current()?.credential ? { ready: false, status: '等待本地素材库' } : state),
     stop() {
       lifecycle.abort();
       clearInterval(timer);

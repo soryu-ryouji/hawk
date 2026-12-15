@@ -73,6 +73,7 @@ type Server struct {
 	Mode    ListenerMode
 	WebDist string
 	LAN     *LANSupervisor
+	AI      *AIProvider
 }
 
 func NewServer(lib *library.Library, svc *auth.Service, mode ListenerMode, webDist string) *Server {

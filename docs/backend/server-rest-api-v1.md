@@ -163,6 +163,23 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
 | has_library | boolean | 当前 daemon 是否打开本地素材库（Go 版恒为 true） |
 | lan       | object | 局域网监听实况：`active`（是否在监听）、`port`（active 时存在）、`error`（绑定失败原因，如端口被占用）。配置读写走 `app/lan`（PUT 内置收敛等待），此字段供状态展示 |
 
+### 远程 AI 搜索
+
+仅在 Hawk 设备直连端口提供。使用与素材查询相同的 Bearer 设备密钥，需要读取能力。网页和本地管理端口不提供这两个入口。设备上的 AI 插件负责推理，独立启动的 daemon 返回未启用状态。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/v1/ai/status` | 返回 `enabled`、`ready`、可选的 `progress`（0 到 1） |
+| POST | `/api/v1/ai/search` | 在目标库内搜索，返回 `{ "ids": [...] }`，按相关性排列，最多 200 个内容 ID |
+
+请求只能包含一种查询。可传入 `text`（最多 512 个字符）、`id`（库内参考图）或 `image`（最长边 512 像素的 WebP 字节经 Base64 编码，编码前最多 1 MiB）。可选的 `view` 支持 folders、folders_exact、categories、tags、without_categories 和 without_tags。各维度最多指定一项。示例请求如下。
+
+```json
+{ "text": "雨后的城市", "view": { "folders": ["照片"] } }
+```
+
+库内参考图本身不会出现在结果里。无匹配时返回空数组。索引未就绪、未启用或繁忙时返回 503，查询格式无效时返回 400。服务器仅把查询转给随当前库启动的本机索引，使用独立凭证，不向模型接口转发局域网密钥。
+
 ### 浏览器插件集成
 
 由桌面主进程在 `127.0.0.1:27401–27410` 选择一个可用端口提供，跳过已配置的本地 daemon 端口。桌面端、插件与目标 daemon 需要配套更新。

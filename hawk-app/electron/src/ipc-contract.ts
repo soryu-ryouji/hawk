@@ -3,10 +3,7 @@
 
 import type { components } from '../../web/src/shared/api/schema';
 
-export type VisualScope = Pick<
-  components['schemas']['ItemListRequest'],
-  'folders' | 'folders_exact' | 'tags' | 'categories' | 'without_tags' | 'without_categories'
->;
+export type VisualScope = components['schemas']['AiSearchView'];
 export type VisualQuery = { text: string } | { id: string } | { image: Uint8Array };
 export interface PluginCommand {
   id: string;

@@ -1,6 +1,163 @@
 {
   "components": {
     "schemas": {
+      "AiSearchRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "image": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1398104,
+            "contentEncoding": "base64",
+            "description": "去除元数据的 WebP 参考图，最长边 512 像素，解码后文件不超过 1 MiB"
+          },
+          "view": {
+            "$ref": "#/components/schemas/AiSearchView"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "text"
+            ]
+          },
+          {
+            "required": [
+              "id"
+            ]
+          },
+          {
+            "required": [
+              "image"
+            ]
+          }
+        ],
+        "description": "提供描述、库内素材 ID 或参考图三者之一"
+      },
+      "AiSearchResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "按相关性降序排列的素材 ID，排除库内参考图本身"
+          }
+        },
+        "required": [
+          "ids"
+        ]
+      },
+      "AiSearchView": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "folders": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "maxItems": 1
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "maxItems": 1
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "maxItems": 1
+          },
+          "folders_exact": {
+            "type": "boolean"
+          },
+          "without_tags": {
+            "type": "boolean"
+          },
+          "without_categories": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AiStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "progress": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "enabled",
+          "ready"
+        ]
+      },
+      "Envelope_AiSearchResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "const": "success",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AiSearchResult"
+          }
+        },
+        "required": [
+          "status",
+          "data"
+        ]
+      },
+      "Envelope_AiStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "const": "success",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AiStatus"
+          }
+        },
+        "required": [
+          "status",
+          "data"
+        ]
+      },
       "AppInfo": {
         "properties": {
           "channel": {
@@ -3747,6 +3904,83 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/ai/search": {
+      "post": {
+        "operationId": "ai_search",
+        "summary": "在目标设备的本地索引中搜索（仅设备直连）",
+        "security": [
+          {
+            "DaemonBearer": []
+          }
+        ],
+        "tags": [
+          "ai"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiSearchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_AiSearchResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "查询参数无效或参考图不可用"
+          },
+          "401": {
+            "description": "需要有效的直连密钥"
+          },
+          "503": {
+            "description": "素材库或 AI 服务未就绪"
+          }
+        }
+      }
+    },
+    "/api/v1/ai/status": {
+      "get": {
+        "operationId": "ai_status",
+        "summary": "获取目标设备 AI 搜索状态（仅设备直连）",
+        "security": [
+          {
+            "DaemonBearer": []
+          }
+        ],
+        "tags": [
+          "ai"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_AiStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "需要有效的直连密钥"
+          },
+          "503": {
+            "description": "素材库或 AI 服务未就绪"
+          }
+        }
+      }
+    },
     "/api/v1/app/info": {
       "get": {
         "operationId": "info",
