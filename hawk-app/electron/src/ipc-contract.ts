@@ -18,6 +18,8 @@ export interface CommandRequest {
   view?: VisualScope;
 }
 export interface PluginState {
+  /** 由当前连接的库主机提供，客户端只读。 */
+  remote?: boolean;
   commands?: PluginCommand[];
   version?: string;
   group: 'tools' | 'connections' | 'external';

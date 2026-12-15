@@ -2,6 +2,11 @@ import { z } from 'zod';
 import type { VisualQuery, VisualScope } from '../ipc-contract';
 import type { LibraryAccess } from './library';
 
+export const querySchema = z.union([
+  z.strictObject({ text: z.string().trim().min(1).max(512) }),
+  z.strictObject({ id: z.string().min(1).max(128) }),
+  z.strictObject({ image: z.instanceof(Uint8Array).refine((v) => v.length > 0 && v.length <= 20 * 1024 * 1024) }),
+]);
 const dimension = z.array(z.string().max(4096)).max(1).optional();
 export const scopeSchema = z
   .strictObject({
@@ -14,6 +19,7 @@ export const scopeSchema = z
   })
   .transform((value) => Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined)) as VisualScope);
 export type Search = (query: VisualQuery, view?: VisualScope) => Promise<string[]>;
+export type SearchProvider = (access: LibraryAccess) => Search | undefined;
 const id = z.string().min(1).max(128);
 const limit = z.number().int().min(1).max(50).default(20);
 const names = z.array(z.string().trim().min(1).max(80)).min(1).max(20);

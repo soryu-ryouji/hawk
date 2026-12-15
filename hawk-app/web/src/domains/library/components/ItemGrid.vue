@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
-import { useResizeObserver } from '@vueuse/core';
+import { useIntervalFn, useResizeObserver } from '@vueuse/core';
 import { useLibraryStore } from '../store';
 import { usePluginStore } from '@/shared/lib/plugins';
 import { addCategoryToSelected, addTagToSelected, moveSelectedToFolder, restoreSelected, trashSelected } from '../actions';
@@ -25,6 +25,13 @@ import { FolderPickerDialog, CategoryPickerDialog } from '@/domains/taxonomy';
 const store = useLibraryStore();
 const plugins = usePluginStore();
 onMounted(() => void plugins.refresh());
+watch(
+  () => store.role,
+  () => void plugins.refresh(true),
+);
+useIntervalFn(() => {
+  if (hasShell && store.role === 'editor' && document.visibilityState === 'visible') void plugins.refresh();
+}, 6000);
 const taxonomy = useTaxonomyStore();
 const preview = usePreviewStore();
 const menu = useContextMenu();
@@ -227,9 +234,7 @@ function onMenu(item: Item, e: MouseEvent) {
     ? [...readItems, ...(!store.editLocked ? [{ label: '恢复', action: () => void restoreSelected() }] : [])]
     : [
         ...readItems,
-        ...(plugins.ai?.enabled && store.role === 'admin'
-          ? [{ label: '查找相似图片', action: () => void store.searchRanked({ id: item.id }, '相似 · ' + item.name) }]
-          : []),
+        ...(plugins.aiAvailable ? [{ label: '查找相似图片', action: () => void store.searchRanked({ id: item.id }, '相似 · ' + item.name) }] : []),
         ...(!store.editLocked
           ? [
               ...plugins.snapshot.list.flatMap((p) =>

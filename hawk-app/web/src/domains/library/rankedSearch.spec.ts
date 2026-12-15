@@ -79,9 +79,11 @@ it('外部搜索命令收到当前视图范围，沿用列表排序，不依赖 
   expect(store.ranked?.source).toBe('studio.orientation');
   expect(backend.itemSkeleton).toHaveBeenLastCalledWith(expect.objectContaining({ order_by: 'ids', ids: ['b', 'a'] }));
 });
-it('远程连接不调用本地索引', async () => {
+it('直连用户也能从网格发起相似图搜索', async () => {
   const store = useLibraryStore();
   store.role = 'editor';
+  backend.aiSearch.mockResolvedValueOnce(['b']);
   await store.searchRanked({ id: 'a' }, '相似图片');
-  expect(backend.aiSearch).not.toHaveBeenCalled();
+  expect(backend.aiSearch).toHaveBeenCalledWith({ id: 'a' }, expect.any(Object));
+  expect(store.ranked?.ids).toEqual(['b']);
 });

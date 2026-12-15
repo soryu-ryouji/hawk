@@ -18,14 +18,14 @@ const focused = ref(false);
 const keyword = computed(() => store.searchText.trim().toLowerCase());
 const applied = computed(() => store.ranked?.label ?? store.query.keywords.join(' '));
 const plugins = usePluginStore();
-const available = computed(() => plugins.ai?.enabled && store.role === 'admin' && !store.isTrash);
+const available = computed(() => plugins.aiAvailable && !store.isTrash);
 const aiMode = ref(false);
 const file = ref<HTMLInputElement>();
 const drag = ref(false);
 watch(available, (enabled) => {
   if (!enabled) {
     aiMode.value = false;
-    if (store.ranked?.source === 'ai') clear();
+    if (store.isTrash && store.ranked?.source === 'ai') clear();
   }
 });
 watch(
@@ -104,7 +104,10 @@ watch(
   () => plugins.snapshot.list,
   (list) => {
     const source = store.ranked?.source;
-    if (source && !list.some((p) => p.id === source && p.enabled)) clear();
+    if (!source) return;
+    const provider = list.find((p) => p.id === source);
+    // 短暂失联时保留已显示的结果，只有明确停用或移除才清空。
+    if (!provider?.enabled && !provider?.error) clear();
   },
 );
 const {
@@ -162,7 +165,7 @@ defineExpose({ focus });
       type="button"
       class="mode"
       :aria-pressed="aiMode"
-      :title="aiMode ? '切换到关键词搜索' : '切换到语义搜索'"
+      :title="aiMode ? '切换到关键词搜索' : plugins.ai?.remote ? '在当前远程设备上进行语义搜索' : '切换到语义搜索'"
       @mousedown.prevent
       @click="toggleMode"
     >
@@ -178,7 +181,9 @@ defineExpose({ focus });
       :aria-expanded="focused && !!keyword"
       :aria-controls="id"
       :aria-activedescendant="focused && keyword ? id + '-' + active : undefined"
-      :placeholder="drag ? '松开查找相似图片' : store.rankingBusy ? '正在搜索…' : aiMode ? '描述要找的图片' : '搜索'"
+      :placeholder="
+        drag ? (plugins.ai?.remote ? '松开发送缩略图到远程设备' : '松开查找相似图片') : store.rankingBusy ? '正在搜索…' : aiMode ? '描述要找的图片' : '搜索'
+      "
       autocomplete="off"
       @focus="focused = true"
       @blur="blur"
@@ -188,7 +193,14 @@ defineExpose({ focus });
     <span v-if="store.rankingBusy" role="status" class="busy">搜索中</span>
     <template v-else-if="available">
       <input ref="file" hidden type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/gif,image/bmp,image/tiff" @change="choose" />
-      <button type="button" class="camera" title="以图搜图 · 选择或拖入参考图" @click="file?.click()"><Icon name="photo" :size="15" /></button>
+      <button
+        type="button"
+        class="camera"
+        :title="plugins.ai?.remote ? '以图搜图 · 发送参考图缩略图到当前远程设备' : '以图搜图 · 选择或拖入参考图'"
+        @click="file?.click()"
+      >
+        <Icon name="photo" :size="15" />
+      </button>
     </template>
     <button v-if="store.searchText || store.rankingBusy" class="clear" title="清空搜索" @mousedown.prevent @click="clear">
       <Icon name="close" :size="13" />

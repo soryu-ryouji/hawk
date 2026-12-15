@@ -37,22 +37,27 @@ export class LibraryAccess {
     )
       throw new Error('素材库已切换或插件已停止');
   }
-  private async request(route: string, body?: unknown) {
+  private async request(route: string, body?: unknown, timeout = 15000) {
     this.check();
     const response = await fetch(this.target.api_base + '/api/v1/' + route, {
       method: body ? 'POST' : 'GET',
       headers: { Authorization: 'Bearer ' + this.target.credential, ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
       redirect: 'error',
-      signal: AbortSignal.any([this.signal, AbortSignal.timeout(15000)]),
+      signal: AbortSignal.any([this.signal, AbortSignal.timeout(timeout)]),
     });
     this.check();
     if (response.status === 401 || response.status === 403) throw new Error('素材库连接密钥失效或访问受限');
+    if (!response.ok && route.startsWith('ai/')) {
+      if (response.status === 400) throw new Error('请检查搜索条件或参考图');
+      if (response.status === 404) throw new Error('远程设备不支持 AI 查询');
+      throw new Error('远程 AI 搜索暂不可用，请确认对方已开启 AI 搜索并完成索引');
+    }
     if (!response.ok) throw new Error('素材不可用或访问受限');
     return response;
   }
-  private async get<T>(route: string, body?: unknown): Promise<T> {
-    const response = await this.request(route, body);
+  private async get<T>(route: string, body?: unknown, timeout?: number): Promise<T> {
+    const response = await this.request(route, body, timeout);
     const result = (await response.json()) as { status: string; data: T };
     this.check();
     if (result.status !== 'success') throw new Error('素材库请求失败');
@@ -70,6 +75,12 @@ export class LibraryAccess {
   async requireIds(ids: string[]) {
     const visible = await this.ids({ ids });
     if (!ids.length || ids.some((id) => !visible.has(id))) throw new Error('素材不可用或访问受限');
+  }
+  aiStatus() {
+    return this.get<Schema['AiStatus']>('ai/status', undefined, 4000);
+  }
+  aiSearch(input: Schema['AiSearchRequest']) {
+    return this.get<Schema['AiSearchResult']>('ai/search', input, 40000);
   }
   async thumbnail(id: string) {
     const res = await this.request('item/thumbnail?size=512&id=' + encodeURIComponent(id));

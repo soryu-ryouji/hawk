@@ -17,7 +17,7 @@ export function usePluginCenter() {
   const services = computed<PluginEntry[]>(() => {
     const entries: PluginEntry[] = plugins.snapshot.list.map((p) => ({
       ...p,
-      disabled: plugins.busy,
+      disabled: plugins.busy || !!p.remote,
       toggle: () => plugins.change({ op: 'toggle', id: p.id, enabled: !p.enabled }),
     }));
     if (local.value)

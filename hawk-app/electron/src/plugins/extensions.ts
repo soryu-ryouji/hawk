@@ -4,7 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { CONFIG_DIR, ELECTRON_DIR } from '../paths';
 import { type Current, LibraryAccess, active } from './library';
-import { itemIds, rankedIds, scopeSchema, libraryTools, type Search } from './tools';
+import { itemIds, rankedIds, scopeSchema, libraryTools, type SearchProvider } from './tools';
 import type { Definition, PluginHost } from './host';
 import type { Job } from './sandbox';
 
@@ -73,7 +73,7 @@ export class Extensions {
   constructor(
     private host: PluginHost,
     private current: Current,
-    private getSearch: () => Search | undefined,
+    private getSearch: SearchProvider,
     private dir = path.join(CONFIG_DIR, 'plugins'),
   ) {}
   private file(id: string) {
@@ -97,7 +97,7 @@ export class Extensions {
             try {
               if (request.ids) await access.requireIds(request.ids);
               const searching = meta.commands.find((c) => c.id === request.command)?.scope === 'search';
-              const tools = libraryTools(access, this.getSearch(), request.view).filter((t) => !searching || !t.write);
+              const tools = libraryTools(access, this.getSearch(access), request.view).filter((t) => !searching || !t.write);
               const result = await runWorker(
                 { source, command: request.command, ids: request.ids, input: request.input, methods: tools.map((t) => t.name) },
                 signal,

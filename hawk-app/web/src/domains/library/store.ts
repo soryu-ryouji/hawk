@@ -157,7 +157,7 @@ export const useLibraryStore = defineStore('library', () => {
     { flush: 'sync' },
   );
   async function searchRanked(input: VisualQuery | { plugin: string; command: string; input: string }, label: string) {
-    if (!hasShell || (role.value !== 'admin' && !('plugin' in input)) || isTrash.value) return;
+    if (!hasShell || isTrash.value) return;
     const version = ++rankingVersion;
     rankingBusy.value = true;
     try {

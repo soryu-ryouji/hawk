@@ -31,7 +31,7 @@ hawk.define({
 - 每个文件调用一次 `hawk.define`。插件 ID 由 2 到 4 段组成，每段以小写英文字母开头，可以包含数字和短横线，中间用点连接。命令 ID 在插件内唯一。一个插件可注册 1 到 24 个命令。
 - `scope: 'selection'` 注册到素材右键菜单。选区按内容 ID 去重，每次 1 到 50 个。使用 `scope: 'library'` 可在插件详情直接运行。命令的 `run({ ids, input })` 可以返回字符串或 JSON，MCP 可通过 `input` 附带文本。
 - `scope: 'search'` 将命令加入顶栏搜索建议。选中建议后才会执行，`input` 是搜索词。返回按相关性排列的素材 ID 数组，最多 200 个。搜索命令仅提供只读方法，在当前视图内执行，结果经可见性校验和去重。MCP 也可通过 `hawk_run_command` 传入 `input` 查询。
-- `hawk.search`、`hawk.thumbnail`、`hawk.organize` 和可选的 `hawk.visual_search` 与下方 MCP 工具共用参数和素材范围。缩略图返回 Base64。方法返回 Promise，异步操作需要 `await`。用 `if (hawk.visual_search)` 检查索引是否就绪。
+- `hawk.search`、`hawk.thumbnail`、`hawk.organize` 和可选的 `hawk.visual_search` 与下方 MCP 工具共用参数和素材范围。缩略图返回 Base64。方法返回 Promise，异步操作需要 `await`。用 `if (hawk.visual_search)` 检查方法是否存在。连接远程库时，即使主机尚未建立索引也会提供此方法，请捕获查询失败并提示用户在库主机检查 AI 状态。
 - 安装包上限 512 KB。安装时在没有素材库方法的 [QuickJS](https://github.com/justjake/quickjs-emscripten) 环境中读取清单。每次调用新建独立环境，脚本不能直接使用 Node、DOM、网络、系统文件或其他插件的变量。每次命令最多调用 64 次 API，总时长上限 45 秒，返回消息最多 65,536 个字符。运行状态不跨命令保留。
 - 已安装的脚本与清单存放在 `~/.config/hawk/plugins/`。启用即允许命令读取并整理当前本地或远程库中的可见素材，MCP 客户端也能执行。请检查来源。插件使用 Hawk 的 JS 接口，不能直接导入 Eagle 插件包。
 
@@ -41,7 +41,7 @@ hawk.define({
 
 ## 本地 AI 搜索
 
-首次开启需要联网下载约 412 MB 的 [SigLIP 2 量化模型和分词器](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/tree/dedd1e35000301332db9d8d769b3c0f9d5af72ad)。下载后校验文件大小和 SHA-256，后续启动可离线使用。图片分析、向量索引、文本与参考图查询都在本机完成。索引生成过程中已完成的图片可以先搜。
+首次开启需要联网下载约 412 MB 的 [SigLIP 2 量化模型和分词器](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/tree/dedd1e35000301332db9d8d769b3c0f9d5af72ad)。下载后校验文件大小和 SHA-256，后续启动可离线使用。本地库的图片分析、向量索引、文本与参考图查询都在本机完成。索引生成过程中已完成的图片可以先搜。
 
 - 顶栏选择 AI，输入「雨夜的街道」等中英文描述，按回车。
 - 右键素材选择「查找相似图片」，或将参考图拖到搜索框。也可从搜索框选择本地图片，单张上限 20 MB。
@@ -73,6 +73,14 @@ hawk.define({
 ### 用本机 MCP 访问另一台 Hawk
 
 在 A 上连接 B 的素材库，然后把 A 的 Hawk MCP 配置复制给 A 的 AI 客户端。B 只需开启 Hawk 远程访问，无须启用 MCP。A 的浏览器采集、MCP、外部脚本都使用正在浏览的库。MCP 地址和密钥在切库时保持不变。素材请求沿用已配对的设备密钥，受 B 的访问与锁定规则约束。外部插件安装和执行在 A，读写的是 B 的库。切回 A 的本地库后，后续调用就会操作 A。
+
+### 在 A 上用 B 的 AI 索引
+
+两台设备都使用支持远程 AI 查询的 Hawk 桌面版。在存放素材库的 B 上开启「设置 → 插件 → AI 搜索」。A 连接 B 后，可在同一位置查看 B 的索引状态，开关由 B 管理。A 无需下载模型或为远程库另建索引。
+
+索引就绪后，顶栏语义搜索、以图搜图、脚本的 `hawk.visual_search` 和本机 MCP 的 `hawk_visual_search` 都使用 B 的索引，并按 B 当前的锁定规则过滤结果。B 停用 AI 后仍可在 A 上用关键词查找、读取缩略图和整理素材。
+
+描述搜索会把文字发给 B，选择库内参考图只发送素材 ID。拖入或选择 A 上的外部文件时，A 先校正方向、移除原始元数据，再发送最长边不超过 512 像素的 WebP 缩略图。查询沿用设备直连的 HTTP 通道，请在可信网络中使用。
 
 ## 连接与采集
 

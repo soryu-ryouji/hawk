@@ -5,7 +5,7 @@ import type { PluginHost } from './host';
 import { commandRequest } from './extensions';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { LibraryAccess, type Current } from './library';
-import { libraryTools, type Search } from './tools';
+import { libraryTools, type Search, type SearchProvider } from './tools';
 
 function tools(server: McpServer, access: LibraryAccess, host: PluginHost, signal: AbortSignal, search?: Search) {
   for (const tool of libraryTools(access, search)) {
@@ -52,7 +52,7 @@ function tools(server: McpServer, access: LibraryAccess, host: PluginHost, signa
   return server;
 }
 
-export async function startMcp(current: Current, secret: string, getSearch: () => Search | undefined, host: PluginHost, port = 27411) {
+export async function startMcp(current: Current, secret: string, getSearch: SearchProvider, host: PluginHost, port = 27411) {
   const { McpServer } = await import('@modelcontextprotocol/sdk/server/mcp.js');
   const { StreamableHTTPServerTransport } = await import('@modelcontextprotocol/sdk/server/streamableHttp.js');
   const auth = Buffer.from('Bearer ' + secret);
@@ -72,7 +72,7 @@ export async function startMcp(current: Current, secret: string, getSearch: () =
     if (!target || lifecycle.signal.aborted) return void fail(503);
     if (Number(req.headers['content-length']) > 256 * 1024) return void fail(413);
     const access = new LibraryAccess(target, current, lifecycle.signal);
-    const session = tools(new McpServer({ name: 'hawk', version: '0.1.0' }), access, host, lifecycle.signal, getSearch());
+    const session = tools(new McpServer({ name: 'hawk', version: '0.1.0' }), access, host, lifecycle.signal, getSearch(access));
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.once('close', () => void session.close().catch(() => {}));
     try {

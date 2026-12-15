@@ -9,6 +9,9 @@ import { startIntegration } from '../integration';
 import { PluginHost } from './host';
 import { Extensions, commandRequest } from './extensions';
 import { startAi } from './ai';
+import { LibraryAccess, active } from './library';
+import { remoteAiState, remoteSearch } from './remote-ai';
+import type { SearchProvider } from './tools';
 
 export async function registerPlugins() {
   const host = new PluginHost();
@@ -59,7 +62,7 @@ export async function registerPlugins() {
   });
   let mcp: Awaited<ReturnType<typeof startMcp>> | undefined;
   let secret = config.mcpToken;
-  const getSearch = () => (integrationTarget()?.kind === 'local' && ai?.state().ready ? ai.search : undefined);
+  const getSearch: SearchProvider = (access) => (access.target.kind === 'lan' ? remoteSearch(access) : ai?.state().ready ? ai.search : undefined);
   const extensions = new Extensions(host, integrationTarget, getSearch);
   host.register({
     id: 'mcp',
@@ -85,7 +88,15 @@ export async function registerPlugins() {
   ipcMain.handle(IPC.pluginRun, (_event, request: unknown) => host.run(commandRequest.parse(request)));
   app.once('will-quit', () => host.close());
   await host.boot(config.plugins ?? {});
-  const snapshot = (): PluginSnapshot => ({ list: host.list() });
+  const snapshot = async (): Promise<PluginSnapshot> => {
+    const target = integrationTarget();
+    const list = host.list();
+    if (target?.kind === 'lan') {
+      const remote = await remoteAiState(new LibraryAccess(target, integrationTarget, AbortSignal.timeout(4500)));
+      return { list: list.map((p) => (p.id === 'ai' ? remote : p)) };
+    }
+    return { list };
+  };
   ipcMain.handle(IPC.plugins, snapshot);
   ipcMain.handle(IPC.mcpCopy, () => {
     if (!mcp || !secret) throw new Error('请先启用 Hawk MCP');
@@ -99,9 +110,13 @@ export async function registerPlugins() {
       ),
     );
   });
-  ipcMain.handle(IPC.aiSearch, (_event, query: VisualQuery, filter?: VisualScope) => {
-    if (integrationTarget()?.kind !== 'local' || !ai) throw new Error('请先启用 AI 搜索');
-    return ai.search(query, filter);
+  ipcMain.handle(IPC.aiSearch, async (_event, query: VisualQuery, filter?: VisualScope) => {
+    const access = new LibraryAccess(active(integrationTarget), integrationTarget, AbortSignal.timeout(45000));
+    const search = getSearch(access);
+    if (!search) throw new Error(ai?.state().error || ai?.state().status || '请先启用 AI 搜索');
+    const ids = await search(query, filter);
+    access.check();
+    return ids;
   });
   let busy = false;
   ipcMain.handle(IPC.pluginChange, async (_event, change: PluginChange) => {
@@ -121,6 +136,7 @@ export async function registerPlugins() {
         return snapshot();
       }
       if (change.op !== 'toggle' || typeof change.enabled !== 'boolean') throw new Error('插件操作无效');
+      if (change.id === 'ai' && integrationTarget()?.kind === 'lan') throw new Error('请在库主机上管理 AI 搜索');
       await host.toggle(change.id, change.enabled, () =>
         writeConfig({
           plugins: { ...readConfig().plugins, [change.id]: change.enabled },

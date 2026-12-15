@@ -1,18 +1,12 @@
 import { utilityProcess, type UtilityProcess } from 'electron';
 import path from 'node:path';
-import { z } from 'zod';
 import { ELECTRON_DIR } from '../paths';
 import { scope, type Current, local } from './library';
 import { modelDir, prepareModel } from './model';
 import type { VisualQuery, VisualScope } from '../ipc-contract';
 import type { Runtime } from './host';
 
-import { scopeSchema } from './tools';
-const querySchema = z.union([
-  z.strictObject({ text: z.string().trim().min(1).max(512) }),
-  z.strictObject({ id: z.string().min(1).max(128) }),
-  z.strictObject({ image: z.instanceof(Uint8Array).refine((v) => v.length > 0 && v.length <= 20 * 1024 * 1024) }),
-]);
+import { scopeSchema, querySchema } from './tools';
 
 export function startAi(current: Current) {
   const lifecycle = new AbortController();
