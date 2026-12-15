@@ -30,6 +30,24 @@ it('分字段去重，备注、文件名或范围变动后不沿用旧位置的�
     index.close();
   }
 });
+it('批量整理后立即补算并复用新增短语，范围查询不清理其他向量', async () => {
+  const embed = vi.fn(async (s: string) => (['台湾夜市', 'a night market in Taiwan'].includes(s) ? Float32Array.of(1, 0) : Float32Array.of(0, 1)));
+  const index = new SemanticIndex(':memory:', embed);
+  const items = Array.from({ length: 12 }, (_, i) => ({
+    id: String(i),
+    path: 'image' + i + '.jpg',
+    search_text: i === 11 ? 'a night market in Taiwan' : '标签' + i,
+  }));
+  try {
+    expect([...(await index.scores(items, '台湾夜市')).keys()]).toEqual(['11']);
+    embed.mockClear();
+    await index.scores(items.slice(0, 1), '台湾夜市');
+    expect([...(await index.scores(items, '台湾夜市')).keys()]).toEqual(['11']);
+    expect(embed).toHaveBeenCalledTimes(2);
+  } finally {
+    index.close();
+  }
+});
 it('强语义可以单独召回，弱语义、库外命中和以图搜图互不干扰', () => {
   const index = new VectorIndex(':memory:');
   try {

@@ -135,10 +135,12 @@ async function run({
       if (source && !items.some((item) => item.id === source)) throw new Error('当前素材不可用于搜索');
       const semantic =
         text && semantics
-          ? await semantics.scores(items, text).catch(() => {
-              send({ semantic: '本次语义检索失败' });
-              return undefined;
-            })
+          ? await semantics
+              .scores(items, text, () => void syncText())
+              .catch(() => {
+                send({ semantic: '本次语义检索失败' });
+                return undefined;
+              })
           : undefined;
       send({ id, ids: index.rank(items, vector, { text, source, semantic }, thresholds) });
     } catch (e) {

@@ -33,6 +33,21 @@ export class SemanticIndex {
     this.db.exec('CREATE TABLE IF NOT EXISTS phrases (hash TEXT PRIMARY KEY,data BLOB NOT NULL) WITHOUT ROWID');
   }
 
+  private commit(batch: Map<string, Float32Array>, stale: string[] = []) {
+    if (!stale.length && !batch.size) return;
+    const remove = this.db.prepare('DELETE FROM phrases WHERE hash=?');
+    const put = this.db.prepare('INSERT OR REPLACE INTO phrases VALUES(?,?)');
+    this.db.exec('BEGIN');
+    try {
+      for (const hash of stale) remove.run(hash);
+      for (const [key, vector] of batch) put.run(key, Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength));
+      this.db.exec('COMMIT');
+      batch.clear();
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
   async sync(items: SearchItem[], progress: (done: number, total: number) => void) {
     const pending = documents(items);
     const total = pending.size;
@@ -40,35 +55,20 @@ export class SemanticIndex {
     for (const { hash } of this.db.prepare('SELECT hash FROM phrases').iterate()) {
       if (!pending.delete(String(hash))) stale.push(String(hash));
     }
-    const remove = this.db.prepare('DELETE FROM phrases WHERE hash=?');
-    const put = this.db.prepare('INSERT OR REPLACE INTO phrases VALUES(?,?)');
     const batch = new Map<string, Float32Array>();
-    const commit = () => {
-      this.db.exec('BEGIN');
-      try {
-        for (const hash of stale) remove.run(hash);
-        for (const [key, vector] of batch) put.run(key, Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength));
-        this.db.exec('COMMIT');
-        stale.length = 0;
-        batch.clear();
-      } catch (error) {
-        this.db.exec('ROLLBACK');
-        throw error;
-      }
-    };
-    if (stale.length) commit();
+    this.commit(batch, stale);
     let done = total - pending.size;
     progress(done, total);
     for (const [key, doc] of pending) {
       batch.set(key, await this.embed(doc.text));
       done++;
       if (batch.size >= 32 || done === total) {
-        commit();
+        this.commit(batch);
         progress(done, total);
       }
     }
   }
-  async scores(items: SearchItem[], query: string) {
+  async scores(items: SearchItem[], query: string, syncRemaining?: () => void) {
     const vector = await this.embed(query);
     const scores = new Map<string, number>();
     // 始终以本次查询返回的字段为准，已移除的备注或范围外的路径即使仍在缓存也不能命中。
@@ -83,12 +83,18 @@ export class SemanticIndex {
       score(doc.ids, data as Uint8Array);
       missing.delete(String(hash));
     }
-    // 少量刚编辑的字段即时可查，首次大库建索引时不让前台查询等待整批计算。
-    if (missing.size <= 8)
-      for (const { text, ids } of missing.values()) {
-        const embedding = await this.embed(text);
-        score(ids, new Uint8Array(embedding.buffer, embedding.byteOffset, embedding.byteLength));
-      }
+    // 新写入的短语在查询时补算并缓存。留出固定时间，避免批量导入阻塞搜索。
+    const deadline = performance.now() + 250;
+    const fresh = new Map<string, Float32Array>();
+    for (const [hash, { text, ids }] of missing) {
+      if (performance.now() >= deadline) break;
+      const embedding = await this.embed(text);
+      fresh.set(hash, embedding);
+      score(ids, new Uint8Array(embedding.buffer, embedding.byteOffset, embedding.byteLength));
+    }
+    const incomplete = fresh.size < missing.size;
+    this.commit(fresh);
+    if (incomplete) syncRemaining?.();
     return scores;
   }
   close() {
