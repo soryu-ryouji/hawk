@@ -18,6 +18,7 @@ export interface CommandRequest {
   view?: VisualScope;
 }
 export interface AnalysisOptions {
+  gpu: boolean;
   semantic: boolean;
   ocr: boolean;
   regions: boolean;

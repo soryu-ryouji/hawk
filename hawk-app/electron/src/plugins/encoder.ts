@@ -33,9 +33,26 @@ export async function loadSemanticEncoder(dir: string) {
   };
 }
 
-export async function loadEncoder(dir: string, size: number) {
+async function loadVision(dir: string, gpu: boolean) {
+  const file = 'vision_model_quantized.onnx';
+  if (!gpu) return create(dir, file);
+  try {
+    // DirectML 会话要求顺序执行，禁用内存模式。Node 绑定在同一 utility process 串行调用 run。
+    return await InferenceSession.create(path.join(dir, file), {
+      executionProviders: ['dml'],
+      executionMode: 'sequential',
+      enableMemPattern: false,
+      intraOpNumThreads: 2,
+      interOpNumThreads: 1,
+    });
+  } catch {
+    throw new Error('DirectML 初始化失败，请检查显卡驱动或关闭 GPU 加速');
+  }
+}
+
+export async function loadEncoder(dir: string, size: number, gpu: boolean) {
   const tokenizer = loadTokenizer(dir);
-  const vision = await create(dir, 'vision_model_quantized.onnx');
+  const vision = await loadVision(dir, gpu);
   const text = await create(dir, 'text_model_quantized.onnx');
   if (
     !vision.inputNames.includes('pixel_values') ||

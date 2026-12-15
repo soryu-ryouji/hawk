@@ -49,10 +49,17 @@ export function startAi(current: Current, model: Model, analysis: AnalysisOption
     child.once('exit', () => {
       if (process !== child) return;
       process = undefined;
-      state = { error: '索引进程已停止，请重新启用。', ready: false };
+      state = { error: analysis.gpu ? '索引进程已停止，请尝试关闭 GPU 加速' : '索引进程已停止，请重新启用。', ready: false };
       reset();
     });
-    child.postMessage({ target, dir, analysis, size: model.size, thresholds: model.thresholds, db: path.join(dir, scope(target) + '.sqlite') });
+    child.postMessage({
+      target,
+      dir,
+      analysis,
+      size: model.size,
+      thresholds: model.thresholds,
+      db: path.join(dir, scope(target) + (analysis.gpu ? '-dml.sqlite' : '.sqlite')),
+    });
     if (textDir) child.postMessage({ textDir });
   }
   const fail = (e: unknown) => {

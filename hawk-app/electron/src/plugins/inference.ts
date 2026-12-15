@@ -1,11 +1,10 @@
 // 在独立 Electron utility process 中加载原生推理库，一个进程只服务一个本地素材库。
 import { loadEncoder, loadSemanticEncoder } from './encoder';
 import path from 'node:path';
-import { scope } from './library';
 import { SemanticIndex } from './semantic';
 import { VectorIndex } from './vectors';
 import type { Thresholds } from './relevance';
-import { LibraryAccess, type Target } from './library';
+import { LibraryAccess, scope, type Target } from './library';
 import { openReader, regionVectors } from './image-analysis';
 import type { AnalysisOptions, VisualQuery, VisualScope } from '../ipc-contract';
 
@@ -67,7 +66,8 @@ async function run({
           state: {
             ready: done > skipped || ids.size === 0,
             progress,
-            status: '本地索引 ' + (done - skipped) + ' / ' + ids.size + (skipped ? ' · 跳过 ' + skipped + ' 张' : '') + note,
+            status:
+              (analysis.gpu ? 'DirectML · ' : '') + '本地索引 ' + (done - skipped) + ' / ' + ids.size + (skipped ? ' · 跳过 ' + skipped + ' 张' : '') + note,
           },
         });
       status();
@@ -145,7 +145,7 @@ async function run({
       send({ id, error: message(e) });
     }
   });
-  const model = await loadEncoder(dir, size);
+  const model = await loadEncoder(dir, size, analysis.gpu);
   await sync();
   setInterval(() => void sync(), 60000);
 }

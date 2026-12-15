@@ -2,11 +2,13 @@
 import { computed, ref } from 'vue';
 import type { PluginState } from '@/shared/types';
 import SelectBox from '@/shared/ui/SelectBox.vue';
+import { platform } from '@/shared/lib/platform';
 import { usePluginStore } from '@/shared/lib/plugins';
 
 const props = defineProps<{ plugin: PluginState }>();
 const store = usePluginStore();
 const features = [
+  ...(platform === 'win32' ? [{ key: 'gpu' as const, label: 'GPU 加速', hint: '使用 DirectML 加速图片分析。切换后会单独建索引，无需重新下载模型。' }] : []),
   { key: 'semantic', label: '多语言语义检索', hint: '用近义词或另一种语言查找备注、标签、分类和文件名。首次额外下载约 136 MB。' },
   { key: 'ocr', label: '识别图片文字', hint: '在本机识别中英文，适合截图、海报和文档。' },
   { key: 'regions', label: '分析局部画面', hint: '额外分析大图中的局部区域，索引会占用更多时间和空间。' },
