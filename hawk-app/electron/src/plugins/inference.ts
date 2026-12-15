@@ -46,11 +46,13 @@ async function run({ target, dir, db }: { target: Target; dir: string; db: strin
   process.parentPort.on('message', async ({ data }: { data: { id: number; query: VisualQuery; filter: VisualScope } }) => {
     const { id, query } = data;
     try {
-      const ids = await access.ids(data.filter);
-      if ('id' in query && !ids.has(query.id)) throw new Error('当前素材不可用于搜索');
+      const source = 'id' in query ? query.id : undefined;
+      const text = 'text' in query ? query.text : undefined;
+      if (source) await access.requireIds([source]);
       const vector = 'text' in query ? await model.text(query.text) : await model.image('id' in query ? await access.thumbnail(query.id) : query.image);
-      send({ id, ids: index.rank(ids, vector, 'id' in query ? query.id : undefined) });
-      void sync();
+      const { items } = await access.skeleton({ ...data.filter, include_search_text: !!text });
+      if (source && !items.some((item) => item.id === source)) throw new Error('当前素材不可用于搜索');
+      send({ id, ids: index.rank(items, vector, { text, source }) });
     } catch (e) {
       send({ id, error: message(e) });
     }

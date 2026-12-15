@@ -1,5 +1,19 @@
 import { DatabaseSync } from 'node:sqlite';
 import { Buffer } from 'node:buffer';
+import { rerank, baseThresholds, textMatcher, type Candidate } from './relevance';
+
+export interface SearchItem {
+  id: string;
+  path: string;
+  search_text?: string;
+}
+function similarity(bytes: Uint8Array, query: Float32Array) {
+  if (bytes.byteLength !== query.byteLength) return -1;
+  const v = new Float32Array(bytes.buffer, bytes.byteOffset, query.length);
+  let score = 0;
+  for (let i = 0; i < v.length; i++) score += query[i] * v[i];
+  return score;
+}
 
 export function unit(vector: Float32Array) {
   let sum = 0;
@@ -39,22 +53,22 @@ export class VectorIndex {
   put(id: string, embedding: Float32Array) {
     this.db.prepare('INSERT OR REPLACE INTO vectors(id,data) VALUES (?,?)').run(id, Buffer.from(embedding.buffer, embedding.byteOffset, embedding.byteLength));
   }
-  rank(visible: Set<string>, query: Float32Array, source?: string) {
-    const scores: { id: string; score: number }[] = [];
-    for (const row of this.db.prepare('SELECT id,data FROM vectors').iterate()) {
-      const id = String(row.id);
-      if (!visible.has(id) || id === source) continue;
-      const bytes = row.data as Uint8Array;
-      if (bytes.byteLength !== query.byteLength) continue;
-      const v = new Float32Array(bytes.buffer, bytes.byteOffset, query.length);
-      let score = 0;
-      for (let i = 0; i < v.length; i++) score += query[i] * v[i];
-      scores.push({ id, score });
+  rank(items: SearchItem[], query: Float32Array, options: { text?: string; source?: string } = {}, thresholds = baseThresholds) {
+    const matcher = options.text ? textMatcher(options.text) : undefined;
+    const visible = new Map<string, Candidate>();
+    for (const item of items) {
+      if (item.id === options.source) continue;
+      const match = matcher ? matcher(item.path + '\n' + (item.search_text ?? '')) : 0;
+      const current = visible.get(item.id);
+      if (current) current.match = Math.max(current.match, match);
+      else visible.set(item.id, { id: item.id, visual: -1, match });
     }
-    return scores
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 200)
-      .map((x) => x.id);
+    for (const row of this.db.prepare('SELECT id,data FROM vectors').iterate()) {
+      const candidate = visible.get(String(row.id));
+      if (!candidate) continue;
+      candidate.visual = similarity(row.data as Uint8Array, query);
+    }
+    return rerank([...visible.values()], matcher ? 'text' : 'image', thresholds);
   }
   close() {
     this.db.close();

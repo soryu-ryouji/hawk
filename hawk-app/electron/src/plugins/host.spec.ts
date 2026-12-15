@@ -50,9 +50,15 @@ it('向量排序严格限定可见集合，过滤参考图，按内容去重并�
     db.put('c', unit(Float32Array.of(0, 1)));
     db.put('hidden', x);
     const visible = new Set(['a', 'b', 'c', 'new']);
-    expect(db.rank(visible, x, 'a')).toEqual(['b', 'c']);
+    expect(
+      db.rank(
+        [...visible].map((id) => ({ id, path: id })),
+        x,
+        { source: 'a' },
+      ),
+    ).toEqual(['b']);
     expect(db.reconcile(visible)).toEqual(['new']);
-    expect(db.rank(new Set(['hidden']), x)).toEqual([]);
+    expect(db.rank([{ id: 'hidden', path: '' }], x)).toEqual([]);
     expect(() => unit(Float32Array.of(0, 0))).toThrow();
   } finally {
     db.close();

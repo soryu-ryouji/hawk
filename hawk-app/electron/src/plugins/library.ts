@@ -64,8 +64,11 @@ export class LibraryAccess {
     return result.data;
   }
   // global_filter 只用于客户端浏览。查询不传解锁票据或回收站标记，仍由目标端执行访问控制。
+  skeleton(filter: Schema['ItemListRequest']) {
+    return this.get<Schema['ItemSkeletonResponse']>('item/skeleton', filter);
+  }
   async ids(filter: import('../ipc-contract').VisualScope & { ids?: string[] } = {}) {
-    const page = await this.get<Schema['ItemSkeletonResponse']>('item/skeleton', filter);
+    const page = await this.skeleton(filter);
     return new Set(page.items.map((x) => x.id));
   }
   async list(params: Schema['ItemListRequest']) {

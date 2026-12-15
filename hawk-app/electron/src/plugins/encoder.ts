@@ -4,6 +4,7 @@ import sharp from 'sharp';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { unit } from './vectors';
+import { englishHint } from './relevance';
 
 export async function loadEncoder(dir: string) {
   const json = (name: string) => JSON.parse(readFileSync(path.join(dir, name), 'utf8'));
@@ -15,6 +16,13 @@ export async function loadEncoder(dir: string) {
     const { pooler_output } = await model.run(feeds, ['pooler_output']);
     return unit(pooler_output.data as Float32Array);
   };
+  async function embedText(query: string) {
+    const { ids } = tokenizer.encode(query.trim().toLowerCase());
+    const tokens = new BigInt64Array(64);
+    tokens.set(ids.slice(0, 64).map(BigInt));
+    if (ids.length > 64) tokens[63] = 1n;
+    return project(text, { input_ids: new Tensor('int64', tokens, [1, 64]) });
+  }
   return {
     async image(bytes: Uint8Array) {
       const rgb = await sharp(bytes, { limitInputPixels: 64000000 })
@@ -30,11 +38,11 @@ export async function loadEncoder(dir: string) {
       return project(vision, { pixel_values: new Tensor('float32', pixels, [1, 3, 224, 224]) });
     },
     async text(query: string) {
-      const { ids } = tokenizer.encode(query.trim().toLowerCase());
-      const tokens = new BigInt64Array(64);
-      tokens.set(ids.slice(0, 64).map(BigInt));
-      if (ids.length > 64) tokens[63] = 1n;
-      return project(text, { input_ids: new Tensor('int64', tokens, [1, 64]) });
+      const original = await embedText(query);
+      const hint = englishHint(query);
+      if (!hint) return original;
+      const en = await embedText(hint);
+      return unit(en.map((v, i) => v * 0.8 + original[i] * 0.2));
     },
   };
 }
