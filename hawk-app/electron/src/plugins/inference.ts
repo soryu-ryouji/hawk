@@ -1,5 +1,8 @@
 // 在独立 Electron utility process 中加载原生推理库，一个进程只服务一个本地素材库。
-import { loadEncoder } from './encoder';
+import { loadEncoder, loadSemanticEncoder } from './encoder';
+import path from 'node:path';
+import { scope } from './library';
+import { SemanticIndex } from './semantic';
 import { VectorIndex } from './vectors';
 import type { Thresholds } from './relevance';
 import { LibraryAccess, type Target } from './library';
@@ -25,7 +28,30 @@ async function run({
 }) {
   const access = new LibraryAccess(target, () => target, new AbortController().signal);
   const index = new VectorIndex(db, analysis);
-  const model = await loadEncoder(dir, size);
+  let semantics: SemanticIndex | undefined;
+  let building = false;
+  async function syncText() {
+    if (!semantics || building) return;
+    building = true;
+    try {
+      const { items } = await access.skeleton({ include_search_text: true });
+      await semantics.sync(items, (n, total) => send({ semantic: n < total ? '语义索引 ' + n + ' / ' + total : '' }));
+    } catch {
+      send({ semantic: '语义索引更新失败，稍后重试' });
+    } finally {
+      building = false;
+    }
+  }
+  // 视觉模型加载期间也要能接收独立下载的文本模型。
+  const loadText = async (textDir: string) => {
+    try {
+      semantics = new SemanticIndex(path.join(textDir, scope(target) + '.sqlite'), await loadSemanticEncoder(textDir));
+      await syncText();
+      setInterval(() => void syncText(), 60000);
+    } catch {
+      send({ semantic: '语义模型加载失败，重新启用可重试' });
+    }
+  };
   let read: Awaited<ReturnType<typeof openReader>> | undefined;
   let syncing = false;
   async function sync() {
@@ -97,7 +123,8 @@ async function run({
       syncing = false;
     }
   }
-  process.parentPort.on('message', async ({ data }: { data: { id: number; query: VisualQuery; filter: VisualScope } }) => {
+  process.parentPort.on('message', async ({ data }: { data: { textDir: string } | { id: number; query: VisualQuery; filter: VisualScope } }) => {
+    if ('textDir' in data) return loadText(data.textDir);
     const { id, query } = data;
     try {
       const source = 'id' in query ? query.id : undefined;
@@ -106,11 +133,19 @@ async function run({
       const vector = 'text' in query ? await model.text(query.text) : await model.image('id' in query ? await access.thumbnail(query.id) : query.image);
       const { items } = await access.skeleton({ ...data.filter, include_search_text: !!text });
       if (source && !items.some((item) => item.id === source)) throw new Error('当前素材不可用于搜索');
-      send({ id, ids: index.rank(items, vector, { text, source }, thresholds) });
+      const semantic =
+        text && semantics
+          ? await semantics.scores(items, text).catch(() => {
+              send({ semantic: '本次语义检索失败' });
+              return undefined;
+            })
+          : undefined;
+      send({ id, ids: index.rank(items, vector, { text, source, semantic }, thresholds) });
     } catch (e) {
       send({ id, error: message(e) });
     }
   });
+  const model = await loadEncoder(dir, size);
   await sync();
   setInterval(() => void sync(), 60000);
 }

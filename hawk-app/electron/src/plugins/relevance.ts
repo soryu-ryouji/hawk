@@ -144,6 +144,7 @@ export interface Candidate {
   id: string;
   visual: number;
   match: number;
+  semantic?: number;
 }
 export interface Thresholds {
   text: number;
@@ -165,11 +166,15 @@ export function rerank(rows: Candidate[], kind: 'text' | 'image', thresholds: Th
   const gap = Math.max(text ? 0.014 : 0.07, Math.min(text ? 0.055 : 0.22, (peak - median) * 0.85));
   const floor = Math.max(thresholds[kind], peak - gap);
   const ranked: { id: string; score: number }[] = [];
-  for (const { id, visual, match } of rows) {
-    const reliable = text && match >= 0.5;
+  const bestMeaning = text ? rows.reduce((n, row) => Math.max(n, row.semantic ?? 0), 0) : 0;
+  const meaningFloor = Math.max(0.62, bestMeaning - 0.18);
+  for (const { id, visual, match, semantic = 0 } of rows) {
+    const reliable = text && (match >= 0.5 || semantic >= meaningFloor);
     if (!reliable && visual < floor) continue;
     // 文字完整命中即使尚无向量也应能被检索，视觉得分用于同档排序。
-    const score = text ? Math.max(0, visual) + match * 0.1 + (match >= 0.9 ? 0.26 : 0) : visual;
+    // 中等语义得分只作为视觉命中的补充。完整字面命中和跨语言同义短语可以独立召回。
+    const meaning = Math.max(0, semantic - 0.48) * 0.56;
+    const score = text ? Math.max(0, visual) + Math.max(meaning, match * 0.1 + (match >= 0.9 ? 0.26 : 0)) : visual;
     ranked.push({ id, score });
   }
   return ranked

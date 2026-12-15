@@ -8,7 +8,7 @@ export interface SearchItem {
   path: string;
   search_text?: string;
 }
-function similarity(bytes: Uint8Array, query: Float32Array) {
+export function similarity(bytes: Uint8Array, query: Float32Array) {
   if (bytes.byteLength !== query.byteLength) return -1;
   const v = new Float32Array(bytes.buffer, bytes.byteOffset, query.length);
   let score = 0;
@@ -29,7 +29,7 @@ export class VectorIndex {
   private db: DatabaseSync;
   constructor(
     file: string,
-    private features: AnalysisOptions = { ocr: false, regions: false },
+    private features: Pick<AnalysisOptions, 'ocr' | 'regions'> = { ocr: false, regions: false },
   ) {
     this.db = new DatabaseSync(file);
     this.db.exec('CREATE TABLE IF NOT EXISTS vectors (id TEXT PRIMARY KEY, data BLOB NOT NULL) WITHOUT ROWID');
@@ -78,7 +78,12 @@ export class VectorIndex {
   put(id: string, embedding: Float32Array) {
     this.db.prepare('INSERT OR REPLACE INTO vectors(id,data) VALUES (?,?)').run(id, Buffer.from(embedding.buffer, embedding.byteOffset, embedding.byteLength));
   }
-  rank(items: SearchItem[], query: Float32Array, options: { text?: string; source?: string } = {}, thresholds = baseThresholds) {
+  rank(
+    items: SearchItem[],
+    query: Float32Array,
+    options: { text?: string; source?: string; semantic?: Map<string, number> } = {},
+    thresholds = baseThresholds,
+  ) {
     const matcher = options.text ? textMatcher(options.text) : undefined;
     const visible = new Map<string, Candidate>();
     for (const item of items) {
@@ -86,7 +91,7 @@ export class VectorIndex {
       const match = matcher ? matcher(item.path + '\n' + (item.search_text ?? '')) : 0;
       const current = visible.get(item.id);
       if (current) current.match = Math.max(current.match, match);
-      else visible.set(item.id, { id: item.id, visual: -1, match });
+      else visible.set(item.id, { id: item.id, visual: -1, match, semantic: options.semantic?.get(item.id) });
     }
     const ocr = matcher && this.features.ocr;
     const fields = 'id,data' + (ocr ? ',ocr' : '') + (this.features.regions ? ',regions' : '');

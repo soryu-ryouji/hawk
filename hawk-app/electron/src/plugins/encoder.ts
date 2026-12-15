@@ -6,12 +6,37 @@ import path from 'node:path';
 import { unit } from './vectors';
 import { englishHint } from './relevance';
 
-export async function loadEncoder(dir: string, size: number) {
+function loadTokenizer(dir: string) {
   const json = (name: string) => JSON.parse(readFileSync(path.join(dir, name), 'utf8'));
-  const tokenizer = new Tokenizer(json('tokenizer.json'), json('tokenizer_config.json'));
-  const create = (name: string) => InferenceSession.create(path.join(dir, name), { executionProviders: ['cpu'], intraOpNumThreads: 2, interOpNumThreads: 1 });
-  const vision = await create('vision_model_quantized.onnx');
-  const text = await create('text_model_quantized.onnx');
+  return new Tokenizer(json('tokenizer.json'), json('tokenizer_config.json'));
+}
+const create = (dir: string, name: string) =>
+  InferenceSession.create(path.join(dir, name), { executionProviders: ['cpu'], intraOpNumThreads: 2, interOpNumThreads: 1 });
+
+export async function loadSemanticEncoder(dir: string) {
+  const tokenizer = loadTokenizer(dir);
+  const model = await create(dir, 'model_quantized.onnx');
+  return async (text: string) => {
+    const { ids } = tokenizer.encode(text);
+    if (ids.length > 128) ids.splice(127, ids.length - 128);
+    const tensor = (data: BigInt64Array) => new Tensor('int64', data, [1, ids.length]);
+    const { last_hidden_state } = await model.run({
+      input_ids: tensor(BigInt64Array.from(ids, BigInt)),
+      attention_mask: tensor(new BigInt64Array(ids.length).fill(1n)),
+      token_type_ids: tensor(new BigInt64Array(ids.length)),
+    });
+    // 单条动态长度输入，无填充。平均池化后做 L2 归一化，常数分母可约去。
+    const pooled = new Float32Array(384);
+    const hidden = last_hidden_state.data as Float32Array;
+    for (let i = 0; i < hidden.length; i++) pooled[i % pooled.length] += hidden[i];
+    return unit(pooled);
+  };
+}
+
+export async function loadEncoder(dir: string, size: number) {
+  const tokenizer = loadTokenizer(dir);
+  const vision = await create(dir, 'vision_model_quantized.onnx');
+  const text = await create(dir, 'text_model_quantized.onnx');
   if (
     !vision.inputNames.includes('pixel_values') ||
     !text.inputNames.includes('input_ids') ||

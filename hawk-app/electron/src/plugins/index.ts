@@ -19,7 +19,7 @@ export async function registerPlugins() {
   const config = readConfig();
   let ai: ReturnType<typeof startAi> | undefined;
   let models = catalog(config.aiModels);
-  let analysis = { ocr: config.aiAnalysis?.ocr !== false, regions: config.aiAnalysis?.regions === true };
+  let analysis = { semantic: config.aiAnalysis?.semantic !== false, ocr: config.aiAnalysis?.ocr !== false, regions: config.aiAnalysis?.regions === true };
   let selected = config.aiModel ?? modelId(presets[0]);
   host.register({
     id: 'browser',
@@ -148,7 +148,7 @@ export async function registerPlugins() {
             writeConfig({ aiModel: change.id });
             selected = change.id;
           } else {
-            if (!['ocr', 'regions'].includes(change.key) || typeof change.enabled !== 'boolean') throw new Error('无效分析选项');
+            if (!['ocr', 'regions', 'semantic'].includes(change.key) || typeof change.enabled !== 'boolean') throw new Error('无效分析选项');
             const next = { ...analysis, [change.key]: change.enabled };
             writeConfig({ aiAnalysis: next });
             analysis = next;
