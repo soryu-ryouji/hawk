@@ -232,15 +232,13 @@ function onMenu(item: Item, e: MouseEvent) {
           : []),
         ...(!store.editLocked
           ? [
-              ...(store.role === 'admin'
-                ? plugins.snapshot.list.flatMap((p) =>
-                    p.enabled && p.commands
-                      ? p.commands
-                          .filter((c) => c.scope === 'selection')
-                          .map((c) => ({ label: p.name + ' · ' + c.title, action: () => void runPlugin(p.id, c.id) }))
-                      : [],
-                  )
-                : []),
+              ...plugins.snapshot.list.flatMap((p) =>
+                p.enabled && p.commands
+                  ? p.commands
+                      .filter((c) => c.scope === 'selection')
+                      .map((c) => ({ label: p.name + ' · ' + c.title, action: () => void runPlugin(p.id, c.id) }))
+                  : [],
+              ),
               { label: '添加标签…', action: () => (showTagDialog.value = true) },
               { label: '添加到分类…', action: () => (showCategoryDialog.value = true) },
               { label: '移动到文件夹…', action: () => (showFolderDialog.value = true) },

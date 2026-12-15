@@ -133,10 +133,10 @@ async function toggle(p: PluginEntry) {
                 <span>{{ cmd.title }}</span>
                 <small v-if="cmd.scope === 'selection'">素材右键菜单</small>
                 <small v-else-if="cmd.scope === 'search'">顶栏搜索建议</small>
-                <button v-else type="button" :disabled="!local || !p.enabled || running" @click="run(p.id, cmd.id)">运行</button>
+                <button v-else type="button" :disabled="library.editLocked || !p.enabled || running" @click="run(p.id, cmd.id)">运行</button>
               </div>
               <output v-if="result">{{ result }}</output>
-              <p class="hint">开启后可读取和整理本地素材，MCP 也能调用这些命令。请只开启信任的插件。</p>
+              <p class="hint">开启后可读取和整理当前库的素材（含远程库），MCP 也能调用这些命令。请只开启信任的插件。</p>
               <button type="button" class="remove" :disabled="plugins.busy" @click="plugins.change({ op: 'remove', id: p.id })">移除插件</button>
             </template>
             <template v-if="p.id === 'mcp' && p.enabled">

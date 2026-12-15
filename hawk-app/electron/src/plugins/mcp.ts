@@ -4,7 +4,7 @@ import { timingSafeEqual } from 'node:crypto';
 import type { PluginHost } from './host';
 import { commandRequest } from './extensions';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { local, LibraryAccess, type Current } from './library';
+import { LibraryAccess, type Current } from './library';
 import { libraryTools, type Search } from './tools';
 
 function tools(server: McpServer, access: LibraryAccess, host: PluginHost, signal: AbortSignal, search?: Search) {
@@ -17,7 +17,9 @@ function tools(server: McpServer, access: LibraryAccess, host: PluginHost, signa
         annotations: { readOnlyHint: !tool.write, ...(tool.write ? { idempotentHint: true } : {}) },
       },
       async (input: unknown) => {
+        access.check();
         const result = await tool.run(input);
+        access.check();
         if (tool.name === 'thumbnail' && typeof result === 'string') return { content: [{ type: 'image' as const, mimeType: 'image/webp', data: result }] };
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
       },
@@ -55,10 +57,6 @@ export async function startMcp(current: Current, secret: string, getSearch: () =
   const { StreamableHTTPServerTransport } = await import('@modelcontextprotocol/sdk/server/streamableHttp.js');
   const auth = Buffer.from('Bearer ' + secret);
   const lifecycle = new AbortController();
-  const matches = () => {
-    const t = current();
-    return !!t && t.kind === 'local' && !t.remote;
-  };
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const fail = (status: number) => res.writeHead(status).end();
@@ -70,9 +68,10 @@ export async function startMcp(current: Current, secret: string, getSearch: () =
       res.setHeader('Allow', 'POST');
       return void fail(405);
     }
-    if (!matches() || lifecycle.signal.aborted) return void fail(403);
+    const target = current();
+    if (!target || lifecycle.signal.aborted) return void fail(503);
     if (Number(req.headers['content-length']) > 256 * 1024) return void fail(413);
-    const access = new LibraryAccess(local(current), current, lifecycle.signal);
+    const access = new LibraryAccess(target, current, lifecycle.signal);
     const session = tools(new McpServer({ name: 'hawk', version: '0.1.0' }), access, host, lifecycle.signal, getSearch());
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.once('close', () => void session.close().catch(() => {}));
@@ -90,7 +89,10 @@ export async function startMcp(current: Current, secret: string, getSearch: () =
   if (!address || typeof address === 'string') throw new Error('无法创建本机 MCP 服务');
   return {
     port: address.port,
-    state: () => ({ port: address.port, ready: matches(), status: matches() ? '已连接 · ' + current()?.label : '等待打开本地素材库' }),
+    state: () => {
+      const target = current();
+      return { port: address.port, ready: !!target, status: target ? (target.remote ? '远程 · ' : '本地 · ') + target.label : '等待素材库连接' };
+    },
     stop() {
       lifecycle.abort();
       server.close();

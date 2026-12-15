@@ -90,7 +90,7 @@ const choices = computed(() => {
       if (++count === 3) break;
     }
   }
-  if (store.role === 'admin' && !store.isTrash) {
+  if (!store.editLocked && !store.isTrash) {
     for (const p of plugins.snapshot.list) {
       if (!p.enabled) continue;
       for (const c of p.commands ?? []) {

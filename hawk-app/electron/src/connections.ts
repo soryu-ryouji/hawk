@@ -47,7 +47,7 @@ export function currentDescriptor(): ConnectionDescriptor | null {
   return lanConn ?? (restoring ? null : localDescriptor());
 }
 
-// 浏览器插件只跟随当前就绪的库。断线等待时不能回落本地库。
+// 浏览器采集、MCP 与扩展命令只跟随当前就绪的库。断线等待时不能回落本地库。
 export function integrationTarget() {
   const conn = currentDescriptor();
   if (!conn || lanReconnecting || restoring) return null;

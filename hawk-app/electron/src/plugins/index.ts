@@ -56,13 +56,13 @@ export async function registerPlugins() {
   });
   let mcp: Awaited<ReturnType<typeof startMcp>> | undefined;
   let secret = config.mcpToken;
-  const getSearch = () => (ai?.state().ready ? ai.search : undefined);
+  const getSearch = () => (integrationTarget()?.kind === 'local' && ai?.state().ready ? ai.search : undefined);
   const extensions = new Extensions(host, integrationTarget, getSearch);
   host.register({
     id: 'mcp',
     group: 'tools',
     name: 'Hawk MCP',
-    description: 'AI 客户端可以直接搜索当前本地库、读取缩略图、整理标签和分类、修改评分。切换本地库后自动跟随。',
+    description: 'AI 客户端可搜索素材、读取缩略图、整理标签和分类、修改评分。操作会跟随当前库，包含远程库。',
     async start() {
       const token = secret || randomBytes(32).toString('hex');
       const service = await startMcp(integrationTarget, token, getSearch, host);

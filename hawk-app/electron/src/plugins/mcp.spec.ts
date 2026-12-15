@@ -7,10 +7,18 @@ import { PluginHost } from './host';
 import { startMcp } from './mcp';
 import { type Target } from './library';
 
-it('标准 MCP 客户端可直接访问当前本地库，拒绝网页来源及越权写入', async () => {
+it('MCP 跟随本地和远端库，拒绝网页来源、越权写入与重连期间的操作', async () => {
   const write = vi.fn();
+  const calls: { path?: string; auth?: string }[] = [];
+  let onSkeleton: (() => void) | undefined;
   const upstream = createServer((req, res) => {
+    calls.push({ path: req.url, auth: req.headers.authorization });
     if (req.url?.includes('batch_update')) write();
+    if (req.url?.includes('skeleton')) onSkeleton?.();
+    if (req.url?.includes('thumbnail')) {
+      res.end('webp-fixture');
+      return;
+    }
     const data = req.url?.includes('global_filter')
       ? { folders: ['私密'], tags: [], categories: [] }
       : req.url?.includes('batch_update')
@@ -24,8 +32,9 @@ it('标准 MCP 客户端可直接访问当前本地库，拒绝网页来源及�
   const addr = upstream.address();
   if (!addr || typeof addr === 'string') throw new Error();
   let current: Target = { kind: 'local', id: 'lib', label: '测试', credential: 'admin-only', remote: false, api_base: 'http://127.0.0.1:' + addr.port };
+  let reconnecting = false;
   const service = await startMcp(
-    () => current,
+    () => (reconnecting ? null : current),
     'fixture',
     () => undefined,
     new PluginHost(),
@@ -55,8 +64,39 @@ it('标准 MCP 客户端可直接访问当前本地库，拒绝网页来源及�
     expect(write).toHaveBeenCalledOnce();
     current = { ...current, id: 'different-library', credential: 'different-local' };
     expect((await client.listTools()).tools).toHaveLength(5);
-    current = { ...current, remote: true };
-    expect((await fetch(url, { method: 'POST', headers })).status).toBe(403);
+    const local = current;
+    const remote: Target = {
+      ...local,
+      id: 'device-b',
+      kind: 'lan',
+      remote: true,
+      peer_id: 'device-b',
+      credential: 'peer-key',
+      label: '书房',
+      api_base: local.api_base + '/remote',
+    };
+    current = remote;
+    calls.length = 0;
+    expect(service.state()).toMatchObject({ ready: true, status: '远程 · 书房' });
+    expect(JSON.stringify(await client.callTool({ name: 'hawk_search', arguments: {} }))).toContain('图片');
+    const thumbnail = await client.callTool({ name: 'hawk_thumbnail', arguments: { id: 'a' } });
+    expect(thumbnail.content).toMatchObject([{ type: 'image', mimeType: 'image/webp' }]);
+    expect((await update('a')).isError).not.toBe(true);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(calls.every((c) => c.path?.startsWith('/remote/api/v1/') && c.auth === 'Bearer peer-key')).toBe(true);
+    // 即使两台设备复用同一密钥，选中项校验后切库也不能继续写入。
+    onSkeleton = () => {
+      current = { ...remote, id: 'device-c', api_base: local.api_base + '/other' };
+    };
+    expect((await update('a')).isError).toBe(true);
+    expect(write).toHaveBeenCalledTimes(2);
+    reconnecting = true;
+    expect(service.state().ready).toBe(false);
+    expect((await fetch(url, { method: 'POST', headers })).status).toBe(503);
+    current = local;
+    reconnecting = false;
+    expect(JSON.stringify(await client.callTool({ name: 'hawk_search', arguments: {} }))).toContain('图片');
+    expect(calls.at(-1)?.auth).toBe('Bearer different-local');
   } finally {
     await client.close();
     service.stop();

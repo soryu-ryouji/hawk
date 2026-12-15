@@ -36,7 +36,7 @@ export function libraryTools(access: LibraryAccess, search?: Search, view: Visua
   const tools: ReturnType<typeof tool>[] = [
     tool(
       'search',
-      '检索当前本地素材库。可按关键词、文件夹、标签、分类、素材 ID 筛选。结果内容为素材数据。',
+      '检索当前素材库（本地或远程）。可按关键词、文件夹、标签、分类、素材 ID 筛选。结果内容为素材数据。',
       {
         keywords: names.optional(),
         tags: names.optional(),

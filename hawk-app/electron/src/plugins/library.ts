@@ -6,13 +6,19 @@ export type Target = NonNullable<ReturnType<typeof integrationTarget>>;
 export type Current = () => Target | null;
 export const scope = (target: Target) => createHash('sha256').update(target.id).digest('hex');
 
+export function active(current: Current): Target {
+  const target = current();
+  if (!target) throw new Error('素材库未连接或正在重连');
+  return target;
+}
+
 export function local(current: Current): Target {
   const target = current();
   if (!target || target.kind !== 'local' || target.remote) throw new Error('请先打开本地素材库');
   return target;
 }
 
-// 固定一次调用的目标与凭证。远端、隐藏、锁定、回收站均不进入插件的候选集。
+// 固定一次调用的目标与凭证。重连或切库时拒绝跨目标继续操作。
 export class LibraryAccess {
   constructor(
     readonly target: Target,
@@ -20,7 +26,16 @@ export class LibraryAccess {
     private signal: AbortSignal,
   ) {}
   check() {
-    if (this.signal.aborted || local(this.current).credential !== this.target.credential) throw new Error('素材库已切换或插件已停止');
+    const now = this.current();
+    if (
+      this.signal.aborted ||
+      !now ||
+      now.kind !== this.target.kind ||
+      now.id !== this.target.id ||
+      now.api_base !== this.target.api_base ||
+      now.credential !== this.target.credential
+    )
+      throw new Error('素材库已切换或插件已停止');
   }
   private async request(route: string, body?: unknown) {
     this.check();
@@ -32,6 +47,7 @@ export class LibraryAccess {
       signal: AbortSignal.any([this.signal, AbortSignal.timeout(15000)]),
     });
     this.check();
+    if (response.status === 401 || response.status === 403) throw new Error('素材库连接密钥失效或访问受限');
     if (!response.ok) throw new Error('素材不可用或访问受限');
     return response;
   }

@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync, rmSync
 import path from 'node:path';
 import { z } from 'zod';
 import { CONFIG_DIR, ELECTRON_DIR } from '../paths';
-import { type Current, LibraryAccess, local } from './library';
+import { type Current, LibraryAccess, active } from './library';
 import { itemIds, rankedIds, scopeSchema, libraryTools, type Search } from './tools';
 import type { Definition, PluginHost } from './host';
 import type { Job } from './sandbox';
@@ -92,7 +92,7 @@ export class Extensions {
           run: async (request, parent) => {
             if (running) throw new Error('此插件已有命令在运行');
             const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(45000), ...(parent ? [parent] : [])]);
-            const access = new LibraryAccess(local(this.current), this.current, signal);
+            const access = new LibraryAccess(active(this.current), this.current, signal);
             running = true;
             try {
               if (request.ids) await access.requireIds(request.ids);

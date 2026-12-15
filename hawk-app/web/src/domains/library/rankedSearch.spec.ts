@@ -52,6 +52,7 @@ it('旧搜索结果不会覆盖后一次输入，切换视图也会取消进行�
 it('外部搜索命令收到当前视图范围，沿用列表排序，不依赖 AI 服务', async () => {
   const store = useLibraryStore();
   store.setView({ kind: 'tag', name: '设计' });
+  store.role = 'editor';
   const request = { plugin: 'studio.orientation', command: 'ratio', input: '16:9' };
   backend.runPlugin.mockResolvedValueOnce(['b', 'a']);
   await store.searchRanked(request, '画幅助手 · 16:9');
