@@ -3,12 +3,14 @@ import path from 'node:path';
 import { ELECTRON_DIR } from '../paths';
 import { scope, type Current, local } from './library';
 import { modelDir, prepareModel } from './model';
+import type { Model } from './model-catalog';
 import type { VisualQuery, VisualScope } from '../ipc-contract';
 import type { Runtime } from './host';
 
 import { scopeSchema, querySchema } from './tools';
 
-export function startAi(current: Current) {
+export function startAi(current: Current, model: Model) {
+  const dir = modelDir(model);
   const lifecycle = new AbortController();
   let state: ReturnType<Runtime['state']> = { status: '正在校验模型…', ready: false };
   let process: UtilityProcess | undefined;
@@ -47,12 +49,12 @@ export function startAi(current: Current) {
       state = { error: '索引进程已停止，请重新启用。', ready: false };
       reset();
     });
-    child.postMessage({ target, dir: modelDir, db: path.join(modelDir, scope(target) + '.sqlite') });
+    child.postMessage({ target, dir, size: model.size, thresholds: model.thresholds, db: path.join(dir, scope(target) + '.sqlite') });
   }
   const fail = (e: unknown) => {
     state = { error: e instanceof Error ? e.message : String(e), ready: false };
   };
-  void prepareModel(lifecycle.signal, (progress) => {
+  void prepareModel(model, lifecycle.signal, (progress) => {
     state = { status: '下载本地模型 ' + Math.floor(progress * 100) + '%', progress, ready: false };
   })
     .then(() => {

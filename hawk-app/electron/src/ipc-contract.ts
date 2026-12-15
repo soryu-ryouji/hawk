@@ -18,6 +18,8 @@ export interface CommandRequest {
   view?: VisualScope;
 }
 export interface PluginState {
+  models?: { id: string; name: string; mb: number; external: boolean; repository: string }[];
+  model?: string;
   /** 由当前连接的库主机提供，客户端只读。 */
   remote?: boolean;
   commands?: PluginCommand[];
@@ -33,7 +35,12 @@ export interface PluginState {
   progress?: number;
   ready?: boolean;
 }
-export type PluginChange = { op: 'install'; source: string } | { op: 'remove'; id: string } | { op: 'toggle'; id: string; enabled: boolean };
+export type PluginChange =
+  | { op: 'addModel'; source: string }
+  | { op: 'selectModel' | 'removeModel'; id: string }
+  | { op: 'install'; source: string }
+  | { op: 'remove'; id: string }
+  | { op: 'toggle'; id: string; enabled: boolean };
 export interface PluginSnapshot {
   list: PluginState[];
 }

@@ -9,6 +9,7 @@ import { startIntegration } from '../integration';
 import { PluginHost } from './host';
 import { Extensions, commandRequest } from './extensions';
 import { startAi } from './ai';
+import { catalog, modelId, parseModel, presets } from './model-catalog';
 import { LibraryAccess, active } from './library';
 import { remoteAiState, remoteSearch } from './remote-ai';
 import type { SearchProvider } from './tools';
@@ -17,6 +18,8 @@ export async function registerPlugins() {
   const host = new PluginHost();
   const config = readConfig();
   let ai: ReturnType<typeof startAi> | undefined;
+  let models = catalog(config.aiModels);
+  let selected = config.aiModel ?? modelId(presets[0]);
   host.register({
     id: 'browser',
     group: 'connections',
@@ -45,9 +48,11 @@ export async function registerPlugins() {
     id: 'ai',
     group: 'tools',
     name: 'AI 搜索',
-    description: '用中英文描述或参考图查找相似素材。首次下载约 412 MB 模型，图片与索引保留在本机。',
+    description: '结合文字和画面搜索素材。首次启用会下载模型，分析和索引保留在本机。',
     start() {
-      const service = startAi(localTarget);
+      const model = models.find((m) => modelId(m) === selected);
+      if (!model) throw new Error('请重新选择搜索模型');
+      const service = startAi(localTarget, model);
       setAiProvider(service);
       ai = service;
       return {
@@ -95,6 +100,15 @@ export async function registerPlugins() {
       const remote = await remoteAiState(new LibraryAccess(target, integrationTarget, AbortSignal.timeout(4500)));
       return { list: list.map((p) => (p.id === 'ai' ? remote : p)) };
     }
+    const local = list.find((p) => p.id === 'ai')!;
+    local.model = selected;
+    local.models = models.map((m, i) => ({
+      id: modelId(m),
+      name: m.name,
+      mb: Math.ceil((m.vision.bytes + m.text.bytes + 34410279) / 1_000_000),
+      external: i >= presets.length,
+      repository: m.repository,
+    }));
     return { list };
   };
   ipcMain.handle(IPC.plugins, snapshot);
@@ -123,6 +137,33 @@ export async function registerPlugins() {
     if (busy) throw new Error('插件正在切换');
     busy = true;
     try {
+      if (change.op === 'addModel' || change.op === 'removeModel' || change.op === 'selectModel') {
+        if (integrationTarget()?.kind === 'lan') throw new Error('请在库主机上管理模型');
+        if (change.op === 'selectModel') {
+          if (!models.some((m) => modelId(m) === change.id)) throw new Error('未找到模型');
+          if (selected !== change.id) {
+            writeConfig({ aiModel: change.id });
+            selected = change.id;
+            if (ai) {
+              await host.toggle('ai', false);
+              await host.toggle('ai', true);
+            }
+          }
+        } else {
+          let next;
+          if (change.op === 'addModel') {
+            const model = parseModel(change.source);
+            if (models.some((m) => modelId(m) === modelId(model))) throw new Error('此模型已安装');
+            next = [...models, model];
+          } else {
+            if (change.id === selected || !models.slice(presets.length).some((m) => modelId(m) === change.id)) throw new Error('只能移除未选中的外部模型');
+            next = models.filter((m) => modelId(m) !== change.id);
+          }
+          writeConfig({ aiModels: next.slice(presets.length) });
+          models = next;
+        }
+        return snapshot();
+      }
       if (change.op === 'install') {
         await extensions.install(change.source);
         return snapshot();

@@ -4,6 +4,7 @@ import { useIntervalFn } from '@vueuse/core';
 import { usePluginCenter, type PluginEntry } from '../pluginCenter';
 import { errorText } from '@/shared/lib/storeUtil';
 import Icon from '@/shared/ui/Icon.vue';
+import SearchModels from './SearchModels.vue';
 import type { PluginState } from '@/shared/types';
 
 import { shell } from '@/shared/lib/platform';
@@ -71,7 +72,7 @@ const network = (id: string) => id === 'web' || id === 'peer';
 function subtitle(p: PluginState) {
   if (p.remote) return p.status;
   if (p.commands) return 'v' + p.version + ' · ' + p.commands.length + ' 个命令 · 已停用';
-  if (p.id === 'ai') return '语义搜索与以图搜图 · 首次下载约 412 MB';
+  if (p.id === 'ai') return '语义搜索与以图搜图 · ' + (p.models?.find((m) => m.id === p.model)?.name ?? '选择模型');
   if (p.id === 'mcp') return '向本机 AI 客户端开放检索与整理工具';
   if (p.id === 'web') return !lan.keys.length ? '开启后自动创建连接密钥' : '浏览器可凭连接密钥访问';
   if (p.id === 'peer') return '已停止对外直连和设备发现';
@@ -148,9 +149,7 @@ async function toggle(p: PluginEntry) {
               <p class="hint">客户端可能将素材发给其模型。关闭会撤销密钥，再次开启后请重新复制配置。</p>
             </template>
             <p v-if="p.id === 'ai' && p.remote" class="hint">文字和素材 ID 会发往当前远程设备。选择或拖入本机参考图时，仅发送不含原始元数据的缩略图。</p>
-            <p v-else-if="p.id === 'ai'" class="hint">
-              打开后在顶栏点 AI 输入描述，或把参考图拖到搜索框。也可右键素材选择「查找相似图片」。停用会停止计算并保留本机缓存。
-            </p>
+            <SearchModels v-else-if="p.id === 'ai'" :plugin="p" />
           </div>
         </article>
       </div>

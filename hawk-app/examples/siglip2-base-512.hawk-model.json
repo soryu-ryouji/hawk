@@ -1,0 +1,19 @@
+{
+  "format": "siglip2-onnx",
+  "name": "SigLIP 2 Base · 512",
+  "repository": "onnx-community/siglip2-base-patch16-512-ONNX",
+  "revision": "323fe16b35d8ced8182f8d9ff5e5ec935dd79bd7",
+  "size": 512,
+  "vision": {
+    "bytes": 97097671,
+    "sha256": "3f1e0ea8376927cc75f9ff28767621b3ab0d0dc03032b20577ade4e5da6c68e7"
+  },
+  "text": {
+    "bytes": 283438275,
+    "sha256": "4b488626a254d7b31bbc8e9749ea45d2558fbf62edefe0ff5d260504676450e4"
+  },
+  "thresholds": {
+    "text": 0.09,
+    "image": 0.42
+  }
+}

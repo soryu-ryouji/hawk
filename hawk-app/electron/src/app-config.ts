@@ -23,6 +23,8 @@ interface AppConfig {
   apiPort?: number;
   plugins?: Record<string, boolean>;
   mcpToken?: string;
+  aiModel?: string;
+  aiModels?: import('./plugins/model-catalog').Model[];
 }
 
 export interface LibraryList {
