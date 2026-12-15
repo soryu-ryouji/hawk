@@ -1749,6 +1749,8 @@ export interface components {
             path?: string | null;
         };
         ItemListRequest: {
+            /** @description 仅 item/skeleton 使用，按需附带标签、分类及备注，供混合检索。 */
+            include_search_text?: boolean;
             annotation?: string | null;
             categories?: string[] | null;
             categories_match?: string | null;
@@ -1832,6 +1834,8 @@ export interface components {
         };
         /** @description 网格骨架：虚拟布局所需的最低限度信息（ItemDto 的同序轻量投影） */
         ItemSkeletonDto: {
+            /** @description 仅 include_search_text 为 true 且有值时提供，标签、分类及备注按换行分隔。 */
+            search_text?: string;
             /** Format: int32 */
             height: number;
             id: string;

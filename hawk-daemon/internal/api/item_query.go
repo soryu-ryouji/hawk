@@ -8,6 +8,7 @@ import (
 )
 
 type itemListRequest struct {
+	IncludeSearchText bool     `json:"include_search_text"`
 	IDs               []string `json:"ids"`
 	Keywords          []string `json:"keywords"`
 	Tags              []string `json:"tags"`
@@ -155,6 +156,7 @@ func (s *Server) handleItemSkeleton(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, apiErr.Code, apiErr.Message)
 		return
 	}
+	q.IncludeSearchText = req.IncludeSearchText
 	items, totalSize := s.Lib.Index.QuerySkeleton(q)
 	writeOK(w, map[string]any{"items": items, "total_size": totalSize})
 }

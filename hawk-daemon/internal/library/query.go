@@ -43,13 +43,18 @@ func (idx *Index) QuerySkeleton(q ItemQuery) ([]ItemSkeletonDTO, int64) {
 	sortEntries(entries, q)
 	out := make([]ItemSkeletonDTO, 0, len(entries))
 	for _, entry := range entries {
+		var searchText string
+		if q.IncludeSearchText {
+			searchText = strings.TrimSpace(strings.Join(entry.item.Tags, "\n") + "\n" + strings.Join(entry.item.Categories, "\n") + "\n" + entry.item.Annotation)
+		}
 		out = append(out, ItemSkeletonDTO{
-			ID:     entry.item.ID,
-			Path:   entry.loc.Path,
-			Width:  entry.item.Width,
-			Height: entry.item.Height,
-			Star:   entry.item.Star,
-			Size:   entry.loc.Size,
+			SearchText: searchText,
+			ID:         entry.item.ID,
+			Path:       entry.loc.Path,
+			Width:      entry.item.Width,
+			Height:     entry.item.Height,
+			Star:       entry.item.Star,
+			Size:       entry.loc.Size,
 		})
 	}
 	return out, totalSize

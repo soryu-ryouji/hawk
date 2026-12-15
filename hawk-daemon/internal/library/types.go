@@ -178,12 +178,13 @@ type ItemDTO struct {
 
 // ItemSkeletonDTO 是网格虚拟布局所需的最低限度信息。
 type ItemSkeletonDTO struct {
-	ID     string `json:"id"`
-	Path   string `json:"path"`
-	Width  int    `json:"width"`
-	Height int    `json:"height"`
-	Star   int    `json:"star"`
-	Size   int64  `json:"size"`
+	SearchText string `json:"search_text,omitempty"`
+	ID         string `json:"id"`
+	Path       string `json:"path"`
+	Width      int    `json:"width"`
+	Height     int    `json:"height"`
+	Star       int    `json:"star"`
+	Size       int64  `json:"size"`
 }
 
 func (it *Item) toDTOAt(loc *PathEntry, trashView bool) ItemDTO {
@@ -259,6 +260,7 @@ func (it *Item) toDTO(trashView bool) (ItemDTO, bool) {
 
 // ItemQuery 是 item/list 与 item/skeleton 的查询条件（AND 语义）。
 type ItemQuery struct {
+	IncludeSearchText bool
 	IDs               []string
 	Keywords          []string
 	Tags              []string
