@@ -264,20 +264,16 @@ export const useLibraryStore = defineStore('library', () => {
     };
   }
 
-  /** 全局类视图（全部/根目录/未分类/未标签）应用隐藏排除；维度自身视图与回收站不排除 */
-  function isGlobalView(): boolean {
-    return isGlobalViewKind(view.value);
-  }
-
-  /** 隐藏排除激活：全局类视图且隐藏集非空（分类/标签变化可能改变成员资格） */
+  /** “不在全局列表显示”只影响浏览。按已提交的查询判定，输入草稿不会提前解除隐藏。 */
   function exclusionActive(): boolean {
+    if (!isGlobalViewKind(view.value) || query.value.keywords.length || ranked.value) return false;
     const gf = globalFilter.value;
-    return isGlobalView() && gf.folders.length + gf.categories.length + gf.tags.length > 0;
+    return gf.folders.length + gf.categories.length + gf.tags.length > 0;
   }
 
   /** 隐藏排除参数：仅全局类视图且隐藏集非空时附带（OR 语义：命中任一隐藏维度即排除） */
   function globalExcludes(): Pick<ItemListRequest, 'exclude_folders' | 'exclude_categories' | 'exclude_tags'> {
-    if (!isGlobalView()) {
+    if (!exclusionActive()) {
       return {};
     }
     const gf = globalFilter.value;

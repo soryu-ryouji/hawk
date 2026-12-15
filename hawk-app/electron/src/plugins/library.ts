@@ -58,16 +58,13 @@ export class LibraryAccess {
     if (result.status !== 'success') throw new Error('素材库请求失败');
     return result.data;
   }
-  private async exclusions() {
-    const f = await this.get<Schema['GlobalFilterSnapshot']>('global_filter/list');
-    return { exclude_folders: f.folders, exclude_tags: f.tags, exclude_categories: f.categories };
-  }
+  // global_filter 只用于客户端浏览。查询不传解锁票据或回收站标记，仍由目标端执行访问控制。
   async ids(filter: import('../ipc-contract').VisualScope & { ids?: string[] } = {}) {
-    const page = await this.get<Schema['ItemSkeletonResponse']>('item/skeleton', { ...filter, ...(await this.exclusions()) });
+    const page = await this.get<Schema['ItemSkeletonResponse']>('item/skeleton', filter);
     return new Set(page.items.map((x) => x.id));
   }
   async list(params: Schema['ItemListRequest']) {
-    const { items } = await this.get<{ items: Schema['ItemDto'][] }>('item/list', { ...params, ...(await this.exclusions()) });
+    const { items } = await this.get<{ items: Schema['ItemDto'][] }>('item/list', params);
     return items.map(({ id, name, width, height, tags, categories, star, ext }) => ({ id, name, width, height, tags, categories, star, ext }));
   }
   async requireIds(ids: string[]) {

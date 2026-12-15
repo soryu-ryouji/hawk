@@ -6,7 +6,7 @@ import { useLibraryStore } from './store';
 const backend = vi.hoisted(() => ({
   aiSearch: vi.fn(),
   runPlugin: vi.fn(),
-  itemSkeleton: vi.fn(async () => ({ items: [] as import('@/shared/types').SkeletonItem[], total_size: 0 })),
+  itemSkeleton: vi.fn(async (_query: unknown) => ({ items: [] as import('@/shared/types').SkeletonItem[], total_size: 0 })),
   itemList: vi.fn(async () => ({ items: [], total: 0 })),
 }));
 vi.mock('@/shared/api/endpoints', () => ({ api: backend }));
@@ -16,6 +16,24 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+it('普通浏览隐藏文件夹、分类与标签，提交关键词或排序搜索后不排除，清空后恢复', async () => {
+  const store = useLibraryStore();
+  store.setGlobalFilter({ folders: ['隐藏'], categories: ['归档'], tags: ['背景'] });
+  const hidden = { exclude_folders: ['隐藏'], exclude_categories: ['归档'], exclude_tags: ['背景'] };
+  store.searchText = '蓝色';
+  store.setQuery({ star: 3 });
+  expect(backend.itemSkeleton).toHaveBeenLastCalledWith(expect.objectContaining(hidden));
+  store.submitSearch();
+  expect(backend.itemSkeleton).toHaveBeenLastCalledWith(expect.objectContaining({ keywords: ['蓝色'], star: 3 }));
+  const lastParams = () => backend.itemSkeleton.mock.calls.at(-1)!;
+  for (const key of Object.keys(hidden)) expect(lastParams()[0]).not.toHaveProperty(key);
+  backend.aiSearch.mockResolvedValueOnce(['a']);
+  await store.searchRanked({ text: '风景' }, '风景');
+  for (const key of Object.keys(hidden)) expect(lastParams()[0]).not.toHaveProperty(key);
+  store.searchText = '';
+  store.submitSearch();
+  expect(backend.itemSkeleton).toHaveBeenLastCalledWith(expect.objectContaining(hidden));
+});
 it('先按文件夹筛选候选，再让骨架与分页详情按同一组相似度排序', async () => {
   const store = useLibraryStore();
   store.setView({ kind: 'folder', path: '海报' });

@@ -19,11 +19,7 @@ it('MCP 跟随本地和远端库，拒绝网页来源、越权写入与重连期
       res.end('webp-fixture');
       return;
     }
-    const data = req.url?.includes('global_filter')
-      ? { folders: ['私密'], tags: [], categories: [] }
-      : req.url?.includes('batch_update')
-        ? { updated: 1 }
-        : { items: [{ id: 'a', name: '图片', path: '不可外传', annotation: '私密备注' }] };
+    const data = req.url?.includes('batch_update') ? { updated: 1 } : { items: [{ id: 'a', name: '图片', path: '不可外传', annotation: '私密备注' }] };
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ status: 'success', data }));
   });
@@ -58,10 +54,11 @@ it('MCP 跟随本地和远端库，拒绝网页来源、越权写入与重连期
     expect(JSON.stringify(result)).toContain('图片');
     expect(JSON.stringify(result)).not.toMatch(/私密备注|不可外传|admin-only/);
     const update = (id: string) => client.callTool({ name: 'hawk_organize', arguments: { ids: [id], star: 5 } });
-    expect((await update('hidden')).isError).toBe(true);
+    expect((await update('locked')).isError).toBe(true);
     expect(write).not.toHaveBeenCalled();
     await update('a');
     expect(write).toHaveBeenCalledOnce();
+    expect(calls.some((c) => c.path?.includes('global_filter'))).toBe(false);
     current = { ...current, id: 'different-library', credential: 'different-local' };
     expect((await client.listTools()).tools).toHaveLength(5);
     const local = current;
