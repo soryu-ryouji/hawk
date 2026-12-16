@@ -14,7 +14,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
+                Section("当前连接") {
                     LabeledContent("素材库", value: context.library?.name ?? context.title)
                     LabeledContent("连接方式", value: "局域网直连")
                     LabeledContent("访问级别", value: context.accessLabel)
@@ -34,10 +34,6 @@ struct SettingsView: View {
                     if let label = context.scanningLabel {
                         LabeledContent("后台任务", value: label)
                     }
-                } header: {
-                    Text("当前连接")
-                } footer: {
-                    Text("iOS 客户端为只读浏览；导入、编辑与删除请在桌面端操作。")
                 }
 
                 Section("连接操作") {
@@ -61,7 +57,7 @@ struct SettingsView: View {
                     }
                 }
 
-                Section {
+                Section("外观") {
                     VStack(spacing: 12) {
                         LabeledContent(
                             "缩略图尺寸",
@@ -79,10 +75,6 @@ struct SettingsView: View {
                         Button("恢复默认尺寸") { storedThumbSize = 0 }
                             .font(.footnote)
                     }
-                } header: {
-                    Text("外观")
-                } footer: {
-                    Text("自动模式按窗口宽度调整。拖动后可指定每行目标高度：越大看得越清楚，越小一屏放得越多。")
                 }
 
                 Section("关于") {
@@ -120,7 +112,7 @@ struct SettingsView: View {
     private func storageLabel(_ mode: String) -> String {
         switch mode {
         case "database": "SQLite 单库（metadata.db）"
-        case "toml": "TOML 文件（网盘同步友好）"
+        case "toml": "TOML 文件"
         default: mode
         }
     }

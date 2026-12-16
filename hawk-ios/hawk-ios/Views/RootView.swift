@@ -67,15 +67,10 @@ private struct ConnectingScreen: View {
     var body: some View {
         VStack(spacing: 22) {
             HawkMark(size: 76)
-            VStack(spacing: 8) {
-                Text(app.connectStatus ?? "正在连接…")
-                    .font(.headline)
-                    .foregroundStyle(HawkTheme.fg0)
-                    .multilineTextAlignment(.center)
-                Text("进入后会先显示首屏，其余内容在后台补齐")
-                    .font(.footnote)
-                    .foregroundStyle(HawkTheme.fg1)
-            }
+            Text(app.connectStatus ?? "正在连接…")
+                .font(.headline)
+                .foregroundStyle(HawkTheme.fg0)
+                .multilineTextAlignment(.center)
             ProgressView()
                 .tint(HawkTheme.accent)
             Button("取消") {

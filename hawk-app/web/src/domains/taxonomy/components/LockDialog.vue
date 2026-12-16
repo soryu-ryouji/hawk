@@ -80,7 +80,6 @@ async function submit() {
       <div class="dialog">
         <div class="title">{{ title }}</div>
         <div class="target">{{ dimLabel }}「{{ displayName }}」</div>
-        <p v-if="mode === 'set'" class="hint">设置密码后，该{{ dimLabel }}的内容需要解锁才能查看（列表、缩略图、原图均受保护）。</p>
         <input v-if="mode === 'change'" v-model="oldPassword" class="text-input" type="password" placeholder="旧密码" autocomplete="off" />
         <input
           v-model="password"
@@ -133,13 +132,6 @@ async function submit() {
   color: var(--fg-1);
   font-size: 13px;
   word-break: break-all;
-}
-
-.hint {
-  margin: 0;
-  color: var(--fg-1);
-  font-size: 12px;
-  line-height: 1.5;
 }
 
 .text-input {

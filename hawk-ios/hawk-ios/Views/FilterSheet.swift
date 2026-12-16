@@ -48,7 +48,7 @@ struct FilterSheet: View {
                     Text("评分")
                 }
 
-                Section {
+                Section("尺寸（短边像素）") {
                     HStack(spacing: 10) {
                         SizeField(placeholder: "最小", text: $minSide)
                         Text("–").foregroundStyle(HawkTheme.fg1)
@@ -64,13 +64,9 @@ struct FilterSheet: View {
                     if let sizeError {
                         Text(sizeError).font(.footnote).foregroundStyle(HawkTheme.danger)
                     }
-                } header: {
-                    Text("尺寸（短边像素）")
-                } footer: {
-                    Text("横图与竖图都按短边比较；留空表示不限。")
                 }
 
-                Section {
+                Section("颜色") {
                     LazyVGrid(
                         columns: [GridItem(.adaptive(minimum: 52), spacing: 14)], spacing: 14
                     ) {
@@ -99,10 +95,6 @@ struct FilterSheet: View {
                             .font(.footnote)
                             .foregroundStyle(HawkTheme.danger)
                     }
-                } header: {
-                    Text("颜色")
-                } footer: {
-                    Text("按素材调色板近似匹配，与桌面端颜色检索一致。")
                 }
 
                 Section {

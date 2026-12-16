@@ -157,7 +157,7 @@ onBeforeUnmount(() => {
         </article>
       </section>
       <footer>
-        <small>{{ fields.name ? '将修改所选位置的文件名' : '保留原有备注、标签和分类' }}</small>
+        <small v-if="fields.name">将修改所选位置的文件名</small>
         <button type="button" @click="emit('close')" :disabled="saving">{{ generating ? '停止并关闭' : '关闭' }}</button>
         <button v-if="remaining.length && !generating" type="button" :disabled="saving" @click="generate">继续生成</button>
         <button
@@ -287,7 +287,7 @@ textarea {
   background: var(--bg-1);
   border-radius: 6px;
 }
-footer small {
-  flex: 1;
+footer button:first-of-type {
+  margin-left: auto;
 }
 </style>

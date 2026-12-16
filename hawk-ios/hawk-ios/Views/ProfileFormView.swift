@@ -24,16 +24,12 @@ struct ProfileFormView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
+                Section("局域网地址") {
                     TextField("192.168.1.5:27375", text: $url)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     TextField("显示名称（可选）", text: $name)
-                } header: {
-                    Text("局域网地址")
-                } footer: {
-                    Text("填写桌面端 hawk-app 的局域网直连地址（默认端口 27375）与 AccessKey。")
                 }
 
                 Section("访问凭证") {

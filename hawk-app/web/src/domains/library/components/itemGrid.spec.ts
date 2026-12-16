@@ -47,7 +47,7 @@ describe('ItemGrid 整表加载', () => {
 
     store.loading = false;
     await nextTick();
-    expect(wrapper.find('.empty').text()).toBe('暂无素材，拖入文件开始');
+    expect(wrapper.find('.empty').text()).toBe('暂无素材');
     wrapper.unmount();
   });
 

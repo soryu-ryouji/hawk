@@ -165,7 +165,7 @@ useEventListener(
             <label class="key-label" for="lan-key-secret">密钥</label>
             <input id="lan-key-secret" v-model="secret" type="text" autocomplete="off" spellcheck="false" placeholder="留空自动生成" @pointerdown.stop />
           </div>
-          <p class="key-hint">确认时自动生成随机密钥，也可以输入至少 12 个字符的自定义密钥。</p>
+          <p v-if="!secretValid" class="key-error" role="alert">自定义密钥至少需要 12 个字符</p>
           <p v-if="error" class="key-error">{{ error }}</p>
         </div>
 

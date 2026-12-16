@@ -327,7 +327,9 @@ struct ItemGridView: View {
                 store.view == .trash ? "回收站为空" : "没有素材",
                 systemImage: store.view == .trash ? "trash" : "photo.on.rectangle.angled")
         } description: {
-            Text(store.emptyDescription)
+            if let description = store.emptyDescription {
+                Text(description)
+            }
         } actions: {
             if store.hasActiveFilters || !store.query.keywords.isEmpty {
                 Button("清除筛选与搜索") {

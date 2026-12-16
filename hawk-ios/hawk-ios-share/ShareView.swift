@@ -63,10 +63,6 @@ struct ShareView: View {
                 }
 
                 status
-
-                Text("保存到素材库根目录；分类与标签都可以不选。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
             .padding()
         }

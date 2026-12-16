@@ -18,7 +18,7 @@ export interface Definition {
   group: PluginState['group'];
   id: string;
   name: string;
-  description: string;
+  description?: string;
   commands?: PluginCommand[];
   version?: string;
   defaultOn?: boolean;

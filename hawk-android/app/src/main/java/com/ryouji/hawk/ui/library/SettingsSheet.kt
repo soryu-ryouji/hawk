@@ -77,14 +77,6 @@ fun SettingsSheet(
                     SettingsInfoRow("素材数量", if (state.countsLoading) "…" else "${state.counts.all} 项")
                     SettingsDivider()
                     SettingsInfoRow("当前视图", "${state.total} 项 · ${Format.bytes(state.totalSize)}")
-                    SettingsDivider()
-                    Text(
-                        text = "Android 客户端为只读浏览；导入、编辑与删除请在桌面端操作。",
-                        color = HawkColors.Fg1,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    )
                 }
 
                 SettingsSection("连接操作") {
@@ -129,14 +121,6 @@ fun SettingsSheet(
                             steps = 19,
                         )
                     }
-                    SettingsDivider()
-                    Text(
-                        text = "数值是每行目标高度：网格按图片比例齐行，越大看得越清楚，越小一屏放得越多。",
-                        color = HawkColors.Fg1,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    )
                 }
 
                 SettingsSection("关于") {

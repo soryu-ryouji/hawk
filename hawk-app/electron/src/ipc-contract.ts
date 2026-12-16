@@ -45,7 +45,7 @@ export interface PluginState {
   group: 'tools' | 'connections' | 'external';
   id: string;
   name: string;
-  description: string;
+  description?: string;
   enabled: boolean;
   status?: string;
   error?: string;

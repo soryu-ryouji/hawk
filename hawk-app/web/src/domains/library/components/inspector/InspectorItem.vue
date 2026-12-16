@@ -271,7 +271,7 @@ function finishField(e: KeyboardEvent, reset?: 'name' | 'annotation' | 'url') {
         ref="annotationArea"
         v-model="annotation"
         rows="1"
-        placeholder="添加注释（回车换行，失焦提交）"
+        placeholder="添加注释"
         @keydown.ctrl.enter="finishField($event)"
         @keydown.esc.stop="finishField($event, 'annotation')"
         @blur="submitAnnotation"

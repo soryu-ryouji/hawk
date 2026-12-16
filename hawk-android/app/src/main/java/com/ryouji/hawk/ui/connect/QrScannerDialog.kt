@@ -127,16 +127,6 @@ fun QrScannerDialog(onDismiss: () -> Unit, onCode: (String) -> Unit) {
                         .size(230.dp)
                         .border(2.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(18.dp))
                 )
-                Text(
-                    text = "将桌面端生成的配对二维码放入取景框",
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 48.dp)
-                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                )
             }
         }
     }

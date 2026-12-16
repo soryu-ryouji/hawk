@@ -54,24 +54,12 @@ async function copy(value: string) {
     <div class="switch-row">
       <label class="switch-label" for="lan-website">启用局域网网站访问</label>
       <label class="switch">
-        <input
-          id="lan-website"
-          :checked="pendingEnabled ?? lan.enabled"
-          :disabled="!lan.loaded || lan.saving"
-          type="checkbox"
-          role="switch"
-          aria-describedby="lan-web-status"
-          @change="toggle"
-        />
+        <input id="lan-website" :checked="pendingEnabled ?? lan.enabled" :disabled="!lan.loaded || lan.saving" type="checkbox" role="switch" @change="toggle" />
         <span class="track" />
       </label>
     </div>
-    <p id="lan-web-status" class="hint" role="status">
-      <template v-if="!lan.loaded && lan.loading">正在读取设置…</template>
-      <template v-else-if="pendingEnabled !== undefined">{{ pendingEnabled ? '正在开启…' : '正在关闭…' }}</template>
-      <template v-else-if="!lan.enabled && !lan.keys.length">开启后会自动创建连接密钥，供局域网内的设备通过浏览器访问本机素材库。</template>
-      <template v-else>局域网内的设备可凭连接密钥在浏览器中访问本机素材库。</template>
-    </p>
+    <p v-if="!lan.loaded && lan.loading" class="hint" role="status">正在读取设置…</p>
+    <p v-else-if="pendingEnabled !== undefined" class="hint" role="status">{{ pendingEnabled ? '正在开启…' : '正在关闭…' }}</p>
     <p v-if="changeError || (!lan.loaded && lan.error)" class="field-error" role="alert">{{ changeError || lan.error }}</p>
     <p v-else-if="lan.enabled && !lan.activePort" class="field-error" role="alert">{{ lan.webError || '网站尚未启动，请检查连接密钥和网站端口。' }}</p>
     <div v-if="lan.enabled && lan.activePort" class="lan-detail">

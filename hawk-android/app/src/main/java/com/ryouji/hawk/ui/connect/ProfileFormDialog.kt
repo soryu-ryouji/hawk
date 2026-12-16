@@ -112,11 +112,6 @@ fun ProfileFormDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Text(
-                    text = "桌面端：设置 → 局域网网站访问 → 创建访问密钥；密钥明文只在创建时显示。",
-                    color = HawkColors.Fg1,
-                    fontSize = 11.sp,
-                )
 
                 Text("访问密钥", color = HawkColors.Fg1, fontSize = 12.sp)
                 OutlinedTextField(

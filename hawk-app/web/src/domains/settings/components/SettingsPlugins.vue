@@ -43,7 +43,7 @@ async function install(file?: File, source?: string) {
     if (!plugins.error) {
       const next = plugins.snapshot.list.find((p) => p.commands && !before.some((prev) => prev.id === p.id && prev.version === p.version));
       expanded.value = next?.id ?? '';
-      library.showToast('插件已导入，开启后即可使用');
+      library.showToast('插件已导入');
     }
   } catch (e) {
     error.value = errorText(e);
@@ -70,15 +70,8 @@ useIntervalFn(() => {
   if (props.active) void plugins.refresh();
 }, 1500);
 const network = (id: string) => id === 'web' || id === 'peer';
-function subtitle(p: PluginState) {
-  if (p.remote) return p.status;
-  if (p.vision) return '生成描述、标签、分类和名称 · ' + p.vision.model;
-  if (p.commands) return 'v' + p.version + ' · ' + p.commands.length + ' 个命令 · 已停用';
-  if (p.id === 'ai') return '语义搜索与以图搜图 · ' + (p.models?.find((m) => m.id === p.model)?.name ?? '选择模型');
-  if (p.id === 'mcp') return '向本机 AI 客户端开放检索与整理工具';
-  if (p.id === 'web') return !lan.keys.length ? '开启后自动创建连接密钥' : '浏览器可凭连接密钥访问';
-  if (p.id === 'peer') return '已停止对外直连和设备发现';
-  return '已停用';
+function hasDetails(p: PluginState) {
+  return p.id === 'ai' || p.id === 'mcp' || !!p.vision || !!p.commands;
 }
 async function toggle(p: PluginEntry) {
   error.value = '';
@@ -104,34 +97,36 @@ async function toggle(p: PluginEntry) {
       <div v-if="group.items.length" class="settings-group">
         <article v-for="p in group.items" :key="p.id" :data-plugin="p.id">
           <div class="line">
-            <button
-              class="summary"
-              type="button"
-              :aria-expanded="expanded === p.id"
-              @click="
-                expanded = expanded === p.id ? '' : p.id;
-                result = '';
-              "
-            >
+            <div class="summary">
               <Icon :name="p.id === 'ai' ? 'search' : p.id === 'mcp' ? 'all' : network(p.id) ? 'globe' : p.commands ? 'tag' : 'inbox'" :size="17" />
               <span
                 ><strong>{{ p.name }}</strong>
                 <small v-if="p.error" role="alert" class="field-error">{{ p.error }}</small>
-                <small v-else-if="p.enabled"
+                <small v-else-if="p.enabled || p.remote"
                   >{{ p.status || (p.ready ? '已启用' : '等待服务') }}{{ p.port ? ' · ' + (network(p.id) ? '端口 ' : '127.0.0.1:') + p.port : '' }}</small
                 >
-                <small v-else>{{ subtitle(p) }}</small></span
+                <small v-else>已停用</small></span
               >
-              <Icon :name="expanded === p.id ? 'chevronDown' : 'chevronRight'" :size="13" />
-            </button>
+              <button
+                v-if="hasDetails(p)"
+                type="button"
+                :aria-label="p.name"
+                :aria-expanded="expanded === p.id"
+                @click="
+                  expanded = expanded === p.id ? '' : p.id;
+                  result = '';
+                "
+              >
+                <Icon :name="expanded === p.id ? 'chevronDown' : 'chevronRight'" :size="13" />
+              </button>
+            </div>
             <small v-if="p.remote">由远程设备管理</small>
             <button v-else class="switch" type="button" role="switch" :aria-label="p.name" :aria-checked="p.enabled" :disabled="p.disabled" @click="toggle(p)">
               <span class="track" />
             </button>
           </div>
           <progress v-if="p.progress !== undefined && p.progress < 1" :value="p.progress" max="1" />
-          <div v-if="expanded === p.id" class="more">
-            <p class="hint">{{ p.description }}</p>
+          <div v-if="hasDetails(p) && expanded === p.id" class="more">
             <VisionSettings v-if="p.vision" :settings="p.vision" />
             <template v-else-if="p.commands">
               <code>{{ p.id }} · v{{ p.version }}</code>
@@ -143,32 +138,27 @@ async function toggle(p: PluginEntry) {
                 <button v-else type="button" :disabled="library.editLocked || !p.enabled || running" @click="run(p.id, cmd.id)">运行</button>
               </div>
               <output v-if="result">{{ result }}</output>
-              <p class="hint">开启后可读取和整理当前库的素材（含远程库），MCP 也能调用这些命令。请只开启信任的插件。</p>
+              <p class="hint">插件可读写当前库（含远程库），也可由 MCP 调用。仅启用可信插件。</p>
               <button type="button" class="remove" :disabled="plugins.busy" @click="plugins.change({ op: 'remove', id: p.id })">移除插件</button>
             </template>
-            <template v-if="p.id === 'mcp' && p.enabled">
-              <div class="config">
+            <template v-if="p.id === 'mcp'">
+              <div v-if="p.enabled" class="config">
                 <code>http://127.0.0.1:{{ p.port }}/mcp</code><button type="button" @click="copy">复制配置</button>
               </div>
-              <p class="hint">客户端可能将素材发给其模型。关闭会撤销密钥，再次开启后请重新复制配置。</p>
+              <p class="hint">客户端可读写当前库（含远程库），可能将素材发送给模型。<template v-if="p.enabled">停用会撤销密钥。</template></p>
             </template>
-            <p v-if="p.id === 'ai' && p.remote" class="hint">文字和素材 ID 会发往当前远程设备。选择或拖入本机参考图时，仅发送不含原始元数据的缩略图。</p>
+            <p v-if="p.id === 'ai' && p.remote" class="hint">搜索词、素材 ID 或参考图缩略图将发送到远程设备。</p>
             <SearchModels v-else-if="p.id === 'ai'" :plugin="p" />
           </div>
         </article>
       </div>
-      <div v-else class="empty config">
-        <span class="hint">拖入 .hawk.js 文件即可安装</span>
-        <button type="button" :disabled="plugins.busy" @click="install(undefined, sample)">导入示例插件</button>
-      </div>
+      <button v-else type="button" class="sample" :disabled="plugins.busy" @click="install(undefined, sample)">导入示例插件</button>
     </section>
   </div>
 </template>
 <style scoped>
-.empty {
-  padding: 8px 13px;
-  border: 1px dashed var(--border);
-  border-radius: 8px;
+.sample {
+  align-self: flex-start;
 }
 output {
   max-height: 120px;
@@ -212,16 +202,25 @@ article + article {
   border-top: 1px solid var(--border);
 }
 .summary {
+  position: relative;
   flex: 1;
   min-width: 0;
-  text-align: left;
-  border: none;
-  background: none;
   color: var(--fg-1);
   padding: 2px;
   gap: 12px;
 }
-.summary:hover {
+.summary button {
+  display: flex;
+  border: none;
+  background: none;
+  padding: 0;
+}
+.summary button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.summary:has(button):hover {
   color: var(--fg-0);
 }
 .summary span {

@@ -110,7 +110,6 @@ const LABELS: Record<string, string> = {
             <input v-model="portInput" type="text" inputmode="numeric" :disabled="busy" aria-label="手动指定端口" @keydown.enter="retryManual()" />
             <button :disabled="busy" @click="retryManual()">用该端口重试</button>
           </div>
-          <div class="hint">端口被其他程序占用（或另一个 hawk 实例还在运行）。自动选择只在 {{ range[0] }}–{{ range[1] }} 段内选择空闲端口。</div>
           <div v-if="actionError" class="error-text">{{ actionError }}</div>
         </div>
         <button v-if="hasShell" class="quit danger" @click="emit('quit')">退出 hawk</button>
@@ -224,14 +223,6 @@ main {
 .port-manual input {
   width: 110px;
   text-align: center;
-}
-
-.port-fix .hint {
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--fg-1);
-  text-align: center;
-  margin: 0;
 }
 
 .primary {

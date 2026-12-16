@@ -26,7 +26,7 @@ export function organizer(current: Current, stored: ReturnType<typeof readConfig
     start() {
       const lifetime = new AbortController();
       return {
-        state: () => ({ ready: true, status: running ? '正在分析图片…' : settings.model + ' · 右键素材生成建议' }),
+        state: () => ({ ready: true, status: running ? '正在分析图片…' : settings.model }),
         stop: () => lifetime.abort(),
         async run(request, parent) {
           if (running) throw new Error('AI 正在整理其他图片');

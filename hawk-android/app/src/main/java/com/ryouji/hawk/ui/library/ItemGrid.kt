@@ -334,23 +334,18 @@ private fun EmptyState(store: LibraryStore, state: LibraryUiState) {
             modifier = Modifier.size(44.dp),
         )
         Text(
-            text = if (state.view == LibraryView.Trash) "回收站为空" else "暂无素材",
+            text = when {
+                state.query.hasActiveFilters -> "没有符合筛选条件的素材"
+                state.query.keywords.isNotEmpty() ->
+                    "没有匹配「${state.query.keywords.joinToString(" ")}」的素材"
+                state.view == LibraryView.Trash -> "回收站为空"
+                else -> "暂无素材"
+            },
             color = HawkColors.Fg0,
             fontSize = 16.sp,
             fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(top = 12.dp),
-        )
-        Text(
-            text = when {
-                state.query.hasActiveFilters -> "当前筛选条件下没有素材，试试清除筛选。"
-                state.query.keywords.isNotEmpty() ->
-                    "没有匹配「${state.query.keywords.joinToString(" ")}」的素材"
-                else -> "在桌面端导入素材后，这里会自动出现。"
-            },
-            color = HawkColors.Fg1,
-            fontSize = 12.sp,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 6.dp),
+            modifier = Modifier.padding(top = 12.dp),
         )
         if (filtered) {
             TextButton(onClick = { store.clearFiltersAndSearch() }) {

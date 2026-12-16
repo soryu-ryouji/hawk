@@ -109,12 +109,6 @@ private fun ConnectingScreen(message: String, onCancel: () -> Unit) {
             fontWeight = FontWeight.Medium,
             modifier = Modifier.padding(top = 20.dp),
         )
-        Text(
-            text = "正在读取素材库信息；进入后会先显示首屏，其余内容在后台补齐",
-            color = HawkColors.Fg1,
-            fontSize = 12.sp,
-            modifier = Modifier.padding(top = 8.dp),
-        )
         CircularProgressIndicator(
             modifier = Modifier.padding(top = 20.dp).size(26.dp),
             color = HawkColors.Accent,

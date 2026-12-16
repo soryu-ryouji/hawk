@@ -45,21 +45,10 @@ struct QRScannerSheet: View {
     }
 
     private var scannerOverlay: some View {
-        VStack {
-            Spacer()
-            RoundedRectangle(cornerRadius: 18)
-                .stroke(Color.white.opacity(0.9), lineWidth: 2)
-                .frame(width: 230, height: 230)
-            Spacer()
-            Text("将桌面端生成的配对二维码放入取景框")
-                .font(.system(size: 13))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(.black.opacity(0.55), in: Capsule())
-                .padding(.bottom, 40)
-        }
-        .allowsHitTesting(false)
+        RoundedRectangle(cornerRadius: 18)
+            .stroke(Color.white.opacity(0.9), lineWidth: 2)
+            .frame(width: 230, height: 230)
+            .allowsHitTesting(false)
     }
 }
 

@@ -105,8 +105,3 @@ input:checked {
 input:checked::before {
   transform: translateX(12px);
 }
-.hint {
-  color: #aeafb6;
-  font-size: 12px;
-  margin: 2px 0;
-}

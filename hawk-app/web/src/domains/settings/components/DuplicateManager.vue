@@ -202,10 +202,7 @@ async function deleteSelected() {
     <div class="mask" @click.self="emit('close')">
       <section class="dialog" role="dialog" aria-modal="true" aria-label="重复图片" @keydown.stop>
         <header class="dialog-head">
-          <div class="dialog-title">
-            <h2>重复图片</h2>
-            <p>按内容 hash 汇总同一素材的多个文件位置；扫描只读，不会自动删除任何文件。</p>
-          </div>
+          <h2>重复图片</h2>
           <button ref="closeButton" type="button" class="icon-btn" title="关闭 (Esc)" @click="emit('close')">
             <Icon name="close" :size="16" />
           </button>
@@ -221,12 +218,10 @@ async function deleteSelected() {
         </div>
 
         <div class="dialog-body">
-          <p class="settings-message">检查同一内容 hash 下的多个文件位置，只列出库内位置数大于 1 的组；不会自动删除任何文件。</p>
           <p v-if="error" class="settings-message error">{{ error }}</p>
           <p v-if="result" class="settings-message" :class="{ error: result.includes('失败') }">{{ result }}</p>
           <p v-if="loading && groups.length === 0" class="settings-message">正在扫描重复图片…</p>
-          <p v-else-if="!scanned" class="settings-message">开始扫描后，所有文件位置默认不选中。</p>
-          <p v-else-if="total === 0" class="settings-message">当前条件下未发现重复图片。</p>
+          <p v-else-if="scanned && total === 0" class="settings-message">未发现重复图片</p>
 
           <div v-if="groups.length > 0" class="duplicate-results">
             <section v-for="group in groups" :key="group.id" class="duplicate-group">
@@ -276,7 +271,7 @@ async function deleteSelected() {
   <ConfirmDialog
     v-if="confirmOpen"
     title="移入回收站？"
-    :description="`将移动 ${selectedCount} 个文件位置。其他位置不会被删除；同一 item 的最后一个库内位置被移动后，该 item 也会进入回收站，之后仍可恢复。`"
+    :description="`将所选的 ${selectedCount} 个文件移入回收站，其他位置的副本不受影响。`"
     confirm-text="确认移入回收站"
     danger
     @confirm="deleteSelected"
@@ -310,23 +305,17 @@ async function deleteSelected() {
 
 .dialog-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
   padding: 16px 18px 12px;
   border-bottom: 1px solid var(--border);
 }
 
-.dialog-title h2 {
+.dialog-head h2 {
   color: var(--fg-0);
   font-size: 16px;
   font-weight: 600;
-}
-
-.dialog-title p {
-  margin-top: 5px;
-  color: var(--fg-1);
-  font-size: 12px;
 }
 
 .icon-btn {

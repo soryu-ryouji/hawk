@@ -17,10 +17,7 @@ function choose(choice: 'skip' | 'import') {
     <div v-if="visible" class="mask" @pointerdown.self="choose('skip')">
       <div class="dialog" role="alertdialog" aria-modal="true" aria-label="发现重复内容">
         <div class="title">发现重复内容</div>
-        <p class="message">
-          部分待导入文件的内容已存在于素材库中。<br />
-          忽略重复只跳过这些文件；仍然导入会为重复内容创建文件副本。
-        </p>
+        <p class="message">继续导入会为本批次的重复文件创建副本。</p>
         <div class="actions">
           <button class="primary" @click="choose('skip')">忽略重复</button>
           <button @click="choose('import')">仍然导入</button>

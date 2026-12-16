@@ -36,7 +36,7 @@ async function openLocal(): Promise<void> {
     <img class="logo" :src="'./icon.png'" alt="hawk" />
     <div class="title">与局域网素材库的连接已断开</div>
     <div class="target">{{ props.label }}</div>
-    <p class="hint">每 10 秒自动重试一次，连接恢复后会自动回到素材库。</p>
+    <p role="status">正在重连（每 10 秒重试）</p>
     <div class="actions">
       <button class="primary" :disabled="busy" @click="openLocal">{{ busy ? '正在切换…' : '打开本地素材库' }}</button>
       <button :disabled="busy" @click="emit('quit')">退出 hawk</button>
@@ -76,7 +76,7 @@ async function openLocal(): Promise<void> {
   word-break: break-all;
 }
 
-.hint {
+[role='status'] {
   max-width: 520px;
   margin: 0;
   color: var(--fg-1);

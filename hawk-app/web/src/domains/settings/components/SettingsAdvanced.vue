@@ -43,9 +43,8 @@ async function saveLan(field: 'port' | 'peer_port', port: number) {
     <section class="settings-section">
       <h3 class="settings-section-title">本机服务</h3>
       <div class="settings-group">
-        <SettingsPort id="settings-api-port" label="本地 API 端口" :min="1024" :value="apiPort" :busy="lan.saving" :save="saveApi" />
+        <SettingsPort id="settings-api-port" label="本地 API 端口（重启生效）" :min="1024" :value="apiPort" :busy="lan.saving" :save="saveApi" />
         <p v-if="apiError" role="alert" class="settings-message error">{{ apiError }}</p>
-        <p v-else class="settings-message">本地 API 端口在重启 hawk 后生效。</p>
       </div>
     </section>
 
@@ -79,7 +78,6 @@ async function saveLan(field: 'port' | 'peer_port', port: number) {
         <p v-if="lan.peerError" class="settings-message error" role="alert">{{ lan.peerError }}</p>
       </div>
     </section>
-    <p class="hint">按回车或离开输入框自动保存，按 Esc 撤销。局域网端口立即生效。</p>
   </div>
 </template>
 

@@ -228,7 +228,6 @@ function showPanel(x: number, y: number) {
       </div>
       <div class="hawk-drop-create" title="拖入图片以新建文件夹并保存">
         <span class="hawk-drop-create-label">＋ 新建文件夹</span>
-        <small>拖入图片即建文件夹并保存</small>
       </div>
     </div>`;
   makeDroppable(panel.querySelector('.hawk-drop-zone')!, { folderPath: '' }); // 空串 = 存根目录
@@ -575,9 +574,6 @@ function injectStyles(root: ShadowRoot) {
 }
 /* 「新建文件夹」投放区：分隔线 + 整行，拖入后显示命名框 */
 .hawk-drop-create {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
   margin-top: 8px;
   padding: 12px;
   border-top: 1px solid #2c313a;
@@ -587,10 +583,6 @@ function injectStyles(root: ShadowRoot) {
 }
 .hawk-drop-create-label {
   font-size: 14px;
-}
-.hawk-drop-create small {
-  font-size: 12px;
-  color: #6b7078;
 }
 .hawk-drop-create:hover {
   color: #5d8bff;

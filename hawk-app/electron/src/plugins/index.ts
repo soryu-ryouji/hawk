@@ -31,7 +31,6 @@ export async function registerPlugins() {
     id: 'browser',
     group: 'connections',
     name: '浏览器图片收集',
-    description: '在浏览器右键保存图片、拖动到文件夹，或批量采集到当前素材库。',
     defaultOn: true,
     async start() {
       const server = await startIntegration(getApiPort(), integrationTarget);
@@ -55,7 +54,6 @@ export async function registerPlugins() {
     id: 'ai',
     group: 'tools',
     name: 'AI 搜索',
-    description: '结合文字和画面搜索素材。首次启用会下载模型，分析和索引保留在本机。',
     start() {
       const model = models.find((m) => modelId(m) === selected);
       if (!model) throw new Error('请重新选择搜索模型');
@@ -82,7 +80,6 @@ export async function registerPlugins() {
     id: 'mcp',
     group: 'tools',
     name: 'Hawk MCP',
-    description: 'AI 客户端可搜索素材、读取缩略图、整理标签和分类、修改评分。操作会跟随当前库，包含远程库。',
     async start() {
       const token = secret || randomBytes(32).toString('hex');
       const service = await startMcp(integrationTarget, token, getSearch, host);

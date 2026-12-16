@@ -169,14 +169,17 @@ describe('连接密钥弹窗', () => {
       await pane.get('.create-btn').trigger('click');
       const button = document.querySelector<HTMLButtonElement>('.key-actions .primary')!;
       const input = document.querySelector<HTMLInputElement>('#lan-key-secret')!;
+      expect(document.querySelector('.key-error')).toBeNull();
       input.value = 'too short';
       input.dispatchEvent(new Event('input'));
       await flushPromises();
       expect(button.disabled).toBe(true);
+      expect(document.querySelector('.key-error')?.textContent).toContain('12 个字符');
       input.value = '';
       input.dispatchEvent(new Event('input'));
       await flushPromises();
       expect(button.disabled).toBe(false);
+      expect(document.querySelector('.key-error')).toBeNull();
       button.click();
       await flushPromises();
       expect(env.lanCreateKey).toHaveBeenCalledExactlyOnceWith({ label: '连接密钥 2' });

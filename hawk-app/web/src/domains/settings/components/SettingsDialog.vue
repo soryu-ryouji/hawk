@@ -185,7 +185,6 @@ useEventListener(
                 <SettingsLanKeys />
                 <SettingsLanDevices />
               </template>
-              <p v-else class="hint">当前正在浏览其他设备的素材库。打开本地素材库后，可管理本机端口、连接密钥和已配对设备。</p>
               <SettingsLanConnect />
               <SettingsLan v-if="isAdmin" />
             </div>

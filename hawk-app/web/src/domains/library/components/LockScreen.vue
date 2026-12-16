@@ -45,12 +45,11 @@ async function submit() {
     <div class="panel">
       <Icon name="lock" :size="40" class="lock-icon" />
       <div class="title">此{{ dimLabel }}已锁定</div>
-      <div class="target">{{ dimLabel }}「{{ displayName }}」的内容需要密码解锁后查看</div>
+      <div class="target">{{ displayName }}</div>
       <div class="input-row">
         <input v-model="password" v-focus type="password" placeholder="输入密码" autocomplete="off" @keydown.enter="submit" />
         <button class="primary" :disabled="busy || !password" @click="submit">解锁</button>
       </div>
-      <div class="hint">解锁仅对当前客户端生效</div>
     </div>
   </div>
 </template>
@@ -109,11 +108,5 @@ async function submit() {
 
 .primary:disabled {
   opacity: 0.5;
-}
-
-.hint {
-  color: var(--fg-1);
-  font-size: 12px;
-  opacity: 0.8;
 }
 </style>

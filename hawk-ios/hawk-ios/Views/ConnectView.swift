@@ -35,8 +35,6 @@ struct ConnectView: View {
                     .buttonStyle(.borderedProminent)
                     .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
                     .listRowBackground(Color.clear)
-                } footer: {
-                    Text("桌面端「设置 → 局域网」可生成配对二维码，扫码即可完成连接。")
                 }
 
                 Section("其他连接方式") {
@@ -53,9 +51,9 @@ struct ConnectView: View {
                     }
                 }
 
-                Section {
+                Section("已保存的连接") {
                     if app.connections.profiles.isEmpty {
-                        Text("还没有连接。")
+                        Text("暂无连接")
                             .font(.footnote)
                             .foregroundStyle(HawkTheme.fg1)
                     } else {
@@ -80,12 +78,6 @@ struct ConnectView: View {
                                 .tint(HawkTheme.accent)
                             }
                         }
-                    }
-                } header: {
-                    Text("已保存的连接")
-                } footer: {
-                    if !app.connections.profiles.isEmpty {
-                        Text("点按即可连接；向左滑动可编辑或删除。")
                     }
                 }
             }
@@ -120,22 +112,11 @@ struct ConnectView: View {
     }
 
     private var hero: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 14) {
-                HawkMark(size: 56)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("hawk")
-                        .font(.title.weight(.bold))
-                        .foregroundStyle(HawkTheme.fg0)
-                    Text("在 iPhone / iPad 上浏览你的素材库")
-                        .font(.subheadline)
-                        .foregroundStyle(HawkTheme.fg1)
-                }
-            }
-            Text("连接同一局域网内的桌面端素材库。")
-                .font(.footnote)
-                .foregroundStyle(HawkTheme.fg1)
-                .fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 14) {
+            HawkMark(size: 56)
+            Text("hawk")
+                .font(.title.weight(.bold))
+                .foregroundStyle(HawkTheme.fg0)
         }
     }
 

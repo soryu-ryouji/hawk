@@ -98,7 +98,9 @@ describe('DuplicateManager', () => {
   it('扫描只按内容 hash 分组，不传相似度参数', async () => {
     apiMocks.itemDuplicates.mockResolvedValue(response([]));
     const wrapper = mount(DuplicateManager);
+    expect(document.querySelector('.dialog-body')?.textContent).toBe('');
     await clickButton('开始扫描');
+    expect(bodyText()).toContain('未发现重复图片');
     expect(apiMocks.itemDuplicates).toHaveBeenLastCalledWith({ offset: 0, limit: 50 });
     expect(document.body.querySelector('input[type="range"]')).toBeNull();
     wrapper.unmount();

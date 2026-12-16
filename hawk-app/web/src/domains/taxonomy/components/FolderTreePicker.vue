@@ -124,7 +124,7 @@ function pick(path: string) {
         <span v-else class="arrow-placeholder" />
         <span class="name">{{ row.name }}</span>
       </div>
-      <div v-if="rows.length === 0" class="empty">暂无文件夹，可先到侧栏新建</div>
+      <div v-if="rows.length === 0" class="empty">暂无文件夹</div>
     </div>
   </Teleport>
 </template>

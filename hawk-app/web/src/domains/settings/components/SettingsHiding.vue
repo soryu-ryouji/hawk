@@ -42,7 +42,7 @@ const KIND_LABEL: Record<HiddenRow['kind'], string> = { folder: '文件夹', cat
   <div class="pane">
     <div class="field column">
       <span class="field-label">全局列表隐藏项</span>
-      <p class="hint">隐藏项仍可通过关键词、AI、插件和 MCP 搜索找到。需要限制访问时，请锁定对应的文件夹、分类或标签。</p>
+      <p v-if="rows.length" class="hint">隐藏项仍可被搜索到。</p>
     </div>
 
     <div v-if="rows.length === 0" class="hint">暂无隐藏项</div>

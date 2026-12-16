@@ -182,28 +182,14 @@ private data class ProfileFormTarget(
 
 @Composable
 private fun Header() {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            HawkMark(size = 58)
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "hawk",
-                    color = HawkColors.Fg0,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = "在 Android 手机和平板上浏览你的素材库",
-                    color = HawkColors.Fg1,
-                    fontSize = 13.sp,
-                )
-            }
-        }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        HawkMark(size = 58)
+        Spacer(modifier = Modifier.width(14.dp))
         Text(
-            text = "连接同一局域网内的桌面端，也就是目标端「局域网网站访问」的地址。当前客户端为只读浏览。",
-            color = HawkColors.Fg1,
-            fontSize = 12.sp,
+            text = "hawk",
+            color = HawkColors.Fg0,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold,
         )
     }
 }
@@ -242,11 +228,6 @@ private fun ConnectionActions(
             Spacer(modifier = Modifier.width(6.dp))
             Text("手动填写局域网地址与访问密钥")
         }
-        Text(
-            text = "桌面端生成二维码后直接扫码连接；也可以手动填写地址与访问密钥。",
-            color = HawkColors.Fg1,
-            fontSize = 11.sp,
-        )
     }
 }
 
@@ -267,8 +248,7 @@ private fun ProfileList(
         )
         if (profiles.isEmpty()) {
             Text(
-                text = "还没有连接。局域网连接需要桌面端「设置 → 局域网网站访问」里的地址与访问密钥；" +
-                    "访问密钥的明文只在创建时显示。",
+                text = "暂无连接",
                 color = HawkColors.Fg1,
                 fontSize = 12.sp,
                 modifier = Modifier

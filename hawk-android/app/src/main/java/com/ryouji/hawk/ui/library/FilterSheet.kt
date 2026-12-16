@@ -152,11 +152,6 @@ fun FilterSheet(store: LibraryStore, onDismiss: () -> Unit) {
             TierRow { minSide = it.toString() }
             Text("上限", color = HawkColors.Fg1, fontSize = 11.sp)
             TierRow { maxSide = it.toString() }
-            Text(
-                text = "横图与竖图都按短边比较；留空表示不限。",
-                color = HawkColors.Fg1,
-                fontSize = 11.sp,
-            )
             sizeError?.let { Text(text = it, color = HawkColors.Danger, fontSize = 11.sp) }
 
             Text("颜色", color = HawkColors.Fg1, fontSize = 12.sp)
@@ -196,11 +191,6 @@ fun FilterSheet(store: LibraryStore, onDismiss: () -> Unit) {
                     Text("清除颜色筛选（$color）", color = HawkColors.Danger, fontSize = 12.sp)
                 }
             }
-            Text(
-                text = "按素材调色板近似匹配，与桌面端颜色检索一致。",
-                color = HawkColors.Fg1,
-                fontSize = 11.sp,
-            )
 
                 Button(
                     onClick = { apply() },

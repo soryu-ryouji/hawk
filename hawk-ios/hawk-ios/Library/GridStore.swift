@@ -56,19 +56,17 @@ final class GridStore {
     var hasActiveFilters: Bool { query.hasActiveFilters }
     var viewTitle: String { view.title }
 
-    var emptyDescription: String {
+    var emptyDescription: String? {
         if hasActiveFilters {
-            return "当前筛选条件下没有素材，试试清除筛选。"
+            return "没有符合筛选条件的素材"
         }
         if !query.keywords.isEmpty {
-            return "没有匹配「\(query.keywords.joined(separator: " "))」的素材。"
+            return "没有匹配「\(query.keywords.joined(separator: " "))」的素材"
         }
         switch view {
-        case .trash: return "回收站为空。"
         case .uncategorized: return "所有素材都已分类。"
         case .untagged: return "所有素材都已有标签。"
-        case .folder: return "这个文件夹里还没有素材。"
-        default: return "在桌面端导入素材后，这里会自动出现。"
+        default: return nil
         }
     }
 

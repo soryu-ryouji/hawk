@@ -279,7 +279,7 @@ function onMenu(item: Item, e: MouseEvent) {
     <!-- 主动切换视图已清空旧骨架：远程等待期间显示明确加载态，不继续展示上一视图卡片 -->
     <EmptyState v-else-if="store.loading" text="加载中…" />
     <EmptyState v-else-if="!store.total && (store.ranked || store.query.keywords.length || store.hasActiveFilters)" text="没有符合搜索或筛选条件的素材" />
-    <EmptyState v-else-if="store.total === 0" :text="store.isTrash ? '回收站为空' : '暂无素材，拖入文件开始'" />
+    <EmptyState v-else-if="store.total === 0" :text="store.isTrash ? '回收站为空' : '暂无素材'" />
 
     <div v-if="totalHeight > 0" ref="contentRef" class="grid" :class="{ selecting }" :style="{ height: `${totalHeight}px`, '--grid-gap': `${GRID_GAP}px` }">
       <div v-for="row in renderedRows" :key="row.key" class="row" :style="{ transform: `translateY(${row.y}px)` }">

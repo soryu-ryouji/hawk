@@ -8,10 +8,10 @@ import { usePluginStore } from '@/shared/lib/plugins';
 const props = defineProps<{ plugin: PluginState }>();
 const store = usePluginStore();
 const features = [
-  ...(platform === 'win32' ? [{ key: 'gpu' as const, label: 'GPU 加速', hint: '使用 DirectML 加速图片分析。切换后会单独建索引，无需重新下载模型。' }] : []),
-  { key: 'semantic', label: '多语言语义检索', hint: '用近义词或另一种语言查找备注、标签、分类和文件名。首次额外下载约 136 MB。' },
-  { key: 'ocr', label: '识别图片文字', hint: '在本机识别中英文，适合截图、海报和文档。' },
-  { key: 'regions', label: '分析局部画面', hint: '额外分析大图中的局部区域，索引会占用更多时间和空间。' },
+  ...(platform === 'win32' ? [{ key: 'gpu' as const, label: 'GPU 加速' }] : []),
+  { key: 'semantic', label: '多语言语义检索' },
+  { key: 'ocr', label: '识别图片文字' },
+  { key: 'regions', label: '分析局部画面' },
 ] as const;
 const input = ref<HTMLInputElement>();
 const models = computed(() => props.plugin.models ?? []);
@@ -45,12 +45,8 @@ async function add() {
         />
       </div>
     </div>
-    <p class="hint">输入尺寸越大，细节越丰富，建库越慢。各模型单独建库，切回时可复用索引。</p>
     <div class="model-row" v-for="feature in features" :key="feature.key">
-      <div>
-        {{ feature.label }}
-        <p class="hint">{{ feature.hint }}</p>
-      </div>
+      <span>{{ feature.label }}</span>
       <button
         class="switch"
         type="button"
@@ -70,8 +66,7 @@ async function add() {
     </div>
     <div class="model-row">
       <input hidden type="file" accept=".json" ref="input" @change="add" />
-      <button :disabled="store.busy" @click="input?.click()">导入模型清单…</button>
-      <small class="hint">仅导入可信来源的 SigLIP 2 ONNX 模型</small>
+      <button :disabled="store.busy" title="仅导入可信来源的 SigLIP 2 ONNX 模型" @click="input?.click()">导入模型清单…</button>
     </div>
   </div>
 </template>
@@ -88,11 +83,6 @@ async function add() {
 .switch[aria-checked='true'] .track::after {
   transform: translateX(14px);
 }
-.model-row > div:not(.picker) {
-  flex: 1;
-  min-width: 120px;
-  color: var(--fg-1);
-}
 .models {
   display: grid;
   width: 100%;
@@ -108,9 +98,6 @@ async function add() {
 }
 .model-row span:not(.track) {
   min-width: 0;
-}
-.model-row:not(:first-child) {
-  color: var(--fg-2);
 }
 .picker {
   width: min(100%, 268px);

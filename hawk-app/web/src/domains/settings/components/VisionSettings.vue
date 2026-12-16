@@ -35,7 +35,7 @@ async function discover() {
   await store.change({ op: 'visionModels', endpoint: endpoint.value, key: secret() });
   if (store.error) return;
   available.value = store.snapshot.list.find((p) => p.vision)?.vision?.available ?? [];
-  notice.value = available.value.length ? '找到 ' + available.value.length + ' 个模型，请选择支持图片的模型。' : '服务已连接，暂无可用模型。';
+  notice.value = available.value.length ? '找到 ' + available.value.length + ' 个模型' : '服务已连接，暂无可用模型。';
 }
 async function apply() {
   await store.change({ op: 'vision', settings: { endpoint: endpoint.value, model: model.value }, key: secret() });
@@ -52,12 +52,7 @@ async function apply() {
   <form ref="form" class="vision" @submit.prevent="apply">
     <label>服务地址<input v-model="endpoint" type="url" required autocomplete="off" placeholder="http://127.0.0.1:11434/v1" :disabled="store.busy" /></label>
     <label
-      >API 密钥<input
-        v-model="key"
-        type="password"
-        autocomplete="new-password"
-        :placeholder="keep ? '已保存，留空保持不变' : '可选，本机 Ollama 可留空'"
-        :disabled="store.busy"
+      >API 密钥<input v-model="key" type="password" autocomplete="new-password" :placeholder="keep ? '已保存，留空保持不变' : '可选'" :disabled="store.busy"
     /></label>
     <label v-if="settings.hasKey && settings.endpoint === endpoint.trim() && !key" class="forget"
       ><input type="checkbox" v-model="clear" />清除已保存的密钥</label
@@ -77,7 +72,6 @@ async function apply() {
     </div>
     <label v-else>模型 ID<input v-model="model" required maxlength="160" placeholder="qwen3-vl:4b" :disabled="store.busy" /></label>
     <p v-if="!local" class="field-error">将向指定的外部服务发送缩略图，可能会产生费用。更改地址会清除原密钥。</p>
-    <p v-else class="hint">支持 OpenAI 兼容的视觉模型和结构化输出。使用 Ollama 可先在终端运行 <code>ollama pull qwen3-vl:4b</code>。</p>
     <div class="controls">
       <button type="button" :disabled="store.busy || !endpoint.trim()" @click="discover">读取模型</button>
       <span role="status" :class="{ 'field-error': store.error }">{{ store.error || notice }}</span>
@@ -128,8 +122,5 @@ input:not([type='checkbox']) {
 .controls span {
   flex: 1;
   color: var(--fg-2);
-}
-code {
-  user-select: text;
 }
 </style>

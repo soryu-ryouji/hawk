@@ -34,7 +34,6 @@ export async function remoteAiState(access: LibraryAccess): Promise<PluginState>
     remote: true,
     enabled: false,
     ready: false,
-    description: '由「' + access.target.label + '」提供索引和推理。可在库主机的「设置 → 插件」中开启 AI 搜索，本机无需下载模型。',
   };
   try {
     const state = await access.aiStatus();

@@ -25,7 +25,7 @@ struct LockScreen: View {
                         Text("此\(target.dimension.title)已锁定")
                             .font(.title3.weight(.semibold))
                             .foregroundStyle(HawkTheme.fg0)
-                        Text("「\(target.displayName)」的内容需要密码解锁后查看")
+                        Text(target.displayName)
                             .font(.subheadline)
                             .foregroundStyle(HawkTheme.fg1)
                             .multilineTextAlignment(.center)
@@ -74,13 +74,6 @@ struct LockScreen: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.top, 6)
-
-                    Text("解锁仅对当前设备生效，可在浏览页重新锁定")
-                        .font(.caption)
-                        .foregroundStyle(HawkTheme.fg1)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 4)
                 }
                 .padding(28)
                 .frame(maxWidth: 420)
