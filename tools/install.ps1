@@ -1,30 +1,46 @@
 # 本机安装：构建 hawk 桌面应用，把可运行文件归置到目标目录（默认仓库根目录的 out/）。
-# Windows 产物为免安装目录（hawk.exe 就地可运行）。编译复用 build-app.ps1（--unpacked 模式跳过 zip 压缩）。
+# 默认安装 Electron 版（app），可选 Windows 原生版（win）。安装均跳过 zip 压缩。
 #
-# 用法: ./tools/install.ps1 [-Path <输出目录>]（--path / --path= 写法亦可）
-#   ./tools/install.ps1                      # → <仓库>/out/
-#   ./tools/install.ps1 -Path D:/Tools/hawk  # → D:/Tools/hawk（就地可运行）
-# 前置: 最新 Node.js 与 Go 工具链（https://go.dev/dl/）
+# 用法: ./tools/install.ps1 [-Platform app|win] [-Path <输出目录>]
+#   ./tools/install.ps1                                      # → out/hawk.exe
+#   ./tools/install.ps1 --platform win                       # → out/hawk-win.exe
+#   ./tools/install.ps1 --platform win --path D:/Tools/hawk  # → D:/Tools/hawk/hawk-win.exe
+# 前置: Go 工具链，以及 Node.js（app）或 .NET 10 SDK（win）。
 
 $ErrorActionPreference = 'Stop'
 
+$Platform = 'app'
 $Path = ''
 $argsList = @($args)
 $i = 0
 while ($i -lt $argsList.Count) {
     $a = [string]$argsList[$i]
-    if ($a -match '^(-Path|--path)$') {
-        if ($i + 1 -ge $argsList.Count) { throw "$a 需要目录参数" }
-        $Path = [string]$argsList[$i + 1]; $i += 2
-    } elseif ($a -match '^--?path=(.+)$') {
-        $Path = $Matches[1]; $i++
+    if ($a -notmatch '^--?(platform|path)(?:=(.*))?$') {
+        throw "未知参数: $a（用法: ./tools/install.ps1 [--platform app|win] [--path <输出目录>]）"
+    }
+    $name = $Matches[1]
+    $value = $Matches[2]
+    $i++
+    if ($null -eq $value -and $i -lt $argsList.Count -and $argsList[$i] -notmatch '^-') {
+        $value = [string]$argsList[$i]
+        $i++
+    }
+    if ([string]::IsNullOrWhiteSpace($value)) { throw "--$name 缺少参数" }
+    if ($name -eq 'platform') {
+        if ($value -notin @('app', 'win')) { throw "未知 --platform: $value（支持 app|win）" }
+        $Platform = $value
     } else {
-        throw "未知参数: $a（用法: ./tools/install.ps1 [-Path <输出目录>]）"
+        $Path = $value
     }
 }
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $OutDir = if ($Path) { $Path } else { Join-Path $RepoRoot 'out' }
+
+if ($Platform -eq 'win') {
+    & (Join-Path $RepoRoot 'hawk-win\publish.ps1') -InstallDir $OutDir
+    return
+}
 
 # 编译委托给 build-app.ps1（工具链检查 / 依赖安装 / 镜像配置都在那边）
 & (Join-Path $PSScriptRoot 'build-app.ps1') -Unpacked
