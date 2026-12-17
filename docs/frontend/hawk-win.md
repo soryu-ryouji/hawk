@@ -1,0 +1,57 @@
+# hawk-win 架构与界面设计
+
+[构建、测试与快捷键](../../hawk-win/README.md) · [桌面端交互参考](hawk-app.md) · [API 契约](../../hawk-daemon/openapi.json)
+
+## 分层和生命周期
+
+Windows 原生端以一次素材库连接为生命周期边界。主窗口持有当前 `LibrarySession`，切库时先取消旧会话，再释放 HTTP 客户端和本窗口启动的 daemon。每次连接都新建浏览状态、检查器、选择集和图片缓存。
+
+| 模块 | 职责 |
+| --- | --- |
+| [MainWindow](../../hawk-win/MainWindow.xaml.cs) | 选择本地目录、恢复最近库、连接设备、展示启动进度和错误 |
+| [LibrarySession](../../hawk-win/Core/LibrarySession.cs) | 本地进程、会话凭证、启动轮询、通道和写能力校验 |
+| [HawkApi](../../hawk-win/Core/HawkApi.cs) | 发送 Bearer、处理 JSON 信封、文件上传下载和事件流 |
+| [LibraryBrowser](../../hawk-win/Core/LibraryBrowser.cs) | 视图历史、查询、侧栏数据、请求取消与结果提交 |
+| [Selection](../../hawk-win/Core/Selection.cs) 和 [MetadataEdit](../../hawk-win/Core/MetadataEdit.cs) | 选择范围与路径标识、字段差异、批量追加 |
+| [LibraryView](../../hawk-win/LibraryView.xaml) | 组合导航、标题栏、网格、检查器和预览浮层，响应输入与事件刷新 |
+| [Preferences](../../hawk-win/Core/Preferences.cs) | 在主窗口中共享本机偏好，通知界面刷新，合并连续更改并原子写盘 |
+| [RowLayout](../../hawk-win/Core/RowLayout.cs) 和 [Images](../../hawk-win/Core/Images.cs) | 齐行计算、后台解码与会话内缩略图缓存 |
+
+本地模式在环回地址预选端口，随机生成 32 字节管理员令牌，通过子进程环境变量 `HAWK_ADMIN_TOKEN` 注入。客户端轮询 `app/startup`，索引就绪后读取 `app/info`。外部设备走 [UDP 发现](../../hawk-win/Core/Discovery.cs) 或手动地址，使用 Peer 端口与访问密钥直连。单个广播目标引起的 UDP 连接重置不会打断其他设备的响应。发现结果仅用于填入地址，连接中断后尝试在原地址重建 SSE。
+
+### 启动与连接恢复
+
+[App](../../hawk-win/App.xaml.cs) 使用当前 Windows 用户和登录会话内的命名事件实现单实例唤醒。再次启动时通知原窗口恢复，避免重复启动 daemon。[托盘与关窗处理](../../hawk-win/MainWindow.Tray.cs) 区分收起到托盘、最小化到任务栏和直接退出。前两者保留主窗口及其连接，显式退出仍检查未保存编辑。
+
+[已保存设备](../../hawk-win/Core/SavedPeer.cs) 按设备 ID 组织，包含显示名、直连地址和 Windows DPAPI 当前用户范围的密钥密文。设备 ID 和地址一起作为加密附加数据。用户允许记住设备且通过认证后才创建记录。启动时优先打开命令行指定的本地路径，其次恢复上次成功选择的本地库或局域网设备。手动切库会清除自动打开的目标，保留可重新选择的设备。
+
+自动重连直接使用保存的地址，先匿名请求 `app/lan/connection-info` 核对协议和设备 ID，再通过 `app/info` 验证密钥与通道。设备标识检查可发现地址被其他设备占用的情况。直连使用明文 HTTP，仅适用于可信局域网。广播结果不会自动接收已保存的密钥。断网或超时保留记录，密钥失效时提示重新输入。
+
+库的索引、锁、文件操作和 SQLite 持久化均由 daemon 负责。客户端只接入现有 HTTP 契约。导入本机文件走 `item/add`，局域网走 `item/upload`。编辑、删除和恢复同时携带内容 ID 与相对路径。单选只提交修改过的字段。批量操作按内容去重，标签与分类只追加。
+
+## 与 hawk-app 对齐
+
+| hawk-app 参考 | Windows 实现 |
+| --- | --- |
+| [全局样式](../../hawk-app/web/src/app/styles.css)、[描边图标](../../hawk-app/web/src/shared/ui/Icon.vue) | [Theme.xaml](../../hawk-win/Theme.xaml) 集中定义深色画刷、控件模板和 24 × 24 矢量路径 |
+| [窗口按钮](../../hawk-app/web/src/app/chrome/WindowControls.vue)、[标题栏](../../hawk-app/web/src/app/chrome/TitleBar.vue) | [WindowControls](../../hawk-win/WindowControls.xaml) 自绘三个 42 × 40 按钮。WindowChrome 负责拖动与边缘缩放，标题栏中的控件独立接收输入 |
+| [面板伸缩](../../hawk-app/web/src/app/panelResize.ts) | [面板控制](../../hawk-win/LibraryView.Panels.cs) 默认左栏 220、右栏 280，中栏至少 500。两侧通高，收起检查器时为窗口按钮预留位置 |
+| [网格布局](../../hawk-app/web/src/domains/library/logic/layout.ts)、[素材卡片](../../hawk-app/web/src/domains/library/components/ItemCard.vue) | [Gallery](../../hawk-win/Gallery.xaml) 按比例贪心装行，末行限制在目标高度以内。卡片元数据高 54，间距 10，选中不改变布局 |
+| [检查器](../../hawk-app/web/src/domains/library/components/inspector/Inspector.vue)、[预览](../../hawk-app/web/src/domains/preview/components/PreviewOverlay.vue) | [Inspector](../../hawk-win/Inspector.xaml) 按选择数切换视图概览、单项资料和批量操作。[PreviewOverlay](../../hawk-win/PreviewOverlay.xaml) 在主窗口内覆盖预览 |
+| [设置弹窗](../../hawk-app/web/src/domains/settings/components/SettingsDialog.vue) 和 [分区样式](../../hawk-app/web/src/domains/settings/components/settings-shared.css) | [DialogHost](../../hawk-win/DialogHost.xaml) 提供遮罩、标题、关闭与键盘操作。[设置](../../hawk-win/SettingsDialog.xaml) 采用 720 × 570 上限、86% 窗高、158 宽导航及独立滚动区，[样式](../../hawk-win/SettingsStyles.xaml) 实现开关与选中态 |
+
+## 设置与弹窗
+
+设置、新建、移入回收站和局域网上传确认共用窗口内浮层。浮层打开时暂停工作区快捷键、文件拖入与普通刷新。应用程序、窗口和托盘使用同一份 [多尺寸图标](../../hawk-win/icon.ico)。图标源自仓库标志，构建时由 `ApplicationIcon` 写进 Windows 可执行文件的资源表。
+
+主窗口持有一份偏好，设置页和标题栏双向绑定缩略图高度。面板显隐和宽度修改直接触发布局。连续更改由 UI 线程的 250 毫秒计时器合并，写入同目录临时文件后替换 `settings.json`。关闭面板、切库和退出时立即提交待写内容。写入失败保留待写状态并提示用户。偏好文件中只保存直连密钥的密文。
+
+隐藏项走 `global_filter`，仅有编辑权限时可修改。直连开关、周期扫描及索引清理使用本地管理员接口，写入失败时回显错误并恢复原开关值。局域网会话展示连接信息与权限，隐藏本机管理控件。
+
+## 加载策略与验证
+
+首次加载和刷新读取全局隐藏项、侧栏计数与目录。切换视图、排序和搜索复用这些信息，调用 `item/skeleton`。全局视图在没有关键词时排除隐藏项，搜索和具体目录遵循各自范围。新查询取消前一个请求。SSE 合并一段时间内的变化，编辑草稿、批量写入和预览期间推迟普通刷新。
+
+网格按行虚拟化，滚出视口后取消图片请求。并发加载上限为 6，保留最近入队的 96 个 512 像素缩略图。首次生成 WebP 时短暂的 404 会重试。单选再请求详情，原图在进入预览时加载。素材信息由用户显式保存。
+
+[测试](../../hawk-win/tests/) 包括浏览状态、齐行布局、离线 WPF 组件尺寸、临时真实素材库、Peer 直连、Windows 密钥加密、窗口重建后的自动重连与后台关窗行为。布局改动需同时核对 1440 与 960 宽度下的窗口控件避让、空选区、单选、多选和预览。离线尺寸断言无法覆盖字体栅格化、不同 DPI 和系统窗口拖动。

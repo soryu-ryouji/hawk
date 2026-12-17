@@ -40,7 +40,7 @@ hawk 不会将你的素材"导入"到某个专有仓库中。你的文件始终�
 
 ### 前后端解耦
 
-后端是独立的 Go 服务，前端只通过 REST API 通信。桌面版用 Electron 壳拉起后端进程；桌面和手机可直连局域网素材库，浏览器插件通过本机桌面端保存到当前库。
+后端是独立的 Go 服务，前端通过 REST API 和 SSE 通信。跨平台桌面端 hawk-app 和 Windows 原生端 hawk-win 都可拉起本地服务，也可像手机端一样直连局域网素材库。浏览器插件通过本机 hawk-app 保存到当前库。
 
 ### 局域网优先
 
@@ -57,6 +57,7 @@ hawk 只面向局域网：桌面端之间、手机与桌面端之间都直接走
 **前端**（[hawk-app](hawk-app/README.md)）
 
 - [hawk-app 设计](docs/frontend/hawk-app.md)：Electron 壳 + Vue 前端的界面与接入设计
+- [Windows 原生客户端](hawk-win/README.md)：C# + WPF，支持本地素材库和局域网直连，见[架构与界面设计](docs/frontend/hawk-win.md)
 - [iOS 客户端设计](docs/frontend/ios-app.md)：iPhone / iPad 原生端的连接形态、本地索引、AI 分层与路线图
 - [Android 客户端设计](docs/frontend/android-app.md)：Android 手机 / 平板的连接形态、首屏策略、实现进度与路线图
 

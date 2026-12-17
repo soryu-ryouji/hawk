@@ -5,7 +5,7 @@
 ```text
 后端：Go
 前端：Vue 3 + TypeScript (Vite)，只走 HTTP
-桌面壳：Electron，sidecar 拉起后端
+桌面端：Electron + Vue（跨平台）与 C# + WPF（Windows），本地库使用独立 Go 后端
 移动端：Swift + SwiftUI（iOS 26+）/ Kotlin + Jetpack Compose（Android 8+），原生，复用同一套 HTTP 契约
 契约：OpenAPI
 传输：局域网明文 HTTP（不做 TLS/QUIC 加密）
@@ -33,6 +33,10 @@ Electron 壳 + Vue 3 前端（Composition API + `<script setup>` + Pinia），�
 - Electron 主进程只负责：创建窗口、拉起/回收后端进程、注入 token、局域网连接描述符
 - electron-builder 打包，`extraResources` 携带各平台 Go 后端二进制
 - 配对二维码：`qrcode`（仅设置面板按需生成 PNG data URL）
+
+## Windows 原生端 hawk-win/
+
+[hawk-win](frontend/hawk-win.md) 使用 .NET 10、WPF 和 XAML。WindowChrome 处理无边框窗口的拖动和调整大小，标题栏及按钮由客户端绘制。HttpClient、System.Text.Json 和 System.Net.ServerSentEvents 负责协议层，SkiaSharp 解码 WebP 缩略图及原图。MSBuild 调用 Go 编译随程序分发的 daemon，xUnit 覆盖布局、状态和真实 daemon 联调。
 
 ## 移动端：hawk-ios/（M1 只读浏览已实现）
 

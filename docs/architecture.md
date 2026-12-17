@@ -2,7 +2,7 @@
 
 ## 总体架构
 
-hawk 是纯局域网素材管理工具，前后端通过 HTTP API 通信。桌面端打开本地库时由 Electron 拉起 Go 后端进程，退出时一起回收。桌面和手机直接访问素材库所在设备的 Go 后端。浏览器插件通过本机 Electron 保存到桌面当前打开的库。
+hawk 是纯局域网素材管理工具，前后端通过 HTTP API 通信。桌面端打开本地库时由 Electron 或 Windows 原生客户端拉起 Go 后端进程，退出时一起回收。桌面和手机直接访问素材库所在设备的 Go 后端。浏览器插件通过本机 Electron 保存到桌面当前打开的库。
 
 ```text
 ┌──────────────────────────────────────────────────────┐
@@ -69,6 +69,8 @@ REST API 由 `hawk-daemon/openapi.json` 固化契约；Go handler 与 DTO 按它
 
 ### 桌面版（sidecar 模式）
 
+[hawk-win](frontend/hawk-win.md) 使用 WPF 的自绘窗口和系统文件对话框，按库管理独立的 daemon 进程和 HTTP 会话。局域网直连只需目标设备运行 daemon。以下为跨平台桌面端的启动顺序。
+
 Electron 壳与后端二进制一起打包发行（electron-builder 的 `extraResources`）：
 
 ```text
@@ -132,6 +134,7 @@ daemon 提供两个可独立启停的监听器。`[web].enabled` 控制网站，
 hawk/
 ├── hawk-daemon/             ← Go 素材库 daemon
 ├── hawk-app/                ← 桌面应用（Electron 壳 + Vue 前端）
+├── hawk-win/                ← Windows 原生客户端（C# + WPF）
 ├── hawk-browser-extension/  ← 浏览器插件（Chrome/Firefox，WXT）
 ├── hawk-ios/                ← iOS 原生客户端
 ├── hawk-android/            ← Android 原生客户端
