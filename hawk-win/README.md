@@ -4,16 +4,17 @@ Windows 原生桌面客户端，使用 C#、.NET 10 和 WPF。沿用 [hawk-app](
 
 ## 启动
 
-已有 Windows x64 压缩包时，解压到同一目录，保留 `hawk-win.exe` 和 `hawk-daemon.exe` 两个文件，运行 `hawk-win.exe`。包里带有 .NET 运行时。
+已有 Windows x64 压缩包时，解压到同一目录，保留 `hawk-win.exe` 和 `hawk-daemon.exe` 两个文件，运行 `hawk-win.exe`。默认包自带运行时。轻量包需要本机安装 [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0)，可用 `dotnet --list-runtimes` 检查是否已有 `Microsoft.WindowsDesktop.App 10.x`。
 
 从源码运行需要 Windows、.NET 10 SDK 和 [go.mod](../hawk-daemon/go.mod) 指定的 Go 工具链。以下命令在仓库根目录执行。
 
 ```powershell
 ./tools/install.ps1 --platform win
 ./tools/install.ps1 --platform win --path "D:\Tools\hawk"
+./tools/install.ps1 --platform win --lite --path "D:\Tools\hawk"
 ```
 
-第一条命令安装到仓库的 `out/`，第二条指定安装目录。安装时只复制 `hawk-win.exe` 和 `hawk-daemon.exe`，保留目录中的其他文件。省略 `--platform` 或指定 `--platform app` 会安装 Electron 版。也可以使用 `-Platform win -Path <目录>` 或 `--platform=win --path=<目录>`。
+第一条命令安装到仓库的 `out/`，第二条指定安装目录，第三条在指定目录安装轻量版。安装时只复制 `hawk-win.exe` 和 `hawk-daemon.exe`，保留目录中的其他文件。省略 `--platform` 或指定 `--platform app` 会安装 Electron 版。也可以使用 `-Platform win -Path <目录>` 或 `--platform=win --path=<目录>`。
 
 开发时可直接运行：
 
@@ -66,8 +67,16 @@ dotnet run --project hawk-win -- "D:\素材"
 dotnet build hawk-win -c Release
 dotnet test hawk-win/tests -c Release
 ./hawk-win/publish.ps1
+./hawk-win/publish.ps1 -Lite
 ```
 
-MSBuild 自动构建 daemon，并将与 hawk-app 同源的多尺寸 [icon.ico](icon.ico) 嵌入 EXE。测试会创建临时素材库，其中 Peer 测试短暂开启真实直连监听器并通过环回地址访问。发布脚本面向 Windows x64，生成 `out/hawk-win-x64.zip`。
+MSBuild 自动构建 daemon，并将与 hawk-app 同源的多尺寸 [icon.ico](icon.ico) 嵌入 EXE。测试会创建临时素材库，其中 Peer 测试短暂开启真实直连监听器并通过环回地址访问。发布脚本面向 Windows x64，发布目录与同名压缩包都只包含两份 EXE，SkiaSharp 调试符号留在构建目录。Release 构建与 hawk-app 使用相同的 Go 符号精简参数。
+
+| 发布方式 | 输出文件 | 适用场景 |
+| --- | --- | --- |
+| 默认自包含 | `out/hawk-win-x64.zip` | 不确定目标机器是否有 .NET 桌面运行时。启用单文件压缩，启动时需要解压程序集，会增加部分启动开销和内存占用 |
+| `-Lite` | `out/hawk-win-x64-lite.zip` | 目标机器已有 .NET 10 桌面运行时，优先缩小安装体积 |
+
+两种方式都保留完整的 WPF 界面和系统托盘功能。[Native AOT](https://learn.microsoft.com/zh-cn/dotnet/core/deploying/native-aot/) 要求启用裁剪，当前 .NET SDK [不支持对 WPF 和 Windows Forms 进行裁剪](https://learn.microsoft.com/zh-cn/dotnet/core/deploying/trimming/incompatibilities)。
 
 首版覆盖素材管理主流程。图片编辑器、AI 搜索、插件、自动更新、设备配对审批、完整网络设置和锁管理尚未接入。详见[架构与界面设计](../docs/frontend/hawk-win.md)。

@@ -11,6 +11,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <DefaultItemExcludes>$(DefaultItemExcludes);tests/**</DefaultItemExcludes>
+    <DaemonFlags Condition="'$(Configuration)' == 'Release'">-trimpath -ldflags &quot;-s -w&quot;</DaemonFlags>
     <DaemonExe>$(MSBuildProjectDirectory)\obj\$(Configuration)\hawk-daemon.exe</DaemonExe>
   </PropertyGroup>
   <ItemGroup>
@@ -25,8 +26,8 @@
     <DaemonSource Include="..\hawk-daemon\**\*.go;..\hawk-daemon\go.*;..\hawk-daemon\internal\api\openapi.json" />
     <Content Include="$(DaemonExe)" Link="hawk-daemon.exe" ExcludeFromSingleFile="true" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
-  <Target Name="BuildDaemon" BeforeTargets="PrepareForBuild" Inputs="@(DaemonSource)" Outputs="$(DaemonExe)"
+  <Target Name="BuildDaemon" BeforeTargets="PrepareForBuild" Inputs="$(MSBuildProjectFullPath);@(DaemonSource)" Outputs="$(DaemonExe)"
           Condition="'$(DesignTimeBuild)' != 'true'">
-    <Exec WorkingDirectory="..\hawk-daemon" Command="go build -o &quot;$(DaemonExe)&quot; ." />
+    <Exec WorkingDirectory="..\hawk-daemon" Command="go build $(DaemonFlags) -o &quot;$(DaemonExe)&quot; ." />
   </Target>
 </Project>

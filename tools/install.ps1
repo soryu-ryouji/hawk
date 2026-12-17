@@ -1,22 +1,29 @@
 # 本机安装：构建 hawk 桌面应用，把可运行文件归置到目标目录（默认仓库根目录的 out/）。
 # 默认安装 Electron 版（app），可选 Windows 原生版（win）。安装均跳过 zip 压缩。
 #
-# 用法: ./tools/install.ps1 [-Platform app|win] [-Path <输出目录>]
+# 用法: ./tools/install.ps1 [-Platform app|win] [-Path <输出目录>] [-Lite]
 #   ./tools/install.ps1                                      # → out/hawk.exe
 #   ./tools/install.ps1 --platform win                       # → out/hawk-win.exe
+#   ./tools/install.ps1 --platform win --lite                # 轻量版，需要 .NET 10 Desktop Runtime x64
 #   ./tools/install.ps1 --platform win --path D:/Tools/hawk  # → D:/Tools/hawk/hawk-win.exe
 # 前置: Go 工具链，以及 Node.js（app）或 .NET 10 SDK（win）。
 
 $ErrorActionPreference = 'Stop'
 
 $Platform = 'app'
+$Lite = $false
 $Path = ''
 $argsList = @($args)
 $i = 0
 while ($i -lt $argsList.Count) {
     $a = [string]$argsList[$i]
+    if ($a -in @('-Lite', '--lite')) {
+        $Lite = $true
+        $i++
+        continue
+    }
     if ($a -notmatch '^--?(platform|path)(?:=(.*))?$') {
-        throw "未知参数: $a（用法: ./tools/install.ps1 [--platform app|win] [--path <输出目录>]）"
+        throw "未知参数: $a（用法: ./tools/install.ps1 [--platform app|win] [--path <输出目录>] [--lite]）"
     }
     $name = $Matches[1]
     $value = $Matches[2]
@@ -38,9 +45,11 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $OutDir = if ($Path) { $Path } else { Join-Path $RepoRoot 'out' }
 
 if ($Platform -eq 'win') {
-    & (Join-Path $RepoRoot 'hawk-win\publish.ps1') -InstallDir $OutDir
+    & (Join-Path $RepoRoot 'hawk-win\publish.ps1') -InstallDir $OutDir -Lite:$Lite
     return
 }
+
+if ($Lite) { throw '--lite 仅适用于 --platform win' }
 
 # 编译委托给 build-app.ps1（工具链检查 / 依赖安装 / 镜像配置都在那边）
 & (Join-Path $PSScriptRoot 'build-app.ps1') -Unpacked
