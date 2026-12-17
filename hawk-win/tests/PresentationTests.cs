@@ -1,0 +1,281 @@
+using System.IO;
+using System.Windows.Threading;
+using System.Windows.Media.Imaging;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Shell;
+using Hawk.Win.Core;
+using Xunit;
+
+namespace Hawk.Win.Tests;
+
+public class PresentationTests
+{
+    // STA 加载真实 BAML。启动重连使用临时库和环回地址，不展示窗口或读取用户配置。
+    [Fact]
+    public async Task ShellAndWorkspaceUseCustomChromeAndAppDimensions()
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var app = new Application();
+                app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/hawk-win;component/Theme.xaml", UriKind.Relative) });
+                var shell = new MainWindow(new Preferences());
+                Assert.Equal(WindowStyle.None, shell.WindowStyle);
+                Assert.NotNull(shell.Icon);
+                using var icon = Application.GetResourceStream(new Uri("/hawk-win;component/icon.ico", UriKind.Relative)).Stream;
+                var frames = new IconBitmapDecoder(icon, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames;
+                Assert.Equal([16, 24, 32, 48, 64, 128, 256], frames.Select(frame => frame.PixelWidth).Order());
+                Assert.False(WindowChrome.GetWindowChrome(shell).UseAeroCaptionButtons);
+                Assert.Equal(960, shell.MinWidth);
+                using var peer = LibrarySession.Connect("localhost", "test");
+                var settings = new Preferences();
+                var view = new LibraryView(peer, settings);
+                view.Measure(new Size(1440, 900));
+                view.Arrange(new Rect(0, 0, 1440, 900));
+                view.UpdateLayout();
+                Assert.Equal(220, view.LeftColumn.ActualWidth);
+                Assert.Equal(280, view.RightColumn.ActualWidth);
+                Assert.Equal(940, view.GridView.ActualWidth);
+                Assert.Equal(40, view.GridView.TranslatePoint(new Point(), view).Y);
+                Assert.Equal(160, view.Zoom.Value);
+                Assert.IsAssignableFrom<Geometry>(view.Sort.Content);
+                Assert.True(WindowChrome.GetIsHitTestVisibleInChrome(view.Sort));
+                var chrome = Assert.Single(view.LayoutRoot.Children.OfType<WindowControls>());
+                Assert.Equal(126, chrome.ActualWidth);
+                Assert.Equal(40, chrome.ActualHeight);
+                Assert.Equal(1314, chrome.TranslatePoint(new Point(), view).X);
+                Assert.True(WindowChrome.GetIsHitTestVisibleInChrome(chrome));
+                Assert.True(view.Sort.ActualWidth > 0);
+                Assert.True(view.Sort.TranslatePoint(new Point(), view).X < 1160);
+                Assert.Equal(Color.FromRgb(0x1E, 0x1E, 0x1E), Assert.IsType<SolidColorBrush>(view.LayoutRoot.Background).Color);
+                Assert.Equal(Color.FromRgb(0x9D, 0x9D, 0x9D), Assert.IsType<SolidColorBrush>(view.Sort.Foreground).Color);
+                view.GridView.Show([new Asset("1", "sample.png", 512, 512, 0, 1024)], false);
+                Assert.Equal("视图概览", view.InspectorHead.Text);
+                Assert.StartsWith("1", view.Editor.Totals.Text);
+                view.Measure(new Size(960, 600));
+                view.Arrange(new Rect(0, 0, 960, 600));
+                view.UpdateLayout();
+                Assert.True(view.GridView.ActualWidth >= 500);
+                Assert.True(view.SearchBox.ActualWidth >= 110);
+                Assert.Equal(Visibility.Collapsed, view.ZoomGroup.Visibility);
+                VerifySettings(peer);
+                VerifyPrompt();
+                VerifyBackgroundWindow();
+                Assert.True(WindowChrome.GetIsHitTestVisibleInChrome(new PreviewOverlay(peer, [], 0)));
+                var check = app.Dispatcher.InvokeAsync(VerifyStartupConnection).Task.Unwrap();
+                var frame = new DispatcherFrame();
+                check.GetAwaiter().OnCompleted(() => frame.Continue = false);
+                Dispatcher.PushFrame(frame);
+                check.GetAwaiter().GetResult();
+                done.SetResult();
+            }
+            catch (Exception e) { done.SetException(e); }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(45));
+    }
+
+    private static void Layout(FrameworkElement element, int width, int height)
+    {
+        element.Measure(new Size(width, height));
+        element.Arrange(new Rect(0, 0, width, height));
+        element.UpdateLayout();
+    }
+
+    private static void VerifySettings(LibrarySession peer)
+    {
+        var directory = Directory.CreateTempSubdirectory("hawk-win-prefs-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "settings.json");
+            var settings = Preferences.Read(path);
+            settings.Remember(directory.FullName);
+            var view = new LibraryView(peer, settings) { FontFamily = new FontFamily("Microsoft YaHei"), FontSize = 13, UseLayoutRounding = true };
+            Layout(view, 1440, 900);
+            view.SettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var dialog = Assert.Single(view.Layers.Children.OfType<DialogHost>());
+            var panel = Assert.IsType<SettingsDialog>(dialog.Body.Content);
+            Assert.False(view.LayoutRoot.IsHitTestVisible);
+            Assert.True(WindowChrome.GetIsHitTestVisibleInChrome(dialog));
+            Layout(view, 1440, 900);
+            Assert.InRange(dialog.Frame.ActualWidth, 719, 721);
+            Assert.InRange(dialog.Frame.ActualHeight, 569, 571);
+            Assert.Equal(Visibility.Visible, panel.Appearance.Visibility);
+            Assert.Equal(Visibility.Collapsed, panel.Sharing.Visibility);
+            Assert.Equal(Visibility.Collapsed, panel.Scanning.Visibility);
+            Assert.Equal("localhost:27375", panel.Address.Text);
+
+            panel.SizePicker.Value = 224;
+            panel.InspectorVisible.IsChecked = false;
+            panel.HideClose.IsChecked = true;
+            settings.SidebarWidth = 254;
+            settings.InspectorWidth = 331;
+            Layout(view, 1440, 900);
+            Assert.Equal(224, view.Zoom.Value);
+            Assert.Equal(0, view.RightColumn.ActualWidth);
+            Assert.InRange(view.LeftColumn.ActualWidth, 253, 255);
+            // 面板保持打开，泵送 Dispatcher 直到实际防抖计时器写盘。
+            var frame = new DispatcherFrame();
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            settings.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(Preferences.SaveStatus) && settings.SaveStatus == "已自动保存")
+                    frame.Continue = false;
+            };
+            timer.Tick += (_, _) => frame.Continue = false;
+            timer.Start();
+            Dispatcher.PushFrame(frame);
+            timer.Stop();
+            var restored = Preferences.Read(path);
+            Assert.Equal(224, restored.TileHeight);
+            Assert.True(restored.HidePreviewClose);
+            Assert.False(restored.Inspector);
+            Assert.Equal(254, restored.SidebarWidth);
+            Assert.Equal(331, restored.InspectorWidth);
+            Assert.Equal(directory.FullName, restored.LastLibrary);
+            Assert.Equal("已自动保存", settings.SaveStatus);
+            Layout(view, 960, 600);
+            Assert.InRange(dialog.Frame.ActualHeight, 515, 517);
+            panel.Search.Text = "局域网";
+            Assert.Single(panel.Sections.Items.Cast<object>());
+            Assert.Equal(Visibility.Visible, panel.Network.Visibility);
+            Layout(view, 960, 600);
+            panel.Search.Text = "不存在的设置";
+            Assert.Equal(Visibility.Visible, panel.NoResults.Visibility);
+            panel.Search.Clear();
+            panel.Restore.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            view.Zoom.Value = 144;
+            Assert.Equal(144, panel.SizePicker.Value);
+            Assert.Equal(CloseAction.Tray, settings.CloseAction);
+            Assert.Equal("收起到托盘", panel.CloseLabel.Text);
+            settings.CloseAction = CloseAction.Taskbar;
+            settings.PanelsVisible = false;
+            settings.Collapsed = [Scope.Tag];
+            dialog.CloseButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Empty(view.Layers.Children.OfType<DialogHost>());
+            Assert.True(view.LayoutRoot.IsHitTestVisible);
+            restored = Preferences.Read(path);
+            Assert.Equal(144, restored.TileHeight);
+            Assert.Equal(220, restored.SidebarWidth);
+            Assert.Equal(280, restored.InspectorWidth);
+            Assert.False(restored.PanelsVisible);
+            Assert.Equal(CloseAction.Taskbar, restored.CloseAction);
+            Assert.Equal([Scope.Tag], restored.Collapsed);
+            Assert.Single(directory.GetFiles());
+            var reopened = new LibraryView(peer, restored);
+            Layout(reopened, 1440, 900);
+            Assert.Equal(144, reopened.Zoom.Value);
+            Assert.Equal(0, reopened.LeftColumn.ActualWidth);
+            Assert.Equal(0, reopened.RightColumn.ActualWidth);
+
+            // 失败时保留最后一次成功的文件，解除写保护后仍可重试。
+            string? error = null;
+            settings.SaveFailed += message => error = message;
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                settings.TileHeight = 200;
+                settings.Flush();
+                Assert.NotNull(error);
+                Assert.Equal(144, Preferences.Read(path).TileHeight);
+            }
+            settings.Flush();
+            Assert.Equal(200, Preferences.Read(path).TileHeight);
+            Assert.Single(directory.GetFiles());
+        }
+        finally { directory.Delete(true); }
+    }
+
+    private static async Task VerifyStartupConnection()
+    {
+        var directory = Directory.CreateTempSubdirectory("hawk-win-reconnect-");
+        try
+        {
+            var root = Directory.CreateDirectory(Path.Combine(directory.FullName, "library"));
+            var config = root.CreateSubdirectory(".hawk");
+            File.WriteAllText(Path.Combine(config.FullName, "config.toml"), "[web]\npeer_enabled = true\npeer_port = 34527\n");
+            using var local = LibrarySession.OpenLocal(root.FullName, directory.FullName);
+            await local.Ready(_ => { });
+            var lan = await local.Api.Get<LanSettings>("app/lan", local.Token);
+            var key = await local.Api.Post<System.Text.Json.JsonElement>("app/lan/device-keys", new { label = "窗口重连" }, local.Token);
+            var file = Path.Combine(directory.FullName, "settings.json");
+
+            static async Task<LibraryView> Connected(MainWindow window)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                while (window.Loading.Visibility == Visibility.Visible && window.Welcome.Visibility == Visibility.Visible)
+                    await Task.Delay(20, timeout.Token);
+                Assert.Empty(window.ErrorMessage.Text);
+                return Assert.IsType<LibraryView>(window.Workspace.Content);
+            }
+
+            var manual = new MainWindow(Preferences.Read(file));
+            manual.Address.Text = $"127.0.0.1:{lan.PeerActivePort}";
+            manual.AccessKey.Password = key.GetProperty("access_key").GetString()!;
+            Assert.True(manual.KeepConnection.IsChecked);
+            manual.ConnectButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var view = await Connected(manual);
+            manual.Close();
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            Assert.Same(view, manual.Workspace.Content);
+            manual.ExitApplication();
+
+            var restored = new MainWindow(Preferences.Read(file));
+            restored.OpenLast();
+            var reopened = await Connected(restored);
+            Assert.Equal(Visibility.Visible, reopened.PeerBadge.Visibility);
+            reopened.SettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var modal = Assert.Single(reopened.Layers.Children.OfType<DialogHost>());
+            var panel = Assert.IsType<SettingsDialog>(modal.Body.Content);
+            Assert.True(panel.KeepConnection.IsChecked);
+            panel.KeepConnection.IsChecked = false;
+            panel.KeepConnection.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Empty(Preferences.Read(file).SavedPeers);
+            restored.ExitApplication();
+        }
+        finally { directory.Delete(true); }
+    }
+
+    private static void VerifyBackgroundWindow()
+    {
+        var prefs = new Preferences();
+        var window = new MainWindow(prefs);
+        Assert.True(window.ShowInTaskbar);
+        var closed = false;
+        window.Closed += (_, _) => closed = true;
+        new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+        window.Close();
+        window.Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
+        Assert.False(closed);
+        Assert.False(window.IsVisible);
+        prefs.CloseAction = CloseAction.Taskbar;
+        window.Close();
+        window.Dispatcher.Invoke(() => { }, DispatcherPriority.Background);
+        Assert.Equal(WindowState.Minimized, window.WindowState);
+        Assert.False(closed);
+        window.ExitApplication();
+        Assert.True(closed);
+        var direct = new MainWindow(new Preferences { CloseAction = CloseAction.Exit });
+        var exited = false;
+        direct.Closed += (_, _) => exited = true;
+        direct.Close();
+        Assert.True(exited);
+    }
+
+    private static void VerifyPrompt()
+    {
+        string? created = null;
+        var prompt = new DialogHost("新建文件夹", "文件夹名称", "创建", name => created = name, input: true);
+        Layout(prompt, 960, 600);
+        Assert.False(prompt.AcceptButton.IsEnabled);
+        prompt.NameInput.Text = "  新素材  ";
+        Assert.True(prompt.AcceptButton.IsEnabled);
+        Layout(prompt, 960, 600);
+        prompt.AcceptButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal("新素材", created);
+    }
+}
