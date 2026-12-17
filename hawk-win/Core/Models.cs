@@ -8,7 +8,7 @@ internal record LibraryInfo(string Name, string Path, ScanInfo? Scan = null);
 internal record CleanupResult(int Checked, int Removed);
 internal record ScanInfo(bool Periodic, int Interval);
 internal record LanSettings(bool Enabled, int Port, bool PeerEnabled, int PeerPort, bool PeerActive, int? PeerActivePort, string? PeerError);
-internal record Folder(string Path, string Name, int Count, Folder[] Children);
+internal record Folder(string Path, string Name, int Count, Folder[] Children, long ModificationTime = 0);
 internal record Taxon(string Name, int Count);
 internal record Hidden(string[] Folders, string[] Categories, string[] Tags);
 internal record Swatch(string Color, double Percentage);

@@ -1,4 +1,4 @@
-// 后台下载网页图片，经本机 hawk-app 保存。内容脚本只接收目录和显示信息。
+// 后台下载网页图片，经本机 hawk-app 或 hawk-win 保存。内容脚本只接收目录和显示信息。
 import { browser } from 'wxt/browser';
 import { uploadItem, createFolder, fetchFolderList, currentTarget, type FolderNode } from '../lib/api';
 import { notify } from '../lib/notify';

@@ -32,6 +32,7 @@ internal sealed class Preferences : INotifyPropertyChanged
     public double InspectorWidth { get; set => Set(ref field, Math.Clamp(value, 240, 560)); } = 280;
     public bool Inspector { get; set => Set(ref field, value); } = true;
     public bool PanelsVisible { get; set => Set(ref field, value); } = true;
+    public bool BrowserEnabled { get; set => Set(ref field, value); } = true;
     public bool HidePreviewClose { get; set => Set(ref field, value); }
     public CloseAction CloseAction { get; set => Set(ref field, value); } = CloseAction.Tray;
     public Scope[] Collapsed { get; set => Set(ref field, value ?? []); } = [];

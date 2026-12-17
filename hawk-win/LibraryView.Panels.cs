@@ -197,7 +197,7 @@ public partial class LibraryView
 
     private void ShowSettings(object sender, RoutedEventArgs e)
     {
-        var panel = new SettingsDialog(settings, session, browser.Catalog);
+        var panel = new SettingsDialog(settings, session, browser.Catalog, integration);
         var dialog = new DialogHost(panel);
         panel.SwitchRequested += () => SwitchClick(sender, e);
         panel.Changed += () => { if (!session.Token.IsCancellationRequested) refreshTimer.Start(); };

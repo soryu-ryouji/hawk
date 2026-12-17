@@ -22,6 +22,7 @@
     <Using Include="System.Net.Http" />
     <InternalsVisibleTo Include="Hawk.Win.Tests" />
     <Resource Include="..\.assets\icon.png" Link="icon.png" />
+    <PackageReference Include="Microsoft.AspNetCore.WebUtilities" Version="10.0.16" />
     <PackageReference Include="SkiaSharp" Version="4.153.1" />
     <DaemonSource Include="..\hawk-daemon\**\*.go;..\hawk-daemon\go.*;..\hawk-daemon\internal\api\openapi.json" />
     <Content Include="$(DaemonExe)" Link="hawk-daemon.exe" ExcludeFromSingleFile="true" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

@@ -22,11 +22,12 @@ public partial class SettingsDialog : UserControl
     internal event Action? Changed;
     internal event Action<string, bool>? BackgroundNotice;
 
-    internal SettingsDialog(Preferences settings, LibrarySession session, Catalog? catalog)
+    internal SettingsDialog(Preferences settings, LibrarySession session, Catalog? catalog, BrowserIntegration integration)
     {
         InitializeComponent();
         preferences = settings;
         DataContext = settings;
+        PluginStatus.DataContext = integration;
         ShowCloseAction();
         this.session = session;
         sections =
@@ -34,6 +35,7 @@ public partial class SettingsDialog : UserControl
             new("外观", Icon("all"), "缩略图 尺寸 关闭 最小化 后台 任务栏 退出 预览 托盘 面板 布局 侧栏 检查器 栏宽", Appearance),
             new("隐藏项", Icon("eyeOff"), "全局 文件夹 分类 标签", Hiding),
             new("网络", Icon("globe"), "连接 局域网 访问 密钥 设备 端口 权限 切换 记住 自动连接 重连", Network),
+            new("插件", Icon("inbox"), "浏览器 图片 收集 保存 扩展 采集 Chrome Firefox Safari", Plugins),
             new("存储", Icon("folder"), "本机 缓存 目录 扫描 文件 数据 素材库 索引 体检 清理", Storage),
             new("关于", Icon("library"), "版本 快捷键", About)
         ];

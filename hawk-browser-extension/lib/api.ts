@@ -1,4 +1,4 @@
-// 插件只访问本机 Electron 集成服务。短期凭证只保留在当前操作的后台上下文。
+// 插件只访问本机桌面端集成服务。短期凭证只保留在当前操作的后台上下文。
 import type { components } from '../../hawk-app/web/src/shared/api/schema';
 
 type Schema = components['schemas'];

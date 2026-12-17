@@ -87,7 +87,7 @@ UDP 明文可被同网段伪造，因此不能作为授权依据；真正的授�
 
 - 源端 `lanConn` 直接指向 `http://<目标>:<peer_port>`，Bearer 目标 AccessKey。
 - 主进程连接优先级：`lanConn` > 本地库；`kind` 区分 `local | lan`。
-- 浏览器插件仅调用本机 Electron 的 `/integration/v1`，由主进程按当前连接转发目录与图片请求。纯远程模式无需启动本地 daemon。
+- 浏览器插件仅调用本机 hawk-app 或 hawk-win 的 `/integration/v1`，由桌面端按当前连接转发目录与图片请求。纯远程模式无需启动本地 daemon。
 - 切换时前端收到 `connection-changed`，执行统一的 abort 请求/SSE → 清 store → `GET /app/info` → 重注水。
 - 已配对设备保存在 `~/.config/hawk/config.toml` 的 `lanPeers`（含 URL 与 token，渲染层只拿脱敏 profile）。
 - 同一目标换网段/换 IP 后，源端先用已保存 AccessKey 探测 UDP 发现到的同一 `peer_id` 新地址；验证通过就只更新 URL，不重新生成 key、不要求目标端再次确认。用户主动连接时所有候选失败会明确报错，不再伪报成功；key 失效时可通过地址 + 新密钥重新连接。

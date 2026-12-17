@@ -93,8 +93,11 @@ internal sealed class HawkApi : IDisposable
         form.Add(new StringContent(folder), "folder_path");
         if (tags != null) form.Add(new StringContent(view.Value), "tags");
         if (categories != null) form.Add(new StringContent(view.Value), "categories");
-        return Send<ImportResult>(new HttpRequestMessage(HttpMethod.Post, "item/upload") { Content = form }, token);
+        return Upload(form, token);
     }
+
+    public Task<ImportResult> Upload(MultipartFormDataContent form, CancellationToken token) =>
+        Send<ImportResult>(new HttpRequestMessage(HttpMethod.Post, "item/upload") { Content = form }, token);
 
     public async Task<byte[]> ImageBytes(string id, bool original, CancellationToken token)
     {

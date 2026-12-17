@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Hawk.Win.Tests;
 
-public class DaemonTests : IDisposable
+public partial class DaemonTests : IDisposable
 {
     private readonly DirectoryInfo temp = Directory.CreateTempSubdirectory("hawk-win-test-");
     private string Root => Path.Combine(temp.FullName, "素材 库");

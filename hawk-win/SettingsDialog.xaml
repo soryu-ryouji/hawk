@@ -140,6 +140,32 @@
                         </StackPanel>
                     </Border>
                 </StackPanel>
+                <StackPanel x:Name="Plugins">
+                    <TextBlock Text="插件管理" Style="{StaticResource Subheading}"/>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <CheckBox x:Name="BrowserSwitch" IsChecked="{Binding BrowserEnabled, Mode=TwoWay}" AutomationProperties.Name="浏览器图片收集">
+                                <StackPanel Orientation="Horizontal">
+                                    <ContentControl Content="{StaticResource globe}" ContentTemplate="{StaticResource LineIcon}"
+                                                    Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+                                    <TextBlock Margin="10,0,0,0" Text="浏览器图片收集" FontWeight="SemiBold"/>
+                                </StackPanel>
+                            </CheckBox>
+                            <TextBlock x:Name="PluginStatus" Text="{Binding Status}" Margin="25,4,0,0">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Hint}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Failed}" Value="True"><Setter Property="Foreground" Value="LightSalmon"/></DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <Border Style="{StaticResource Rule}"/>
+                            <TextBlock Text="使用 hawk 浏览器扩展右键保存、拖拽或批量收集网页图片。图片保存到当前打开的素材库，收起到托盘后仍可使用。"
+                                       Style="{StaticResource Hint}" Margin="0"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
                 <StackPanel x:Name="Storage">
                     <TextBlock Text="素材库" Style="{StaticResource Subheading}"/>
                     <Border Style="{StaticResource Group}">

@@ -11,6 +11,7 @@ public partial class LibraryView : UserControl
 {
     private readonly LibrarySession session;
     private readonly Preferences settings;
+    private readonly BrowserIntegration integration;
     private readonly DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromMilliseconds(650) };
     private readonly DispatcherTimer noticeTimer = new() { Interval = TimeSpan.FromSeconds(5) };
     private readonly LibraryBrowser browser;
@@ -26,9 +27,10 @@ public partial class LibraryView : UserControl
     private string[] folders = [];
     internal event Action? SwitchLibrary;
 
-    internal LibraryView(LibrarySession current, Preferences preferences)
+    internal LibraryView(LibrarySession current, Preferences preferences, BrowserIntegration integration)
     {
         session = current;
+        this.integration = integration;
         browser = new(current) { OrderBy = preferences.OrderBy, Ascending = preferences.Ascending };
         collapsed = [.. preferences.Collapsed];
         settings = preferences;
@@ -79,6 +81,8 @@ public partial class LibraryView : UserControl
                 {
                     await session.Api.Events(() =>
                     {
+                        token.ThrowIfCancellationRequested();
+                        integration.SetTarget(session, browser.Catalog?.Library.Name);
                         if (Network.Text != "") refreshTimer.Start();
                         Network.Text = "";
                         Network.Visibility = Visibility.Collapsed;
@@ -99,6 +103,7 @@ public partial class LibraryView : UserControl
                 }
                 catch (Exception e) when (e is IOException or HttpRequestException or OperationCanceledException) { }
                 token.ThrowIfCancellationRequested();
+                integration.SetTarget(null);
                 Network.Visibility = Visibility.Visible;
                 if (session.Exited)
                 {
@@ -140,6 +145,7 @@ public partial class LibraryView : UserControl
             var data = await browser.Load(preserve);
             if (data == null) return;
             var catalog = browser.Catalog!;
+            integration.UpdateLabel(session, catalog.Library.Name);
             LibraryName.Text = catalog.Library.Name;
             LibraryName.ToolTip = session.Local ? session.Root : "局域网素材库";
             Window.GetWindow(this).Title = $"hawk-win | {catalog.Library.Name}";

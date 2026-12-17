@@ -7,10 +7,10 @@ hawk 是纯局域网产品：所有访问都从局域网明文 HTTP 进入 daemo
 
 | 入口 | 凭证 | 角色上限 | 用途 |
 | ---- | ---- | -------- | ---- |
-| 本地环回（Electron / CLI） | `HAWK_ADMIN_TOKEN` | admin | 本机桌面 UI、管理设置 |
-| Electron 环回（浏览器插件） | 短期插件 token + 当前库标识 | 仅目录查询、根目录建文件夹和 二进制图片上传 | 桌面端持有真实凭证并请求目标 daemon |
+| 本地环回（hawk-app / hawk-win / CLI） | `HAWK_ADMIN_TOKEN` | admin | 本机桌面 UI、管理设置 |
+| 桌面端环回（浏览器插件） | 短期插件 token + 当前库标识 | 仅目录查询、根目录建文件夹和二进制图片上传 | 桌面端持有真实凭证并请求目标 daemon |
 | 局域网 Web 端口 | AccessKey 换 HttpOnly Session Cookie，或直接 Bearer | editor | 手机/平板浏览器 |
-| 局域网 Peer 端口 | Bearer AccessKey | editor | hawk-app / iOS / Android |
+| 局域网 Peer 端口 | Bearer AccessKey | editor | hawk-app / hawk-win / iOS / Android |
 
 `admin` 不能通过任何局域网凭证获得；局域网最高为 editor（可读、导入、编辑、删除，不能修改 daemon 配置或密钥）。
 局域网 AccessKey 不再区分只读/读写：所有密钥统一为 editor，配对审批只决定允许或拒绝。

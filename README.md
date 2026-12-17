@@ -40,7 +40,7 @@ hawk 不会将你的素材"导入"到某个专有仓库中。你的文件始终�
 
 ### 前后端解耦
 
-后端是独立的 Go 服务，前端通过 REST API 和 SSE 通信。跨平台桌面端 hawk-app 和 Windows 原生端 hawk-win 都可拉起本地服务，也可像手机端一样直连局域网素材库。浏览器插件通过本机 hawk-app 保存到当前库。
+后端是独立的 Go 服务，前端通过 REST API 和 SSE 通信。跨平台桌面端 hawk-app 和 Windows 原生端 hawk-win 都可拉起本地服务，也可像手机端一样直连局域网素材库。[浏览器插件](hawk-browser-extension/README.md) 可通过本机 hawk-app 或 hawk-win 保存图片到当前库。
 
 ### 局域网优先
 

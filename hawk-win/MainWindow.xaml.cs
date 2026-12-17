@@ -11,6 +11,7 @@ public partial class MainWindow : Window
 {
     private readonly Preferences settings;
     private LibrarySession? session;
+    internal BrowserIntegration Integration { get; } = new();
     private PeerDevice[] discovered = [];
 
     public MainWindow() : this(Preferences.Read()) { Loaded += Start; }
@@ -19,6 +20,10 @@ public partial class MainWindow : Window
     {
         settings = preferences;
         InitializeComponent();
+        settings.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(Preferences.BrowserEnabled)) Integration.SetEnabled(settings.BrowserEnabled);
+        };
         settings.SaveFailed += message => MessageBox.Show("无法保存偏好设置。" + message, "hawk-win");
         Width = Math.Min(Width, SystemParameters.WorkArea.Width);
         Height = Math.Min(Height, SystemParameters.WorkArea.Height);
@@ -38,6 +43,7 @@ public partial class MainWindow : Window
 
     internal void OpenLast(string? path = null)
     {
+        Integration.SetEnabled(settings.BrowserEnabled);
         path ??= settings.LastLibrary;
         if (!string.IsNullOrEmpty(path)) OpenLocal(path);
         else if (settings.LastPeer is { } saved) Reconnect(saved);
@@ -46,6 +52,7 @@ public partial class MainWindow : Window
 
     private void CloseSession(object sender, EventArgs e)
     {
+        Integration.Dispose();
         DisposeTray();
         session?.Dispose();
         session = null;
@@ -53,6 +60,7 @@ public partial class MainWindow : Window
 
     private void Reset(string error = "")
     {
+        Integration.SetTarget(null);
         session?.Dispose();
         session = null;
         Workspace.Content = null;
@@ -166,7 +174,8 @@ public partial class MainWindow : Window
                 Phase.Text = $"{phase} · {state.Processed}" + (state.Total > 0 ? $" / {state.Total}" : "");
             });
             current.Token.ThrowIfCancellationRequested();
-            var view = new LibraryView(current, settings);
+            var view = new LibraryView(current, settings, Integration);
+            Integration.SetTarget(current);
             view.SwitchLibrary += () => { settings.Remember(null); Reset(); };
             Workspace.Content = view;
             Welcome.Visibility = Visibility.Collapsed;
