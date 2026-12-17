@@ -1,0 +1,213 @@
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using Hawk.Win.Core;
+
+namespace Hawk.Win;
+
+public partial class Inspector : UserControl
+{
+    private record Destination(string Path, string Label);
+    private LibrarySession session = null!;
+    private Asset[] items = [];
+    private Detail? detail;
+    private CancellationTokenSource? loading;
+    private int? stars;
+    private string folder = "";
+    internal event Action? SaveRequested;
+    internal event Action? TrashRequested;
+    internal event Action? PreviewRequested;
+    internal event Action<string>? FilterColor;
+
+    public Inspector()
+    {
+        InitializeComponent();
+        Notes.TextChanged += (_, _) => NoteHint.Visibility = Notes.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        Website.TextChanged += (_, _) => UrlHint.Visibility = Website.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        Tags.LostKeyboardFocus += (_, _) => ShowChips(Tags, TagChips);
+        Categories.LostKeyboardFocus += (_, _) => ShowChips(Categories, CategoryChips);
+        Tags.KeyDown += CommitNames;
+        Categories.KeyDown += CommitNames;
+        for (var i = 1; i <= 5; i++)
+        {
+            var button = new Button
+            {
+                Content = "★",
+                FontSize = 16,
+                ToolTip = $"{i} 星，再次点击清除",
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(5, 0, 5, 0)
+            };
+            var value = i;
+            button.Click += (_, _) => SetStars(value == stars ? 0 : value);
+            Rating.Children.Add(button);
+        }
+    }
+
+    private void CommitNames(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != System.Windows.Input.Key.Enter) return;
+        e.Handled = true;
+        Save.Focus();
+    }
+
+    private void ShowChips(TextBox field, WrapPanel chips)
+    {
+        field.Visibility = Visibility.Collapsed;
+        chips.Visibility = Visibility.Visible;
+        chips.Children.Clear();
+        var names = field.Text.Split([',', '，'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var name in names.Distinct())
+        {
+            var chip = new Button { Style = (Style)FindResource("Chip"), Content = name + "  ×", Margin = new Thickness(0, 0, 4, 3), Padding = new Thickness(7, 2, 7, 2) };
+            chip.Click += (_, _) =>
+            {
+                field.Text = string.Join(", ", names.Where(n => n != name));
+                ShowChips(field, chips);
+            };
+            chips.Children.Add(chip);
+        }
+        var add = new Button { Content = "＋", ToolTip = "编辑，多个名称用逗号分隔", Padding = new Thickness(7, 1, 7, 1) };
+        add.Click += (_, _) =>
+        {
+            chips.Visibility = Visibility.Collapsed;
+            field.Visibility = Visibility.Visible;
+            field.Focus();
+            field.CaretIndex = field.Text.Length;
+        };
+        chips.Children.Add(add);
+    }
+
+    private void SetStars(int? value)
+    {
+        stars = value;
+        for (int i = 0; i < 5; i++)
+            ((Button)Rating.Children[i]).Foreground = i < value ? Brushes.Gold : Brushes.Gray;
+    }
+
+    internal async void Inspect(LibrarySession current, Asset[] selection, bool trash, IEnumerable<string> folders, string scope, int total, long size)
+    {
+        loading?.Cancel();
+        session = current;
+        items = selection;
+        detail = null;
+        Photo.Source = null;
+        Palette.Children.Clear();
+        Overview.Visibility = selection.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ScopeTitle.Text = scope;
+        Totals.Text = $"{total:N0}\n{Asset.FormatSize(size)}";
+        Prompt.Visibility = Visibility.Visible;
+        ContentPanel.Visibility = Visibility.Collapsed;
+        Prompt.Text = items.Length == 0 ? "" : "正在读取详情…";
+        if (items.Length == 0) return;
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
+        loading = request;
+        try
+        {
+            Scroll.ScrollToHome();
+            var single = items.Length == 1;
+            var asset = items[0];
+            var editable = current.CanEdit && !trash;
+            Save.Visibility = editable ? Visibility.Visible : Visibility.Collapsed;
+            Remove.Visibility = current.CanEdit ? Visibility.Visible : Visibility.Collapsed;
+            Remove.Content = trash ? "还原" : "移入回收站";
+            Fields.IsEnabled = editable;
+            Fields.Visibility = single || editable ? Visibility.Visible : Visibility.Collapsed;
+            Single.Visibility = Move.Visibility = PreviewButton.Visibility = single ? Visibility.Visible : Visibility.Collapsed;
+            Reveal.Visibility = single && session.Local ? Visibility.Visible : Visibility.Collapsed;
+            PathLabel.Visibility = single ? Visibility.Visible : Visibility.Collapsed;
+            Title.Visibility = single ? Visibility.Collapsed : Visibility.Visible;
+            Title.Text = single ? asset.FileName : $"已选择 {items.Length:N0} 项";
+            RelativePath.Text = single ? asset.Path : "";
+            TagLabel.Text = single ? "标签" : "追加标签（逗号分隔）";
+            CategoryLabel.Text = single ? "分类" : "追加分类（逗号分隔）";
+            if (single)
+            {
+                var data = await current.Api.DetailAsync(asset.Key, request.Token, trash);
+                request.Token.ThrowIfCancellationRequested();
+                detail = data;
+                var modified = DateTimeOffset.FromUnixTimeMilliseconds(data.ModificationTime).LocalDateTime;
+                Ext.Text = data.Ext.ToUpperInvariant();
+                FactLabels.Text = "尺寸\n文件大小\n格式\n修改时间\nID";
+                Facts.Text = $"{asset.Dimensions}\n{Asset.FormatSize(asset.Size)}\n{Ext.Text}\n{modified:g}\n{asset.Id[..Math.Min(12, asset.Id.Length)]}…";
+                folder = MetadataEdit.From(data).Folder;
+                var choices = folders.Prepend(folder).Prepend("").Distinct().Order()
+                    .Select(p => new Destination(p, p.Length > 0 ? p : "根目录")).ToArray();
+                Folders.ItemsSource = choices;
+                Folders.SelectedItem = choices.First(d => d.Path == folder);
+                FileName.Text = data.Name;
+                Notes.Text = data.Annotation;
+                Website.Text = data.Url;
+                foreach (var swatch in data.Palette.Take(12))
+                {
+                    var color = swatch.Color;
+                    if (color.Length != 7 || color[0] != '#' || !color.Skip(1).All(Uri.IsHexDigit)) continue;
+                    var button = new Button
+                    {
+                        Width = 19,
+                        Height = 19,
+                        MinHeight = 0,
+                        MinWidth = 0,
+                        Padding = new Thickness(0),
+                        Margin = new Thickness(0, 0, 4, 3),
+                        ToolTip = $"搜索 {color} · {swatch.Percentage}%",
+                        Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color))
+                    };
+                    button.Click += (_, _) => FilterColor?.Invoke(color);
+                    Palette.Children.Add(button);
+                }
+            }
+            else { FactLabels.Text = "占用空间"; Facts.Text = Asset.FormatSize(items.Sum(i => i.Size)); }
+            SetStars(detail?.Star);
+            Tags.Text = string.Join(", ", detail?.Tags ?? []);
+            Categories.Text = string.Join(", ", detail?.Categories ?? []);
+            ShowChips(Tags, TagChips);
+            ShowChips(Categories, CategoryChips);
+            Prompt.Visibility = Visibility.Collapsed;
+            ContentPanel.Visibility = Visibility.Visible;
+            if (single)
+            {
+                var image = await current.Images.Load(asset.Id, false, request.Token);
+                if (!request.IsCancellationRequested) Photo.Source = image;
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!request.IsCancellationRequested) Prompt.Text = ex.Message;
+        }
+        finally { if (loading == request) loading = null; }
+    }
+
+    private MetadataEdit Draft => new(FileName.Text, Notes.Text, Website.Text, Tags.Text, Categories.Text, stars,
+        (Folders.SelectedItem as Destination)?.Path ?? "");
+
+    internal bool HasChanges => ContentPanel.Visibility == Visibility.Visible && Save.Visibility == Visibility.Visible &&
+        (detail != null ? Draft != MetadataEdit.From(detail) : Tags.Text.Length > 0 || Categories.Text.Length > 0 || stars != null);
+
+    internal async Task<string> SaveChanges()
+    {
+        if (detail is { } data)
+        {
+            await session.Api.Post<Detail>("item/update", Draft.Patch(data), session.Token);
+            return "已保存更改";
+        }
+        var result = await session.Api.Post<BatchResult>("item/batch_update", Draft.Batch(items), session.Token);
+        return $"已更新 {result.Updated} 项，失败 {result.MissingIds.Length} 项";
+    }
+
+    private void RevealClick(object sender, RoutedEventArgs e) => RevealItem();
+
+    internal void RevealItem()
+    {
+        if (session.Root == null || items.Length != 1) return;
+        var file = Path.GetFullPath(items[0].Path, session.Root);
+        if (File.Exists(file))
+            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{file}\""));
+    }
+
+    private void SaveClick(object sender, RoutedEventArgs e) => SaveRequested?.Invoke();
+    private void TrashClick(object sender, RoutedEventArgs e) => TrashRequested?.Invoke();
+    private void OpenPreview(object sender, RoutedEventArgs e) => PreviewRequested?.Invoke();
+}

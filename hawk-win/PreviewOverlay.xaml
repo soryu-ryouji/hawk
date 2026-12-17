@@ -1,0 +1,25 @@
+<UserControl x:Class="Hawk.Win.PreviewOverlay"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="#F5111111" WindowChrome.IsHitTestVisibleInChrome="True" Focusable="True"
+    Loaded="BeginPreview" Unloaded="EndPreview" PreviewKeyDown="Navigate">
+    <Grid>
+        <ScrollViewer x:Name="Viewport" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"
+                      PreviewMouseWheel="Wheel" SizeChanged="ViewportChanged" Background="Transparent"
+                      PreviewMouseLeftButtonDown="Grab" PreviewMouseMove="Pan" PreviewMouseLeftButtonUp="Release">
+            <Image x:Name="Photo" Stretch="Fill" HorizontalAlignment="Center" VerticalAlignment="Center"
+                   RenderOptions.BitmapScalingMode="HighQuality"/>
+        </ScrollViewer>
+        <TextBlock x:Name="Status" TextWrapping="Wrap" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+        <Border Background="#B5151515" CornerRadius="18" Padding="6,3" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,18">
+            <StackPanel Orientation="Horizontal">
+                <Button x:Name="Previous" Style="{StaticResource Tool}" Content="{StaticResource chevronLeft}" Click="GoBack" ToolTip="上一张"/>
+                <TextBlock x:Name="Counter" VerticalAlignment="Center" Margin="9,0"/>
+                <Button x:Name="Next" Style="{StaticResource Tool}" Content="{StaticResource chevronRight}" Click="GoNext" ToolTip="下一张"/>
+                <Button x:Name="Scale" Visibility="Collapsed" Content="100%" Padding="6,1" Click="Fit" ToolTip="恢复适应窗口"/>
+            </StackPanel>
+        </Border>
+        <Button x:Name="CloseButton" Style="{StaticResource Tool}" Content="{StaticResource close}" Width="36" Height="36" Margin="12"
+                HorizontalAlignment="Right" VerticalAlignment="Top" Background="#B5151515" Click="Dismiss" ToolTip="关闭 (Esc)"/>
+    </Grid>
+</UserControl>

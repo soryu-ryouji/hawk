@@ -1,0 +1,172 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Threading;
+using Hawk.Win.Core;
+
+namespace Hawk.Win;
+
+public partial class Gallery : UserControl
+{
+    private readonly DispatcherTimer layoutTimer = new() { Interval = TimeSpan.FromMilliseconds(90) };
+    private List<Tile[]> rows = [];
+    private Tile[] tiles = [];
+    private readonly Selection selection = new();
+    internal Func<bool>? BeforeSelection { get; set; }
+    private double scrollOffset;
+    private double targetHeight = 160;
+    internal LibrarySession Session { get; set; } = null!;
+    internal Asset[] Items => selection.Items;
+    internal Asset[] Selection => selection.Selected;
+    internal event Action? SelectionChanged;
+    internal event Action<int>? Preview;
+
+    public Gallery()
+    {
+        InitializeComponent();
+        ContextMenu = new ContextMenu();
+        PreviewMouseRightButtonDown += (_, e) =>
+        {
+            if (e.OriginalSource is FrameworkElement { DataContext: Tile tile } && !selection.Indices.Contains(tile.Index))
+                Select(tile.Index);
+        };
+        layoutTimer.Tick += (_, _) => Layout(true);
+    }
+
+    internal void Show(Asset[] items, bool preserve)
+    {
+        if (preserve && Items.SequenceEqual(items)) return;
+        selection.Reset(items, preserve);
+        Layout(preserve);
+        SelectionChanged?.Invoke();
+    }
+
+    internal void SetHeight(double height)
+    {
+        targetHeight = height;
+        ResizeLater();
+    }
+
+    private void Resize(object sender, SizeChangedEventArgs e)
+    {
+        if (e.WidthChanged) ResizeLater();
+    }
+
+    private void ResizeLater()
+    {
+        layoutTimer.Stop();
+        layoutTimer.Start();
+    }
+
+    private void Scrolled(object sender, ScrollChangedEventArgs e) => scrollOffset = e.VerticalOffset;
+
+    private void Layout(bool preserve)
+    {
+        layoutTimer.Stop();
+        int visible = -1;
+        if (preserve)
+        {
+            var offset = scrollOffset;
+            foreach (var row in rows)
+            {
+                if (offset < row[0].Height + RowLayout.RowExtra)
+                {
+                    visible = row[0].Index;
+                    break;
+                }
+                offset -= row[0].Height + RowLayout.RowExtra;
+            }
+        }
+        rows = RowLayout.Build(Items, Math.Max(120, ActualWidth - 36), targetHeight);
+        tiles = rows.SelectMany(r => r).ToArray();
+        foreach (var index in selection.Indices) tiles[index].Selected = true;
+        Rows.ItemsSource = rows;
+        if (rows.Count > 0) Rows.ScrollIntoView(rows[tiles[Math.Clamp(visible, 0, tiles.Length - 1)].Row]);
+    }
+
+    private void Click(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is not FrameworkElement { DataContext: Tile tile }) return;
+        e.Handled = true;
+        Focus();
+        Select(tile.Index, Keyboard.Modifiers);
+        if (e.ClickCount == 2) Preview?.Invoke(tile.Index);
+    }
+
+    internal void Select(int index, ModifierKeys keys = ModifierKeys.None)
+    {
+        if (BeforeSelection?.Invoke() == false) return;
+        foreach (var i in selection.Indices) tiles[i].Selected = false;
+        selection.Select(index, keys.HasFlag(ModifierKeys.Control), keys.HasFlag(ModifierKeys.Shift));
+        foreach (var i in selection.Indices) tiles[i].Selected = true;
+        if (index >= 0) Rows.ScrollIntoView(rows[tiles[index].Row]);
+        SelectionChanged?.Invoke();
+    }
+
+    internal void OpenPreview()
+    {
+        if (selection.Cursor >= 0 && selection.Indices.Contains(selection.Cursor)) Preview?.Invoke(selection.Cursor);
+    }
+
+    private void Navigate(object sender, KeyEventArgs e)
+    {
+        if (tiles.Length == 0) return;
+        var i = Math.Max(selection.Cursor, 0);
+        var row = tiles[i].Row;
+        var column = i - rows[row][0].Index;
+        int InRow(int r) => rows[r][Math.Min(rows[r].Length - 1, column)].Index;
+        var next = e.Key switch
+        {
+            Key.Home => 0,
+            Key.End => tiles.Length - 1,
+            Key.Left => Math.Max(0, i - 1),
+            Key.Right => Math.Min(tiles.Length - 1, selection.Cursor + 1),
+            Key.Up => InRow(Math.Max(0, row - 1)),
+            Key.Down => InRow(Math.Min(rows.Count - 1, row + 1)),
+            Key.Escape => -1,
+            _ => -2
+        };
+        if (next != -2) Select(next, Keyboard.Modifiers & ModifierKeys.Shift);
+        else if (e.Key is Key.Space or Key.Enter) OpenPreview();
+        else if (e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            Select(0);
+            Select(tiles.Length - 1, ModifierKeys.Shift);
+        }
+        else return;
+        e.Handled = true;
+    }
+
+    private void ChangePhoto(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (((Image)sender).IsLoaded) LoadPhoto(sender, new RoutedEventArgs());
+    }
+
+    private void UnloadPhoto(object sender, RoutedEventArgs e)
+    {
+        var photo = (Image)sender;
+        (photo.Tag as CancellationTokenSource)?.Cancel();
+        photo.Tag = null;
+        photo.Source = null;
+        photo.ClearValue(ToolTipProperty);
+    }
+
+    private async void LoadPhoto(object sender, RoutedEventArgs e)
+    {
+        UnloadPhoto(sender, e);
+        var photo = (Image)sender;
+        if (photo.DataContext is not Tile tile || Session.Token.IsCancellationRequested) return;
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(Session.Token);
+        photo.Tag = request;
+        try
+        {
+            var image = await Session.Images.Load(tile.Item.Id, false, request.Token);
+            if (!request.IsCancellationRequested) photo.Source = image;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!request.IsCancellationRequested) photo.ToolTip = "缩略图暂不可用，双击查看原图";
+        }
+        finally { if (photo.Tag == request) photo.Tag = null; }
+    }
+}

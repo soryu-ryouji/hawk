@@ -1,0 +1,87 @@
+<UserControl x:Class="Hawk.Win.Inspector"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="Background" Value="{StaticResource Panel}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter Property="BorderBrush" Value="{StaticResource Line}"/></Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="{StaticResource Accent}"/></Trigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+    <Grid>
+        <StackPanel x:Name="Overview" Margin="12">
+            <Border Background="{StaticResource Hover}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="5" Padding="10,8">
+                <TextBlock x:Name="ScopeTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            </Border>
+            <TextBlock Style="{StaticResource Caption}" Text="基本信息" Margin="0,16,0,6"/>
+            <Grid>
+                <TextBlock Foreground="{StaticResource Muted}" Text="文件数&#10;占用空间" LineHeight="21"/>
+                <TextBlock x:Name="Totals" Margin="74,0,0,0" LineHeight="21"/>
+            </Grid>
+        </StackPanel>
+        <TextBlock x:Name="Prompt" Margin="12" TextWrapping="Wrap" Foreground="{StaticResource Muted}"/>
+        <DockPanel x:Name="ContentPanel" Visibility="Collapsed">
+            <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="12,8">
+                <DockPanel>
+                    <Button x:Name="Remove" Content="移入回收站" Click="TrashClick" DockPanel.Dock="Right" Margin="8,0,0,0"/>
+                    <Button x:Name="Save" Content="保存" Style="{StaticResource Action}" Click="SaveClick" ToolTip="保存更改 (Ctrl+S)"/>
+                </DockPanel>
+            </Border>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" x:Name="Scroll">
+                <StackPanel>
+                    <Button x:Name="PreviewButton" Padding="12" BorderThickness="0" Background="#171717" MinHeight="160" MaxHeight="280"
+                            Click="OpenPreview" Cursor="Hand" ToolTip="查看原图 (空格)" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+                        <Grid>
+                            <Image x:Name="Photo" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6" Background="#99000000" CornerRadius="3" Padding="5,1">
+                                <TextBlock x:Name="Ext" FontSize="11" Foreground="White"/>
+                            </Border>
+                        </Grid>
+                    </Button>
+                    <StackPanel Margin="12,10,12,16">
+                        <TextBlock x:Name="Title" FontWeight="SemiBold"/>
+                        <WrapPanel x:Name="Palette"/>
+                        <StackPanel x:Name="Fields">
+                            <StackPanel x:Name="Single">
+                                <TextBox x:Name="FileName" AutomationProperties.Name="名称" FontWeight="SemiBold" Margin="0,8,0,0"/>
+                                <Grid Margin="0,10,0,0">
+                                    <TextBox x:Name="Notes" MaxHeight="120" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="备注"/>
+                                    <TextBlock x:Name="NoteHint" Text="添加注释" Margin="9,0" VerticalAlignment="Center" Foreground="#77777B" IsHitTestVisible="False"/>
+                                </Grid>
+                                <Grid Margin="0,10,0,0">
+                                    <TextBox x:Name="Website" AutomationProperties.Name="来源网址"/>
+                                    <TextBlock x:Name="UrlHint" Text="来源网址" Margin="9,0" VerticalAlignment="Center" Foreground="#77777B" IsHitTestVisible="False"/>
+                                </Grid>
+                            </StackPanel>
+                            <TextBlock x:Name="TagLabel" Style="{StaticResource Caption}"/>
+                            <WrapPanel x:Name="TagChips"/>
+                            <TextBox x:Name="Tags" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.Name="标签" ToolTip="逗号分隔，回车确认"/>
+                            <TextBlock x:Name="CategoryLabel" Style="{StaticResource Caption}"/>
+                            <WrapPanel x:Name="CategoryChips"/>
+                            <TextBox x:Name="Categories" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.Name="分类" ToolTip="逗号分隔，回车确认"/>
+                            <StackPanel x:Name="Move">
+                                <TextBlock Style="{StaticResource Caption}" Text="文件夹"/>
+                                <ComboBox x:Name="Folders" FontSize="13" HorizontalAlignment="Stretch" DisplayMemberPath="Label" AutomationProperties.Name="文件夹"/>
+                            </StackPanel>
+                            <TextBlock Style="{StaticResource Caption}" Text="基本信息"/>
+                            <DockPanel>
+                                <TextBlock Text="评分" Width="72" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+                                <StackPanel x:Name="Rating" Orientation="Horizontal"/>
+                            </DockPanel>
+                        </StackPanel>
+                        <Grid>
+                            <TextBlock x:Name="FactLabels" Foreground="{StaticResource Muted}" LineHeight="21"/>
+                            <TextBlock x:Name="Facts" LineHeight="21" Margin="72,0,0,0" TextTrimming="CharacterEllipsis"/>
+                        </Grid>
+                        <TextBlock x:Name="PathLabel" Style="{StaticResource Caption}" Text="文件位置"/>
+                        <TextBlock x:Name="RelativePath" TextWrapping="Wrap" Foreground="{StaticResource Muted}"/>
+                        <Button x:Name="Reveal" Margin="0,10,0,0" Content="在资源管理器中显示" Click="RevealClick"/>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </DockPanel>
+    </Grid>
+</UserControl>

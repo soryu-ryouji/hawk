@@ -1,0 +1,108 @@
+<Window x:Class="Hawk.Win.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:Hawk.Win" Style="{StaticResource HawkWindow}"
+    Title="hawk-win" Icon="icon.ico" Width="1440" Height="900" MinWidth="960" MinHeight="600"
+    WindowStartupLocation="CenterScreen" UseLayoutRounding="True" Closed="CloseSession">
+    <Grid>
+        <Grid x:Name="Welcome" Margin="0,40,0,0">
+            <StackPanel Width="520" VerticalAlignment="Center">
+                <Image Source="icon.png" Width="108" Height="108" Margin="0,0,0,24" RenderOptions.BitmapScalingMode="HighQuality"/>
+                <StackPanel x:Name="Picker">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,24">
+                        <Button Style="{StaticResource Action}" Height="41" Width="164" FontSize="14" Content="打开资源文件夹" Click="PickLocal"/>
+                        <Button Height="41" Width="164" Margin="10,0,0,0" FontSize="14" Content="连接局域网设备" Click="ShowPeer"/>
+                    </StackPanel>
+                    <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="13">
+                        <StackPanel>
+                            <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Height="50">
+                                <DockPanel Margin="18,0,12,0">
+                                    <Button x:Name="ScanButton" DockPanel.Dock="Right" Content="{StaticResource refresh}" Style="{StaticResource Tool}" ToolTip="刷新设备列表" Click="Scan"/>
+                                    <TextBlock Text="局域网设备" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </DockPanel>
+                            </Border>
+                            <TextBlock x:Name="ScanStatus" Foreground="{StaticResource Muted}" Margin="0,28" TextAlignment="Center"/>
+                            <ScrollViewer MaxHeight="180" VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <ItemsControl x:Name="KnownPeers">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel Margin="8,2">
+                                                    <Button DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="{StaticResource close}"
+                                                            Click="ForgetDevice" ToolTip="忘记此设备和访问密钥" AutomationProperties.Name="忘记此设备和访问密钥"/>
+                                                    <Button Height="55" HorizontalContentAlignment="Stretch" BorderThickness="0" Background="Transparent" Click="OpenSavedDevice">
+                                                        <DockPanel>
+                                                            <TextBlock DockPanel.Dock="Right" Text="重新连接" Foreground="{StaticResource Accent}" VerticalAlignment="Center"/>
+                                                            <StackPanel>
+                                                                <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+                                                                <TextBlock Foreground="{StaticResource Muted}" FontSize="11" TextTrimming="CharacterEllipsis">
+                                                                    <Run Text="已保存  ·  "/><Run Text="{Binding Address, Mode=OneWay}"/>
+                                                                </TextBlock>
+                                                            </StackPanel>
+                                                        </DockPanel>
+                                                    </Button>
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <ItemsControl x:Name="Peers">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button Height="55" HorizontalContentAlignment="Stretch" BorderThickness="0" Margin="8,2"
+                                                        Background="Transparent" Click="UsePeer">
+                                                    <DockPanel>
+                                                        <TextBlock Text="连接" Foreground="{StaticResource Accent}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                                                        <StackPanel>
+                                                            <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+                                                            <TextBlock Text="{Binding Address}" Foreground="{StaticResource Muted}" FontSize="11"/>
+                                                        </StackPanel>
+                                                    </DockPanel>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </StackPanel>
+                    </Border>
+                    <StackPanel x:Name="RecentPanel" Margin="0,12,0,0">
+                        <TextBlock Text="最近打开" Style="{StaticResource Caption}"/>
+                        <ScrollViewer MaxHeight="86" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl x:Name="Recent">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button HorizontalContentAlignment="Left" HorizontalAlignment="Stretch" Height="36" Click="OpenRecent"
+                                                Background="Transparent" BorderThickness="0" ToolTip="{Binding}">
+                                            <TextBlock Text="{Binding}" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </StackPanel>
+                </StackPanel>
+                <StackPanel Width="370" x:Name="Peer" Visibility="Collapsed">
+                    <TextBlock Text="设备直连地址（默认端口 27375）" Style="{StaticResource Caption}"/>
+                    <TextBox x:Name="Address" KeyDown="AddressKey" AutomationProperties.Name="设备直连地址"/>
+                    <TextBlock Text="访问密钥" Style="{StaticResource Caption}"/>
+                    <PasswordBox x:Name="AccessKey" AutomationProperties.Name="访问密钥"/>
+                    <CheckBox x:Name="KeepConnection" Style="{StaticResource SwitchRow}" Content="记住此设备并在启动时自动连接"
+                              IsChecked="True" Margin="0,16,0,0"/>
+                    <TextBlock Text="通过明文 HTTP 连接，请仅在可信局域网中使用。" Style="{StaticResource Caption}"/>
+                    <DockPanel Margin="0,12,0,0">
+                        <Button Content="返回" Width="96" Click="Back" Margin="0,0,10,0"/>
+                        <Button x:Name="ConnectButton" Style="{StaticResource Action}" IsDefault="True" Content="连接" Click="OpenPeer"/>
+                    </DockPanel>
+                </StackPanel>
+                <StackPanel x:Name="Loading" Visibility="Collapsed">
+                    <ProgressBar x:Name="Progress" Height="5" IsIndeterminate="True"/>
+                    <TextBlock x:Name="Phase" TextAlignment="Center" Margin="0,12"/>
+                    <Button Content="取消" Click="Back" HorizontalAlignment="Center" Width="90"/>
+                </StackPanel>
+                <TextBlock x:Name="ErrorMessage" TextWrapping="Wrap" MaxHeight="74" Foreground="#FFAE9C" Margin="0,14,0,0"/>
+            </StackPanel>
+        </Grid>
+        <ContentControl x:Name="Workspace" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+        <local:WindowControls Visibility="{Binding Visibility, ElementName=Welcome}"/>
+    </Grid>
+</Window>

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationIcon>icon.ico</ApplicationIcon>
+    <AssemblyName>hawk-win</AssemblyName>
+    <RootNamespace>Hawk.Win</RootNamespace>
+    <Version>0.1.0</Version>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests/**</DefaultItemExcludes>
+    <DaemonExe>$(MSBuildProjectDirectory)\obj\$(Configuration)\hawk-daemon.exe</DaemonExe>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <Resource Include="icon.ico" />
+    <Using Include="System.IO" />
+    <Using Include="System.Net.Http" />
+    <InternalsVisibleTo Include="Hawk.Win.Tests" />
+    <Resource Include="..\.assets\icon.png" Link="icon.png" />
+    <PackageReference Include="SkiaSharp" Version="4.153.1" />
+    <DaemonSource Include="..\hawk-daemon\**\*.go;..\hawk-daemon\go.*;..\hawk-daemon\internal\api\openapi.json" />
+    <Content Include="$(DaemonExe)" Link="hawk-daemon.exe" ExcludeFromSingleFile="true" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="BuildDaemon" BeforeTargets="PrepareForBuild" Inputs="@(DaemonSource)" Outputs="$(DaemonExe)"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec WorkingDirectory="..\hawk-daemon" Command="go build -o &quot;$(DaemonExe)&quot; ." />
+  </Target>
+</Project>

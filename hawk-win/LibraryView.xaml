@@ -1,0 +1,138 @@
+<UserControl x:Class="Hawk.Win.LibraryView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Hawk.Win"
+    Foreground="{StaticResource Text}" Loaded="InitializeLibrary" PreviewKeyDown="Shortcuts" AllowDrop="True" PreviewDragOver="DragFiles" PreviewDrop="DropFiles">
+    <UserControl.Resources>
+        <Style x:Key="SideItem" TargetType="ListBoxItem">
+            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border Background="{TemplateBinding Background}" Height="29" Padding="13,0">
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource Card}"/></Trigger>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="{StaticResource Hover}"/>
+                    <Setter Property="FontWeight" Value="SemiBold"/>
+                </Trigger>
+                <DataTrigger Binding="{Binding IsSection}" Value="True">
+                    <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+                    <Setter Property="FontSize" Value="12"/>
+                    <Setter Property="Margin" Value="0,5,0,0"/>
+                    <Setter Property="Focusable" Value="False"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+    <Grid x:Name="Layers">
+        <Grid x:Name="LayoutRoot" Background="{StaticResource Surface}" SizeChanged="LayoutChanged">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="LeftColumn" Width="220"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition x:Name="RightColumn" Width="280"/>
+            </Grid.ColumnDefinitions>
+            <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0" ClipToBounds="True">
+                <DockPanel>
+                    <Grid DockPanel.Dock="Top" Height="40">
+                        <Button Style="{StaticResource Tool}" Margin="0,0,8,0" HorizontalAlignment="Right" Content="{StaticResource panelLeft}"
+                                Foreground="{StaticResource Accent}" Click="TogglePanels" ToolTip="侧栏与检查器"/>
+                    </Grid>
+                    <Button x:Name="Switch" DockPanel.Dock="Top" Height="35" HorizontalContentAlignment="Left" FontWeight="SemiBold"
+                            Background="Transparent" BorderThickness="0" Click="OpenLibraryMenu" ToolTip="素材库">
+                        <StackPanel Orientation="Horizontal" Margin="3,0">
+                            <ContentControl ContentTemplate="{StaticResource LineIcon}" Content="{StaticResource library}" Foreground="{StaticResource Text}" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="LibraryName" Margin="6,0" MaxWidth="145" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="PeerBadge" Text="局域网" Foreground="{StaticResource Accent}" FontSize="11" Margin="0,0,3,0"/>
+                            <ContentControl ContentTemplate="{StaticResource LineIcon}" Content="{StaticResource chevronDown}" Foreground="{StaticResource Text}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Grid DockPanel.Dock="Bottom" Margin="8">
+                        <TextBox x:Name="Filter" Height="28" Padding="26,0,6,0" TextChanged="FilterNavigation" AutomationProperties.Name="筛选侧栏"/>
+                        <ContentControl Margin="7,0" Content="{StaticResource filter}" ContentTemplate="{StaticResource LineIcon}" Foreground="{StaticResource Muted}"
+                                        HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                        <TextBlock x:Name="FilterHint" Text="筛选" Margin="28,0" VerticalAlignment="Center" Foreground="{StaticResource Muted}" IsHitTestVisible="False"/>
+                    </Grid>
+                    <ListBox x:Name="Navigation" Foreground="{StaticResource Text}" Background="Transparent" BorderThickness="0" SelectionChanged="Navigate" FontSize="13"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" Padding="0" ItemContainerStyle="{StaticResource SideItem}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel ToolTip="{Binding Hint}" Margin="{Binding Indent}" Background="Transparent" MouseLeftButtonDown="SectionClick" MouseRightButtonUp="EntryOptions">
+                                    <Button DockPanel.Dock="Right" Visibility="{Binding AddVisible}" Style="{StaticResource Tool}" Content="{StaticResource plus}" Width="19"
+                                            Click="AddEntry" ToolTip="{Binding CreateLabel}"/>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Margin="4,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource Muted}" FontSize="11"/>
+                                    <ContentControl ContentTemplate="{StaticResource LineIcon}" Content="{Binding Icon}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Width="22" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+            <DockPanel Grid.Column="1">
+                <Border DockPanel.Dock="Top" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Height="40">
+                    <DockPanel x:Name="Bar" Margin="10,0" VerticalAlignment="Center" SizeChanged="BarSizeChanged">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" WindowChrome.IsHitTestVisibleInChrome="True">
+                            <StackPanel x:Name="ZoomGroup" Orientation="Horizontal" Margin="0,0,10,0">
+                                <ContentControl ContentTemplate="{StaticResource LineIcon}" Content="{StaticResource all}" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
+                                <Slider x:Name="Zoom" Minimum="120" Maximum="280" TickFrequency="8" IsSnapToTickEnabled="True" Width="90"
+                                        Margin="8,0,12,0" VerticalAlignment="Center" ToolTip="缩略图尺寸"/>
+                                <Border Width="1" Height="18" Background="{StaticResource Line}"/>
+                            </StackPanel>
+                            <Button x:Name="Ratings" Style="{StaticResource Tool}" Content="{StaticResource filter}" ToolTip="筛选" Click="ChooseRating"/>
+                            <Button x:Name="Sort" Style="{StaticResource Tool}" Content="{StaticResource arrowUpDown}" Margin="6,0" ToolTip="排序" Click="ChooseSort"/>
+                            <Grid x:Name="SearchBox" Margin="0,0,6,0" Width="196">
+                                <TextBox x:Name="Search" Height="27" Padding="26,0,23,0" KeyDown="SearchKey" TextChanged="SearchEdited" AutomationProperties.Name="搜索素材"/>
+                                <ContentControl ContentTemplate="{StaticResource LineIcon}" Content="{StaticResource search}" Margin="8,0"
+                                                HorizontalAlignment="Left" VerticalAlignment="Center" Foreground="{StaticResource Muted}" IsHitTestVisible="False"/>
+                                <TextBlock x:Name="SearchHint" Text="搜索" Margin="28,0" VerticalAlignment="Center" Foreground="{StaticResource Muted}" IsHitTestVisible="False"/>
+                                <Button x:Name="ClearButton" Style="{StaticResource Tool}" HorizontalAlignment="Right" Width="24" Content="{StaticResource close}"
+                                        Visibility="Collapsed" ToolTip="清除搜索" Click="ClearSearch"/>
+                            </Grid>
+                            <Button x:Name="RightToggle" Style="{StaticResource Tool}" Content="{StaticResource panelRight}" Click="ToggleInspector" ToolTip="显示或隐藏检查器"/>
+                            <Button x:Name="SettingsButton" Style="{StaticResource Tool}" Content="{StaticResource settings}" Margin="6,0,0,0" Click="ShowSettings" ToolTip="设置"/>
+                        </StackPanel>
+                        <Button x:Name="ShowPanels" Style="{StaticResource Tool}" Content="{StaticResource panelLeft}" Click="TogglePanels" ToolTip="侧栏与检查器"/>
+                        <Button x:Name="Back" Style="{StaticResource Tool}" Content="{StaticResource chevronLeft}" ToolTip="后退" Click="GoBack"/>
+                        <Button x:Name="Forward" Style="{StaticResource Tool}" Content="{StaticResource chevronRight}" Margin="4,0" ToolTip="前进" Click="GoForward"/>
+                        <StackPanel Orientation="Horizontal" ClipToBounds="True">
+                            <TextBlock x:Name="Heading" VerticalAlignment="Center" Margin="4,0" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="Summary" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource Muted}"/>
+                            <TextBlock x:Name="Remote" VerticalAlignment="Center" Text="局域网" Foreground="{StaticResource Accent}"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <ProgressBar DockPanel.Dock="Top" x:Name="Busy" Height="2" IsIndeterminate="True" Visibility="Collapsed"/>
+                <StackPanel x:Name="Filters" DockPanel.Dock="Top" Background="{StaticResource Panel}" Orientation="Horizontal" Visibility="Collapsed">
+                    <Button Style="{StaticResource Chip}" x:Name="RatingFilter" Margin="12,5,4,6" Click="SelectRating"/>
+                    <Button Style="{StaticResource Chip}" x:Name="SizeFilter" Margin="4,5,4,6" Click="SelectSize"/>
+                    <Button Style="{StaticResource Chip}" x:Name="ColorFilter" Margin="4,5,4,6" Click="ClearColor"/>
+                    <Button Content="清除" Margin="4,5,4,6" Click="ResetFilters" BorderThickness="0" Background="Transparent"/>
+                </StackPanel>
+                <TextBlock x:Name="Network" DockPanel.Dock="Top" TextWrapping="Wrap" Foreground="#FFAE9C" Margin="12,0" Visibility="Collapsed"/>
+                <TextBlock x:Name="Notice" DockPanel.Dock="Top" TextWrapping="Wrap" Foreground="{StaticResource Accent}" Margin="12,0" Visibility="Collapsed"/>
+                <Grid>
+                    <local:Gallery x:Name="GridView" ContextMenuOpening="OpenGridMenu"/>
+                    <TextBlock x:Name="EmptyLabel" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{StaticResource Muted}" Visibility="Collapsed"/>
+                </Grid>
+            </DockPanel>
+            <Border Grid.Column="2" x:Name="RightPanel" Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1,0,0,0" ClipToBounds="True">
+                <DockPanel>
+                    <Border Height="40" DockPanel.Dock="Top" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+                        <TextBlock x:Name="InspectorHead" FontWeight="SemiBold" Margin="12,0" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center"/>
+                    </Border>
+                    <local:Inspector x:Name="Editor"/>
+                </DockPanel>
+            </Border>
+            <Thumb x:Name="LeftGrip" Grid.Column="1" HorizontalAlignment="Left" Width="4" DragDelta="ResizePanel" MouseDoubleClick="RestoreWidth" Cursor="SizeWE" Opacity="0"/>
+            <Thumb x:Name="RightGrip" Grid.Column="1" HorizontalAlignment="Right" Width="4" DragDelta="ResizePanel" MouseDoubleClick="RestoreWidth" Cursor="SizeWE" Opacity="0"/>
+            <local:WindowControls Grid.ColumnSpan="3"/>
+        </Grid>
+    </Grid>
+</UserControl>

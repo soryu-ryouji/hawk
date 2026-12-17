@@ -1,0 +1,127 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Net.ServerSentEvents;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Hawk.Win.Core;
+
+internal sealed class HawkApi : IDisposable
+{
+    private readonly HttpClient http;
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        MaxDepth = 256
+    };
+    private record ApiError(string Message);
+    private record Envelope<T>(string Status, T? Data, ApiError? Error);
+
+    public HawkApi(Uri address)
+    {
+        http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false })
+        {
+            BaseAddress = new Uri(address, "/api/v1/"),
+            Timeout = TimeSpan.FromSeconds(60)
+        };
+    }
+
+    public void Authorize(string key) => http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
+
+    public void Dispose() => http.Dispose();
+
+    public Task<T> Get<T>(string path, CancellationToken token) =>
+        Send<T>(new HttpRequestMessage(HttpMethod.Get, path), token);
+
+    public Task<T> Post<T>(string path, object body, CancellationToken token) =>
+        Send<T>(new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body, options: Json) }, token);
+
+    private Task<T> Put<T>(string path, object body, CancellationToken token) =>
+        Send<T>(new HttpRequestMessage(HttpMethod.Put, path) { Content = JsonContent.Create(body, options: Json) }, token);
+
+    public Task<LibraryInfo> SetPeriodic(bool periodic, CancellationToken token) =>
+        Put<LibraryInfo>("library/scan", new { periodic }, token);
+
+    public Task<LanSettings> SetPeerEnabled(LanSettings current, bool enabled, CancellationToken token) =>
+        Put<LanSettings>("app/lan", new { current.Enabled, current.Port, PeerEnabled = enabled, current.PeerPort }, token);
+
+    public Task SetHidden(string kind, string name, bool hidden, CancellationToken token) =>
+        Put<JsonElement>("global_filter", new { kind, name, hidden }, token);
+
+    public Task Post(string path, object body, CancellationToken token) => Post<JsonElement>(path, body, token);
+
+    private async Task<T> Send<T>(HttpRequestMessage request, CancellationToken token)
+    {
+        using (request)
+        using (var result = await http.SendAsync(request, token).ConfigureAwait(false))
+        {
+            if (result.Content.Headers.ContentType?.MediaType != "application/json")
+                throw new InvalidDataException($"服务未返回 hawk 数据（HTTP {(int)result.StatusCode}），请检查直连地址和端口。");
+            var response = await result.Content.ReadFromJsonAsync<Envelope<T>>(Json, token).ConfigureAwait(false);
+            if (!result.IsSuccessStatusCode || response?.Status != "success")
+                throw new HttpRequestException(response?.Error?.Message ?? $"HTTP {(int)result.StatusCode}", null, result.StatusCode);
+            return response.Data ?? throw new InvalidDataException("服务返回的数据为空。");
+        }
+    }
+
+    private record Details(Detail[] Items);
+
+    public async Task<Detail> DetailAsync(Location item, CancellationToken token, bool trash = false)
+    {
+        // 同一内容仍有库内副本时 detail 按非回收站视图查找，回收站按位置从列表取。
+        if (trash)
+        {
+            var response = await Post<Details>("item/list", new { ids = new[] { item.Id }, in_trash = true, limit = int.MaxValue }, token);
+            return response.Items.FirstOrDefault(d => d.Path == item.Path) ?? throw new IOException("素材位置已经改变。");
+        }
+        return await Get<Detail>($"item/detail?id={Uri.EscapeDataString(item.Id)}&path={Uri.EscapeDataString(item.Path)}", token);
+    }
+
+    public Task<ImportResult> Import(string file, View view, bool local, CancellationToken token)
+    {
+        var folder = view.FolderPath;
+        string[]? tags = view.Scope == Scope.Tag ? [view.Value] : null;
+        string[]? categories = view.Scope == Scope.Category ? [view.Value] : null;
+        if (local)
+            return Post<ImportResult>("item/add", new { path = file, folder_path = folder, tags, categories, skip_existing = true }, token);
+
+        var form = new MultipartFormDataContent();
+        form.Add(new StreamContent(File.OpenRead(file)), "file", Path.GetFileName(file));
+        form.Add(new StringContent("true"), "skip_existing");
+        form.Add(new StringContent(folder), "folder_path");
+        if (tags != null) form.Add(new StringContent(view.Value), "tags");
+        if (categories != null) form.Add(new StringContent(view.Value), "categories");
+        return Send<ImportResult>(new HttpRequestMessage(HttpMethod.Post, "item/upload") { Content = form }, token);
+    }
+
+    public async Task<byte[]> ImageBytes(string id, bool original, CancellationToken token)
+    {
+        var escaped = Uri.EscapeDataString(id);
+        var path = original ? $"item/file?id={escaped}" : $"item/thumbnail?id={escaped}&size=512";
+        // 首次扫描时 daemon 排队生成 WebP，尚未就绪返回 404。
+        for (int i = 0; ; i++)
+        {
+            using var response = await http.GetAsync(path, token).ConfigureAwait(false);
+            if (original || response.StatusCode != HttpStatusCode.NotFound || i >= 8)
+            {
+                response.EnsureSuccessStatusCode();
+                return await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false);
+            }
+            await Task.Delay(150 * (i + 1), token).ConfigureAwait(false);
+        }
+    }
+
+    public async Task Events(Action connected, Action<string> changed, CancellationToken token)
+    {
+        using var response = await http.GetAsync("events", HttpCompletionOption.ResponseHeadersRead, token);
+        response.EnsureSuccessStatusCode();
+        using var stream = await response.Content.ReadAsStreamAsync(token);
+        connected();
+        await foreach (var item in SseParser.Create(stream).EnumerateAsync(token))
+        {
+            if (item.EventType is not ("task.progress" or "lan.access.changed")) changed(item.EventType);
+        }
+    }
+}

@@ -1,0 +1,36 @@
+<UserControl x:Class="Hawk.Win.DialogHost"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    WindowChrome.IsHitTestVisibleInChrome="True" KeyboardNavigation.TabNavigation="Cycle"
+    KeyboardNavigation.ControlTabNavigation="Cycle" KeyDown="OnKey" Loaded="OnOpen"
+    Foreground="{StaticResource Text}" FontFamily="Microsoft YaHei, Segoe UI" FontSize="13">
+    <Grid>
+        <Border Background="#80000000" MouseLeftButtonDown="MaskDown" MouseLeftButtonUp="MaskUp"/>
+        <Grid x:Name="Frame" MaxWidth="420" Margin="16" VerticalAlignment="Center">
+            <Border Background="{StaticResource Panel}" CornerRadius="10" IsHitTestVisible="False">
+                <Border.Effect><DropShadowEffect Opacity=".4" BlurRadius="40" ShadowDepth="12" Direction="270"/></Border.Effect>
+            </Border>
+            <Border Background="{StaticResource Panel}" CornerRadius="10" BorderThickness="1" BorderBrush="{StaticResource Line}">
+                <DockPanel>
+                    <Border DockPanel.Dock="Top" Height="49" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="14,0">
+                        <Grid>
+                            <TextBlock x:Name="Heading" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Button x:Name="CloseButton" Style="{StaticResource Tool}" HorizontalAlignment="Right"
+                                    Content="{StaticResource close}" ToolTip="关闭 (Esc)" Click="Dismiss"/>
+                        </Grid>
+                    </Border>
+                    <ContentControl x:Name="Body" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Focusable="False">
+                        <StackPanel Margin="20">
+                            <TextBlock x:Name="Message" TextWrapping="Wrap"/>
+                            <TextBox x:Name="NameInput" Height="32" Margin="0,10,0,0" Visibility="Collapsed" TextChanged="Validate"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+                                <Button x:Name="CancelButton" Content="取消" Margin="0,0,8,0" MinWidth="66" Click="Dismiss"/>
+                                <Button x:Name="AcceptButton" Style="{StaticResource Action}" MinWidth="66" Click="Dismiss"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </ContentControl>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>
