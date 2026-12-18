@@ -3,6 +3,7 @@ using System.Windows.Threading;
 using System.Windows.Media.Imaging;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Shell;
 using Hawk.Win.Core;
@@ -63,6 +64,7 @@ public class PresentationTests
                 Assert.True(view.GridView.ActualWidth >= 500);
                 Assert.True(view.SearchBox.ActualWidth >= 110);
                 Assert.Equal(Visibility.Collapsed, view.ZoomGroup.Visibility);
+                VerifyNavigationAndScrollbars(peer, integration);
                 VerifySettings(peer);
                 VerifyPrompt();
                 VerifyBackgroundWindow();
@@ -86,6 +88,124 @@ public class PresentationTests
         element.Measure(new Size(width, height));
         element.Arrange(new Rect(0, 0, width, height));
         element.UpdateLayout();
+    }
+
+    private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match) yield return match;
+            foreach (var nested in Descendants<T>(child)) yield return nested;
+        }
+    }
+
+    private static void VerifyNavigationAndScrollbars(LibrarySession peer, BrowserIntegration integration)
+    {
+        var settings = new Preferences();
+        var view = new LibraryView(peer, settings, integration)
+        {
+            FontFamily = new FontFamily("Microsoft YaHei"),
+            FontSize = 13,
+            UseLayoutRounding = true,
+        };
+        var folders = new[]
+        {
+            new Folder("Coser", "Coser", 12, [
+                new Folder("Coser/Asuka", "Asuka", 5, [new Folder("Coser/Asuka/2024", "2024", 2, [])]),
+                new Folder("Coser/其他", "其他", 1, []),
+            ]),
+            new Folder("Camera", "Camera", 3, []),
+            new Folder("Empty", "Empty", 0, []),
+        };
+        var catalog = new Catalog(
+            new LibraryInfo("素材库", @"D:\素材"),
+            new Folder("", "", 15, [.. folders]),
+            [new Taxon("分类一", 1)],
+            [new Taxon("标签一", 1)],
+            new Hidden([], [], []),
+            new Dictionary<Scope, int>
+            {
+                [Scope.All] = 15, [Scope.Root] = 1, [Scope.Uncategorized] = 2, [Scope.Untagged] = 3, [Scope.Trash] = 0,
+            });
+
+        view.BuildNavigation(catalog);
+        Layout(view, 1440, 500);
+        view.GridView.Show(Enumerable.Range(0, 3000).Select(i => new Asset($"{i}", $"sample-{i}.png", 512, 512, 0, 1024)).ToArray(), false);
+        Layout(view, 1440, 500);
+
+        static string[] Labels(LibraryView target) => target.Navigation.Items.Cast<LibraryView.NavRow>().Select(row => row.Label).ToArray();
+        static Button FolderToggle(LibraryView target, string label) =>
+            Descendants<Button>(target.Navigation).First(button =>
+                button.DataContext is LibraryView.NavRow { Target: { Scope: Scope.Folder } } row && row.Label == label &&
+                button.Content is Geometry && button.Visibility == Visibility.Visible);
+
+        // 滚动条轨道必须是 8 DIP；WPF 主题默认的最小宽高会让它膨胀到 16.8 DIP。
+        var navigationBar = Assert.Single(Descendants<ScrollBar>(view.Navigation),
+            bar => bar.Orientation == Orientation.Vertical && bar.ActualHeight > 0);
+        Assert.Equal(8, navigationBar.ActualWidth);
+        var navigationThumb = Assert.Single(Descendants<Thumb>(navigationBar));
+        Assert.Equal(8, navigationThumb.ActualWidth);
+        Assert.Null(LayoutInformation.GetLayoutClip(navigationThumb));
+        var galleryBar = Assert.Single(Descendants<ScrollBar>(view.GridView),
+            bar => bar.Orientation == Orientation.Vertical && bar.ActualHeight > 0);
+        Assert.Equal(8, galleryBar.ActualWidth);
+        var galleryThumb = Assert.Single(Descendants<Thumb>(galleryBar));
+        Assert.Equal(8, galleryThumb.ActualWidth);
+        // 大量素材时 Track 会按系统按钮高度算出 8 DIP 的最短滑块并裁切 Thumb；应用资源必须把它抬到 16 DIP。
+        Assert.Equal(16, galleryThumb.ActualHeight);
+        Assert.Null(LayoutInformation.GetLayoutClip(galleryThumb));
+
+        var scroller = new ScrollViewer
+        {
+            Width = 220,
+            Height = 100,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = new Border { Width = 5000, Height = 40 },
+        };
+        Layout(scroller, 220, 100);
+        var horizontal = Assert.Single(Descendants<ScrollBar>(scroller),
+            bar => bar.Orientation == Orientation.Horizontal && bar.ActualWidth > 0);
+        Assert.Equal(8, horizontal.ActualHeight);
+        var horizontalThumb = Assert.Single(Descendants<Thumb>(horizontal));
+        Assert.Equal(8, horizontalThumb.ActualHeight);
+        Assert.Equal(16, horizontalThumb.ActualWidth);
+        Assert.Null(LayoutInformation.GetLayoutClip(horizontalThumb));
+
+        Assert.Contains("Asuka", Labels(view));
+        Assert.Contains("2024", Labels(view));
+        var coser = FolderToggle(view, "Coser");
+        Assert.Equal("收起子文件夹", coser.ToolTip);
+        coser.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Layout(view, 1440, 500);
+        Assert.Equal(["Coser", "Camera", "Empty"], Labels(view).Where(label => label is "Coser" or "Camera" or "Empty"));
+        Assert.DoesNotContain("Asuka", Labels(view));
+        Assert.Equal(["Coser"], settings.CollapsedFolders);
+        Assert.Equal("全部素材", Assert.IsType<LibraryView.NavRow>(view.Navigation.SelectedItem).Label);
+
+        // 筛选忽略折叠并展示祖先链；清空后恢复原来的折叠状态。
+        view.Filter.Text = "2024";
+        Layout(view, 1440, 500);
+        Assert.Equal(["Coser", "Asuka", "2024"], Labels(view).Where(label => label is "Coser" or "Asuka" or "2024" or "Camera" or "Empty" or "其他"));
+        view.Filter.Text = "";
+        Layout(view, 1440, 500);
+        Assert.DoesNotContain("Asuka", Labels(view));
+        Assert.Equal(["Coser"], settings.CollapsedFolders);
+
+        coser = FolderToggle(view, "Coser");
+        Assert.Equal("展开子文件夹", coser.ToolTip);
+        coser.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Layout(view, 1440, 500);
+        Assert.Contains("Asuka", Labels(view));
+        Assert.Empty(settings.CollapsedFolders);
+
+        // 收起子文件夹只隐藏其后代，不影响兄弟节点。
+        FolderToggle(view, "Asuka").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Layout(view, 1440, 500);
+        Assert.DoesNotContain("2024", Labels(view));
+        Assert.Contains("其他", Labels(view));
+        Assert.Equal(["Coser/Asuka"], settings.CollapsedFolders);
     }
 
     private static void VerifySettings(LibrarySession peer)
@@ -117,6 +237,7 @@ public class PresentationTests
             panel.HideClose.IsChecked = true;
             settings.SidebarWidth = 254;
             settings.InspectorWidth = 331;
+            settings.CollapsedFolders = ["作品/2024"];
             Layout(view, 1440, 900);
             Assert.Equal(224, view.Zoom.Value);
             Assert.Equal(0, view.RightColumn.ActualWidth);
@@ -139,6 +260,7 @@ public class PresentationTests
             Assert.False(restored.Inspector);
             Assert.Equal(254, restored.SidebarWidth);
             Assert.Equal(331, restored.InspectorWidth);
+            Assert.Equal(["作品/2024"], restored.CollapsedFolders);
             Assert.Equal(directory.FullName, restored.LastLibrary);
             Assert.Equal("已自动保存", settings.SaveStatus);
             Layout(view, 960, 600);

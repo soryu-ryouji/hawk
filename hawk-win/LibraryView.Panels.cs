@@ -9,27 +9,31 @@ namespace Hawk.Win;
 
 public partial class LibraryView
 {
-    private record NavRow(string Label, Geometry Icon, View? Target, int? Count = null, int Depth = 0,
-        Scope? Section = null, bool Writable = false)
+    internal record NavRow(string Label, Geometry Icon, View? Target, int? Count = null, int Depth = 0,
+        Scope? Section = null, bool Writable = false, bool HasChildren = false, bool Expanded = false, Geometry? Toggle = null)
     {
         public bool IsSection => Section != null;
+        private bool IsFolder => Target?.Scope == Scope.Folder;
         public Visibility AddVisible => Writable ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility ArrowVisible => IsFolder ? HasChildren ? Visibility.Visible : Visibility.Hidden : Visibility.Collapsed;
         public string CreateLabel => "新建" + Label;
         public Thickness Indent => new(Math.Min(Depth, 6) * 12, 0, 0, 0);
         public string Hint => string.IsNullOrEmpty(Target?.Value) ? Label : Target.Value;
+        public string ToggleHint => Expanded ? "收起子文件夹" : "展开子文件夹";
     }
 
-    private void BuildNavigation(Catalog catalog)
+    internal void BuildNavigation(Catalog catalog)
     {
         Geometry Icon(string name) => (Geometry)FindResource(name);
         var next = LibraryBrowser.SmartViews.Select(s =>
             new NavRow(s.Label, Icon(s.Icon), new View(s.Scope, s.Label), catalog.Counts[s.Scope])).ToList();
         void AddSection(Scope scope, string label) => next.Add(new(label,
-            Icon(collapsed.Contains(scope) && Filter.Text == "" ? "chevronRight" : "chevronDown"), null, Section: scope,
+            Icon("chevronRight"), null, Section: scope,
             Writable: scope == Scope.Folder ? session.CanImport : session.CanEdit));
         void AddFolder(Folder node, int depth)
         {
-            next.Add(new(node.Name, Icon("folder"), new View(Scope.Folder, node.Name, node.Path), node.Count, depth));
+            next.Add(new(node.Name, Icon("folder"), new View(Scope.Folder, node.Name, node.Path), node.Count, depth,
+                HasChildren: node.Children.Length > 0));
             foreach (var child in node.Children) AddFolder(child, depth + 1);
         }
         AddSection(Scope.Folder, "文件夹");
@@ -38,22 +42,38 @@ public partial class LibraryView
         foreach (var entry in catalog.Categories) next.Add(new(entry.Name, Icon("category"), new View(Scope.Category, entry.Name, entry.Name), entry.Count));
         AddSection(Scope.Tag, "标签");
         foreach (var entry in catalog.Tags) next.Add(new(entry.Name, Icon("tag"), new View(Scope.Tag, entry.Name, entry.Name), entry.Count));
+
+        var knownFolders = next.Where(n => n.Target?.Scope == Scope.Folder).Select(n => n.Target!.Value).ToHashSet();
+        if (collapsedFolders.RemoveWhere(path => !knownFolders.Contains(path)) > 0)
+            settings.CollapsedFolders = [.. collapsedFolders.Order(StringComparer.Ordinal)];
+
         if (!entries.SequenceEqual(next))
         {
             entries = next;
             folders = entries.Where(n => n.Target?.Scope == Scope.Folder).Select(n => n.Target!.Value).ToArray();
             DisplayNavigation();
         }
-        else Navigation.SelectedItem = entries.Find(n => n.Target == view);
+        else Navigation.SelectedItem = (Navigation.ItemsSource as IEnumerable<NavRow>)?.FirstOrDefault(n => n.Target == view);
     }
 
     private void SectionClick(object sender, MouseButtonEventArgs e)
     {
         if (((FrameworkElement)sender).DataContext is not NavRow { Section: { } scope }) return;
         e.Handled = true;
+        // 筛选态强制展开匹配链，不响应折叠。
+        if (Filter.Text.Trim() != "") return;
         if (!collapsed.Add(scope)) collapsed.Remove(scope);
         settings.Collapsed = [.. collapsed];
-        BuildNavigation(browser.Catalog!);
+        DisplayNavigation();
+    }
+
+    private void ToggleFolder(object sender, RoutedEventArgs e)
+    {
+        if (((FrameworkElement)sender).DataContext is not NavRow { Target: { Scope: Scope.Folder } target }) return;
+        e.Handled = true;
+        if (!collapsedFolders.Add(target.Value)) collapsedFolders.Remove(target.Value);
+        settings.CollapsedFolders = [.. collapsedFolders.Order(StringComparer.Ordinal)];
+        DisplayNavigation();
     }
 
     private void FilterNavigation(object sender, TextChangedEventArgs e)
@@ -65,10 +85,84 @@ public partial class LibraryView
     private void DisplayNavigation()
     {
         var pattern = Filter.Text.Trim();
-        var match = entries.Where(n => n.Target == null ||
-            (pattern == "" ? !collapsed.Contains(n.Target.Scope) : n.Hint.Contains(pattern, StringComparison.OrdinalIgnoreCase))).ToList();
-        Navigation.ItemsSource = match;
-        Navigation.SelectedItem = match.Find(n => n.Target == view);
+        Geometry Icon(string name) => (Geometry)FindResource(name);
+        var rows = new List<NavRow>();
+
+        if (pattern == "")
+        {
+            foreach (var entry in entries)
+            {
+                if (entry.Section is { } section)
+                {
+                    var expanded = !collapsed.Contains(section);
+                    rows.Add(entry with { Icon = Icon(expanded ? "chevronDown" : "chevronRight"), Expanded = expanded });
+                    continue;
+                }
+                if (entry.Target is not { } target)
+                {
+                    rows.Add(entry);
+                    continue;
+                }
+                if (collapsed.Contains(target.Scope)) continue;
+                if (target.Scope == Scope.Folder)
+                {
+                    if (HasCollapsedAncestor(target.Value)) continue;
+                    var expanded = entry.HasChildren && !collapsedFolders.Contains(target.Value);
+                    rows.Add(entry with
+                    {
+                        Expanded = expanded,
+                        Toggle = entry.HasChildren ? Icon(expanded ? "chevronDown" : "chevronRight") : null,
+                    });
+                }
+                else
+                {
+                    rows.Add(entry);
+                }
+            }
+        }
+        else
+        {
+            // 筛选命中沿用完整路径匹配；同步展示命中节点的祖先链，匹配后代的节点强制展开。
+            var matchedFolders = entries.Select(n => n.Target).OfType<View>()
+                .Where(target => target.Scope == Scope.Folder && target.Value.Contains(pattern, StringComparison.OrdinalIgnoreCase))
+                .Select(target => target.Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var ancestorFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var path in matchedFolders)
+                for (var i = path.IndexOf('/'); i >= 0; i = path.IndexOf('/', i + 1))
+                    ancestorFolders.Add(path[..i]);
+            foreach (var entry in entries)
+            {
+                if (entry.Section is { } section)
+                {
+                    rows.Add(entry with { Icon = Icon("chevronDown"), Expanded = true });
+                    continue;
+                }
+                if (entry.Target is not { } target)
+                {
+                    rows.Add(entry);
+                    continue;
+                }
+                if (target.Scope == Scope.Folder)
+                {
+                    if (!matchedFolders.Contains(target.Value) && !ancestorFolders.Contains(target.Value)) continue;
+                    rows.Add(entry with { HasChildren = false, Expanded = true, Toggle = null });
+                }
+                else if (entry.Hint.Contains(pattern, StringComparison.OrdinalIgnoreCase))
+                {
+                    rows.Add(entry);
+                }
+            }
+        }
+
+        Navigation.ItemsSource = rows;
+        Navigation.SelectedItem = rows.Find(n => n.Target == view);
+    }
+
+    private bool HasCollapsedAncestor(string path)
+    {
+        for (var i = path.IndexOf('/'); i >= 0; i = path.IndexOf('/', i + 1))
+            if (collapsedFolders.Contains(path[..i])) return true;
+        return false;
     }
 
     private void Navigate(object sender, SelectionChangedEventArgs e)

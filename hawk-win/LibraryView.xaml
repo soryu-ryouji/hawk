@@ -30,6 +30,11 @@
                 </DataTrigger>
             </Style.Triggers>
         </Style>
+        <Style x:Key="Twisty" TargetType="Button" BasedOn="{StaticResource Tool}">
+            <Setter Property="Width" Value="18"/>
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="Margin" Value="0,0,2,0"/>
+        </Style>
     </UserControl.Resources>
     <Grid x:Name="Layers">
         <Grid x:Name="LayoutRoot" Background="{StaticResource Surface}" SizeChanged="LayoutChanged">
@@ -67,6 +72,8 @@
                                     <Button DockPanel.Dock="Right" Visibility="{Binding AddVisible}" Style="{StaticResource Tool}" Content="{StaticResource plus}" Width="19"
                                             Click="AddEntry" ToolTip="{Binding CreateLabel}"/>
                                     <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Margin="4,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource Muted}" FontSize="11"/>
+                                    <Button DockPanel.Dock="Left" Style="{StaticResource Twisty}" Content="{Binding Toggle}" Visibility="{Binding ArrowVisible}"
+                                            Click="ToggleFolder" ToolTip="{Binding ToggleHint}" AutomationProperties.Name="{Binding ToggleHint}"/>
                                     <ContentControl ContentTemplate="{StaticResource LineIcon}" Content="{Binding Icon}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Width="22" VerticalAlignment="Center"/>
                                     <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                 </DockPanel>
