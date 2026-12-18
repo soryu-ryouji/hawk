@@ -230,6 +230,32 @@ func TestAppendMetadata(t *testing.T) {
 	}
 }
 
+func TestItemBatchMoveSameContentByPosition(t *testing.T) {
+	server, lib, token := setupAPI(t)
+	httpServer := httptest.NewServer(server.Handler())
+	defer httpServer.Close()
+	png := makePNG(t, color.RGBA{R: 200, A: 255})
+	var id string
+	for _, name := range []string{"a.png", "b.png", "keep.png"} {
+		status, result := sendFile(t, httpServer.URL, "upload", token, name, png, url.Values{"folder_path": {"source"}})
+		if status != 200 {
+			t.Fatal(result)
+		}
+		id = result["data"].(map[string]any)["item"].(map[string]any)["id"].(string)
+	}
+	status, response := request(t, httpServer.URL, http.MethodPost, "/api/v1/item/batch_update", token, map[string]any{
+		"ids": []string{id, id, id}, "paths": []string{"source/a.png", "source/b.png", "source/missing.png"}, "folder_path": "",
+	})
+	if status != 200 || response["data"].(map[string]any)["updated"] != float64(2) || len(response["data"].(map[string]any)["missing_ids"].([]any)) != 1 {
+		t.Fatal(response)
+	}
+	for _, path := range []string{"a.png", "b.png", "source/keep.png"} {
+		if hash, ok := lib.Index.HashByLocation(path); !ok || hash != id {
+			t.Fatalf("missing position %s", path)
+		}
+	}
+}
+
 func TestItemBatchMoveConflictResponse(t *testing.T) {
 	server, lib, token := setupAPI(t)
 	httpServer := httptest.NewServer(server.Handler())

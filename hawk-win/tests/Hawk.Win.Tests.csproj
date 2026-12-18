@@ -9,6 +9,7 @@
   <ItemGroup>
     <Content Include="../../.assets/icon.png" Link="source.png" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../hawk-browser-extension/lib/api.ts" Link="extension-api.ts" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../hawk-app/examples/orientation.hawk.js" Link="orientation.hawk.js" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="browser-smoke.mjs" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../Hawk.Win.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.0" />

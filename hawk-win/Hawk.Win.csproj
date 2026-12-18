@@ -5,7 +5,7 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationIcon>icon.ico</ApplicationIcon>
-    <AssemblyName>hawk-win</AssemblyName>
+    <AssemblyName>hawk</AssemblyName>
     <RootNamespace>Hawk.Win</RootNamespace>
     <Version>0.1.0</Version>
     <Nullable>enable</Nullable>
@@ -18,15 +18,27 @@
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
     <Resource Include="icon.ico" />
+    <AssemblyMetadata Include="Package" Value="$(HawkPackage)" />
     <Using Include="System.IO" />
     <Using Include="System.Net.Http" />
     <InternalsVisibleTo Include="Hawk.Win.Tests" />
     <Resource Include="..\.assets\icon.png" Link="icon.png" />
     <PackageReference Include="Microsoft.AspNetCore.WebUtilities" Version="10.0.16" />
     <PackageReference Include="SkiaSharp" Version="4.153.1" />
+    <PackageReference Include="QRCoder" Version="1.9.0" />
+    <ClientSource Include="tools\*.mjs;..\hawk-app\web\src\**\*;..\hawk-app\electron\src\plugins\*.ts;..\hawk-app\web\index.html;..\hawk-app\vite.config.ts;..\hawk-app\package-lock.json" />
+    <EmbeddedResource Include="obj\$(Configuration)\web.zip" LogicalName="web.zip" />
+    <EmbeddedResource Include="obj\$(Configuration)\plugins.zip" LogicalName="plugins.zip" />
     <DaemonSource Include="..\hawk-daemon\**\*.go;..\hawk-daemon\go.*;..\hawk-daemon\internal\api\openapi.json" />
     <Content Include="$(DaemonExe)" Link="hawk-daemon.exe" ExcludeFromSingleFile="true" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="BuildAssets" BeforeTargets="PrepareForBuild" Inputs="@(ClientSource)" Outputs="obj\$(Configuration)\web.zip;obj\$(Configuration)\plugins.zip"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec WorkingDirectory="..\hawk-app" Command="npm ci --ignore-scripts" Condition="!Exists('..\hawk-app\node_modules\vite')" />
+    <Exec Command="node tools/build-assets.mjs obj/$(Configuration)/assets" />
+    <ZipDirectory SourceDirectory="obj\$(Configuration)\assets\web" DestinationFile="obj\$(Configuration)\web.zip" Overwrite="true" />
+    <ZipDirectory SourceDirectory="obj\$(Configuration)\assets\plugins" DestinationFile="obj\$(Configuration)\plugins.zip" Overwrite="true" />
+  </Target>
   <Target Name="BuildDaemon" BeforeTargets="PrepareForBuild" Inputs="$(MSBuildProjectFullPath);@(DaemonSource)" Outputs="$(DaemonExe)"
           Condition="'$(DesignTimeBuild)' != 'true'">
     <Exec WorkingDirectory="..\hawk-daemon" Command="go build $(DaemonFlags) -o &quot;$(DaemonExe)&quot; ." />

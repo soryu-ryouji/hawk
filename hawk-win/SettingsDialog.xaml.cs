@@ -19,10 +19,12 @@ public partial class SettingsDialog : UserControl
     private LanSettings? lan;
     private ScanInfo? scan;
     internal event Action? SwitchRequested;
+    internal event Action<SavedPeer>? ConnectRequested;
     internal event Action? Changed;
     internal event Action<string, bool>? BackgroundNotice;
 
-    internal SettingsDialog(Preferences settings, LibrarySession session, Catalog? catalog, BrowserIntegration integration)
+    private readonly PluginService plugins;
+    internal SettingsDialog(Preferences settings, LibrarySession session, Catalog? catalog, BrowserIntegration integration, PluginService plugins)
     {
         InitializeComponent();
         preferences = settings;
@@ -30,13 +32,17 @@ public partial class SettingsDialog : UserControl
         PluginStatus.DataContext = integration;
         ShowCloseAction();
         this.session = session;
+        this.plugins = plugins;
+        VisionUrl.Text = settings.VisionEndpoint;
+        VisionModel.Text = settings.VisionModel;
         sections =
         [
             new("外观", Icon("all"), "缩略图 尺寸 关闭 最小化 后台 任务栏 退出 预览 托盘 面板 布局 侧栏 检查器 栏宽", Appearance),
             new("隐藏项", Icon("eyeOff"), "全局 文件夹 分类 标签", Hiding),
             new("网络", Icon("globe"), "连接 局域网 访问 密钥 设备 端口 权限 切换 记住 自动连接 重连", Network),
-            new("插件", Icon("inbox"), "浏览器 图片 收集 保存 扩展 采集 Chrome Firefox Safari", Plugins),
-            new("存储", Icon("folder"), "本机 缓存 目录 扫描 文件 数据 素材库 索引 体检 清理", Storage),
+            new("插件", Icon("inbox"), "浏览器 图片 收集 保存 扩展 采集 Chrome Firefox Safari 脚本 MCP AI 整理 模型", Plugins),
+            new("存储", Icon("folder"), "本机 缓存 目录 扫描 文件 数据 素材库 索引 体检 清理 重复 图片", Storage),
+            new("更新", Icon("refresh"), "升级 通道 稳定版 nightly 下载", UpdatePage),
             new("关于", Icon("library"), "版本 快捷键", About)
         ];
         Sections.ItemsSource = sections;
@@ -51,7 +57,10 @@ public partial class SettingsDialog : UserControl
         KeepConnection.IsChecked = session.Peer != null && settings.LastPeerId == session.Peer.PeerId;
         StorageInfo.Text = session.Root ?? "文件由局域网设备管理  ·  " + session.Address.Authority;
         DataPath.Text = Preferences.DirectoryPath;
-        Version.Text = "Windows 版  ·  " + typeof(App).Assembly.GetName().Version?.ToString(3);
+        CachePath.Text = preferences.CacheParent ?? Path.Combine(Preferences.DirectoryPath, "cache");
+        Unloaded += (_, _) => { HideKey(); pairing?.Cancel(); };
+        CurrentBuild.Text = Version.Text = "Windows 版  ·  " + Updates.Current;
+        Channel.SelectedValue = preferences.UpdateChannel;
         HidingHint.Text = session.CanEdit ? "右键侧栏中的文件夹、分类或标签即可隐藏。隐藏项仍可被搜索到。" : "隐藏项仍可被搜索到。当前连接没有编辑权限。";
         if (catalog != null) ShowHidden(catalog.Hidden);
         if (session.Local)
@@ -79,7 +88,14 @@ public partial class SettingsDialog : UserControl
         foreach (UIElement page in Pages.Children) page.Visibility = page == panel ? Visibility.Visible : Visibility.Collapsed;
         Feedback.Visibility = Visibility.Collapsed;
         Scroll.ScrollToTop();
-        if (panel == Network && session.Local && lan == null) LoadLan();
+        if (panel == Network)
+        {
+            if (session.Local && lan == null) LoadLan();
+            ShowDevices([]);
+        }
+        else HideKey();
+        if (panel == Plugins) LoadPlugins();
+        else { McpSecret.Clear(); ModelKey.Clear(); }
         if (panel == Hiding) LoadHidden();
         if (panel == Storage && session.Local) LoadScan();
     }
@@ -208,9 +224,15 @@ public partial class SettingsDialog : UserControl
     {
         lan = value;
         PeerEnabled.IsChecked = value.PeerEnabled;
-        PeerEnabled.IsEnabled = true;
-        LanStatus.Text = value.PeerActive ? $"正在监听端口 {value.PeerActivePort}" :
+        PeerEnabled.IsEnabled = WebEnabled.IsEnabled = true;
+        WebEnabled.IsChecked = value.Enabled;
+        LocalPort.Text = preferences.ApiPort.ToString();
+        PeerPort.Text = value.PeerPort.ToString();
+        WebPort.Text = value.Port.ToString();
+        WebStatus.Text = value.Active ? string.Join("  ", Pairing.Addresses(value.ActivePort)) : value.Error ?? "网站已关闭";
+        LanStatus.Text = value.PeerActive ? $"直连 {value.PeerActivePort} · " + string.Join("  ", Pairing.Addresses(value.PeerActivePort)) :
             value.PeerEnabled ? value.PeerError ?? "等待服务启动" : $"已关闭  ·  直连端口 {value.PeerPort}";
+        ShowKeys(value);
     }
 
     private async void LoadLan()
@@ -223,14 +245,28 @@ public partial class SettingsDialog : UserControl
     private async void ChangeLan(object sender, RoutedEventArgs e)
     {
         if (lan == null) return;
-        PeerEnabled.IsEnabled = false;
+        Sharing.IsEnabled = false;
         try
         {
-            ShowLan(await session.Api.SetPeerEnabled(lan, PeerEnabled.IsChecked == true, session.Token));
-            if (lan.PeerEnabled && !lan.PeerActive) Notify("设置已保存，直连服务未启动。" + lan.PeerError, true);
-            else Notify("网络设置已保存");
+            if (!int.TryParse(WebPort.Text, out var port) || !int.TryParse(PeerPort.Text, out var peerPort) ||
+                !int.TryParse(LocalPort.Text, out var apiPort) || port is < 1 or > 65535 || peerPort is < 1 or > 65535 ||
+                apiPort is < 0 or > 65535 || peerPort == port || apiPort == port || apiPort == peerPort)
+                throw new ArgumentException("请使用不同的 1–65535 端口，本地 API 可填 0 自动分配。");
+            var enabled = WebEnabled.IsChecked == true;
+            var peerEnabled = PeerEnabled.IsChecked == true;
+            DeviceKey? first = null;
+            if (enabled && lan.Keys.Length == 0) first = await session.Api.Post<DeviceKey>(Pairing.Keys, new { label = "网站访问" }, session.Token);
+            var next = await session.Api.Put<LanSettings>("app/lan", new { enabled, port, peerEnabled, peerPort }, session.Token);
+            var restart = apiPort != preferences.ApiPort;
+            preferences.ApiPort = apiPort;
+            HideKey();
+            ShowLan(next);
+            if (first != null) RevealKey(first);
+            if (lan.PeerEnabled && !lan.PeerActive || lan.Enabled && !lan.Active) Notify("设置已保存，服务未启动。" + lan.PeerError + lan.Error, true);
+            else Notify(restart ? "本地 API 端口重新打开素材库后生效" : "网络设置已保存");
         }
         catch (Exception error) { ShowLan(lan); Notify(error.Message, true); }
+        finally { Sharing.IsEnabled = true; }
     }
 
     private void ShowScan(ScanInfo? value)

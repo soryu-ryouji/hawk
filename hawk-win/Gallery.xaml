@@ -2,11 +2,13 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Focusable="True" PreviewKeyDown="Navigate" SizeChanged="Resize">
+    <Grid Background="Transparent" PreviewMouseLeftButtonDown="Click" PreviewMouseMove="PointerMove"
+          PreviewMouseLeftButtonUp="PointerUp" LostMouseCapture="LostCapture">
     <ListBox x:Name="Rows" Background="Transparent" BorderThickness="0" Padding="0" Margin="7,7,0,4"
              ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
              ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True"
              VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
-             ScrollViewer.ScrollChanged="Scrolled" PreviewMouseLeftButtonDown="Click">
+             ScrollViewer.ScrollChanged="Scrolled">
         <ListBox.ItemContainerStyle>
             <Style TargetType="ListBoxItem">
                 <Setter Property="Focusable" Value="False"/>
@@ -76,4 +78,8 @@
             </DataTemplate>
         </ListBox.ItemTemplate>
     </ListBox>
+        <Canvas IsHitTestVisible="False" ClipToBounds="True">
+            <Rectangle x:Name="Marquee" Visibility="Collapsed" Stroke="{StaticResource Accent}" Fill="#334F8CFF"/>
+        </Canvas>
+    </Grid>
 </UserControl>

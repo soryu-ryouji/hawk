@@ -17,6 +17,7 @@ internal sealed class LibrarySession : IDisposable
     public CancellationToken Token { get; }
     public HawkApi Api { get; }
     public Images Images { get; }
+    public HawkApi IntegrationApi { get; }
     public Uri Address { get; }
     public string? Root { get; }
     public bool Local => child != null;
@@ -31,19 +32,24 @@ internal sealed class LibrarySession : IDisposable
         this.credential = credential;
         this.expectedPeerId = expectedPeerId;
         Api = new HawkApi(address);
+        IntegrationApi = new HawkApi(address);
+        IntegrationApi.Authorize(credential);
         if (child != null) Api.Authorize(credential);
         Images = new Images(Api);
         this.child = child;
         Root = root;
     }
 
-    public static LibrarySession OpenLocal(string folder, string dataDirectory)
+    internal object PluginTarget => new { id = Root ?? Peer?.PeerId, kind = Local ? "local" : "lan", remote = !Local,
+        label = Peer?.LibraryName ?? Path.GetFileName(Root), api_base = Address.GetLeftPart(UriPartial.Authority), credential };
+
+    public static LibrarySession OpenLocal(string folder, string dataDirectory, int apiPort = 0, string? cache = null)
     {
         var root = Path.GetFullPath(folder);
         if (!Directory.Exists(root)) throw new DirectoryNotFoundException($"找不到素材库目录 {root}");
         // 预选独立环回端口，daemon 严格绑定。
         int port;
-        using (var probe = new TcpListener(IPAddress.Loopback, 0))
+        using (var probe = new TcpListener(IPAddress.Loopback, apiPort))
         {
             probe.Start();
             port = ((IPEndPoint)probe.LocalEndpoint).Port;
@@ -56,7 +62,7 @@ internal sealed class LibrarySession : IDisposable
             RedirectStandardError = true,
             StandardErrorEncoding = Encoding.UTF8,
             ArgumentList = { "local", root, "--port", port.ToString(), "--identity-dir", Path.Combine(dataDirectory, "remote"),
-                "--cache-parent", Path.Combine(dataDirectory, "cache") }
+                "--web-dist", ClientAssets.Web.Value, "--cache-parent", cache ?? Path.Combine(dataDirectory, "cache") }
         };
         start.Environment["HAWK_ADMIN_TOKEN"] = key;
         start.Environment.Remove("HAWK_AI_TOKEN");
@@ -145,6 +151,7 @@ internal sealed class LibrarySession : IDisposable
         lifetime.Cancel();
         lifetime.Dispose();
         Api.Dispose();
+        IntegrationApi.Dispose();
         if (child == null) return;
         using (child)
         {

@@ -3,7 +3,7 @@ namespace Hawk.Win.Core;
 internal record Section(Scope Scope, string Label, string Icon);
 internal record ItemCount(int Total);
 internal record Catalog(LibraryInfo Library, Folder Root, Taxon[] Categories, Taxon[] Tags,
-    Hidden Hidden, Dictionary<Scope, int> Counts);
+    Hidden Hidden, Dictionary<Scope, int> Counts, Hidden Locks, Dictionary<string, SortOrder> Sorts);
 
 // 每个素材库一个浏览状态。翻历史只切换视图，筛选和排序不产生历史记录。
 internal sealed class LibraryBrowser(LibrarySession session)
@@ -28,7 +28,34 @@ internal sealed class LibraryBrowser(LibrarySession session)
     public bool Ascending { get; set; }
     public int? Star { get; set; }
     public string? Color { get; set; }
-    public int? MinSide { get; set; }
+    public Dimensions? Size { get; set; }
+    public string[]? Ranked { get; set; }
+    public Dimension? Locked { get; private set; }
+    public SortOrder DefaultSort { get; set; } = new("modification_time", "desc");
+
+    public static SortOrder ResolveSort(View view, Dictionary<string, SortOrder> sorts, SortOrder fallback)
+    {
+        if (view.SortKey == null) return fallback;
+        while (true)
+        {
+            if (sorts.TryGetValue(view.SortKey!, out var value)) return value;
+            if (view.Scope != Scope.Folder || view.Value == "") return fallback;
+            view = view with { Value = BatchChange.Parent(view.Value) };
+        }
+    }
+
+    public void Rename(View target, string? replacement)
+    {
+        for (int i = 0; i < history.Count; i++)
+        {
+            var old = history[i];
+            if (old != target && !(old.Scope == Scope.Folder && target.Scope == Scope.Folder &&
+                old.Value.StartsWith(target.Value + '/', StringComparison.Ordinal))) continue;
+            var path = replacement + old.Value[target.Value.Length..];
+            history[i] = replacement == null ? new(Scope.All, "全部素材") :
+                new(old.Scope, old.Scope == Scope.Folder ? Path.GetFileName(path) : path, path);
+        }
+    }
 
     public void Go(View target)
     {
@@ -42,6 +69,7 @@ internal sealed class LibraryBrowser(LibrarySession session)
     {
         index = Math.Clamp(index + delta, 0, history.Count - 1);
         Search = "";
+        Ranked = null;
         ClearFilters();
     }
 
@@ -49,7 +77,7 @@ internal sealed class LibraryBrowser(LibrarySession session)
     {
         Star = null;
         Color = null;
-        MinSide = null;
+        Size = null;
     }
 
     public void Cancel() => loading?.Cancel();
@@ -61,12 +89,31 @@ internal sealed class LibraryBrowser(LibrarySession session)
         using var request = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
         loading = request;
         var token = request.Token;
-        var query = new Query(Current, Search, OrderBy, Ascending, Star, Color, MinSide);
+        var view = Current;
         try
         {
             var catalog = refresh || Catalog == null ? await ReadCatalog(token) : Catalog;
-            var data = await session.Api.Post<Skeleton>("item/skeleton", query.Body(catalog.Hidden), token);
             token.ThrowIfCancellationRequested();
+            var order = ResolveSort(view, catalog.Sorts, DefaultSort);
+            OrderBy = order.OrderBy;
+            Ascending = order.Order == "asc";
+            var query = new Query(view, Search, OrderBy, Ascending, Star, Color, Size, Ranked);
+            Skeleton data;
+            Dimension? locked = null;
+            try
+            {
+                data = Ranked is { Length: 0 } ? new([], 0) : await session.Api.Post<Skeleton>("item/skeleton", query.Body(catalog.Hidden), token);
+            }
+            catch (HawkApi.LockedException) when (view.Kind != null)
+            {
+                catalog = catalog with { Locks = await session.Api.Get<Hidden>("lock/list", token) };
+                locked = catalog.Locks.Covering(view);
+                if (locked == null) throw;
+                session.Api.Relock(locked);
+                data = new([], 0);
+            }
+            token.ThrowIfCancellationRequested();
+            Locked = locked;
             Catalog = catalog;
             return data;
         }
@@ -89,8 +136,10 @@ internal sealed class LibraryBrowser(LibrarySession session)
         var categories = api.Get<Taxon[]>("category/list", token);
         var tags = api.Get<Taxon[]>("tag/list", token);
         var counts = Task.WhenAll(SmartViews.Select(Count));
-        await Task.WhenAll(info, tree, categories, tags, counts);
+        var locks = api.Get<Hidden>("lock/list", token);
+        var sorts = api.Get<Dictionary<string, SortOrder>>("view/preferences", token);
+        await Task.WhenAll(info, tree, categories, tags, counts, locks, sorts);
         return new Catalog(await info, await tree, await categories, await tags, hidden,
-            (await counts).ToDictionary(c => c.Scope, c => c.Count));
+            (await counts).ToDictionary(c => c.Scope, c => c.Count), await locks, await sorts);
     }
 }

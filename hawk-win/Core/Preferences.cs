@@ -27,12 +27,26 @@ internal sealed class Preferences : INotifyPropertyChanged
     [JsonIgnore] public SavedPeer? LastPeer => SavedPeers.FirstOrDefault(peer => peer.Id == LastPeerId);
     [JsonInclude] public string? LastLibrary { get; private set; }
     [JsonInclude] public string[] History { get; private set; } = [];
+    public Dictionary<string, View> LastViews { get; set => Set(ref field, value ?? []); } = [];
+
+    public void RememberView(string key, View view)
+    {
+        if (LastViews.GetValueOrDefault(key) != view) LastViews = new Dictionary<string, View>(LastViews) { [key] = view };
+    }
     public double TileHeight { get; set => Set(ref field, Math.Clamp(value, 120, 280)); } = 160;
     public double SidebarWidth { get; set => Set(ref field, Math.Clamp(value, 180, 480)); } = 220;
     public double InspectorWidth { get; set => Set(ref field, Math.Clamp(value, 240, 560)); } = 280;
     public bool Inspector { get; set => Set(ref field, value); } = true;
     public bool PanelsVisible { get; set => Set(ref field, value); } = true;
     public bool BrowserEnabled { get; set => Set(ref field, value); } = true;
+    public string UpdateChannel { get; set => Set(ref field, value is "stable" or "nightly" ? value : "off"); } = "stable";
+    public int ApiPort { get; set => Set(ref field, value); }
+    public string? CacheParent { get; set => Set(ref field, value); }
+    public string[] EnabledPlugins { get; set => Set(ref field, value ?? []); } = [];
+    public byte[]? McpKey { get; set => Set(ref field, value); }
+    public byte[]? VisionKey { get; set => Set(ref field, value); }
+    public string VisionEndpoint { get; set => Set(ref field, value); } = "http://127.0.0.1:11434/v1";
+    public string VisionModel { get; set => Set(ref field, value); } = "qwen3-vl:4b";
     public bool HidePreviewClose { get; set => Set(ref field, value); }
     public CloseAction CloseAction { get; set => Set(ref field, value); } = CloseAction.Tray;
     public Scope[] Collapsed { get; set => Set(ref field, value ?? []); } = [];
@@ -84,11 +98,17 @@ internal sealed class Preferences : INotifyPropertyChanged
         Flush();
     }
 
-    public void RememberPeer(SavedPeer peer)
+    public void ForgetLibrary(string path)
+    {
+        History = History.Where(item => item != path).ToArray();
+        dirty = true;
+        Flush();
+    }
+
+    public void RememberPeer(SavedPeer peer, bool activate = true)
     {
         SavedPeers = [peer, .. SavedPeers.Where(saved => saved.Id != peer.Id)];
-        LastPeerId = peer.Id;
-        LastLibrary = null;
+        if (activate) { LastPeerId = peer.Id; LastLibrary = null; }
         dirty = true;
         Flush();
     }

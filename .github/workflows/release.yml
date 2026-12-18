@@ -266,6 +266,28 @@ jobs:
 
       - run: npm ci
 
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build and test native Windows packages
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          if ('${{ needs.classify.outputs.channel }}' -eq 'nightly') { $version = '0.0.0' }
+          dotnet test ../hawk-win/tests -c Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ../hawk-win/publish.ps1 -ReleaseVersion $version
+          ../hawk-win/publish.ps1 -Lite -ReleaseVersion $version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hawk-native-windows
+          if-no-files-found: error
+          path: |
+            out/hawk-win-x64.zip
+            out/hawk-win-x64.zip.sha256
+            out/hawk-win-x64-lite.zip
+            out/hawk-win-x64-lite.zip.sha256
+
       - name: Validate update.ps1
         shell: pwsh
         run: |
@@ -510,6 +532,10 @@ jobs:
           name: ${{ needs.windows.outputs.release_tag }}
           body: ${{ needs.windows.outputs.release_body }}
           files: |
+            dist/hawk-win-x64.zip
+            dist/hawk-win-x64.zip.sha256
+            dist/hawk-win-x64-lite.zip
+            dist/hawk-win-x64-lite.zip.sha256
             dist/hawk-windows-x64.zip
             dist/hawk-windows-x64.zip.sha256
             dist/hawk-mac-arm64.zip
@@ -542,6 +568,10 @@ jobs:
             <!-- hawk-nightly-sha: ${{ github.sha }} -->
           prerelease: true
           files: |
+            dist/hawk-win-x64.zip
+            dist/hawk-win-x64.zip.sha256
+            dist/hawk-win-x64-lite.zip
+            dist/hawk-win-x64-lite.zip.sha256
             dist/hawk-windows-x64.zip
             dist/hawk-windows-x64.zip.sha256
             dist/hawk-mac-arm64.zip

@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace Hawk.Win.Core;
 
-internal record PeerDevice(string Label, string Address);
+internal record PeerDevice(string Label, string Address, string Id);
 
 internal static class Discovery
 {
@@ -43,7 +43,7 @@ internal static class Discovery
                 var reply = await socket.ReceiveAsync(timeout.Token);
                 var peer = JsonSerializer.Deserialize<Announcement>(reply.Buffer, options);
                 if (peer is not { Hawk: 1, Op: "announce", PeerPort: > 0 and <= 65535 } || string.IsNullOrEmpty(peer.Id)) continue;
-                peers[peer.Id] = new PeerDevice($"{peer.Name} · {peer.LibraryName}", $"http://{reply.RemoteEndPoint.Address}:{peer.PeerPort}");
+                peers[peer.Id] = new PeerDevice($"{peer.Name} · {peer.LibraryName}", $"http://{reply.RemoteEndPoint.Address}:{peer.PeerPort}", peer.Id);
             }
             // Windows 可能把单个广播目标的 ICMP 端口不可达报告给下一次接收。
             // 其他网卡和设备仍可在本轮超时前回应。

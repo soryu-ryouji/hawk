@@ -3,9 +3,9 @@
 #
 # 用法: ./tools/install.ps1 [-Platform app|win] [-Path <输出目录>] [-Lite]
 #   ./tools/install.ps1                                      # → out/hawk.exe
-#   ./tools/install.ps1 --platform win                       # → out/hawk-win.exe
+#   ./tools/install.ps1 --platform win                       # → out/hawk.exe（两版并存时用 --path 分开安装）
 #   ./tools/install.ps1 --platform win --lite                # 轻量版，需要 .NET 10 Desktop Runtime x64
-#   ./tools/install.ps1 --platform win --path D:/Tools/hawk  # → D:/Tools/hawk/hawk-win.exe
+#   ./tools/install.ps1 --platform win --path D:/Tools/hawk  # → D:/Tools/hawk/hawk.exe
 # 前置: Go 工具链，以及 Node.js（app）或 .NET 10 SDK（win）。
 
 $ErrorActionPreference = 'Stop'

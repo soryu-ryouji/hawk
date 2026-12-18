@@ -83,8 +83,24 @@ func (l *Library) startWatcher() {
 
 func (w *watcher) Close() {
 	close(w.done)
-	_ = w.fw.Close()
+	// Windows 的 Add/Remove 需要 fsnotify 读循环回执。先等目录移动后的监听重建完成，
+	// 再关闭底层监听；等待期间排空事件，避免读循环阻塞在无人接收的发送上。
+	go func() {
+		for {
+			select {
+			case _, ok := <-w.fw.Events:
+				if !ok {
+					return
+				}
+			case _, ok := <-w.fw.Errors:
+				if !ok {
+					return
+				}
+			}
+		}
+	}()
 	w.wg.Wait()
+	_ = w.fw.Close()
 }
 
 func (w *watcher) loop() {

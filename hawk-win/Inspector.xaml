@@ -45,6 +45,8 @@
                         <TextBlock x:Name="Title" FontWeight="SemiBold"/>
                         <WrapPanel x:Name="Palette"/>
                         <StackPanel x:Name="Fields">
+                            <WrapPanel x:Name="Common"/>
+                            <Button x:Name="BatchMove" Content="移动到文件夹…" Margin="0,6,0,0"/>
                             <StackPanel x:Name="Single">
                                 <TextBox x:Name="FileName" AutomationProperties.Name="名称" FontWeight="SemiBold" Margin="0,8,0,0"/>
                                 <Grid Margin="0,10,0,0">
@@ -78,6 +80,8 @@
                         </Grid>
                         <TextBlock x:Name="PathLabel" Style="{StaticResource Caption}" Text="文件位置"/>
                         <TextBlock x:Name="RelativePath" TextWrapping="Wrap" Foreground="{StaticResource Muted}"/>
+                        <StackPanel x:Name="Locations"/>
+                        <Button x:Name="Rotate" Margin="0,10,0,0" Content="编辑图片…"/>
                         <Button x:Name="Reveal" Margin="0,10,0,0" Content="在资源管理器中显示" Click="RevealClick"/>
                     </StackPanel>
                 </StackPanel>

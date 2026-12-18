@@ -138,7 +138,7 @@ internal sealed class BrowserListener : IDisposable
 
         using var call = CancellationTokenSource.CreateLinkedTokenSource(token, target.Session.Token);
         call.CancelAfter(TimeSpan.FromSeconds(30));
-        var api = target.Session.Api;
+        var api = target.Session.IntegrationApi;
         if (list) return (200, new { status = "success", data = await api.Get<Folder>("folder/list", call.Token) });
         if (upload != null) await api.Upload(upload, call.Token);
         else await api.Post("folder/create", new { name }, call.Token);

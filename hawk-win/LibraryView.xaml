@@ -1,7 +1,7 @@
 <UserControl x:Class="Hawk.Win.LibraryView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Hawk.Win"
-    Foreground="{StaticResource Text}" Loaded="InitializeLibrary" PreviewKeyDown="Shortcuts" AllowDrop="True" PreviewDragOver="DragFiles" PreviewDrop="DropFiles">
+    Foreground="{StaticResource Text}" Loaded="InitializeLibrary" PreviewKeyDown="Shortcuts" AllowDrop="True" PreviewDragEnter="DragFiles" PreviewDragOver="DragFiles" PreviewDragLeave="LeaveFiles" PreviewDrop="DropFiles">
     <UserControl.Resources>
         <Style x:Key="SideItem" TargetType="ListBoxItem">
             <Setter Property="Foreground" Value="{StaticResource Text}"/>
@@ -21,6 +21,10 @@
                 <Trigger Property="IsSelected" Value="True">
                     <Setter Property="Background" Value="{StaticResource Hover}"/>
                     <Setter Property="FontWeight" Value="SemiBold"/>
+                </Trigger>
+                <Trigger Property="Tag" Value="drop">
+                    <Setter Property="Background" Value="{StaticResource Accent}"/>
+                    <Setter Property="Foreground" Value="White"/>
                 </Trigger>
                 <DataTrigger Binding="{Binding IsSection}" Value="True">
                     <Setter Property="Foreground" Value="{StaticResource Muted}"/>
@@ -59,14 +63,16 @@
                                         HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False"/>
                         <TextBlock x:Name="FilterHint" Text="筛选" Margin="28,0" VerticalAlignment="Center" Foreground="{StaticResource Muted}" IsHitTestVisible="False"/>
                     </Grid>
-                    <ListBox x:Name="Navigation" Foreground="{StaticResource Text}" Background="Transparent" BorderThickness="0" SelectionChanged="Navigate" FontSize="13"
+                    <ListBox x:Name="Navigation" Foreground="{StaticResource Text}" Background="Transparent" BorderThickness="0" SelectionChanged="Navigate" PreviewMouseRightButtonDown="EntryOptions" FontSize="13"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled" Padding="0" ItemContainerStyle="{StaticResource SideItem}">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <DockPanel ToolTip="{Binding Hint}" Margin="{Binding Indent}" Background="Transparent" MouseLeftButtonDown="SectionClick" MouseRightButtonUp="EntryOptions">
+                                <DockPanel ToolTip="{Binding Hint}" Margin="{Binding Indent}" Background="Transparent" MouseLeftButtonDown="SectionClick">
                                     <Button DockPanel.Dock="Right" Visibility="{Binding AddVisible}" Style="{StaticResource Tool}" Content="{StaticResource plus}" Width="19"
                                             Click="AddEntry" ToolTip="{Binding CreateLabel}"/>
                                     <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Margin="4,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource Muted}" FontSize="11"/>
+                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Marker}" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
+                                    <Button DockPanel.Dock="Left" Visibility="{Binding FoldVisible}" Content="{Binding FoldSymbol}" Click="ToggleFolder" Padding="0" Width="16" Background="Transparent" BorderThickness="0"/>
                                     <ContentControl ContentTemplate="{StaticResource LineIcon}" Content="{Binding Icon}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Width="22" VerticalAlignment="Center"/>
                                     <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                 </DockPanel>
@@ -85,10 +91,11 @@
                                         Margin="8,0,12,0" VerticalAlignment="Center" ToolTip="缩略图尺寸"/>
                                 <Border Width="1" Height="18" Background="{StaticResource Line}"/>
                             </StackPanel>
+                            <Button x:Name="EmptyTrash" Content="清空" Visibility="Collapsed" ToolTip="永久清空回收站" Click="ClearTrash"/>
                             <Button x:Name="Ratings" Style="{StaticResource Tool}" Content="{StaticResource filter}" ToolTip="筛选" Click="ChooseRating"/>
                             <Button x:Name="Sort" Style="{StaticResource Tool}" Content="{StaticResource arrowUpDown}" Margin="6,0" ToolTip="排序" Click="ChooseSort"/>
                             <Grid x:Name="SearchBox" Margin="0,0,6,0" Width="196">
-                                <TextBox x:Name="Search" Height="27" Padding="26,0,23,0" KeyDown="SearchKey" TextChanged="SearchEdited" AutomationProperties.Name="搜索素材"/>
+                                <TextBox x:Name="Search" Height="27" Padding="26,0,23,0" PreviewKeyDown="SearchKey" TextChanged="SearchEdited" AutomationProperties.Name="搜索素材"/>
                                 <ContentControl ContentTemplate="{StaticResource LineIcon}" Content="{StaticResource search}" Margin="8,0"
                                                 HorizontalAlignment="Left" VerticalAlignment="Center" Foreground="{StaticResource Muted}" IsHitTestVisible="False"/>
                                 <TextBlock x:Name="SearchHint" Text="搜索" Margin="28,0" VerticalAlignment="Center" Foreground="{StaticResource Muted}" IsHitTestVisible="False"/>
@@ -119,7 +126,8 @@
                 <TextBlock x:Name="Notice" DockPanel.Dock="Top" TextWrapping="Wrap" Foreground="{StaticResource Accent}" Margin="12,0" Visibility="Collapsed"/>
                 <Grid>
                     <local:Gallery x:Name="GridView" ContextMenuOpening="OpenGridMenu"/>
-                    <TextBlock x:Name="EmptyLabel" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{StaticResource Muted}" Visibility="Collapsed"/>
+                    <Button x:Name="UnlockButton" Content="已锁定 · 输入密码解锁" Click="UnlockView" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="EmptyLabel" IsHitTestVisible="False" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{StaticResource Muted}" Visibility="Collapsed"/>
                 </Grid>
             </DockPanel>
             <Border Grid.Column="2" x:Name="RightPanel" Background="{StaticResource Card}" BorderBrush="{StaticResource Line}" BorderThickness="1,0,0,0" ClipToBounds="True">

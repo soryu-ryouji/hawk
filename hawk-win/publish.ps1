@@ -1,6 +1,7 @@
 # Windows x64 默认自带运行时。-Lite 复用系统安装的 .NET 10 Desktop Runtime。
 param(
     [string]$InstallDir,
+    [string]$ReleaseVersion = '0.1.0',
     [switch]$Lite
 )
 
@@ -10,16 +11,23 @@ $selfContained = if ($Lite) { 'false' } else { 'true' }
 $stage = Join-Path $PSScriptRoot "bin/publish/$package"
 dotnet publish $PSScriptRoot -c Release -r win-x64 --self-contained $selfContained `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+    "-p:Version=$ReleaseVersion" "-p:HawkPackage=$(if ($Lite) { 'lite' } else { 'full' })" `
     "-p:EnableCompressionInSingleFile=$selfContained" -p:DebugType=None -o $stage
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)." }
 
-$client = Join-Path $stage 'hawk-win.exe'
+$client = Join-Path $stage 'hawk.exe'
 $daemon = Join-Path $stage 'hawk-daemon.exe'
 foreach ($file in @($client, $daemon)) {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing executable: $file" }
 }
-$null = & $daemon openapi | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw "Cannot load the daemon API contract." }
+$encoding = [Console]::OutputEncoding
+try {
+    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $null = & $daemon openapi | Out-String | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0) { throw "Cannot load the daemon API contract." }
+} finally {
+    [Console]::OutputEncoding = $encoding
+}
 
 # SkiaSharp 的原生调试符号留在构建目录，发布和安装只复制运行时需要的文件。
 $destination = if ($InstallDir) { $InstallDir } else { Join-Path (Split-Path -Parent $PSScriptRoot) "out/$package" }
@@ -27,9 +35,11 @@ New-Item -ItemType Directory -Path $destination -Force | Out-Null
 Copy-Item -LiteralPath $client, $daemon -Destination $destination -Force
 if ($Lite) { Write-Host '轻量版需要目标电脑已安装 .NET 10 Desktop Runtime (x64)。' }
 if ($InstallDir) {
-    Write-Host "完成：Windows 原生版已安装到 $InstallDir（运行 hawk-win.exe）。" -ForegroundColor Green
+    Write-Host "完成：Windows 原生版已安装到 $InstallDir（运行 hawk.exe）。" -ForegroundColor Green
     return
 }
 
 Compress-Archive -LiteralPath $client, $daemon -DestinationPath "$destination.zip" -Force
+$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath "$destination.zip").Hash.ToLowerInvariant()
+Set-Content -NoNewline -Encoding ascii -LiteralPath "$destination.zip.sha256" -Value $hash
 Write-Host "$destination.zip"

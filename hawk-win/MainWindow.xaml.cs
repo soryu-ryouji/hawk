@@ -50,8 +50,33 @@ public partial class MainWindow : Window
         else Reset();
     }
 
+    private async void MigrateCache(string target)
+    {
+        if (session?.Root is not { } root) return;
+        var source = settings.CacheParent ?? CacheStorage.Default;
+        Integration.SetTarget(null);
+        session.Dispose();
+        session = null;
+        Workspace.Content = null;
+        Welcome.Visibility = Loading.Visibility = Visibility.Visible;
+        Picker.Visibility = Peer.Visibility = Visibility.Collapsed;
+        Loading.IsEnabled = false;
+        Progress.IsIndeterminate = true;
+        Phase.Text = "正在迁移缩略图缓存…";
+        try
+        {
+            var copied = await Task.Run(() => CacheStorage.Copy(source, target));
+            settings.CacheParent = target == CacheStorage.Default ? null : target;
+            settings.Flush();
+            if (settings.SaveStatus == "已自动保存") await Task.Run(() => CacheStorage.RemoveOriginals(copied));
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "缓存迁移未全部完成"); }
+        finally { Loading.IsEnabled = true; OpenLocal(root); }
+    }
+
     private void CloseSession(object sender, EventArgs e)
     {
+        pairing?.Cancel();
         Integration.Dispose();
         DisposeTray();
         session?.Dispose();
@@ -60,6 +85,7 @@ public partial class MainWindow : Window
 
     private void Reset(string error = "")
     {
+        pairing?.Cancel();
         Integration.SetTarget(null);
         session?.Dispose();
         session = null;
@@ -95,7 +121,7 @@ public partial class MainWindow : Window
     private void ShowDevices()
     {
         KnownPeers.ItemsSource = settings.SavedPeers;
-        Peers.ItemsSource = discovered.Where(peer => !settings.SavedPeers.Any(saved => saved.Address == peer.Address)).ToArray();
+        Peers.ItemsSource = discovered.Where(peer => !settings.SavedPeers.Any(saved => saved.Id == peer.Id)).ToArray();
         ScanStatus.Text = "暂未发现局域网设备";
         ScanStatus.Visibility = KnownPeers.HasItems || Peers.HasItems ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -151,7 +177,13 @@ public partial class MainWindow : Window
     }
 
     private void OpenRecent(object sender, RoutedEventArgs e) => OpenLocal((string)((Button)sender).DataContext);
-    private void OpenLocal(string path) => Open(() => LibrarySession.OpenLocal(path, Preferences.DirectoryPath));
+    private void OpenLocal(string path) => Open(() => LibrarySession.OpenLocal(path, Preferences.DirectoryPath, settings.ApiPort, settings.CacheParent));
+    private void RemoveRecent(object sender, RoutedEventArgs e)
+    {
+        settings.ForgetLibrary((string)((Button)sender).DataContext);
+        Recent.ItemsSource = settings.History;
+        if (!Recent.HasItems) RecentPanel.Visibility = Visibility.Collapsed;
+    }
 
     private async void Open(Func<LibrarySession> create, bool remote = false, SavedPeer? saved = null)
     {
@@ -177,12 +209,17 @@ public partial class MainWindow : Window
             var view = new LibraryView(current, settings, Integration);
             Integration.SetTarget(current);
             view.SwitchLibrary += () => { settings.Remember(null); Reset(); };
+            view.ConnectRequested += peer => { Reset(); Reconnect(peer); };
+            view.OpenRequested += path => { Reset(); OpenLocal(path); };
+            view.MigrateRequested += MigrateCache;
+            if (current.Local) WatchPairs(current);
+            else WatchAddress(current, view);
             Workspace.Content = view;
             Welcome.Visibility = Visibility.Collapsed;
             if (current.Local) settings.Remember(current.Root);
             else if (KeepConnection.IsChecked == true)
             {
-                try { settings.RememberPeer(saved ?? current.SavePeer()); }
+                try { settings.RememberPeer(current.SavePeer()); }
                 catch (CryptographicException)
                 {
                     settings.Remember(null);
@@ -197,6 +234,16 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            if (session != current) return;
+            if (!remote && settings.ApiPort != 0 && ex is System.Net.Sockets.SocketException &&
+                MessageBox.Show(this, "本地 API 端口不可用。改用自动分配并重试？", "hawk-win", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
+            {
+                settings.ApiPort = 0;
+                Reset();
+                Open(create);
+                return;
+            }
+            if (saved != null && current != null && await Rediscover(current, saved)) return;
             if (session != current) return;
             Reset();
             var credentialsNeeded = ex is CryptographicException ||

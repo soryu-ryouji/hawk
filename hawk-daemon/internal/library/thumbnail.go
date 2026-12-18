@@ -138,7 +138,12 @@ func isImageExtension(ext string) bool {
 }
 
 func decodeImage(abs string) (image.Image, error) {
-	data, err := os.ReadFile(abs)
+	f, err := OpenSource(abs)
+	if err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(f)
+	f.Close()
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +241,7 @@ func (l *Library) thumbnailBytes(hash string, size int) ([]byte, bool) {
 	if !ok {
 		return nil, false
 	}
-	f, err := os.Open(path)
+	f, err := OpenSource(path)
 	if err != nil {
 		return nil, false
 	}

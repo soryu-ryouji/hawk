@@ -10,13 +10,36 @@ namespace Hawk.Win.Core;
 internal sealed class HawkApi : IDisposable
 {
     private readonly HttpClient http;
+    private readonly Dictionary<Dimension, string> tickets = [];
+
+    public bool Unlocked(Dimension entry) => tickets.ContainsKey(entry);
+    public void Relock(Dimension? entry = null)
+    {
+        if (entry == null) tickets.Clear();
+        else tickets.Remove(entry);
+    }
+
+    public async Task Unlock(Dimension entry, string password, CancellationToken token)
+    {
+        var grant = await Post<Ticket>("lock/unlock", new { dimension = entry.DimensionName, entry.Name, password }, token);
+        tickets[entry] = grant.UnlockToken;
+    }
+
+    private Task<HttpResponseMessage> SendRequest(HttpRequestMessage request, CancellationToken token,
+        HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead)
+    {
+        if (tickets.Count > 0) request.Headers.Add("X-Hawk-Unlock", string.Join(',', tickets.Values));
+        return http.SendAsync(request, completion, token);
+    }
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         MaxDepth = 256
     };
-    private record ApiError(string Message);
+    private record ApiError(string Code, string Message);
+    internal sealed class LockedException(string message) : IOException(message);
+    internal sealed class ExistsException(string message) : IOException(message);
     private record Envelope<T>(string Status, T? Data, ApiError? Error);
 
     public HawkApi(Uri address)
@@ -38,7 +61,12 @@ internal sealed class HawkApi : IDisposable
     public Task<T> Post<T>(string path, object body, CancellationToken token) =>
         Send<T>(new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body, options: Json) }, token);
 
-    private Task<T> Put<T>(string path, object body, CancellationToken token) =>
+    public Task Delete(string path, CancellationToken token) => Send<JsonElement>(new HttpRequestMessage(HttpMethod.Delete, path), token);
+
+    public Task<LibraryInfo> Rename(string name, CancellationToken token) =>
+        Send<LibraryInfo>(new HttpRequestMessage(HttpMethod.Patch, "library/info") { Content = JsonContent.Create(new { name }) }, token);
+
+    public Task<T> Put<T>(string path, object body, CancellationToken token) =>
         Send<T>(new HttpRequestMessage(HttpMethod.Put, path) { Content = JsonContent.Create(body, options: Json) }, token);
 
     public Task<LibraryInfo> SetPeriodic(bool periodic, CancellationToken token) =>
@@ -55,11 +83,13 @@ internal sealed class HawkApi : IDisposable
     private async Task<T> Send<T>(HttpRequestMessage request, CancellationToken token)
     {
         using (request)
-        using (var result = await http.SendAsync(request, token).ConfigureAwait(false))
+        using (var result = await SendRequest(request, token).ConfigureAwait(false))
         {
             if (result.Content.Headers.ContentType?.MediaType != "application/json")
                 throw new InvalidDataException($"服务未返回 hawk 数据（HTTP {(int)result.StatusCode}），请检查直连地址和端口。");
             var response = await result.Content.ReadFromJsonAsync<Envelope<T>>(Json, token).ConfigureAwait(false);
+            if (response?.Error is { Code: "LOCKED" } locked) throw new LockedException(locked.Message);
+            if (response?.Error is { Code: "FILE_EXISTS" } exists) throw new ExistsException(exists.Message);
             if (!result.IsSuccessStatusCode || response?.Status != "success")
                 throw new HttpRequestException(response?.Error?.Message ?? $"HTTP {(int)result.StatusCode}", null, result.StatusCode);
             return response.Data ?? throw new InvalidDataException("服务返回的数据为空。");
@@ -79,17 +109,26 @@ internal sealed class HawkApi : IDisposable
         return await Get<Detail>($"item/detail?id={Uri.EscapeDataString(item.Id)}&path={Uri.EscapeDataString(item.Path)}", token);
     }
 
-    public Task<ImportResult> Import(string file, View view, bool local, CancellationToken token)
+    public Task<Detail> Replace(Location item, byte[] bytes, CancellationToken token)
+    {
+        var form = new MultipartFormDataContent();
+        form.Add(new StringContent(item.Id), "id");
+        form.Add(new StringContent(item.Path), "path");
+        form.Add(new ByteArrayContent(bytes), "file", Path.GetFileName(item.Path));
+        return Send<Detail>(new HttpRequestMessage(HttpMethod.Post, "item/replace") { Content = form }, token);
+    }
+
+    public Task<ImportResult> Import(string file, View view, bool local, CancellationToken token, bool skipExisting = true)
     {
         var folder = view.FolderPath;
         string[]? tags = view.Scope == Scope.Tag ? [view.Value] : null;
         string[]? categories = view.Scope == Scope.Category ? [view.Value] : null;
         if (local)
-            return Post<ImportResult>("item/add", new { path = file, folder_path = folder, tags, categories, skip_existing = true }, token);
+            return Post<ImportResult>("item/add", new { path = file, folder_path = folder, tags, categories, skip_existing = skipExisting }, token);
 
         var form = new MultipartFormDataContent();
         form.Add(new StreamContent(File.OpenRead(file)), "file", Path.GetFileName(file));
-        form.Add(new StringContent("true"), "skip_existing");
+        if (skipExisting) form.Add(new StringContent("true"), "skip_existing");
         form.Add(new StringContent(folder), "folder_path");
         if (tags != null) form.Add(new StringContent(view.Value), "tags");
         if (categories != null) form.Add(new StringContent(view.Value), "categories");
@@ -106,7 +145,8 @@ internal sealed class HawkApi : IDisposable
         // 首次扫描时 daemon 排队生成 WebP，尚未就绪返回 404。
         for (int i = 0; ; i++)
         {
-            using var response = await http.GetAsync(path, token).ConfigureAwait(false);
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            using var response = await SendRequest(request, token).ConfigureAwait(false);
             if (original || response.StatusCode != HttpStatusCode.NotFound || i >= 8)
             {
                 response.EnsureSuccessStatusCode();
@@ -118,7 +158,8 @@ internal sealed class HawkApi : IDisposable
 
     public async Task Events(Action connected, Action<string> changed, CancellationToken token)
     {
-        using var response = await http.GetAsync("events", HttpCompletionOption.ResponseHeadersRead, token);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "events");
+        using var response = await SendRequest(request, token, HttpCompletionOption.ResponseHeadersRead);
         response.EnsureSuccessStatusCode();
         using var stream = await response.Content.ReadAsStreamAsync(token);
         connected();

@@ -20,10 +20,12 @@ internal sealed record SavedPeer(string Id, string Label, string Address, byte[]
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
-    internal LibrarySession Connect()
+    internal LibrarySession Connect() => ConnectAt(Address);
+
+    internal LibrarySession ConnectAt(string address)
     {
         var bytes = ProtectedData.Unprotect(ProtectedKey, Entropy(Id, Address), DataProtectionScope.CurrentUser);
-        try { return LibrarySession.Connect(Address, Encoding.UTF8.GetString(bytes), Id); }
+        try { return LibrarySession.Connect(address, Encoding.UTF8.GetString(bytes), Id); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 }

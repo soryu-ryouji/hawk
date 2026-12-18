@@ -10,10 +10,18 @@ public partial class MainWindow
     private Forms.NotifyIcon? tray;
     private WindowState restoreState = WindowState.Normal;
     private bool exiting;
+    private string? updateStage;
+
+    internal void RestartForUpdate(string stage)
+    {
+        updateStage = stage;
+        try { ExitApplication(); }
+        finally { updateStage = null; }
+    }
 
     private void InitializeTray()
     {
-        using var icon = Application.GetResourceStream(new Uri("/hawk-win;component/icon.ico", UriKind.Relative)).Stream;
+        using var icon = Application.GetResourceStream(new Uri("/hawk;component/icon.ico", UriKind.Relative)).Stream;
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("打开 hawk-win", null, (_, _) => RestoreWindow());
         var hide = menu.Items.Add("收起到托盘", null, (_, _) => Hide());
@@ -47,7 +55,12 @@ public partial class MainWindow
             });
             return;
         }
-        if (Workspace.Content is LibraryView view && !view.ConfirmDiscard()) e.Cancel = true;
+        if (Workspace.Content is LibraryView view && !view.ConfirmDiscard()) { e.Cancel = true; return; }
+        if (updateStage != null)
+        {
+            try { Updates.Install(updateStage); }
+            catch (Exception error) { e.Cancel = true; MessageBox.Show(this, error.Message, "无法安装更新"); }
+        }
     }
 
     internal void RestoreWindow()

@@ -86,7 +86,7 @@ func serveFile(w http.ResponseWriter, r *http.Request, path, contentType string,
 		http.NotFound(w, r)
 		return
 	}
-	f, err := os.Open(path)
+	f, err := library.OpenSource(path)
 	if err != nil {
 		http.NotFound(w, r)
 		return

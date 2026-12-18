@@ -21,6 +21,14 @@ internal sealed class Selection
         Cursor = Anchor = indices.FirstOrDefault(-1);
     }
 
+    public void Replace(IEnumerable<int> selected)
+    {
+        indices.Clear();
+        indices.UnionWith(selected);
+        Anchor = indices.FirstOrDefault(-1);
+        Cursor = indices.LastOrDefault(-1);
+    }
+
     public void Select(int index, bool toggle = false, bool extend = false)
     {
         if (!toggle) indices.Clear();

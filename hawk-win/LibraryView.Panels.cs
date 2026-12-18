@@ -9,10 +9,12 @@ namespace Hawk.Win;
 
 public partial class LibraryView
 {
+    private readonly HashSet<string> folded = [];
     private record NavRow(string Label, Geometry Icon, View? Target, int? Count = null, int Depth = 0,
-        Scope? Section = null, bool Writable = false)
+        Scope? Section = null, bool Writable = false, string Marker = "", string? FoldSymbol = null)
     {
         public bool IsSection => Section != null;
+        public Visibility FoldVisible => FoldSymbol == null ? Visibility.Collapsed : Visibility.Visible;
         public Visibility AddVisible => Writable ? Visibility.Visible : Visibility.Collapsed;
         public string CreateLabel => "新建" + Label;
         public Thickness Indent => new(Math.Min(Depth, 6) * 12, 0, 0, 0);
@@ -29,7 +31,8 @@ public partial class LibraryView
             Writable: scope == Scope.Folder ? session.CanImport : session.CanEdit));
         void AddFolder(Folder node, int depth)
         {
-            next.Add(new(node.Name, Icon("folder"), new View(Scope.Folder, node.Name, node.Path), node.Count, depth));
+            next.Add(new(node.Name, Icon("folder"), new View(Scope.Folder, node.Name, node.Path), node.Count, depth,
+                FoldSymbol: node.Children.Length == 0 ? null : folded.Contains(node.Path) && Filter.Text == "" ? "▸" : "▾"));
             foreach (var child in node.Children) AddFolder(child, depth + 1);
         }
         AddSection(Scope.Folder, "文件夹");
@@ -38,6 +41,13 @@ public partial class LibraryView
         foreach (var entry in catalog.Categories) next.Add(new(entry.Name, Icon("category"), new View(Scope.Category, entry.Name, entry.Name), entry.Count));
         AddSection(Scope.Tag, "标签");
         foreach (var entry in catalog.Tags) next.Add(new(entry.Name, Icon("tag"), new View(Scope.Tag, entry.Name, entry.Name), entry.Count));
+        for (int i = 0; i < next.Count; i++)
+        {
+            if (next[i].Target is not { Kind: not null } target) continue;
+            var marker = catalog.Hidden.Covering(target) == null ? "" : "隐";
+            if (catalog.Locks.Covering(target) is { } entry) marker += session.Api.Unlocked(entry) ? " 🔓" : " 🔒";
+            next[i] = next[i] with { Marker = marker };
+        }
         if (!entries.SequenceEqual(next))
         {
             entries = next;
@@ -56,6 +66,13 @@ public partial class LibraryView
         BuildNavigation(browser.Catalog!);
     }
 
+    private void ToggleFolder(object sender, RoutedEventArgs e)
+    {
+        var path = ((NavRow)((Button)sender).DataContext).Target!.Value;
+        if (!folded.Add(path)) folded.Remove(path);
+        BuildNavigation(browser.Catalog!);
+    }
+
     private void FilterNavigation(object sender, TextChangedEventArgs e)
     {
         FilterHint.Visibility = Filter.Text == "" ? Visibility.Visible : Visibility.Collapsed;
@@ -65,8 +82,21 @@ public partial class LibraryView
     private void DisplayNavigation()
     {
         var pattern = Filter.Text.Trim();
-        var match = entries.Where(n => n.Target == null ||
-            (pattern == "" ? !collapsed.Contains(n.Target.Scope) : n.Hint.Contains(pattern, StringComparison.OrdinalIgnoreCase))).ToList();
+        HashSet<string> ancestors = [];
+        if (pattern.Length > 0)
+            foreach (var folder in folders.Where(f => f.Contains(pattern, StringComparison.OrdinalIgnoreCase)))
+                for (var p = BatchChange.Parent(folder); p != "" && ancestors.Add(p); p = BatchChange.Parent(p)) { }
+        bool Matches(NavRow row)
+        {
+            if (row.Target == null) return true;
+            if (pattern != "") return row.Hint.Contains(pattern, StringComparison.OrdinalIgnoreCase) ||
+                row.Target.Scope == Scope.Folder && ancestors.Contains(row.Hint);
+            if (collapsed.Contains(row.Target.Scope)) return false;
+            if (row.Target.Scope == Scope.Folder)
+                for (var p = BatchChange.Parent(row.Hint); p != ""; p = BatchChange.Parent(p)) if (folded.Contains(p)) return false;
+            return true;
+        }
+        var match = entries.Where(Matches).ToList();
         Navigation.ItemsSource = match;
         Navigation.SelectedItem = match.Find(n => n.Target == view);
     }
@@ -143,8 +173,25 @@ public partial class LibraryView
 
     private void EntryOptions(object sender, MouseButtonEventArgs e)
     {
-        if (!session.CanEdit || browser.Catalog is not { } catalog ||
-            ((FrameworkElement)sender).DataContext is not NavRow { Target: { } target }) return;
+        if (browser.Catalog is not { } catalog || e.OriginalSource is not DependencyObject source ||
+            ItemsControl.ContainerFromElement(Navigation, source) is not ListBoxItem { DataContext: NavRow { Target: { } target } }) return;
+        e.Handled = true;
+        var menu = new ContextMenu();
+        void Add(string text, Action action) => menu.Items.Add(Command(text, action));
+        if (target.Scope == Scope.Trash && session.CanEdit) Add("清空回收站…", () => ClearTrash(this, e));
+        if (target.Scope == Scope.Folder && session.CanImport) Add("新建子文件夹…", () => CreateEntry(Scope.Folder, target.Value));
+        if (target.Scope == Scope.Folder && session.Local) Add("在资源管理器中打开", () => OpenFolder(target.Value));
+        if (target.Kind != null && session.CanEdit)
+        {
+            Add("重命名…", () => RenameEntry(target));
+            Add(target.Scope == Scope.Folder ? "移入回收站…" : "删除分组…", () => DeleteEntry(target));
+        }
+        if (session.Local && (target.Kind != null || target.Scope == Scope.All))
+        {
+            if (target.Scope is Scope.Folder or Scope.All) Add("重新扫描", () => Maintenance(target, true));
+            Add("刷新缓存", () => Maintenance(target, false));
+        }
+        if (target.Kind != null) LockCommands(target, catalog, Add);
         var names = target.Scope switch
         {
             Scope.Folder => catalog.Hidden.Folders,
@@ -152,7 +199,7 @@ public partial class LibraryView
             Scope.Category => catalog.Hidden.Categories,
             _ => null
         };
-        if (names == null) return;
+        if (names == null || !session.CanEdit) { menu.IsOpen = menu.HasItems; return; }
         var hidden = names.Contains(target.Value);
         var toggle = new MenuItem { Header = hidden ? "恢复在全局列表显示" : "不在全局列表显示" };
         toggle.Click += (_, _) =>
@@ -164,8 +211,8 @@ public partial class LibraryView
                 return hidden ? "已恢复显示" : "已从全局列表隐藏";
             });
         };
-        new ContextMenu { Items = { toggle }, IsOpen = true };
-        e.Handled = true;
+        menu.Items.Add(toggle);
+        menu.IsOpen = true;
     }
 
     private void OpenLibraryMenu(object sender, RoutedEventArgs e)
@@ -176,7 +223,23 @@ public partial class LibraryView
         refresh.Click += Refresh;
         var change = new MenuItem { Header = "切换素材库", InputGestureText = "Ctrl+O" };
         change.Click += SwitchClick;
-        ShowMenu(Switch, [import, refresh, change]);
+        var options = new List<MenuItem> { import, refresh, change };
+        if (session.Local)
+        {
+            options.Add(Command("重命名素材库…", RenameLibrary));
+            options.Add(Command("打开素材库文件夹", () => OpenFolder("")));
+            options.Add(Command("重新扫描整库", () => Maintenance(new(Scope.All, "全部素材"), true)));
+            options.Add(Command("刷新整库缓存", () => Maintenance(new(Scope.All, "全部素材"), false)));
+        }
+        foreach (var path in settings.History.Where(p => p != session.Root).Take(4))
+        {
+            var entry = Command("打开 · " + Path.GetFileName(path), () => { if (ConfirmDiscard()) OpenRequested?.Invoke(path); });
+            entry.ToolTip = path;
+            options.Add(entry);
+        }
+        foreach (var peer in settings.SavedPeers.Where(p => p.Id != session.Peer?.PeerId).Take(4))
+            options.Add(Command("连接 · " + peer.Label, () => { if (ConfirmDiscard()) ConnectRequested?.Invoke(peer); }));
+        ShowMenu(Switch, options);
     }
 
     private void OpenDialog(DialogHost dialog)
@@ -195,11 +258,15 @@ public partial class LibraryView
         };
     }
 
+    internal event Action<string>? OpenRequested;
+    internal event Action<string>? MigrateRequested;
     private void ShowSettings(object sender, RoutedEventArgs e)
     {
-        var panel = new SettingsDialog(settings, session, browser.Catalog, integration);
+        var panel = new SettingsDialog(settings, session, browser.Catalog, integration, plugins);
         var dialog = new DialogHost(panel);
         panel.SwitchRequested += () => SwitchClick(sender, e);
+        panel.ConnectRequested += peer => { if (ConfirmDiscard()) ConnectRequested?.Invoke(peer); };
+        panel.MigrateRequested += target => { if (ConfirmDiscard()) MigrateRequested?.Invoke(target); };
         panel.Changed += () => { if (!session.Token.IsCancellationRequested) refreshTimer.Start(); };
         panel.BackgroundNotice += (message, error) => { if (!session.Token.IsCancellationRequested) ShowMessage(message, error); };
         OpenDialog(dialog);

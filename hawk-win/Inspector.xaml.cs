@@ -13,7 +13,13 @@ public partial class Inspector : UserControl
     private Asset[] items = [];
     private Detail? detail;
     private CancellationTokenSource? loading;
-    private int? stars;
+    private int? stars, originalStars;
+    internal Catalog? Catalog { get; set; }
+    internal event Action<View>? RemoveCommon;
+    internal event Action<Asset>? RemoveLocation;
+    internal event Action<Location>? Saved;
+    internal event Action? MoveSelected;
+    internal event Action<Asset>? EditRequested;
     private string folder = "";
     internal event Action? SaveRequested;
     internal event Action? TrashRequested;
@@ -27,6 +33,22 @@ public partial class Inspector : UserControl
         Website.TextChanged += (_, _) => UrlHint.Visibility = Website.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         Tags.LostKeyboardFocus += (_, _) => ShowChips(Tags, TagChips);
         Categories.LostKeyboardFocus += (_, _) => ShowChips(Categories, CategoryChips);
+        BatchMove.Click += (_, _) => MoveSelected?.Invoke();
+        Rotate.Click += (_, _) => EditRequested?.Invoke(items[0]);
+        Complete(Tags, () => Catalog?.Tags ?? []);
+        Complete(Categories, () => Catalog?.Categories ?? []);
+        foreach (var box in new[] { FileName, Notes, Website, Tags, Categories })
+        {
+            var before = "";
+            box.GotKeyboardFocus += (_, _) => before = box.Text;
+            box.PreviewKeyDown += (_, args) =>
+            {
+                if (args.Key != System.Windows.Input.Key.Escape) return;
+                box.Text = before;
+                Save.Focus();
+                args.Handled = true;
+            };
+        }
         Tags.KeyDown += CommitNames;
         Categories.KeyDown += CommitNames;
         for (var i = 1; i <= 5; i++)
@@ -44,6 +66,24 @@ public partial class Inspector : UserControl
             button.Click += (_, _) => SetStars(value == stars ? 0 : value);
             Rating.Children.Add(button);
         }
+    }
+
+    private static void Complete(TextBox box, Func<Taxon[]> options)
+    {
+        var hints = new Suggestions(box, text =>
+        {
+            var parts = text.Split([',', '，'], StringSplitOptions.TrimEntries);
+            var existing = parts.SkipLast(1).ToHashSet();
+            return options().Where(t => !existing.Contains(t.Name) && t.Name.Contains(parts[^1], StringComparison.OrdinalIgnoreCase))
+                .Select(t => new Suggestion(t.Name, () =>
+                {
+                    box.Text = string.Join(", ", existing.Append(t.Name));
+                    box.CaretIndex = box.Text.Length;
+                    SaveFocus(box);
+                }));
+        });
+        box.PreviewKeyDown += (_, e) => hints.Handle(e);
+        static void SaveFocus(TextBox field) => field.MoveFocus(new System.Windows.Input.TraversalRequest(System.Windows.Input.FocusNavigationDirection.Next));
     }
 
     private void CommitNames(object sender, System.Windows.Input.KeyEventArgs e)
@@ -95,6 +135,8 @@ public partial class Inspector : UserControl
         detail = null;
         Photo.Source = null;
         Palette.Children.Clear();
+        Locations.Children.Clear();
+        Common.Children.Clear();
         Overview.Visibility = selection.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         ScopeTitle.Text = scope;
         Totals.Text = $"{total:N0}\n{Asset.FormatSize(size)}";
@@ -114,6 +156,8 @@ public partial class Inspector : UserControl
             Remove.Visibility = current.CanEdit ? Visibility.Visible : Visibility.Collapsed;
             Remove.Content = trash ? "还原" : "移入回收站";
             Fields.IsEnabled = editable;
+            Rotate.Visibility = editable && single && Images.Editable(asset.Path) ? Visibility.Visible : Visibility.Collapsed;
+            BatchMove.Visibility = editable && !single ? Visibility.Visible : Visibility.Collapsed;
             Fields.Visibility = single || editable ? Visibility.Visible : Visibility.Collapsed;
             Single.Visibility = Move.Visibility = PreviewButton.Visibility = single ? Visibility.Visible : Visibility.Collapsed;
             Reveal.Visibility = single && session.Local ? Visibility.Visible : Visibility.Collapsed;
@@ -140,6 +184,16 @@ public partial class Inspector : UserControl
                 FileName.Text = data.Name;
                 Notes.Text = data.Annotation;
                 Website.Text = data.Url;
+                if (editable && data.Paths is { Length: > 1 })
+                {
+                    RelativePath.Text = "";
+                    foreach (var path in data.Paths)
+                    {
+                        var location = new Button { Content = path + "  ×", ToolTip = "将此位置移入回收站：" + path, Margin = new Thickness(0, 3, 0, 0) };
+                        location.Click += (_, _) => RemoveLocation?.Invoke(asset with { Path = path });
+                        Locations.Children.Add(location);
+                    }
+                }
                 foreach (var swatch in data.Palette.Take(12))
                 {
                     var color = swatch.Color;
@@ -159,8 +213,24 @@ public partial class Inspector : UserControl
                     Palette.Children.Add(button);
                 }
             }
-            else { FactLabels.Text = "占用空间"; Facts.Text = Asset.FormatSize(items.Sum(i => i.Size)); }
-            SetStars(detail?.Star);
+            else
+            {
+                FactLabels.Text = "占用空间";
+                Facts.Text = Asset.FormatSize(items.Sum(i => i.Size));
+                if (editable)
+                {
+                    var common = await session.Api.Post<CommonMetadata>("item/aggregate", new { ids = BatchChange.Unique(items) }, request.Token);
+                    request.Token.ThrowIfCancellationRequested();
+                    foreach (var target in common.CommonTags.Select(n => new View(Scope.Tag, n, n)).Concat(common.CommonCategories.Select(n => new View(Scope.Category, n, n))))
+                    {
+                        var button = new Button { Content = (target.Scope == Scope.Tag ? "标签 · " : "分类 · ") + target.Name + "  ×", Style = (Style)FindResource("Chip"), ToolTip = "从所有选中素材移除" };
+                        button.Click += (_, _) => RemoveCommon?.Invoke(target);
+                        Common.Children.Add(button);
+                    }
+                }
+            }
+            originalStars = items.All(i => i.Star == asset.Star) ? asset.Star : null;
+            SetStars(detail?.Star ?? originalStars);
             Tags.Text = string.Join(", ", detail?.Tags ?? []);
             Categories.Text = string.Join(", ", detail?.Categories ?? []);
             ShowChips(Tags, TagChips);
@@ -184,17 +254,18 @@ public partial class Inspector : UserControl
         (Folders.SelectedItem as Destination)?.Path ?? "");
 
     internal bool HasChanges => ContentPanel.Visibility == Visibility.Visible && Save.Visibility == Visibility.Visible &&
-        (detail != null ? Draft != MetadataEdit.From(detail) : Tags.Text.Length > 0 || Categories.Text.Length > 0 || stars != null);
+        (detail != null ? Draft != MetadataEdit.From(detail) : Tags.Text.Length > 0 || Categories.Text.Length > 0 || stars != originalStars);
 
     internal async Task<string> SaveChanges()
     {
         if (detail is { } data)
         {
-            await session.Api.Post<Detail>("item/update", Draft.Patch(data), session.Token);
+            var next = await session.Api.Post<Detail>("item/update", Draft.Patch(data), session.Token);
+            Saved?.Invoke(new(next.Id, next.Path));
             return "已保存更改";
         }
-        var result = await session.Api.Post<BatchResult>("item/batch_update", Draft.Batch(items), session.Token);
-        return $"已更新 {result.Updated} 项，失败 {result.MissingIds.Length} 项";
+        var result = await session.Api.Post<BatchResult>("item/batch_update", (Draft with { Star = stars == originalStars ? null : stars }).Batch(items), session.Token);
+        return result.Summary("批量编辑");
     }
 
     private void RevealClick(object sender, RoutedEventArgs e) => RevealItem();

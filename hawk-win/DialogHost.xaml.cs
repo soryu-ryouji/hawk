@@ -6,7 +6,10 @@ namespace Hawk.Win;
 
 public partial class DialogHost : UserControl
 {
-    private readonly Control initialFocus;
+    private Control initialFocus;
+    internal Func<bool>? CanClose { get; set; }
+    internal void FocusOn(Control target) => initialFocus = target;
+    internal void Close() => Dismissed?.Invoke();
     internal event Action? Dismissed;
 
     internal DialogHost(SettingsDialog settings)
@@ -33,11 +36,14 @@ public partial class DialogHost : UserControl
 
     private void OnOpen(object sender, RoutedEventArgs e) => initialFocus.Focus();
     private void Validate(object sender, TextChangedEventArgs e) => AcceptButton.IsEnabled = !string.IsNullOrWhiteSpace(NameInput.Text);
-    private void Dismiss(object sender, RoutedEventArgs e) => Dismissed?.Invoke();
+    private void Dismiss(object sender, RoutedEventArgs e)
+    {
+        if (sender == AcceptButton || CanClose?.Invoke() != false) Close();
+    }
 
     private void OnKey(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape) { e.Handled = true; Dismissed?.Invoke(); }
+        if (e.Key == Key.Escape) { e.Handled = true; Dismiss(sender, e); }
         if (e.Key == Key.Enter && NameInput.IsKeyboardFocused && AcceptButton.IsEnabled)
         {
             e.Handled = true;
@@ -50,6 +56,6 @@ public partial class DialogHost : UserControl
     {
         if (Mouse.Captured != sender) return;
         Mouse.Capture(null);
-        if (!new Rect(Frame.RenderSize).Contains(e.GetPosition(Frame))) Dismissed?.Invoke();
+        if (!new Rect(Frame.RenderSize).Contains(e.GetPosition(Frame))) Dismiss(sender, e);
     }
 }

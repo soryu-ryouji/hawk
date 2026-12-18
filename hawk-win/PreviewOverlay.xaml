@@ -2,7 +2,8 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Background="#F5111111" WindowChrome.IsHitTestVisibleInChrome="True" Focusable="True"
-    Loaded="BeginPreview" Unloaded="EndPreview" PreviewKeyDown="Navigate">
+    Loaded="BeginPreview" Unloaded="EndPreview" PreviewKeyDown="Navigate" MouseRightButtonUp="OnMenu"
+    IsManipulationEnabled="True" ManipulationStarting="StartTouch" ManipulationDelta="TouchDelta" ManipulationCompleted="EndTouch">
     <Grid>
         <ScrollViewer x:Name="Viewport" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"
                       PreviewMouseWheel="Wheel" SizeChanged="ViewportChanged" Background="Transparent"
@@ -16,6 +17,8 @@
                 <Button x:Name="Previous" Style="{StaticResource Tool}" Content="{StaticResource chevronLeft}" Click="GoBack" ToolTip="上一张"/>
                 <TextBlock x:Name="Counter" VerticalAlignment="Center" Margin="9,0"/>
                 <Button x:Name="Next" Style="{StaticResource Tool}" Content="{StaticResource chevronRight}" Click="GoNext" ToolTip="下一张"/>
+                <Button x:Name="Edit" Content="编辑" Padding="6,1" Click="EditClick" Visibility="Collapsed"/>
+                <Button x:Name="Copy" Content="复制" Padding="6,1" Click="CopyClick" ToolTip="Ctrl+C"/>
                 <Button x:Name="Scale" Visibility="Collapsed" Content="100%" Padding="6,1" Click="Fit" ToolTip="恢复适应窗口"/>
             </StackPanel>
         </Border>

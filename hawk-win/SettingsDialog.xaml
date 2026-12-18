@@ -128,11 +128,44 @@
                             <StackPanel>
                                 <CheckBox x:Name="PeerEnabled" IsEnabled="False" Click="ChangeLan" Content="允许局域网设备直连"/>
                                 <TextBlock x:Name="LanStatus" Style="{StaticResource Hint}"/>
+                                <CheckBox x:Name="WebEnabled" IsEnabled="False" Click="ChangeLan" Content="允许局域网网站访问" Margin="0,8,0,0"/>
+                                <TextBox x:Name="WebStatus" IsReadOnly="True" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                                <WrapPanel Margin="0,8,0,0">
+                                    <TextBlock Text="直连" VerticalAlignment="Center"/>
+                                    <TextBox x:Name="PeerPort" Width="65" Margin="6,0,10,0"/>
+                                    <TextBlock Text="网站" VerticalAlignment="Center"/>
+                                    <TextBox x:Name="WebPort" Width="65" Margin="6,0,10,0"/>
+                                    <TextBlock Text="API" VerticalAlignment="Center"/>
+                                    <TextBox x:Name="LocalPort" Width="65" Margin="6,0,10,0" ToolTip="本地 API，0 表示自动，重启后生效"/>
+                                    <Button Content="应用端口" Click="ChangeLan"/>
+                                </WrapPanel>
+                                <Border Style="{StaticResource Rule}"/>
+                                <DockPanel><Button Content="刷新" DockPanel.Dock="Right" Click="RefreshKeys"/><TextBlock Text="连接密钥" VerticalAlignment="Center"/></DockPanel>
+                                <StackPanel x:Name="Keys"/>
+                                <WrapPanel Margin="0,8,0,0">
+                                    <TextBox x:Name="KeyLabel" Width="125" Text="新设备" ToolTip="名称"/>
+                                    <PasswordBox x:Name="CustomKey" Width="152" Margin="6,0" ToolTip="留空自动生成，否则至少 12 个字符"/>
+                                    <Button Content="创建密钥" Click="CreateKey"/>
+                                </WrapPanel>
+                                <TextBlock Style="{StaticResource Hint}" Text="密钥留空自动生成，或输入至少 12 个字符。"/>
+                                <StackPanel x:Name="KeyResult" Visibility="Collapsed">
+                                    <TextBox x:Name="Secret" IsReadOnly="True" TextWrapping="Wrap"/>
+                                    <Image x:Name="Qr" Height="205" Margin="0,8"/>
+                                    <Button Content="收起密钥" Click="HideKey"/>
+                                </StackPanel>
                                 <Border Style="{StaticResource Rule}"/>
                                 <TextBlock Text="已授权的设备可使用访问密钥连接此素材库。请仅在可信网络中开启。" Style="{StaticResource Hint}" Margin="0"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <DockPanel><Button DockPanel.Dock="Right" Click="ScanDevices" Content="扫描"/><Button DockPanel.Dock="Right" Click="SpeedTest" Content="测试延时" Margin="0,0,6,0"/><TextBlock Text="局域网设备" VerticalAlignment="Center"/></DockPanel>
+                            <StackPanel x:Name="Devices"/>
+                            <DockPanel Margin="0,8,0,0"><Button x:Name="RequestPair" DockPanel.Dock="Right" Click="Pair" Content="申请配对"/><TextBox x:Name="PeerAddress" ToolTip="目标设备直连地址" Margin="0,0,6,0"/></DockPanel>
+                            <TextBlock Style="{StaticResource Hint}" Text="本机已开启直连时将互相授予读写权限。仅与可信设备配对。"/>
+                        </StackPanel>
+                    </Border>
                     <Border x:Name="RemoteOptions" Style="{StaticResource Group}">
                         <StackPanel>
                             <CheckBox x:Name="KeepConnection" Content="记住此设备并在启动时自动连接" Click="RememberDevice"/>
@@ -165,6 +198,23 @@
                                        Style="{StaticResource Hint}" Margin="0"/>
                         </StackPanel>
                     </Border>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <DockPanel><Button DockPanel.Dock="Right" Content="安装 .hawk.js…" Click="InstallPlugin"/><TextBlock Text="脚本与服务" VerticalAlignment="Center"/></DockPanel>
+                            <TextBlock Text="启用后可读取并整理当前库的素材。仅安装信任的插件；MCP 持有者也可调用命令。" Style="{StaticResource Hint}"/>
+                            <StackPanel x:Name="PluginList"/>
+                            <TextBox x:Name="McpSecret" Visibility="Collapsed" IsReadOnly="True" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <TextBlock Text="AI 整理 · OpenAI 兼容视觉模型"/>
+                            <TextBlock Text="执行整理命令时向下方服务发送缩略图。填写服务地址（含 /v1）、模型 ID 和可选密钥。" Style="{StaticResource Hint}"/>
+                            <TextBox x:Name="VisionUrl" Margin="0,6"/>
+                            <DockPanel><Button DockPanel.Dock="Right" Content="读取模型" Click="ReadModels"/><ComboBox x:Name="VisionModel" IsEditable="True" Margin="0,0,6,0"/></DockPanel>
+                            <DockPanel Margin="0,6,0,0"><Button DockPanel.Dock="Right" Content="保存模型设置" Click="SaveVision"/><PasswordBox x:Name="ModelKey" ToolTip="留空则保留同地址的密钥" Margin="0,0,6,0"/></DockPanel>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
                 <StackPanel x:Name="Storage">
                     <TextBlock Text="素材库" Style="{StaticResource Subheading}"/>
@@ -187,6 +237,12 @@
                                     <TextBlock Text="索引体检" VerticalAlignment="Center"/>
                                 </DockPanel>
                                 <TextBlock Text="清理失效或已忽略的索引记录，保留磁盘上的原文件。" Style="{StaticResource Hint}"/>
+                                <Border Style="{StaticResource Rule}"/>
+                                <WrapPanel><Button Content="扫描重复图片" Click="ScanDuplicates"/><Button Content="重建索引…" Click="Reindex" Margin="8,0"/></WrapPanel>
+                                <StackPanel x:Name="Duplicates"/>
+                                <Border Style="{StaticResource Rule}"/>
+                                <WrapPanel><Button Content="更改缓存目录…" Click="ChangeCache"/><Button Content="恢复默认" Click="ResetCache" Margin="8,0"/></WrapPanel>
+                                <TextBlock x:Name="CachePath" Style="{StaticResource Hint}"/>
                             </StackPanel>
                         </StackPanel>
                     </Border>
@@ -198,6 +254,24 @@
                                 <TextBlock Text="偏好设置与缓存" VerticalAlignment="Center"/>
                             </DockPanel>
                             <TextBlock x:Name="DataPath" Style="{StaticResource Hint}"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <StackPanel x:Name="UpdatePage">
+                    <TextBlock Text="应用更新" Style="{StaticResource Subheading}"/>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <TextBlock x:Name="CurrentBuild"/>
+                            <ComboBox x:Name="Channel" Margin="0,10" SelectedValuePath="Tag" SelectionChanged="ChangeChannel">
+                                <ComboBoxItem Tag="stable" Content="稳定版"/>
+                                <ComboBoxItem Tag="nightly" Content="Nightly 预发布版"/>
+                                <ComboBoxItem Tag="off" Content="关闭自动检查"/>
+                            </ComboBox>
+                            <TextBlock x:Name="UpdateStatus" TextWrapping="Wrap"/>
+                            <WrapPanel Margin="0,12,0,0">
+                                <Button x:Name="CheckButton" Content="检查更新" Click="CheckUpdate"/>
+                                <Button x:Name="InstallButton" Content="下载并重启…" Click="InstallUpdate" Visibility="Collapsed" Margin="8,0"/>
+                            </WrapPanel>
                         </StackPanel>
                     </Border>
                 </StackPanel>

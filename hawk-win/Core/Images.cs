@@ -31,7 +31,39 @@ internal sealed class Images(HawkApi api)
         finally { slots.Release(); }
     }
 
-    private static BitmapSource Decode(byte[] bytes)
+    public void Clear() { thumbnails.Clear(); order.Clear(); }
+
+    public static bool Editable(string path) => Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".webp";
+
+    public static byte[] Rotate(byte[] bytes, string path, int angle)
+    {
+        if (!Editable(path) || angle is not (90 or 180 or 270)) throw new ArgumentException("不支持的格式或角度。");
+        var rotated = new TransformedBitmap(Decode(bytes), new RotateTransform(angle));
+        if (Path.GetExtension(path).Equals(".webp", StringComparison.OrdinalIgnoreCase))
+        {
+            using var bitmap = new SKBitmap(rotated.PixelWidth, rotated.PixelHeight, SKColorType.Bgra8888, SKAlphaType.Premul);
+            rotated.CopyPixels(System.Windows.Int32Rect.Empty, bitmap.GetPixels(), bitmap.ByteCount, bitmap.RowBytes);
+            using var encoded = bitmap.Encode(SKEncodedImageFormat.Webp, 92);
+            return encoded?.ToArray() ?? throw new IOException("WebP 编码失败");
+        }
+        BitmapEncoder encoder;
+        BitmapMetadata? metadata = null;
+        if (Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase)) encoder = new PngBitmapEncoder();
+        else
+        {
+            encoder = new JpegBitmapEncoder { QualityLevel = 92 };
+            using var input = new MemoryStream(bytes);
+            var frame = BitmapFrame.Create(input, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+            metadata = (frame.Metadata as BitmapMetadata)?.Clone();
+            metadata?.SetQuery("/app1/ifd/{ushort=274}", (ushort)1);
+        }
+        encoder.Frames.Add(BitmapFrame.Create(rotated, null, metadata, null));
+        using var output = new MemoryStream();
+        encoder.Save(output);
+        return output.ToArray();
+    }
+
+    internal static BitmapSource Decode(byte[] bytes)
     {
         using var input = new MemoryStream(bytes);
         using var codec = SKCodec.Create(input);
@@ -43,6 +75,14 @@ internal sealed class Images(HawkApi api)
             using var bitmap = SKBitmap.Decode(codec, info) ?? throw new InvalidDataException("无法解码图片。");
             source = BitmapSource.Create(info.Width, info.Height, 96, 96, PixelFormats.Pbgra32, null,
                 bitmap.GetPixels(), bitmap.ByteCount, bitmap.RowBytes);
+            var orientation = (int)codec.EncodedOrigin;
+            if (orientation is >= 2 and <= 8)
+            {
+                var transforms = new TransformGroup();
+                if (orientation is 2 or 4 or 5 or 7) transforms.Children.Add(new ScaleTransform(-1, 1));
+                transforms.Children.Add(new RotateTransform(orientation switch { 3 or 4 => 180, 5 or 8 => 270, 6 or 7 => 90, _ => 0 }));
+                source = new TransformedBitmap(source, transforms);
+            }
         }
         else
         {

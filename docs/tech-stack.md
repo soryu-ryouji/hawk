@@ -36,7 +36,7 @@ Electron 壳 + Vue 3 前端（Composition API + `<script setup>` + Pinia），�
 
 ## Windows 原生端 hawk-win/
 
-[hawk-win](frontend/hawk-win.md) 使用 .NET 10、WPF 和 XAML。WindowChrome 处理无边框窗口的拖动和调整大小，标题栏及按钮由客户端绘制。HttpClient、System.Text.Json 和 System.Net.ServerSentEvents 负责协议层，SkiaSharp 解码 WebP 缩略图及原图。MSBuild 调用 Go 编译随程序分发的 daemon，xUnit 覆盖布局、状态和真实 daemon 联调。
+[hawk-win](frontend/hawk-win.md) 使用 .NET 10、WPF 和 XAML。WindowChrome 处理无边框窗口的拖动和调整大小，标题栏及按钮由客户端绘制。HttpClient、System.Text.Json 和 System.Net.ServerSentEvents 负责协议层，SkiaSharp 解码 WebP 缩略图及原图。MSBuild 调用 Go 编译随程序分发的 daemon，并用 Node.js 26 在构建期打包共享网站与插件运行时。脚本继续使用 hawk-app 的 QuickJS 沙箱，QRCoder 生成设备配对二维码。xUnit 覆盖布局、状态和真实 daemon 联调。
 
 ## 移动端：hawk-ios/（M1 只读浏览已实现）
 

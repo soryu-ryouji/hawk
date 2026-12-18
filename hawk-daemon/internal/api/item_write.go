@@ -145,13 +145,17 @@ func (s *Server) handleItemBatchUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	missing := make([]string, 0)
 	conflicts := make([]string, 0)
-	seen := map[string]struct{}{}
+	// 同内容可以有多个位置。移动按原位置执行；元数据由 ApplyMetadataBatch 按内容去重。
+	seenPaths := map[string]struct{}{}
+	moved := 0
 	ids := make([]string, 0, len(body.IDs))
+	guard := s.lockGuard(r)
 	for i, id := range body.IDs {
-		if _, ok := seen[id]; ok {
+		paths, categories, tags, ok := s.Lib.Index.LockProjection(id)
+		if !ok || !guard.ItemVisible(paths, categories, tags) {
+			missing = append(missing, id)
 			continue
 		}
-		seen[id] = struct{}{}
 		ids = append(ids, id)
 		if body.FolderPath == nil {
 			continue
@@ -160,12 +164,23 @@ func (s *Server) handleItemBatchUpdate(w http.ResponseWriter, r *http.Request) {
 		if i < len(body.Paths) {
 			path = body.Paths[i]
 		}
+		if path != nil {
+			if _, seen := seenPaths[*path]; seen {
+				continue
+			}
+		}
 		loc, ok := s.Lib.Index.FindLocation(id, path, boolPtr(false))
-		if !ok {
+		if !ok || !guard.EntryVisible(loc.LibraryPath, categories, tags) {
+			missing = append(missing, id)
 			continue
 		}
+		seenPaths[loc.LibraryPath] = struct{}{}
 		targetRel, err := s.renamedRel(loc.LibraryPath, nil, body.FolderPath)
-		if err != nil || targetRel == loc.LibraryPath {
+		if err != nil {
+			missing = append(missing, id)
+			continue
+		}
+		if targetRel == loc.LibraryPath {
 			continue
 		}
 		targetAbs, _ := s.Lib.Paths.ToAbsolute(targetRel)
@@ -181,6 +196,11 @@ func (s *Server) handleItemBatchUpdate(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		s.Lib.MovePath(oldAbs, targetAbs)
+		moved++
+	}
+	if body.AddTags == nil && body.AddCategories == nil && body.Star == nil && body.RemoveTags == nil && body.RemoveCategories == nil {
+		writeOK(w, map[string]any{"updated": moved, "missing_ids": missing, "conflicts": conflicts})
+		return
 	}
 	updated, batchMissing, err := s.Lib.ApplyMetadataBatch(ids, func(item *library.Item) {
 		if body.AddTags != nil {

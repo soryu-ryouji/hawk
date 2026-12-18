@@ -22,11 +22,11 @@ public class PresentationTests
             try
             {
                 var app = new Application();
-                app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/hawk-win;component/Theme.xaml", UriKind.Relative) });
+                app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/hawk;component/Theme.xaml", UriKind.Relative) });
                 var shell = new MainWindow(new Preferences());
                 Assert.Equal(WindowStyle.None, shell.WindowStyle);
                 Assert.NotNull(shell.Icon);
-                using var icon = Application.GetResourceStream(new Uri("/hawk-win;component/icon.ico", UriKind.Relative)).Stream;
+                using var icon = Application.GetResourceStream(new Uri("/hawk;component/icon.ico", UriKind.Relative)).Stream;
                 var frames = new IconBitmapDecoder(icon, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames;
                 Assert.Equal([16, 24, 32, 48, 64, 128, 256], frames.Select(frame => frame.PixelWidth).Order());
                 Assert.False(WindowChrome.GetWindowChrome(shell).UseAeroCaptionButtons);
@@ -67,7 +67,11 @@ public class PresentationTests
                 VerifyPrompt();
                 VerifyBackgroundWindow();
                 Assert.True(WindowChrome.GetIsHitTestVisibleInChrome(new PreviewOverlay(peer, [], 0)));
-                var check = app.Dispatcher.InvokeAsync(VerifyStartupConnection).Task.Unwrap();
+                var check = app.Dispatcher.InvokeAsync(async () =>
+                {
+                    await VerifyStartupConnection();
+                    await DragSmoke.Run();
+                }).Task.Unwrap();
                 var frame = new DispatcherFrame();
                 check.GetAwaiter().OnCompleted(() => frame.Continue = false);
                 Dispatcher.PushFrame(frame);

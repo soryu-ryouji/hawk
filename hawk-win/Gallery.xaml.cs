@@ -27,8 +27,8 @@ public partial class Gallery : UserControl
         ContextMenu = new ContextMenu();
         PreviewMouseRightButtonDown += (_, e) =>
         {
-            if (e.OriginalSource is FrameworkElement { DataContext: Tile tile } && !selection.Indices.Contains(tile.Index))
-                Select(tile.Index);
+            if (e.OriginalSource is FrameworkElement { DataContext: Tile tile } && !selection.Indices.Contains(tile.Index) && !Select(tile.Index))
+                e.Handled = true;
         };
         layoutTimer.Tick += (_, _) => Layout(true);
     }
@@ -58,11 +58,17 @@ public partial class Gallery : UserControl
         layoutTimer.Start();
     }
 
-    private void Scrolled(object sender, ScrollChangedEventArgs e) => scrollOffset = e.VerticalOffset;
+    private ScrollViewer? viewer;
+    private void Scrolled(object sender, ScrollChangedEventArgs e)
+    {
+        viewer = e.OriginalSource as ScrollViewer;
+        scrollOffset = e.VerticalOffset;
+    }
 
     private void Layout(bool preserve)
     {
         layoutTimer.Stop();
+        EndGesture(false);
         int visible = -1;
         if (preserve)
         {
@@ -71,8 +77,9 @@ public partial class Gallery : UserControl
             {
                 if (offset < row[0].Height + RowLayout.RowExtra)
                 {
-                    visible = row[0].Index;
-                    break;
+                    if (visible < 0) visible = row[0].Index;
+                    if (row.FirstOrDefault(t => t.Selected) is { } focused) { visible = focused.Index; break; }
+                    if (offset < -ActualHeight) break;
                 }
                 offset -= row[0].Height + RowLayout.RowExtra;
             }
@@ -84,23 +91,15 @@ public partial class Gallery : UserControl
         if (rows.Count > 0) Rows.ScrollIntoView(rows[tiles[Math.Clamp(visible, 0, tiles.Length - 1)].Row]);
     }
 
-    private void Click(object sender, MouseButtonEventArgs e)
+    internal bool Select(int index, ModifierKeys keys = ModifierKeys.None)
     {
-        if (e.OriginalSource is not FrameworkElement { DataContext: Tile tile }) return;
-        e.Handled = true;
-        Focus();
-        Select(tile.Index, Keyboard.Modifiers);
-        if (e.ClickCount == 2) Preview?.Invoke(tile.Index);
-    }
-
-    internal void Select(int index, ModifierKeys keys = ModifierKeys.None)
-    {
-        if (BeforeSelection?.Invoke() == false) return;
+        if (BeforeSelection?.Invoke() == false) return false;
         foreach (var i in selection.Indices) tiles[i].Selected = false;
         selection.Select(index, keys.HasFlag(ModifierKeys.Control), keys.HasFlag(ModifierKeys.Shift));
         foreach (var i in selection.Indices) tiles[i].Selected = true;
         if (index >= 0) Rows.ScrollIntoView(rows[tiles[index].Row]);
         SelectionChanged?.Invoke();
+        return true;
     }
 
     internal void OpenPreview()
@@ -110,6 +109,12 @@ public partial class Gallery : UserControl
 
     private void Navigate(object sender, KeyEventArgs e)
     {
+        if (gesture != null)
+        {
+            if (e.Key == Key.Escape) EndGesture(false);
+            e.Handled = true;
+            return;
+        }
         if (tiles.Length == 0) return;
         var i = Math.Max(selection.Cursor, 0);
         var row = tiles[i].Row;
@@ -130,8 +135,12 @@ public partial class Gallery : UserControl
         else if (e.Key is Key.Space or Key.Enter) OpenPreview();
         else if (e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control)
         {
-            Select(0);
-            Select(tiles.Length - 1, ModifierKeys.Shift);
+            if (BeforeSelection?.Invoke() != false)
+            {
+                selection.Replace(Enumerable.Range(0, tiles.Length));
+                foreach (var tile in tiles) tile.Selected = true;
+                SelectionChanged?.Invoke();
+            }
         }
         else return;
         e.Handled = true;

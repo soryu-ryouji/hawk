@@ -72,7 +72,8 @@ tag 本身不是空 Release：只有完整门禁与三平台构建全部成功�
 
 发布说明取当前提交信息去掉首行。发布资产固定为：
 
-- `hawk-windows-x64.zip` + `.sha256`
+- `hawk-windows-x64.zip` + `.sha256`（Electron）
+- `hawk-win-x64.zip`、`hawk-win-x64-lite.zip` 及各自的 `.sha256`（WPF 原生版；Windows job 先执行 `dotnet test hawk-win/tests -c Release`，再分别运行 `hawk-win/publish.ps1` 和 `-Lite`）
 - `hawk-mac-arm64.zip` + `.sha256`
 - `hawk-linux-x64.AppImage` + `.sha256`
 
@@ -97,7 +98,7 @@ tag 本身不是空 Release：只有完整门禁与三平台构建全部成功�
 
 ## 发布后验证
 
-- 三个桌面产物与三个 sha256 边车齐全，缺少边车时存量客户端无法自动更新。
+- 五个桌面产物与五个 sha256 边车齐全，缺少边车时存量客户端无法自动更新。
 - Windows zip 包含 `resources/hawk-daemon/hawk-daemon.exe` 与 `resources/update.ps1`；Linux 产物包含对应 daemon。
 - stable 客户端在「设置 → 更新」能发现并完成新版本安装。
 - nightly 客户端切到 stable 后，可按正式版 semver 获取更新。

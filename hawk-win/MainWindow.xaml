@@ -71,10 +71,13 @@
                             <ItemsControl x:Name="Recent">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
+                                        <DockPanel>
+                                        <Button DockPanel.Dock="Right" Content="×" Click="RemoveRecent" ToolTip="从列表中移除"/>
                                         <Button HorizontalContentAlignment="Left" HorizontalAlignment="Stretch" Height="36" Click="OpenRecent"
                                                 Background="Transparent" BorderThickness="0" ToolTip="{Binding}">
                                             <TextBlock Text="{Binding}" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
                                         </Button>
+                                        </DockPanel>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
@@ -91,6 +94,7 @@
                     <TextBlock Text="通过明文 HTTP 连接，请仅在可信局域网中使用。" Style="{StaticResource Caption}"/>
                     <DockPanel Margin="0,12,0,0">
                         <Button Content="返回" Width="96" Click="Back" Margin="0,0,10,0"/>
+                        <Button Content="申请配对" Width="105" Click="Pair" Margin="0,0,10,0"/>
                         <Button x:Name="ConnectButton" Style="{StaticResource Action}" IsDefault="True" Content="连接" Click="OpenPeer"/>
                     </DockPanel>
                 </StackPanel>

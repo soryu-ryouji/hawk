@@ -7,10 +7,21 @@ internal record AppInfo(string Role, string Channel);
 internal record LibraryInfo(string Name, string Path, ScanInfo? Scan = null);
 internal record CleanupResult(int Checked, int Removed);
 internal record ScanInfo(bool Periodic, int Interval);
-internal record LanSettings(bool Enabled, int Port, bool PeerEnabled, int PeerPort, bool PeerActive, int? PeerActivePort, string? PeerError);
+internal record LanSettings(bool Enabled, int Port, bool PeerEnabled, int PeerPort, bool PeerActive, int? PeerActivePort, string? PeerError,
+    bool Active, int? ActivePort, string? Error, DeviceKey[] Keys, string TargetLibraryId, string PeerId, string Name, string LibraryName);
 internal record Folder(string Path, string Name, int Count, Folder[] Children, long ModificationTime = 0);
 internal record Taxon(string Name, int Count);
-internal record Hidden(string[] Folders, string[] Categories, string[] Tags);
+internal record Hidden(string[] Folders, string[] Categories, string[] Tags)
+{
+    public Dimension? Covering(View view)
+    {
+        var name = view.Value;
+        if (view.Scope == Scope.Folder)
+            while (name != "" && !Folders.Contains(name)) name = BatchChange.Parent(name);
+        else if (view.Scope == Scope.Category && !Categories.Contains(name) || view.Scope == Scope.Tag && !Tags.Contains(name)) return null;
+        return view.Kind != null && name != "" ? new(view.Kind, name) : null;
+    }
+}
 internal record Swatch(string Color, double Percentage);
 internal record Skeleton(Asset[] Items, long TotalSize);
 internal readonly record struct Location(string Id, string Path);
@@ -31,30 +42,44 @@ internal record Asset(string Id, string Path, int Width, int Height, int Star, l
 }
 
 internal record Detail(string Id, string Path, string Name, string Ext, string[] Tags, string[] Categories,
-    string? Annotation, string? Url, int Star, Swatch[] Palette, long ModificationTime);
+    string? Annotation, string? Url, int Star, Swatch[] Palette, long ModificationTime, string[]? Paths = null, int Width = 0, int Height = 0, long Size = 0);
 internal record ImportResult(Detail Item, bool Skipped);
-internal record BatchResult(int Updated, string[] MissingIds, string[] Conflicts);
+internal record BatchResult(int Updated, string[] MissingIds, string[] Conflicts)
+{
+    public string Summary(string action) => $"{action} · 已更新 {Updated} 项" +
+        (MissingIds.Length > 0 ? $"，未处理 {MissingIds.Length} 项" : "") +
+        (Conflicts.Length > 0 ? $"，同名冲突跳过 {Conflicts.Length} 项：{string.Join("、", Conflicts.Take(3))}" : "");
+}
 
 internal enum Scope { All, Root, Uncategorized, Untagged, Trash, Folder, Category, Tag }
 internal record View(Scope Scope, string Name, string Value = "")
 {
+    public string? Kind => Scope is Scope.Folder or Scope.Category or Scope.Tag ? Scope.ToString().ToLowerInvariant() : null;
+    public string? SortKey => Kind == null ? null : $"{Kind}:{Value}";
     public bool Trash => Scope == Scope.Trash;
+    public string DisplayName => Scope == Scope.Folder ? Value : Name;
     public string FolderPath => Scope == Scope.Folder ? Value : "";
 }
 
-internal record Query(View View, string Search, string OrderBy, bool Ascending, int? Star, string? Color, int? MinSide = null)
+internal record Query(View View, string Search, string OrderBy, bool Ascending, int? Star, string? Color, Dimensions? Size = null, string[]? Ids = null)
 {
     public object Body(Hidden hidden, int? limit = null)
     {
         var words = Search.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         var scope = View.Scope;
-        var hide = words.Length == 0 && scope is Scope.All or Scope.Root or Scope.Uncategorized or Scope.Untagged;
+        var hide = Ids == null && words.Length == 0 && scope is Scope.All or Scope.Root or Scope.Uncategorized or Scope.Untagged;
         return new
         {
             limit,
-            min_side_gte = MinSide,
+            ids = Ids,
+            min_side_gte = Size?.Min,
+            min_side_lte = Size?.Max,
+            min_width = Size?.MinWidth,
+            max_width = Size?.MaxWidth,
+            min_height = Size?.MinHeight,
+            max_height = Size?.MaxHeight,
             keywords = words.Length == 0 ? null : words,
-            order_by = OrderBy,
+            order_by = Ids == null ? OrderBy : "ids",
             order = Ascending ? "asc" : "desc",
             Star,
             Color,

@@ -12,6 +12,7 @@ public partial class LibraryView : UserControl
     private readonly LibrarySession session;
     private readonly Preferences settings;
     private readonly BrowserIntegration integration;
+    private readonly PluginService plugins;
     private readonly DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromMilliseconds(650) };
     private readonly DispatcherTimer noticeTimer = new() { Interval = TimeSpan.FromSeconds(5) };
     private readonly LibraryBrowser browser;
@@ -21,17 +22,19 @@ public partial class LibraryView : UserControl
     private View view => browser.Current;
     private bool panels => settings.PanelsVisible;
     private DialogHost? modal;
-    private bool filtersOpen;
+    private bool filtersOpen, restoredView;
     private readonly HashSet<Scope> collapsed;
     private List<NavRow> entries = [];
     private string[] folders = [];
     internal event Action? SwitchLibrary;
+    internal event Action<SavedPeer>? ConnectRequested;
 
     internal LibraryView(LibrarySession current, Preferences preferences, BrowserIntegration integration)
     {
         session = current;
         this.integration = integration;
-        browser = new(current) { OrderBy = preferences.OrderBy, Ascending = preferences.Ascending };
+        plugins = new(current, preferences, Preferences.DirectoryPath);
+        browser = new(current) { DefaultSort = new(preferences.OrderBy, preferences.Ascending ? "asc" : "desc") };
         collapsed = [.. preferences.Collapsed];
         settings = preferences;
         InitializeComponent();
@@ -40,6 +43,13 @@ public partial class LibraryView : UserControl
         GridView.BeforeSelection = ConfirmDiscard;
         GridView.SelectionChanged += InspectSelection;
         GridView.Preview += Preview;
+        GridView.DragAssets += StartDrag;
+        Editor.RemoveCommon += target => Organize(GridView.Selection, target, true);
+        Editor.RemoveLocation += item => Trash([item]);
+        Editor.Saved += key => follow = key;
+        Editor.MoveSelected += () => PickTarget(GridView.Selection, Scope.Folder);
+        Editor.EditRequested += EditImage;
+        searchHints = new Suggestions(Search, SearchSuggestions);
         Editor.SaveRequested += Save;
         Editor.TrashRequested += Trash;
         Editor.PreviewRequested += GridView.OpenPreview;
@@ -55,18 +65,20 @@ public partial class LibraryView : UserControl
         ArrangePanels();
         refreshTimer.Tick += (_, _) =>
         {
-            if (writing || previewing || modal != null || browser.Loading || Editor.HasChanges) return;
+            if (writing || previewing || modal != null || browser.Loading || Editor.HasChanges || dragging != null || GridView.Selecting) return;
             refreshTimer.Stop();
             Reload(true);
         };
         noticeTimer.Tick += (_, _) => { Notice.Visibility = Visibility.Collapsed; noticeTimer.Stop(); };
-        session.Token.Register(() => { refreshTimer.Stop(); noticeTimer.Stop(); settings.PropertyChanged -= PreferencesChanged; });
+        session.Token.Register(() => { plugins.Dispose(); refreshTimer.Stop(); noticeTimer.Stop(); settings.PropertyChanged -= PreferencesChanged; });
     }
 
     private void InitializeLibrary(object sender, RoutedEventArgs e)
     {
         Loaded -= InitializeLibrary;
         Reload(false);
+        if (settings.EnabledPlugins.Length > 0) _ = plugins.Start();
+        if (settings.UpdateChannel != "off" && Updates.Published) CheckForUpdate();
         Watch();
     }
 
@@ -90,13 +102,8 @@ public partial class LibraryView : UserControl
                     {
                         if (type == "locks.changed")
                         {
-                            if (previewing && LayoutRoot.Children[^1] is PreviewOverlay overlay)
-                            {
-                                LayoutRoot.Children.Remove(overlay);
-                                previewing = false;
-                            }
-                            GridView.Show([], false);
-                            Reload(false);
+                            session.Api.Relock();
+                            ResetVisibility();
                         }
                         else refreshTimer.Start();
                     }, token);
@@ -134,6 +141,8 @@ public partial class LibraryView : UserControl
         Back.IsEnabled = browser.CanBack;
         Forward.IsEnabled = browser.CanForward;
         UpdateFilters();
+        EmptyTrash.Visibility = view.Trash && session.CanEdit ? Visibility.Visible : Visibility.Collapsed;
+        UnlockButton.Visibility = Visibility.Collapsed;
         if (!preserve)
         {
             totalSize = 0;
@@ -150,6 +159,19 @@ public partial class LibraryView : UserControl
             LibraryName.ToolTip = session.Local ? session.Root : "局域网素材库";
             Window.GetWindow(this).Title = $"hawk-win | {catalog.Library.Name}";
             BuildNavigation(catalog);
+            Editor.Catalog = catalog;
+            var libraryKey = session.Root ?? "peer:" + session.Peer?.PeerId;
+            if (!restoredView)
+            {
+                restoredView = true;
+                if (settings.LastViews.TryGetValue(libraryKey, out var last) && last != view && entries.Any(n => n.Target == last))
+                {
+                    browser.Go(last);
+                    Reload(false);
+                    return;
+                }
+            }
+            settings.RememberView(libraryKey, view);
             totalSize = data.TotalSize;
             var same = preserve && data.Items.SequenceEqual(GridView.Items);
             if (preserve && !forceInspect && Editor.HasChanges)
@@ -158,8 +180,15 @@ public partial class LibraryView : UserControl
                 return;
             }
             GridView.Show(data.Items, preserve);
+            if (follow is { } key)
+            {
+                follow = null;
+                var index = Array.FindIndex(data.Items, i => i.Key == key);
+                if (index >= 0 && !same) GridView.Select(index);
+            }
             if (same && (forceInspect || !Editor.HasChanges && !Editor.IsKeyboardFocusWithin)) InspectSelection();
-            EmptyLabel.Visibility = data.Items.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            UnlockButton.Visibility = browser.Locked == null ? Visibility.Collapsed : Visibility.Visible;
+            EmptyLabel.Visibility = data.Items.Length == 0 && browser.Locked == null ? Visibility.Visible : Visibility.Collapsed;
             EmptyLabel.Text = browser.Search != "" || HasFilters ? "没有匹配的素材" :
                 view.Trash ? "回收站为空" : session.CanImport ? "暂无素材，可将文件拖到这里导入" : "暂无素材";
         }
@@ -184,8 +213,11 @@ public partial class LibraryView : UserControl
 
     private void SearchKey(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape) { Search.Text = browser.Search; GridView.Focus(); }
+        if (searchHints.Handle(e)) return;
+        if (e.Key == Key.Escape) { Search.Text = browser.Search; GridView.Focus(); e.Handled = true; }
         if (e.Key != Key.Enter || !ConfirmDiscard()) return;
+        e.Handled = true;
+        browser.Ranked = null;
         browser.Search = Search.Text.Trim();
         GridView.Focus();
         Reload(false);
@@ -194,17 +226,18 @@ public partial class LibraryView : UserControl
     private void ClearSearch(object sender, RoutedEventArgs e)
     {
         if (!ConfirmDiscard()) return;
+        browser.Ranked = null;
         browser.Search = Search.Text = "";
         Reload(false);
     }
 
-    private bool HasFilters => browser.Star != null || browser.Color != null || browser.MinSide != null;
+    private bool HasFilters => browser.Star != null || browser.Color != null || browser.Size != null;
     private void UpdateFilters()
     {
         Filters.Visibility = filtersOpen || HasFilters ? Visibility.Visible : Visibility.Collapsed;
         Ratings.Foreground = (System.Windows.Media.Brush)FindResource(filtersOpen || HasFilters ? "Accent" : "Muted");
         RatingFilter.Content = browser.Star is int star ? $"评分  {star} 星  ▾" : "评分  ▾";
-        SizeFilter.Content = browser.MinSide is int side ? $"短边 ≥ {side}  ▾" : "尺寸  ▾";
+        SizeFilter.Content = browser.Size == null ? "尺寸  ▾" : browser.Size is { Min: int side, Max: null } ? $"短边 ≥ {side}  ▾" : "自定义尺寸  ▾";
         ColorFilter.Visibility = browser.Color == null ? Visibility.Collapsed : Visibility.Visible;
         ColorFilter.Content = $"{browser.Color}  ×";
     }
@@ -231,12 +264,13 @@ public partial class LibraryView : UserControl
 
     private void SelectSize(object sender, RoutedEventArgs e)
     {
-        ShowMenu(SizeFilter, new int?[] { null, 720, 1080, 1440, 2160 }.Select(side =>
+        ShowMenu(SizeFilter, new int?[] { null, 480, 720, 1080, 1440, 2160, 4320 }.Select(side =>
         {
-            var entry = new MenuItem { Header = side == null ? "所有尺寸" : $"短边 ≥ {side} px", IsChecked = browser.MinSide == side };
-            entry.Click += (_, _) => { if (ConfirmDiscard()) { browser.MinSide = side; Reload(false); } };
+            Dimensions? size = side == null ? null : new(side);
+            var entry = new MenuItem { Header = side == null ? "所有尺寸" : $"短边 ≥ {side} px", IsChecked = browser.Size == size };
+            entry.Click += (_, _) => { if (ConfirmDiscard()) { browser.Size = size; Reload(false); } };
             return entry;
-        }));
+        }).Append(Command("自定义短边、宽高范围…", CustomSize)));
     }
 
     private static void ShowMenu(Button owner, IEnumerable<MenuItem> options)
@@ -268,12 +302,30 @@ public partial class LibraryView : UserControl
                 entry.Click += (_, _) =>
                 {
                     if (!ConfirmDiscard()) return;
-                    settings.OrderBy = browser.OrderBy = key;
-                    settings.Ascending = browser.Ascending = asc;
-                    Reload(false);
+                    if (session.CanEdit && view.SortKey is { } scope) Write(async () =>
+                    {
+                        await session.Api.Put<System.Text.Json.JsonElement>("view/preference", new { scope, order_by = key, order = asc ? "asc" : "desc" }, session.Token);
+                        return "已记住当前分组排序";
+                    });
+                    else
+                    {
+                        settings.OrderBy = key;
+                        settings.Ascending = asc;
+                        browser.DefaultSort = new(key, asc ? "asc" : "desc");
+                        Reload(false);
+                    }
                 };
                 options.Add(entry);
             }
+        if (session.CanEdit && view.SortKey is { } scope && browser.Catalog?.Sorts.ContainsKey(scope) == true)
+            options.Add(Command("恢复继承排序", () =>
+            {
+                if (ConfirmDiscard()) Write(async () =>
+                {
+                    await session.Api.Delete("view/preference?scope=" + Uri.EscapeDataString(scope), session.Token);
+                    return "已恢复继承排序";
+                });
+            }));
         ShowMenu(Sort, options);
     }
 
@@ -300,12 +352,13 @@ public partial class LibraryView : UserControl
                 case Key.O: SwitchClick(sender, e); break;
                 case Key.I: PickFiles(sender, e); break;
                 case Key.S: Save(); break;
+                case Key.C when GridView.IsKeyboardFocusWithin && GridView.Selection is [var item]: CopyImage(item); break;
                 case Key.OemComma: ShowSettings(sender, e); break;
                 default: return;
             }
         }
         else if (e.Key == Key.F5) Reload(true);
-        else if (e.Key == Key.Delete && GridView.IsKeyboardFocusWithin && !view.Trash) Trash();
+        else if (e.Key is Key.Delete or Key.Back && GridView.IsKeyboardFocusWithin && !e.IsRepeat) Trash();
         else return;
         e.Handled = true;
     }
@@ -315,6 +368,11 @@ public partial class LibraryView : UserControl
         previewing = true;
         var preview = new PreviewOverlay(session, GridView.Items, index);
         if (settings.HidePreviewClose) preview.CloseButton.Visibility = Visibility.Collapsed;
+        preview.InTrash = view.Trash;
+        preview.AllowEdit = session.CanEdit;
+        preview.ExportRequested += Export;
+        preview.EditRequested += EditImage;
+        preview.TrashRequested += item => Trash([item]);
         Grid.SetColumnSpan(preview, 3);
         LayoutRoot.Children.Add(preview);
         preview.Dismissed += () =>
