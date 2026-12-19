@@ -139,7 +139,7 @@ func TestRunnerProbeRotationAndPosterArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := string(data)
-	for _, expected := range []string{"-ss\n1.000", "-i\n" + input, "-vf\nscale=", "2048", "-c:v\nlibwebp", "-update\n1"} {
+	for _, expected := range []string{"-ss\n1.000", "-i\n" + input, "-vf\nscale=", "1024", "-c:v\nlibwebp", "-update\n1"} {
 		if !strings.Contains(args, expected) {
 			t.Fatalf("poster args missing %q:\n%s", expected, args)
 		}

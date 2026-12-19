@@ -151,7 +151,7 @@ func (r *Runner) Poster(ctx context.Context, input, output string, seek time.Dur
 	_, stderr, err := r.run(ctx, r.Tools.FFmpeg,
 		"-nostdin", "-v", "error", "-ss", strconv.FormatFloat(seek.Seconds(), 'f', 3, 64),
 		"-i", input, "-frames:v", "1", "-an",
-		"-vf", "scale=w='if(gt(iw,ih),min(iw,2048),-2)':h='if(gt(iw,ih),-2,min(ih,2048))'",
+		"-vf", "scale=w='if(gt(iw,ih),min(iw,1024),-2)':h='if(gt(iw,ih),-2,min(ih,1024))'",
 		"-c:v", "libwebp", "-quality", "80",
 		"-update", "1", "-y", output)
 	if err != nil {

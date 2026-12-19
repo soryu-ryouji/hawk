@@ -1,6 +1,7 @@
 package library
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -81,56 +82,91 @@ func (l *Library) RunScan(opts scanOptions) error {
 		}
 		todo = append(todo, file)
 	}
-	results := l.hashFiles(todo)
 	dirty := make(map[string]*Item)
-	added := make([]string, 0)
-	updated := make([]string, 0)
+	pendingAdded := make([]string, 0)
+	pendingAddedSet := make(map[string]struct{})
+	appliedCount := 0
+	lastFlush := time.Time{}
 
-	for _, result := range results {
+	// 把已哈希完成的文件分批落盘并立即派发派生，不等整批大视频全部读完。
+	flush := func() error {
+		if len(dirty) == 0 {
+			return nil
+		}
+		ids := make([]string, 0, len(dirty))
+		batch := make([]*Item, 0, len(dirty))
+		for id, item := range dirty {
+			ids = append(ids, id)
+			batch = append(batch, item)
+		}
+		l.writeMu.Lock()
+		err := l.DB.SaveBatch(batch)
+		l.writeMu.Unlock()
+		if err != nil {
+			return fmt.Errorf("元数据批量写入失败: %w", err)
+		}
+		if len(pendingAdded) > 0 {
+			l.Bus.Publish(EventItemsAdded, map[string]any{"ids": pendingAdded})
+			for _, id := range pendingAdded {
+				l.enqueueDerive(id, false)
+			}
+		}
+		updated := make([]ItemDTO, 0, len(ids))
+		for _, id := range ids {
+			if _, wasAdded := pendingAddedSet[id]; wasAdded {
+				continue
+			}
+			if dto, ok := l.Index.GetDTO(id); ok {
+				updated = append(updated, dto)
+			}
+		}
+		for start := 0; start < len(updated); start += 1000 {
+			end := min(len(updated), start+1000)
+			l.Bus.Publish(EventItemsUpdated, map[string]any{"items": updated[start:end]})
+		}
+		dirty = make(map[string]*Item)
+		pendingAdded = nil
+		pendingAddedSet = make(map[string]struct{})
+		lastFlush = time.Now()
+		return nil
+	}
+
+	processed := 0
+	scanErr := l.hashFiles(todo, func(result scanResult) error {
+		processed++
+		if processed%100 == 0 || processed == len(todo) {
+			l.Startup.SetProgress("hash", processed, len(todo))
+		}
 		if result.Err != nil {
 			// 读取失败不摘除已有位置；下一轮扫描重试。
-			continue
+			return nil
 		}
 		info, err := os.Stat(result.File.Abs)
 		if err != nil || info.IsDir() || info.Size() != result.File.Size || UnixMillis(info.ModTime()) != result.File.Mtime {
 			// 哈希期间文件已被改写/移动：旧结果不得覆盖 watcher 已应用的新状态。
-			continue
+			return nil
 		}
 		l.writeMu.Lock()
 		created, changed, id := l.applyFileLocked(result.File, result.Hash)
-		switch {
-		case created:
-			added = append(added, id)
+		if created || changed {
 			dirty[id] = l.itemCloneLocked(id)
-		case changed:
-			updated = append(updated, id)
-			dirty[id] = l.itemCloneLocked(id)
+			appliedCount++
+		}
+		if created {
+			pendingAdded = append(pendingAdded, id)
+			pendingAddedSet[id] = struct{}{}
 		}
 		l.writeMu.Unlock()
+		if len(dirty) >= 64 || time.Since(lastFlush) >= 100*time.Millisecond {
+			return flush()
+		}
+		return nil
+	})
+	if scanErr != nil {
+		return scanErr
 	}
-
-	l.Startup.SetProgress("apply", 0, 0)
-	l.PublishTaskProgress("index", "apply", 0, 0)
-	if len(dirty) > 0 {
-		l.writeMu.Lock()
-		ids := make([]string, 0, len(dirty))
-		for id := range dirty {
-			ids = append(ids, id)
-		}
-		for start := 0; start < len(ids); start += 500 {
-			end := min(len(ids), start+500)
-			batch := make([]*Item, 0, end-start)
-			for _, id := range ids[start:end] {
-				if item, ok := dirty[id]; ok && item != nil {
-					batch = append(batch, item)
-				}
-			}
-			if err := l.DB.SaveBatch(batch); err != nil {
-				l.writeMu.Unlock()
-				return fmt.Errorf("元数据批量写入失败: %w", err)
-			}
-		}
-		l.writeMu.Unlock()
+	if err := flush(); err != nil {
+		return err
 	}
 
 	if !walkIncomplete && generation == l.locationGeneration.Load() {
@@ -158,31 +194,13 @@ func (l *Library) RunScan(opts scanOptions) error {
 		l.writeMu.Unlock()
 	}
 
-	if len(added) > 0 {
-		l.Bus.Publish(EventItemsAdded, map[string]any{"ids": added})
-		for _, id := range added {
-			l.enqueueDerive(id, false)
-		}
-	}
-	for start := 0; start < len(updated); start += 1000 {
-		end := min(len(updated), start+1000)
-		items := make([]ItemDTO, 0, end-start)
-		for _, id := range updated[start:end] {
-			if dto, ok := l.Index.GetDTO(id); ok {
-				items = append(items, dto)
-			}
-		}
-		if len(items) > 0 {
-			l.Bus.Publish(EventItemsUpdated, map[string]any{"items": items})
-		}
-	}
 	l.PublishFolderChanged()
 
 	stats := ScanStats{
 		StartedUnixMS: startedMS,
 		DurationMS:    UnixMillis(time.Now()) - startedMS,
 		Files:         len(files),
-		Applied:       len(dirty),
+		Applied:       appliedCount,
 	}
 	l.statsMu.Lock()
 	l.lastScan = &stats
@@ -265,46 +283,55 @@ func (l *Library) collectFiles(scope string) ([]scanFile, bool) {
 	return files, incomplete
 }
 
-func (l *Library) hashFiles(files []scanFile) []scanResult {
+func (l *Library) hashFiles(files []scanFile, consume func(scanResult) error) error {
 	if len(files) == 0 {
 		return nil
 	}
 	workers := l.scanWorkers()
 	jobs := make(chan scanFile)
-	results := make(chan scanResult, len(files))
+	results := make(chan scanResult)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	var wg sync.WaitGroup
-	total := len(files)
-	processed := 0
-	var progressMu sync.Mutex
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for file := range jobs {
 				hash, err := HashFile(file.Abs)
-				results <- scanResult{File: file, Hash: hash, Err: err}
-				progressMu.Lock()
-				processed++
-				if processed%100 == 0 || processed == total {
-					l.Startup.SetProgress("hash", processed, total)
+				select {
+				case results <- scanResult{File: file, Hash: hash, Err: err}:
+				case <-ctx.Done():
+					return
 				}
-				progressMu.Unlock()
 			}
 		}()
 	}
 	go func() {
+		defer close(jobs)
 		for _, file := range files {
-			jobs <- file
+			select {
+			case jobs <- file:
+			case <-ctx.Done():
+				return
+			}
 		}
-		close(jobs)
+	}()
+	go func() {
 		wg.Wait()
 		close(results)
 	}()
-	out := make([]scanResult, 0, len(files))
+	var consumeErr error
 	for result := range results {
-		out = append(out, result)
+		if consumeErr != nil {
+			continue
+		}
+		if err := consume(result); err != nil {
+			consumeErr = err
+			cancel()
+		}
 	}
-	return out
+	return consumeErr
 }
 
 // applyFileLocked 把一条文件结果应用到索引。调用方必须持有 writeMu。

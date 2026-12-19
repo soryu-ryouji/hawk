@@ -11,25 +11,28 @@ import (
 )
 
 func (l *Library) startVideoDeriveWorker() {
-	l.deriveWG.Add(1)
-	go func() {
-		defer l.deriveWG.Done()
-		for {
-			select {
-			case <-l.deriveStop:
-				return
-			case job := <-l.videoDeriveCh:
-				l.videoDeriveActive.Add(1)
-				l.PublishTaskProgress("thumbnail", "", 0, 0)
-				l.runVideoDerive(job)
-				l.videoDeriveActive.Add(-1)
-				l.videoInflightMu.Lock()
-				delete(l.videoInflight, job.Hash)
-				l.videoInflightMu.Unlock()
-				l.PublishTaskProgress("thumbnail", "", 0, 0)
+	workers := min(l.scanWorkers(), 4)
+	for range workers {
+		l.deriveWG.Add(1)
+		go func() {
+			defer l.deriveWG.Done()
+			for {
+				select {
+				case <-l.deriveStop:
+					return
+				case job := <-l.videoDeriveCh:
+					l.videoDeriveActive.Add(1)
+					l.PublishTaskProgress("thumbnail", "", 0, 0)
+					l.runVideoDerive(job)
+					l.videoDeriveActive.Add(-1)
+					l.videoInflightMu.Lock()
+					delete(l.videoInflight, job.Hash)
+					l.videoInflightMu.Unlock()
+					l.PublishTaskProgress("thumbnail", "", 0, 0)
+				}
 			}
-		}
-	}()
+		}()
+	}
 }
 
 func (l *Library) enqueueVideoDerive(hash string, force bool) {
@@ -41,7 +44,8 @@ func (l *Library) enqueueVideoDerive(hash string, force bool) {
 		return
 	}
 	l.videoInflightMu.Lock()
-	if _, exists := l.videoInflight[hash]; exists && !force {
+	// 同一 hash 只能有一个任务写海报临时文件；并发后的强制刷新也必须去重。
+	if _, exists := l.videoInflight[hash]; exists {
 		l.videoInflightMu.Unlock()
 		return
 	}

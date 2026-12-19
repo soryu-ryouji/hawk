@@ -92,7 +92,7 @@
 | 字段 | 类型 | 说明 |
 | ---- | ---- | ---- |
 | status | string | `starting` / `ready` / `error` |
-| phase | string | 仅 starting 时存在：`scan`（遍历清单，total 恒 0）/ `hash`（并行算哈希）/ `apply`（应用索引）/ `sync`（元数据对账，初始扫描前，total 恒 0） |
+| phase | string | 仅 starting 时存在：`scan`（遍历清单，total 恒 0）/ `hash`（并行算哈希并逐批入库、派发派生）/ `sync`（元数据对账，初始扫描前，total 恒 0） |
 | processed / total | number | 仅 starting 时存在；`total=0` 表示该阶段总量未知（客户端宜显示不定态进度） |
 | message | string | 仅 error 时存在：失败原因 |
 
@@ -911,7 +911,7 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 | id | string | 是 | item 内容哈希 |
 | size | number | 否 | `512`（网格）或 `1024`（检查器/预览），缺省 `1024`；其他值返回 400 |
 
-图片缩略图和视频海报统一为固定 512/1024 两档 WebP 缓存（等比缩入边长内，不放大）。图片由单次解码生成；视频由独立单并发队列执行 FFprobe 和 FFmpeg 抽帧，再复用相同 WebP、宽高与调色板逻辑。视频海报缓存帧最长边为 2048，原视频不被修改。
+图片缩略图和视频海报统一为固定 512/1024 两档 WebP 缓存（等比缩入边长内，不放大）。图片由单次解码生成；视频由独立并行队列执行 FFprobe 和 FFmpeg 抽帧，再复用相同 WebP、宽高与调色板逻辑。视频海报缓存帧最长边为 1024，与预览档相同，避免重复编码大尺寸中间帧，原视频不被修改。
 
 - **命中请求尺寸** → 200，返回对应 `image/webp`，带 `Cache-Control: public, max-age=31536000, immutable`
 - **支持的素材未命中** → 后台入队生成全部缺失档并返回 404；完成后经 `item.updated` 通知客户端重建 `<img>` 重试
@@ -1142,7 +1142,7 @@ Server-Sent Events 订阅素材库变更，前端据此增量刷新界面。浏�
 { "task": "index", "pending": 12, "active": 1, "phase": "hash", "processed": 1800, "total": 4200 }
 ```
 
-`phase` 为 `scan`（遍历，`total=0` 表示总量未知，客户端宜显示不定态）/ `hash` / `apply`；非扫描期间三个字段省略。SSE 断开的客户端可轮询 `GET /api/v1/app/status` 获取同一快照。
+`phase` 为 `scan`（遍历，`total=0` 表示总量未知，客户端宜显示不定态）/ `hash`；非扫描期间三个字段省略。SSE 断开的客户端可轮询 `GET /api/v1/app/status` 获取同一快照。
 
 ### 时序与可靠性语义
 
