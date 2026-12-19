@@ -98,12 +98,13 @@ afterEach(() => {
 });
 
 describe('局域网预览', () => {
-  it('Electron 预览顶部保留窗口拖动区，位于媒体与手势层之上', () => {
+  it('Electron 预览顶部保留窗口拖动区，位于内容之后、关闭按钮之前', () => {
     const { wrapper } = mountPreview();
     const overlay = document.body.querySelector('.overlay');
-    const dragRegion = overlay?.firstElementChild;
+    const dragRegion = overlay?.lastElementChild?.previousElementSibling;
     expect(dragRegion?.classList.contains('preview-drag-region')).toBe(true);
     expect(dragRegion?.getAttribute('aria-hidden')).toBe('true');
+    expect(overlay?.lastElementChild?.classList.contains('close')).toBe(true);
     wrapper.unmount();
   });
 

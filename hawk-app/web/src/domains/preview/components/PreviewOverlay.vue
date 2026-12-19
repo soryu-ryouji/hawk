@@ -236,8 +236,6 @@ function pointInImage(px: number, py: number): boolean {
       @wheel.prevent="currentKind === 'image' && onWheel($event)"
       @contextmenu.prevent="onMenu"
     >
-      <!-- 预览盖住整窗时仍保留与标题栏等高的窗口拖动区；按钮在其后单独 no-drag。 -->
-      <div v-if="hasShell" class="preview-drag-region" aria-hidden="true" @dblclick="toggleMaximized"></div>
       <!--
         手势层：全屏固定、两种缩放模式共用，承接全部 pointer 手势（单指拖拽/滑动/下拉、双指捏合、点击、双击复位）。
         平移图与 carousel 轨道只是其下 pointer-events:none 的视觉层——v-if 模式切换不打断进行中的手势。
@@ -299,6 +297,8 @@ function pointInImage(px: number, py: number): boolean {
         <button class="page-btn" :disabled="!slots[2]" title="下一个 (→)" @click.stop="emit('navigate', 1)"><Icon name="chevronRight" :size="17" /></button>
         <button v-if="scale > 1" class="reset" title="恢复适应窗口" @click="gestures.reset">{{ Math.round(scale * 100) }}%</button>
       </div>
+      <!-- Chromium 按文档顺序叠加 app-region：拖动区必须在所有内容之后、关闭按钮之前。 -->
+      <div v-if="hasShell" class="preview-drag-region" aria-hidden="true" @dblclick="toggleMaximized"></div>
       <button v-if="showClose" class="close" title="关闭 (Esc)" @click="emit('close')"><Icon name="close" :size="20" /></button>
     </div>
   </Teleport>
