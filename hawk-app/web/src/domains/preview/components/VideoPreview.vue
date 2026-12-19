@@ -18,6 +18,8 @@ const volume = ref(1);
 const muted = ref(false);
 const fullscreen = ref(false);
 const loop = ref(loadText(STORAGE_KEYS.videoLoop) === '1');
+const controlsVisible = ref(true);
+const CONTROLS_HIDE_DELAY = 2500;
 const source = computed(() => api.fileUrl(props.id, props.path));
 const poster = computed(() => api.thumbnailUrl(props.id, 1024));
 const timeText = computed(() => `${formatDuration(currentMs.value)} / ${formatDuration(durationMs.value)}`);
@@ -28,6 +30,44 @@ const volumeStyle = computed(() => ({ '--video-fill': `${(muted.value ? 0 : volu
 let released = false;
 let mutedByPolicy = false;
 let lastVolume = 1;
+let controlsHovered = false;
+let hideTimer: ReturnType<typeof setTimeout> | undefined;
+
+function clearHideTimer() {
+  if (hideTimer !== undefined) {
+    clearTimeout(hideTimer);
+    hideTimer = undefined;
+  }
+}
+
+function showControls() {
+  controlsVisible.value = true;
+}
+
+function scheduleControlsHide() {
+  clearHideTimer();
+  if (!playing.value || controlsHovered) return;
+  hideTimer = setTimeout(() => {
+    hideTimer = undefined;
+    if (playing.value && !controlsHovered) controlsVisible.value = false;
+  }, CONTROLS_HIDE_DELAY);
+}
+
+function onActivity() {
+  showControls();
+  scheduleControlsHide();
+}
+
+function onControlsEnter() {
+  controlsHovered = true;
+  clearHideTimer();
+  showControls();
+}
+
+function onControlsLeave() {
+  controlsHovered = false;
+  scheduleControlsHide();
+}
 
 function syncTime() {
   const el = video.value;
@@ -47,6 +87,8 @@ function syncVolume() {
 function release() {
   released = true;
   playing.value = false;
+  clearHideTimer();
+  showControls();
   const el = video.value;
   if (!el) return;
   el.pause();
@@ -73,6 +115,8 @@ function onVisibilityChange() {
   if (document.visibilityState !== 'hidden') return;
   video.value?.pause();
   playing.value = false;
+  clearHideTimer();
+  showControls();
 }
 
 function onLoadedMetadata() {
@@ -91,18 +135,34 @@ function onTimeUpdate() {
 
 function onPlay() {
   playing.value = true;
+  scheduleControlsHide();
+}
+
+function onWaiting() {
+  clearHideTimer();
+  showControls();
+}
+
+function onPlaying() {
+  playing.value = true;
+  scheduleControlsHide();
 }
 
 function onPause() {
   playing.value = false;
+  clearHideTimer();
+  showControls();
 }
 
 function onEnded() {
   if (video.value?.loop) {
     playing.value = true;
+    scheduleControlsHide();
     return;
   }
   playing.value = false;
+  clearHideTimer();
+  showControls();
 }
 
 function toggleLoop() {
@@ -156,7 +216,9 @@ function toggleMute() {
 
 async function onKeyDown(event: KeyboardEvent) {
   const el = video.value;
-  if (!el || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (!el) return;
+  onActivity();
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
   if (event.target instanceof HTMLInputElement) return;
   if (event.key === 'Escape' && document.fullscreenElement === root.value) {
     event.preventDefault();
@@ -186,6 +248,7 @@ async function startPlayback() {
   try {
     await el.play();
     playing.value = true;
+    scheduleControlsHide();
   } catch (error) {
     if (released) return;
     const name = (error as DOMException | undefined)?.name;
@@ -198,6 +261,7 @@ async function startPlayback() {
       try {
         await el.play();
         playing.value = true;
+        scheduleControlsHide();
       } catch {
         playing.value = false;
       }
@@ -217,12 +281,15 @@ async function togglePlayback() {
     try {
       await el.play();
       playing.value = true;
+      scheduleControlsHide();
     } catch {
       playing.value = false;
     }
   } else {
     el.pause();
     playing.value = false;
+    clearHideTimer();
+    showControls();
   }
 }
 
@@ -255,6 +322,7 @@ async function exitFullscreen() {
 
 function onFullscreenChange() {
   fullscreen.value = document.fullscreenElement === root.value;
+  onActivity();
 }
 
 const stopConnectionLost = shell.onConnectionLost(onDisconnect);
@@ -268,6 +336,7 @@ onMounted(() => {
   void startPlayback();
 });
 onBeforeUnmount(() => {
+  clearHideTimer();
   document.removeEventListener('visibilitychange', onVisibilityChange);
   document.removeEventListener('fullscreenchange', onFullscreenChange);
   stopConnectionLost();
@@ -277,7 +346,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="root" class="track-img track-video video-shell" @keydown="onKeyDown">
+  <div ref="root" class="track-img track-video video-shell" @pointermove="onActivity" @pointerdown="onActivity" @keydown="onKeyDown">
     <video
       ref="video"
       class="video-player"
@@ -294,12 +363,21 @@ onBeforeUnmount(() => {
       @timeupdate="onTimeUpdate"
       @seeked="onTimeUpdate"
       @play="onPlay"
+      @playing="onPlaying"
+      @waiting="onWaiting"
       @pause="onPause"
       @ended="onEnded"
       @volumechange="syncVolume"
       @error="onMediaError"
     />
-    <div class="video-controls" role="group" aria-label="视频控制">
+    <div
+      class="video-controls"
+      :class="{ 'controls-hidden': !controlsVisible }"
+      role="group"
+      aria-label="视频控制"
+      @pointerenter="onControlsEnter"
+      @pointerleave="onControlsLeave"
+    >
       <button class="video-btn" type="button" :title="playing ? '暂停' : '播放'" :aria-label="playing ? '暂停' : '播放'" @click="togglePlayback">
         <Icon :name="playing ? 'pause' : 'play'" :size="18" />
       </button>
@@ -388,7 +466,7 @@ onBeforeUnmount(() => {
 
 .video-controls {
   position: absolute;
-  bottom: 64px;
+  bottom: 16px;
   left: 50%;
   z-index: 3;
   display: flex;
@@ -403,8 +481,14 @@ onBeforeUnmount(() => {
   backdrop-filter: blur(10px);
   color: #eee;
   transform: translateX(-50%);
+  transition: opacity 0.18s ease;
   -webkit-app-region: no-drag;
   user-select: none;
+}
+
+.video-controls.controls-hidden {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .video-btn {
@@ -509,7 +593,7 @@ onBeforeUnmount(() => {
 
 @media (max-width: 560px) {
   .video-controls {
-    bottom: 58px;
+    bottom: 12px;
     gap: 4px;
     padding: 6px 8px;
   }

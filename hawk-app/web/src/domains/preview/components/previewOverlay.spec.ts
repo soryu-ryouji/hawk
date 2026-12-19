@@ -98,6 +98,17 @@ afterEach(() => {
 });
 
 describe('局域网预览', () => {
+  it('底部导航使用独立预留区域，不覆盖媒体与手势层', () => {
+    const { wrapper } = mountPreview();
+    const overlay = document.body.querySelector<HTMLElement>('.overlay');
+    const pager = document.body.querySelector('.pager');
+    expect(overlay?.style.getPropertyValue('--preview-footer-height')).toBe('56px');
+    expect(pager?.parentElement).toBe(overlay);
+    expect(pager?.closest('.swipe-track')).toBeNull();
+    expect(document.body.querySelector('.gesture')?.parentElement).toBe(overlay);
+    wrapper.unmount();
+  });
+
   it('Electron 预览顶部保留窗口拖动区，位于内容之后、关闭按钮之前', () => {
     const { wrapper } = mountPreview();
     const overlay = document.body.querySelector('.overlay');

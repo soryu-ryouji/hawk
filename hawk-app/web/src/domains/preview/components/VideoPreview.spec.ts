@@ -219,4 +219,41 @@ describe('视频播放生命周期', () => {
     expect(localStorage.getItem(STORAGE_KEYS.videoLoop)).toBe('0');
     second.unmount();
   });
+
+  it('播放中无操作自动隐藏控制栏，活动、悬停和暂停会恢复', async () => {
+    vi.useFakeTimers();
+    try {
+      const wrapper = mountVideo();
+      await vi.advanceTimersByTimeAsync(0);
+      const controls = () => wrapper.get('.video-controls');
+      expect(controls().classes()).not.toContain('controls-hidden');
+
+      await vi.advanceTimersByTimeAsync(2499);
+      await wrapper.vm.$nextTick();
+      expect(controls().classes()).not.toContain('controls-hidden');
+      await vi.advanceTimersByTimeAsync(1);
+      await wrapper.vm.$nextTick();
+      expect(controls().classes()).toContain('controls-hidden');
+
+      await wrapper.get('.video-shell').trigger('pointermove');
+      expect(controls().classes()).not.toContain('controls-hidden');
+      await controls().trigger('pointerenter');
+      await vi.advanceTimersByTimeAsync(10_000);
+      await wrapper.vm.$nextTick();
+      expect(controls().classes()).not.toContain('controls-hidden');
+
+      await controls().trigger('pointerleave');
+      await vi.advanceTimersByTimeAsync(2500);
+      await wrapper.vm.$nextTick();
+      expect(controls().classes()).toContain('controls-hidden');
+      await wrapper.get('video').trigger('pause');
+      expect(controls().classes()).not.toContain('controls-hidden');
+      await vi.advanceTimersByTimeAsync(10_000);
+      await wrapper.vm.$nextTick();
+      expect(controls().classes()).not.toContain('controls-hidden');
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

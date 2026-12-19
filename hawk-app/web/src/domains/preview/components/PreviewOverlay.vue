@@ -25,6 +25,7 @@ const preview = usePreviewStore();
 const menu = useContextMenu();
 const { narrow, touch } = useLayout();
 const { isLan } = useConnectionLabel();
+const PREVIEW_FOOTER_HEIGHT = 56;
 
 // 始终按目标 key 显示原文件，避免慢网络下旧详情与新序号错位。
 const loading = ref(true);
@@ -183,11 +184,15 @@ const trackStyle = computed(() => ({
 
 // 下拉跟手时背景随位移渐亮（松手回弹/滑出后恢复默认遮罩）
 const overlayStyle = computed(() => {
+  const style: Record<string, string> = {
+    '--preview-footer-height': narrow.value ? '0px' : `${PREVIEW_FOOTER_HEIGHT}px`,
+  };
   if (!pullActive.value && !pullAnim.value) {
-    return {};
+    return style;
   }
   const dim = Math.max(0, 1 - pullY.value / 420);
-  return { background: `rgba(12, 12, 14, ${(0.96 * dim).toFixed(3)})` };
+  style.background = `rgba(12, 12, 14, ${(0.96 * dim).toFixed(3)})`;
+  return style;
 });
 
 watch(current, () => {
@@ -208,7 +213,7 @@ watch(
   { flush: 'post' },
 );
 
-/** 平移模式图像显示区域命中测试：基准 90vw/90vh object-fit: contain，transform 以元素中心为原点 */
+/** 平移模式图像显示区域命中测试：媒体区扣除底部导航，图片在其中按 CSS contain 基准显示。 */
 function pointInImage(px: number, py: number): boolean {
   const dimensions = props.item ?? store.skeleton[preview.previewIndex];
   const iw = Number(dimensions?.width);
@@ -216,12 +221,14 @@ function pointInImage(px: number, py: number): boolean {
   if (!iw || !ih) {
     return true;
   }
-  const ratio = narrow.value ? 1 : 0.9;
-  const fit = Math.min((window.innerWidth * ratio) / iw, (window.innerHeight * ratio) / ih);
+  const stageHeight = window.innerHeight - (narrow.value ? 0 : PREVIEW_FOOTER_HEIGHT);
+  const maxWidth = window.innerWidth * (narrow.value ? 1 : 0.9);
+  const maxHeight = narrow.value ? stageHeight : stageHeight - window.innerHeight * 0.1;
+  const fit = Math.min(maxWidth / iw, maxHeight / ih);
   const w = iw * fit * scale.value;
   const h = ih * fit * scale.value;
   const cx = window.innerWidth / 2 + tx.value;
-  const cy = window.innerHeight / 2 + ty.value;
+  const cy = stageHeight / 2 + ty.value;
   return Math.abs(px - cx) <= w / 2 && Math.abs(py - cy) <= h / 2;
 }
 </script>
@@ -328,18 +335,18 @@ function pointInImage(px: number, py: number): boolean {
   user-select: none;
 }
 
-/* carousel：.swipe-track 只是视觉层（全屏定位承载轨道），手势统一落在 .gesture 上 */
+/* carousel：媒体区扣除底部导航高度，轨道和手势只覆盖媒体区，翻页条不压住内容。 */
 .swipe-track {
   position: absolute;
-  inset: 0;
+  inset: 0 0 var(--preview-footer-height);
   pointer-events: none;
 }
 
-/* 手势层：固定全屏承接 pointer 事件（命中测试与 pointer capture 始终有效）；
+/* 手势层：覆盖媒体区承接 pointer 事件（命中测试与 pointer capture 始终有效）；
    位移由视觉层承载（transform 会改变元素命中区域，不能放在手势层上） */
 .gesture {
   position: absolute;
-  inset: 0;
+  inset: 0 0 var(--preview-footer-height);
   /* 触屏手势由 pointer 事件接管（滑动切换/捏合/拖拽平移），禁止浏览器默认触摸行为 */
   touch-action: none;
   cursor: grab;
@@ -370,7 +377,6 @@ function pointInImage(px: number, py: number): boolean {
 }
 
 .track-video {
-  padding-bottom: 72px;
   background: #000;
   pointer-events: auto;
   touch-action: auto;
@@ -406,7 +412,7 @@ function pointInImage(px: number, py: number): boolean {
 .load-status {
   animation: show-progress 0.12s 0.25s both;
   position: absolute;
-  bottom: 62px;
+  bottom: calc(var(--preview-footer-height) + 20px);
   left: 50%;
   transform: translateX(-50%);
   padding: 6px 10px;
