@@ -24,6 +24,7 @@ public partial class LibraryView : UserControl
     private DialogHost? modal;
     private bool filtersOpen, restoredView;
     private readonly HashSet<Scope> collapsed;
+    private readonly HashSet<string> collapsedFolders;
     private List<NavRow> entries = [];
     private string[] folders = [];
     internal event Action? SwitchLibrary;
@@ -36,6 +37,7 @@ public partial class LibraryView : UserControl
         plugins = new(current, preferences, Preferences.DirectoryPath);
         browser = new(current) { DefaultSort = new(preferences.OrderBy, preferences.Ascending ? "asc" : "desc") };
         collapsed = [.. preferences.Collapsed];
+        collapsedFolders = [.. preferences.CollapsedFolders];
         settings = preferences;
         InitializeComponent();
         GridView.Session = session;

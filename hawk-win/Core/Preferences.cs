@@ -50,6 +50,7 @@ internal sealed class Preferences : INotifyPropertyChanged
     public bool HidePreviewClose { get; set => Set(ref field, value); }
     public CloseAction CloseAction { get; set => Set(ref field, value); } = CloseAction.Tray;
     public Scope[] Collapsed { get; set => Set(ref field, value ?? []); } = [];
+    public string[] CollapsedFolders { get; set => Set(ref field, value ?? []); } = [];
     public string OrderBy { get; set => Set(ref field, value is "size" or "star" or "name" ? value : "modification_time"); } = "modification_time";
     public bool Ascending { get; set => Set(ref field, value); }
 

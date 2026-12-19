@@ -1,4 +1,4 @@
-<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:sys="clr-namespace:System;assembly=System.Runtime">
     <!-- 与 hawk-app/web/src/app/styles.css、shared/ui/Icon.vue 的 24 × 24 描边路径对应。 -->
     <SolidColorBrush x:Key="Surface" Color="#1E1E1E"/>
     <SolidColorBrush x:Key="Panel" Color="#252526"/>
@@ -150,7 +150,21 @@
             </Setter.Value>
         </Setter>
     </Style>
+    <ControlTemplate x:Key="ScrollThumb" TargetType="Thumb">
+        <Border x:Name="Grip" Background="{StaticResource Line}" CornerRadius="4"/>
+        <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Grip" Property="Background" Value="#4A4A4F"/>
+            </Trigger>
+            <Trigger Property="IsDragging" Value="True">
+                <Setter TargetName="Grip" Property="Background" Value="#4A4A4F"/>
+            </Trigger>
+        </ControlTemplate.Triggers>
+    </ControlTemplate>
     <Style TargetType="ScrollBar">
+        <!-- WPF 主题给滚动条设置了 16.8 DIP 的最小宽高，会盖过 Width/Height=8 的轨道尺寸。 -->
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="MinHeight" Value="0"/>
         <Style.Triggers>
             <Trigger Property="Orientation" Value="Vertical">
                 <Setter Property="Width" Value="8"/>
@@ -158,22 +172,34 @@
                     <Setter.Value>
                         <ControlTemplate TargetType="ScrollBar">
                             <Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="Vertical">
+                                <!-- Track 按此系统资源的一半计算滑块最短长度；不覆盖时主题默认只给 8 DIP，Thumb 会被裁成方形。 -->
+                                <Track.Resources>
+                                    <sys:Double x:Key="{x:Static SystemParameters.VerticalScrollBarButtonHeightKey}">32</sys:Double>
+                                </Track.Resources>
                                 <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0"/></Track.DecreaseRepeatButton>
                                 <Track.Thumb>
-                                    <Thumb MinHeight="16">
-                                        <Thumb.Template>
-                                            <ControlTemplate TargetType="Thumb">
-                                                <Border x:Name="Grip" Background="{StaticResource Line}" CornerRadius="4"/>
-                                                <ControlTemplate.Triggers>
-                                                    <Trigger Property="IsMouseOver" Value="True">
-                                                        <Setter TargetName="Grip" Property="Background" Value="#4A4A4F"/>
-                                                    </Trigger>
-                                                </ControlTemplate.Triggers>
-                                            </ControlTemplate>
-                                        </Thumb.Template>
-                                    </Thumb>
+                                    <Thumb MinHeight="16" Template="{StaticResource ScrollThumb}"/>
                                 </Track.Thumb>
                                 <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0"/></Track.IncreaseRepeatButton>
+                            </Track>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Trigger>
+            <Trigger Property="Orientation" Value="Horizontal">
+                <Setter Property="Height" Value="8"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ScrollBar">
+                            <Track x:Name="PART_Track" Orientation="Horizontal">
+                                <Track.Resources>
+                                    <sys:Double x:Key="{x:Static SystemParameters.HorizontalScrollBarButtonWidthKey}">32</sys:Double>
+                                </Track.Resources>
+                                <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageLeftCommand" Opacity="0"/></Track.DecreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb MinWidth="16" Template="{StaticResource ScrollThumb}"/>
+                                </Track.Thumb>
+                                <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageRightCommand" Opacity="0"/></Track.IncreaseRepeatButton>
                             </Track>
                         </ControlTemplate>
                     </Setter.Value>

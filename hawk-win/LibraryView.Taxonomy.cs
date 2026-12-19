@@ -19,7 +19,8 @@ public partial class LibraryView
             if (scope == Scope.Folder)
             {
                 await session.Api.Post<Folder>("folder/create", new { name, parent_path = parent }, session.Token);
-                folded.Remove(parent);
+                if (collapsedFolders.Remove(parent))
+                    settings.CollapsedFolders = [.. collapsedFolders.Order(StringComparer.Ordinal)];
             }
             else await session.Api.Post(scope == Scope.Tag ? "tag/create" : "category/create", new { name }, session.Token);
             if (collapsed.Remove(scope)) settings.Collapsed = [.. collapsed];

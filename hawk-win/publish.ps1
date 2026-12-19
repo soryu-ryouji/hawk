@@ -8,6 +8,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $package = if ($Lite) { 'hawk-win-x64-lite' } else { 'hawk-win-x64' }
 $selfContained = if ($Lite) { 'false' } else { 'true' }
+# Go 模块下载默认走国内镜像（用户已设置 GOPROXY 时尊重用户配置）
+if (-not $env:GOPROXY) { $env:GOPROXY = 'https://goproxy.cn,direct' }
+
 $stage = Join-Path $PSScriptRoot "bin/publish/$package"
 dotnet publish $PSScriptRoot -c Release -r win-x64 --self-contained $selfContained `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
