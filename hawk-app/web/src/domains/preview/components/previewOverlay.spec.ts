@@ -13,6 +13,10 @@ vi.mock('@/shared/composables/useLayout', async () => {
   const { ref } = await import('vue');
   return { useLayout: () => ({ narrow: ref(false), touch: ref(false) }) };
 });
+vi.mock('@/shared/lib/platform', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/shared/lib/platform')>();
+  return { ...actual, hasShell: true };
+});
 
 import PreviewOverlay from './PreviewOverlay.vue';
 import { useLibraryStore } from '@/domains/library';
@@ -94,6 +98,15 @@ afterEach(() => {
 });
 
 describe('局域网预览', () => {
+  it('Electron 预览顶部保留窗口拖动区，位于媒体与手势层之上', () => {
+    const { wrapper } = mountPreview();
+    const overlay = document.body.querySelector('.overlay');
+    const dragRegion = overlay?.firstElementChild;
+    expect(dragRegion?.classList.contains('preview-drag-region')).toBe(true);
+    expect(dragRegion?.getAttribute('aria-hidden')).toBe('true');
+    wrapper.unmount();
+  });
+
   it('切换缩放复用原图，加载完毕后撤去状态提示', async () => {
     const { wrapper, current } = mountPreview();
 
