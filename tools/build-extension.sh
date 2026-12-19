@@ -25,7 +25,8 @@ for tool in node npm; do
 done
 
 cd "$EXT_DIR"
-[ -d node_modules ] || npm install
+# 每次构建都跑 npm install，避免锁文件更新后 node_modules 停在旧树（幂等，依赖已同步时几秒返回）
+npm install
 npm run build
 npm run build:firefox
 

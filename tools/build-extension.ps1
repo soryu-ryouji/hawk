@@ -34,8 +34,10 @@ foreach ($tool in @('node', 'npm')) {
 
 Push-Location $ExtDir
 try {
-    if (-not (Test-Path 'node_modules')) {
-        npm install
+    # 每次构建都跑 npm install，避免锁文件更新后 node_modules 停在旧树（幂等，依赖已同步时几秒返回）
+    npm install
+    if ($LASTEXITCODE -ne 0) {
+        throw "npm install 失败（exit $LASTEXITCODE）"
     }
     npm run build
     npm run build:firefox

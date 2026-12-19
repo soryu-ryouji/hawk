@@ -44,11 +44,11 @@ if (-not $env:ELECTRON_BUILDER_BINARIES_MIRROR) { $env:ELECTRON_BUILDER_BINARIES
 
 Push-Location $AppDir
 try {
-    if (-not (Test-Path 'node_modules')) {
-        npm install
-        if ($LASTEXITCODE -ne 0) {
-            throw "npm install 失败（exit $LASTEXITCODE）"
-        }
+    # 每次构建都跑 npm install：锁文件更新后 node_modules 会停在旧树，只在目录缺失时安装会漏掉新增依赖。
+    # npm install 幂等，依赖已同步时几秒返回，不重复下载已安装的包。
+    npm install
+    if ($LASTEXITCODE -ne 0) {
+        throw "npm install 失败（exit $LASTEXITCODE）"
     }
     if ($Unpacked) {
         npm run pack:dir # install 只需要未打包目录，跳过 zip 压缩
