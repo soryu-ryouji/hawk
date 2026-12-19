@@ -234,7 +234,11 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     }
   }
 
+  /** 计数请求版本：并发刷新时旧响应不得覆盖后发出的新计数 */
+  let taxonomyRequestVersion = 0;
+
   async function refreshTaxonomy() {
+    const version = ++taxonomyRequestVersion;
     try {
       const excludes = excludeParams();
       const [categoryList, tags, trash, all, root, uncategorized, untagged] = await Promise.all([
@@ -246,6 +250,9 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
         api.itemList({ without_categories: true, ...excludes, limit: 1 }),
         api.itemList({ without_tags: true, ...excludes, limit: 1 }),
       ]);
+      if (version !== taxonomyRequestVersion) {
+        return;
+      }
       categories.value = categoryList;
       tagList.value = tags;
       trashTotal.value = Number(trash.total);
@@ -254,7 +261,9 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
       uncategorizedCount.value = Number(uncategorized.total);
       untaggedCount.value = Number(untagged.total);
     } catch (e) {
-      library.showToast(errorText(e));
+      if (version === taxonomyRequestVersion) {
+        library.showToast(errorText(e));
+      }
     }
   }
 

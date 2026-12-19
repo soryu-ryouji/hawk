@@ -17,6 +17,9 @@ const mocks = vi.hoisted(() => ({
     }> => Promise.resolve({ items: [], total: 0, offset: 0, limit: 0, total_size: 0 }),
   ),
   itemDetail: vi.fn((): Promise<import('@/shared/types').Item> => Promise.reject(new Error('detail 不应被调用'))),
+  itemUpdate: vi.fn((_id: string, _patch: Record<string, unknown>, _path?: string): Promise<import('@/shared/types').Item> =>
+    Promise.reject(new Error('itemUpdate 不应被调用')),
+  ),
   itemBatchUpdate: vi.fn(
     (
       _ids: string[],
@@ -33,7 +36,7 @@ vi.mock('@/shared/api/endpoints', () => ({ api: mocks }));
 
 import { useLibraryStore, registerTaxonomyHooks } from './store';
 import { useTaxonomyStore } from '@/domains/taxonomy';
-import { trashSelected, setStarForSelected, addCategoryToSelected, moveSelectedToFolder } from './actions';
+import { trashSelected, setStarForSelected, addCategoryToSelected, moveSelectedToFolder, updateItem } from './actions';
 import { itemKey } from './logic/viewLogic';
 import type { Item, LibraryInfo, SkeletonItem } from '@/shared/types';
 
@@ -186,8 +189,26 @@ describe('applyUpdatedItem 编排', () => {
 
     expect(mocks.itemDetail).not.toHaveBeenCalled();
     expect(store.details.get(kA)?.paths).toEqual(['moved/b.png']); // 内容级字段已合并
+    expect(hooks.refreshTaxonomy).toHaveBeenCalledTimes(1); // 根目录等智能计数可能变化
+    expect(hooks.refreshFolders).toHaveBeenCalledTimes(1); // 文件夹树计数可能变化
     await vi.advanceTimersByTimeAsync(200);
     expect(mocks.itemSkeleton).toHaveBeenCalledTimes(1); // 位置集变化必重载
+  });
+
+  it('单条移动到文件夹：刷新文件夹树与侧栏计数', async () => {
+    const store = useLibraryStore();
+    const kA = itemKey('a', 'a.png');
+    store.skeleton = [skel('a', 'a.png')];
+    store.details = new Map([[kA, detail('a', 'a.png')]]);
+    mocks.itemUpdate.mockResolvedValueOnce(detail('a', 'target/a.png', { paths: ['target/a.png'], folders: ['target'] }));
+    const taxonomy = useTaxonomyStore();
+    const refreshTaxonomySoon = vi.spyOn(taxonomy, 'refreshTaxonomySoon');
+    const refreshFoldersSoon = vi.spyOn(taxonomy, 'refreshFoldersSoon');
+
+    await updateItem('a', { folder_path: 'target' }, 'a.png');
+
+    expect(refreshTaxonomySoon).toHaveBeenCalledTimes(1);
+    expect(refreshFoldersSoon).toHaveBeenCalledTimes(1);
   });
 
   it('多位置变更时只重拉仍存在且事件未覆盖的位置', () => {
@@ -456,11 +477,16 @@ describe('写操作', () => {
       missing_ids: [],
       conflicts: ['a.png'],
     });
+    const taxonomy = useTaxonomyStore();
+    const refreshTaxonomySoon = vi.spyOn(taxonomy, 'refreshTaxonomySoon');
+    const refreshFoldersSoon = vi.spyOn(taxonomy, 'refreshFoldersSoon');
 
     await moveSelectedToFolder('target');
 
     expect(mocks.itemBatchUpdate).toHaveBeenCalledWith(['a'], { paths: ['source/a.png'], folder_path: 'target' });
     expect(store.toast).toBe('未移动（a.png：目标文件夹已存在同名文件）');
+    expect(refreshTaxonomySoon).toHaveBeenCalledTimes(1);
+    expect(refreshFoldersSoon).toHaveBeenCalledTimes(1);
   });
 
   it('addCategoryToSelected：已加载详情中已有该分类的 id 不重复提交', async () => {

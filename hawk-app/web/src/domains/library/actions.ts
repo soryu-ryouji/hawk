@@ -15,6 +15,12 @@ export async function updateItem(id: string, patch: Parameters<typeof api.itemUp
   try {
     const updated = await api.itemUpdate(id, patch, path);
     store.applyEvent('item.updated', updated);
+    if (patch.folder_path !== undefined) {
+      // 单条移动不经过批量入口，显式刷新文件夹树与根目录等智能计数
+      const taxonomy = useTaxonomyStore();
+      taxonomy.refreshFoldersSoon();
+      taxonomy.refreshTaxonomySoon();
+    }
   } catch (e) {
     store.showToast(errorText(e));
   }
@@ -195,7 +201,9 @@ export async function moveSelectedToFolder(path: string) {
     '已移动',
     '未移动',
   );
-  useTaxonomyStore().refreshFoldersSoon();
+  const taxonomy = useTaxonomyStore();
+  taxonomy.refreshFoldersSoon();
+  taxonomy.refreshTaxonomySoon();
 }
 
 /** 批量设置选中项评分(内容级去重;多选面板与右键菜单共用) */

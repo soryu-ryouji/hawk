@@ -628,11 +628,15 @@ export const useLibraryStore = defineStore('library', () => {
     ) {
       debouncedSkeletonReload(() => void reloadSkeleton());
     }
-    if (taxChanged) {
-      if (selection.value.length > 1 && keysOfHash.some((key) => selectionSet.value.has(key))) {
-        invalidateAggregate();
-      }
+    if (taxChanged && selection.value.length > 1 && keysOfHash.some((key) => selectionSet.value.has(key))) {
+      invalidateAggregate();
+    }
+    if (taxChanged || locationSetChanged) {
       taxonomyHooks?.refreshTaxonomy();
+    }
+    if (locationSetChanged) {
+      // 位置变化改变根目录/文件夹口径的计数（文件本身未增删，目录结构事件不会到达）
+      taxonomyHooks?.refreshFolders();
     }
   }
 
@@ -660,7 +664,7 @@ export const useLibraryStore = defineStore('library', () => {
 
   // ---- SSE ----
   // 事件与副作用的对应关系（不无条件全刷，后台事件爆发期不制造请求风暴）：
-  // - item.updated / items.updated：详情/骨架就地更新
+  // - item.updated / items.updated：详情/骨架就地更新；位置集变化同时刷新文件夹树与侧栏计数
   // - item.added / items.added / restored / trashed / removed：成员与计数以服务端查询为准 → 防抖重载骨架 + 刷分类计数
   //   （items.added 为扫描导入的批量合并事件，避免逐条事件风暴）；计数/文件夹树刷新经 TaxonomyHooks 转发 taxonomy store
   // - folder.changed：只刷文件夹树（目录结构变化的唯一信号）
