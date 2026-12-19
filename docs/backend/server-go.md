@@ -9,7 +9,7 @@ hawk 素材管理后端，Go 实现（`hawk-daemon/`）。纯局域网：只提�
 ## 状态
 
 - **app 唯一后端**：`hawk-app` 的开发态（`resolveServerCommand`）、打包（`scripts/build-server.mjs`）、
-  CI（`ci.yml`）全部使用本实现
+  原 CI（`ci.yml`，Actions 已停用）全部使用本实现
 - **已实现**：全部 REST API、SSE、文件监听、扫描、缩略图（WebP q80）、调色板（median-cut）、
   按内容 hash 的重复位置分组、SQLite 元数据（schema v3）、局域网 Web/Peer 监听、UDP 发现与桌面配对
 - **已删除**：Rust 版、hawk-server、hawk-transport、iroh 隧道、TLS 证书、广域网远程访问
@@ -57,7 +57,7 @@ hawk-daemon openapi              # 打印 openapi.json
 
 ```bash
 go test ./... -count=1
-bash tools/smoke.sh               # 端到端 HTTP 冒烟（需先构建二进制；Linux CI 环境）
+bash tools/smoke.sh               # 端到端 HTTP 冒烟（需先构建二进制；Linux 环境）
 ```
 
 `tools/bench-*.py` 为性能压测脚本（启动/入库/图像管线/大库全链路），输出带 git SHA 的 `RESULT` 行。

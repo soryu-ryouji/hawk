@@ -1,10 +1,12 @@
 # CI 与发布流程
 
+> **GitHub Actions 已停用**：仓库主托管转向 Gitea，原工作流文件移存 [.github/workflows-disabled/](../.github/workflows-disabled/) 仅作参考，不再随 push / tag 自动运行。发布改为本地执行 `tools/build-app.sh` / `npm run pack`。以下内容为停用前的 CI 流程，保留备查。
+
 hawk 将日常质量检查与桌面发布拆成两条流水线：
 
-- [ci.yml](../.github/workflows/ci.yml)：push main、PR 与手动检查，按变更范围运行门禁，不创建安装包 Release。
-- [release.yml](../.github/workflows/release.yml)：手动构建/发布，或由 `v*` tag 触发正式版；包含完整门禁、三平台构建与统一 `publish`。
-- [docs.yml](../.github/workflows/docs.yml)：文档、文档检查脚本及其工作流变更时检查相对链接。
+- [ci.yml](../.github/workflows-disabled/ci.yml)：push main、PR 与手动检查，按变更范围运行门禁，不创建安装包 Release。
+- [release.yml](../.github/workflows-disabled/release.yml)：手动构建/发布，或由 `v*` tag 触发正式版；包含完整门禁、三平台构建与统一 `publish`。
+- [docs.yml](../.github/workflows-disabled/docs.yml)：文档、文档检查脚本及其工作流变更时检查相对链接。
 
 客户端内置自动更新（见 [hawk-app 设计 → 应用自动更新](frontend/hawk-app.md)），stable 与 nightly 仍共用现有更新通道。
 

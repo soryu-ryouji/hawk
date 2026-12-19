@@ -63,4 +63,4 @@ Electron 壳 + Vue 3 前端（Composition API + `<script setup>` + Pinia），�
 - `hawk-daemon/openapi.json` 是唯一契约来源；Go handler 与 DTO 按它实现
 - `node tools/sync-openapi.mjs` 同步到 `hawk-daemon/internal/api/openapi.json`（`go:embed` 服务 `/openapi/v1.json`）
 - Go 测试 `TestEmbeddedOpenAPIMatchesRepository` 校验两份文件同步
-- TypeScript 类型从 schema 生成（`npm run gen:types`）；CI 校验生成产物与仓库同步
+- TypeScript 类型从 schema 生成（`npm run gen:types`）；原 CI 校验生成产物与仓库同步（Actions 已停用，改为本地补跑）

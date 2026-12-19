@@ -16,11 +16,11 @@
   2. `node tools/sync-openapi.mjs`（同步到 `internal/api/openapi.json`，`go:embed` 使用）
   3. `cd hawk-daemon && go test ./...`（`TestEmbeddedOpenAPIMatchesRepository` 校验同步）
   4. `cd hawk-app && npm run gen:types`（拉起 Go daemon 读取 `/openapi/v1.json` 生成 `schema.d.ts`）
-  守护：Go 契约测试与 CI 重跑 gen:types + diff 检查。漏跑任一步即测试/CI 失败。
+  守护：Go 契约测试。gen:types 与 diff 校验原在 CI 执行，Actions 停用后需本地自行补跑。
 
 ## 提交前自检（本地对齐 CI 门禁）
 
-生成或修改代码后，提交前必须先在本地跑完改动范围对应的检查、全绿再提交。命令与 `.github/workflows/ci.yml` 的质量门禁逐条对应，本地漏跑任何一条，CI 检查 job 即失败，整条构建/发布链被跳过：
+生成或修改代码后，提交前必须先在本地跑完改动范围对应的检查、全绿再提交。命令与原 `.github/workflows-disabled/ci.yml` 的质量门禁逐条对应（GitHub Actions 已停用，本地自检是唯一门禁），本地漏跑任何一条即带病提交：
 
 - 改动 `hawk-daemon`（Go，在 `hawk-daemon` 目录执行）：
   1. `gofmt -w .`（写入式格式化）

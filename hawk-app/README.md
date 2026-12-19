@@ -64,8 +64,10 @@ export ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-b
 
 ## CI 发版
 
-- `.github/workflows/ci.yml`：push main / PR 按变更范围运行 daemon、桌面端或浏览器插件门禁；普通提交不自动发布。
-- `.github/workflows/release.yml`：桌面专用发布流水线，完整门禁与三平台构建并行，`publish` 全部成功后统一发布。
+GitHub Actions 已停用（仓库主托管转向 Gitea），原工作流移存 `.github/workflows-disabled/`，不再自动触发；本地打包用 `npm run pack` / `tools/build-app.sh`。停用前的流程规则保留备查：
+
+- `.github/workflows-disabled/ci.yml`：push main / PR 按变更范围运行 daemon、桌面端或浏览器插件门禁；普通提交不自动发布。
+- `.github/workflows-disabled/release.yml`：桌面专用发布流水线，完整门禁与三平台构建并行，`publish` 全部成功后统一发布。
 - Actions 手动运行 `release`：`publish=none` 只传 Artifacts，`nightly` 重建滚动预发布，`stable` 按 package.json 创建版本 tag 与正式 Release。
 - 推送 `v*` tag：校验与 package.json 一致后构建正式 Release。提交首行的 `feat` / `fix` / `release` 前缀不再触发发布。
 
