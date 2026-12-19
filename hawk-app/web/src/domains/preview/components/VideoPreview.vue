@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import Icon from '@/shared/ui/Icon.vue';
 import { api } from '@/shared/api/endpoints';
 import { formatDuration } from '@/shared/lib/format';
+import { loadText, saveText, STORAGE_KEYS } from '@/shared/lib/persist';
 import { shell } from '@/shared/lib/platform';
 
 const props = defineProps<{ id: string; path: string; name?: string }>();
@@ -16,6 +17,7 @@ const durationMs = ref(0);
 const volume = ref(1);
 const muted = ref(false);
 const fullscreen = ref(false);
+const loop = ref(loadText(STORAGE_KEYS.videoLoop) === '1');
 const source = computed(() => api.fileUrl(props.id, props.path));
 const poster = computed(() => api.thumbnailUrl(props.id, 1024));
 const timeText = computed(() => `${formatDuration(currentMs.value)} / ${formatDuration(durationMs.value)}`);
@@ -93,6 +95,20 @@ function onPlay() {
 
 function onPause() {
   playing.value = false;
+}
+
+function onEnded() {
+  if (video.value?.loop) {
+    playing.value = true;
+    return;
+  }
+  playing.value = false;
+}
+
+function toggleLoop() {
+  loop.value = !loop.value;
+  if (video.value) video.value.loop = loop.value;
+  saveText(STORAGE_KEYS.videoLoop, loop.value ? '1' : '0');
 }
 
 function seekTo(milliseconds: number) {
@@ -270,6 +286,7 @@ onBeforeUnmount(() => {
       :aria-label="name ? `视频：${name}` : '视频预览'"
       tabindex="0"
       playsinline
+      :loop="loop"
       preload="metadata"
       @click="onVideoClick"
       @loadedmetadata="onLoadedMetadata"
@@ -278,7 +295,7 @@ onBeforeUnmount(() => {
       @seeked="onTimeUpdate"
       @play="onPlay"
       @pause="onPause"
-      @ended="onPause"
+      @ended="onEnded"
       @volumechange="syncVolume"
       @error="onMediaError"
     />
@@ -321,6 +338,17 @@ onBeforeUnmount(() => {
           @input="onVolumeInput"
         />
       </div>
+      <button
+        class="video-btn"
+        :class="{ active: loop }"
+        type="button"
+        :title="loop ? '关闭循环播放' : '循环播放'"
+        :aria-label="loop ? '关闭循环播放' : '循环播放'"
+        :aria-pressed="loop"
+        @click="toggleLoop"
+      >
+        <Icon name="repeat" :size="17" />
+      </button>
       <button
         class="video-btn"
         type="button"
@@ -396,6 +424,12 @@ onBeforeUnmount(() => {
 .video-controls button:hover {
   background: rgb(255 255 255 / 12%);
   color: #fff;
+}
+
+.video-controls button.video-btn.active,
+.video-controls button.video-btn.active:hover {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
 }
 
 .video-controls button:focus,

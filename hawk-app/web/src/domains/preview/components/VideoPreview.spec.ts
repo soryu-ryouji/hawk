@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { STORAGE_KEYS } from '@/shared/lib/persist';
 
 const apiMocks = vi.hoisted(() => ({
   fileUrl: vi.fn((id: string, path: string) => `file-${id}-${path}`),
@@ -36,10 +37,12 @@ beforeEach(() => {
   shellMocks.restarting = null;
   shellMocks.stopLost.mockClear();
   shellMocks.stopRestarting.mockClear();
+  localStorage.removeItem(STORAGE_KEYS.videoLoop);
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
+  localStorage.removeItem(STORAGE_KEYS.videoLoop);
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
 });
 
@@ -192,5 +195,28 @@ describe('视频播放生命周期', () => {
     expect(el.muted).toBe(false);
     expect(el.volume).toBeCloseTo(0.35);
     wrapper.unmount();
+  });
+
+  it('控制栏循环开关作用于视频并持久化到下一个视频', async () => {
+    const first = mountVideo();
+    const firstVideo = first.get('video').element as HTMLVideoElement;
+    expect(firstVideo.loop).toBe(false);
+    expect(first.get('button[aria-label="循环播放"]').attributes('aria-pressed')).toBe('false');
+
+    await first.get('button[aria-label="循环播放"]').trigger('click');
+    expect(firstVideo.loop).toBe(true);
+    expect(first.get('button[aria-label="关闭循环播放"]').attributes('aria-pressed')).toBe('true');
+    expect(first.get('button[aria-label="关闭循环播放"]').classes()).toContain('active');
+    expect(localStorage.getItem(STORAGE_KEYS.videoLoop)).toBe('1');
+    first.unmount();
+
+    const second = mountVideo();
+    const secondVideo = second.get('video').element as HTMLVideoElement;
+    expect(secondVideo.loop).toBe(true);
+    expect(second.get('button[aria-label="关闭循环播放"]').attributes('aria-pressed')).toBe('true');
+    await second.get('button[aria-label="关闭循环播放"]').trigger('click');
+    expect(secondVideo.loop).toBe(false);
+    expect(localStorage.getItem(STORAGE_KEYS.videoLoop)).toBe('0');
+    second.unmount();
   });
 });
