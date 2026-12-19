@@ -100,10 +100,12 @@ describe('视频播放生命周期', () => {
     const video = wrapper.get('video');
     expect(video.attributes('src')).toBe('file-hash-视频/片段.mp4');
     expect(video.attributes('poster')).toBe('poster-hash-1024');
-    expect(video.attributes('controls')).toBeDefined();
+    expect(video.attributes('controls')).toBeUndefined();
     expect(video.attributes('playsinline')).toBeDefined();
     expect(video.attributes('preload')).toBe('metadata');
     expect(apiMocks.fileUrl).toHaveBeenCalledWith('hash', '视频/片段.mp4');
+    expect(wrapper.find('.video-controls').exists()).toBe(true);
+    expect(wrapper.find('.video-volume-slider').exists()).toBe(true);
 
     shellMocks.lost!();
     expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled();
@@ -134,6 +136,61 @@ describe('视频播放生命周期', () => {
     expect(HTMLMediaElement.prototype.pause).toHaveBeenCalledOnce();
     expect(HTMLMediaElement.prototype.load).toHaveBeenCalledOnce();
     expect(wrapper.emitted('state')).toEqual([['error']]);
+    wrapper.unmount();
+  });
+
+  it('自定义控制栏驱动播放状态、进度和固定内联音量', async () => {
+    const wrapper = mountVideo();
+    const el = wrapper.get('video').element as HTMLVideoElement;
+    let currentTime = 0;
+    let paused = true;
+    Object.defineProperty(el, 'duration', { configurable: true, value: 100 });
+    Object.defineProperty(el, 'currentTime', {
+      configurable: true,
+      get: () => currentTime,
+      set: (value: number) => {
+        currentTime = value;
+      },
+    });
+    Object.defineProperty(el, 'paused', { configurable: true, get: () => paused });
+    vi.mocked(HTMLMediaElement.prototype.play).mockImplementation(async () => {
+      paused = false;
+    });
+    vi.mocked(HTMLMediaElement.prototype.pause).mockImplementation(() => {
+      paused = true;
+    });
+    // 挂载时自动播放已成功；同步媒体实际暂停态以匹配 UI 状态。
+    paused = false;
+
+    await wrapper.get('video').trigger('loadedmetadata');
+    expect(wrapper.get('.video-time').text()).toBe('0:00 / 1:40');
+
+    expect(wrapper.find('button[aria-label="暂停"]').exists()).toBe(true);
+    await wrapper.get('button[aria-label="暂停"]').trigger('click');
+    expect(paused).toBe(true);
+    expect(wrapper.find('button[aria-label="播放"]').exists()).toBe(true);
+    await wrapper.get('button[aria-label="播放"]').trigger('click');
+    await flushPromises();
+    expect(paused).toBe(false);
+    expect(el.play).toHaveBeenCalled();
+
+    const seek = wrapper.get('.video-seek').element as HTMLInputElement;
+    seek.value = '25000';
+    seek.dispatchEvent(new Event('input', { bubbles: true }));
+    await wrapper.get('video').trigger('timeupdate');
+    expect(currentTime).toBe(25);
+    expect(wrapper.get('.video-time').text()).toBe('0:25 / 1:40');
+
+    const volumeSlider = wrapper.get('.video-volume-slider').element as HTMLInputElement;
+    volumeSlider.value = '0.35';
+    volumeSlider.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(el.volume).toBeCloseTo(0.35);
+    expect(el.muted).toBe(false);
+    await wrapper.get('button[aria-label="静音"]').trigger('click');
+    expect(el.muted).toBe(true);
+    await wrapper.get('button[aria-label="取消静音"]').trigger('click');
+    expect(el.muted).toBe(false);
+    expect(el.volume).toBeCloseTo(0.35);
     wrapper.unmount();
   });
 });

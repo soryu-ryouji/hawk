@@ -132,7 +132,8 @@ describe('局域网预览', () => {
     const overlay = new DOMWrapper(document.body);
     let videos = [...document.body.querySelectorAll<HTMLVideoElement>('video')];
     expect(videos).toHaveLength(1);
-    expect(videos[0].getAttribute('controls')).not.toBeNull();
+    expect(videos[0].getAttribute('controls')).toBeNull();
+    expect(document.body.querySelector('.video-controls')).not.toBeNull();
     expect(videos[0].getAttribute('playsinline')).not.toBeNull();
     expect(videos[0].getAttribute('preload')).toBe('metadata');
     expect(videos[0].getAttribute('src')).toBe('original-b-b.mp4');
