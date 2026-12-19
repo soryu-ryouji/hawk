@@ -76,6 +76,7 @@ export const IPC = {
   openLibraryFolder: 'hawk:open-library-folder',
   removeLibrary: 'hawk:remove-library',
   copyPath: 'hawk:copy-path',
+  saveFile: 'hawk:save-file',
   lanAddresses: 'hawk:lan-addresses',
   quitApp: 'hawk:quit-app',
   restartServer: 'hawk:restart-server',
@@ -184,6 +185,14 @@ export type UpdateProgress = { phase: 'downloading'; received: number; total: nu
 export interface ServerConn {
   address: string;
   admin_token: string;
+}
+
+export interface SaveFileRequest {
+  id: string;
+  path: string;
+  filename: string;
+  /** 当前条目位置需要的临时解锁票据；长期 AccessKey 不经渲染进程传入。 */
+  unlock?: string;
 }
 
 /** 端口被占用的错误码（daemon 退出码 4 / stderr PORT_IN_USE，见 hawk-daemon/src/bootstrap.rs） */
@@ -296,6 +305,8 @@ export interface HawkShell {
   removeLibrary(path: string): Promise<{ current: string | null; libraries: LibraryHistoryItem[] }>;
   /** 复制库内文件的绝对路径到剪贴板 */
   copyPath(relPath: string): Promise<void>;
+  /** 远程素材流式另存为本机原文件；用户取消系统对话框时返回 cancelled。 */
+  saveFile(request: SaveFileRequest): Promise<'saved' | 'cancelled'>;
   /** 重启当前 server（存储方案迁移等需要进程级重启的设置变更；主进程切启动屏并重建连接）。
    *  本地库重启同库，远程查看模式重启无库 daemon */
   restartServer(): Promise<void>;

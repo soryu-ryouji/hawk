@@ -135,4 +135,10 @@ describe('layoutRows', () => {
     const rows = layoutRows([{ id: 'a', width: 400, height: 300, star: 3 }], 800, 160);
     expect(rows[0].cells[0].star).toBe(3);
   });
+
+  it('视频类型与骨架时长透传到占位单元格', () => {
+    const rows = layoutRows([{ id: 'v', width: 400, height: 300, star: 0, resourceKind: 'video', durationMs: 65_000 }], 800, 160);
+    expect(rows[0].cells[0].resourceKind).toBe('video');
+    expect(rows[0].cells[0].durationMs).toBe(65_000);
+  });
 });

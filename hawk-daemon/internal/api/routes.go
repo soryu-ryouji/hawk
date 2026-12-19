@@ -61,6 +61,8 @@ func (s *Server) apiRoutes() []route {
 		{"POST /api/v1/item/restore", library.CapEdit, s.handleItemRestore},
 		{"GET /api/v1/item/thumbnail", library.CapRead, s.handleItemThumbnail},
 		{"GET /api/v1/item/file", library.CapRead, s.handleItemFile},
+		{"POST /api/v1/item/playback", library.CapRead, s.handleCreatePlayback},
+		{"DELETE /api/v1/item/playback/{ticket}", library.CapRead, s.handleDeletePlayback},
 		{"POST /api/v1/item/refresh_thumbnail", library.CapEdit, s.handleRefreshThumbnail},
 		{"POST /api/v1/item/replace", library.CapEdit, s.handleItemReplace},
 

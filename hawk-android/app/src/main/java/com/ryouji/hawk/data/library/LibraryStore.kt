@@ -319,6 +319,8 @@ class LibraryStore(
                             height = item.height,
                             star = item.star,
                             size = item.size,
+                            resourceKind = item.resourceKind,
+                            media = item.media,
                         )
                     },
                     details = state.details + response.items.associateBy { it.key },
@@ -461,6 +463,19 @@ class LibraryStore(
     }
 
     fun item(index: Int): SkeletonItem? = _state.value.displayItems.getOrNull(index)
+
+    /** 预览销毁后在库会话内注销票据；断开会话时随 scope 取消。 */
+    fun releasePlaybackSession(ticket: String) {
+        scope.launch {
+            try {
+                api.releasePlaybackSession(ticket)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // 注销失败由服务端滑动过期兜底。
+            }
+        }
+    }
 
     // MARK: - 请求构造
 

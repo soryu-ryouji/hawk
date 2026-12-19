@@ -1,0 +1,22 @@
+FFmpeg 9.1 binary and corresponding source information
+
+Hawk distributes unmodified ffmpeg and ffprobe command-line binaries from the
+GyanD/codexffmpeg 9.1 release as separate processes. Hawk does not link FFmpeg
+libraries.
+
+Binary release:
+https://github.com/GyanD/codexffmpeg/releases/tag/9.1
+
+Distributed archive:
+https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.7z
+SHA-256: 835b9a733445ba7a56a37a26cf7bde84e2f3ce7da2a8ec984276bb2abb1b922c
+
+Corresponding FFmpeg source commit:
+https://github.com/FFmpeg/FFmpeg/commit/74e4393595
+
+Source archive for that commit:
+https://github.com/FFmpeg/FFmpeg/archive/74e4393595.tar.gz
+
+The binaries are GPLv3 builds. See ffmpeg-LICENSE.txt for the license text and
+the upstream README in the binary release for build configuration and bundled
+third-party libraries.

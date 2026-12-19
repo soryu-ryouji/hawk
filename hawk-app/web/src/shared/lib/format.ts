@@ -10,3 +10,11 @@ export function formatSize(bytes: number): string {
 export function formatTime(ms: number): string {
   return new Date(Number(ms)).toLocaleString();
 }
+
+export function formatDuration(ms: number): string {
+  const seconds = Math.max(0, Math.round(Number(ms) / 1000));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = String(seconds % 60).padStart(2, '0');
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
+}

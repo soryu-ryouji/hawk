@@ -48,13 +48,15 @@ func (idx *Index) QuerySkeleton(q ItemQuery) ([]ItemSkeletonDTO, int64) {
 			searchText = strings.TrimSpace(strings.Join(entry.item.Tags, "\n") + "\n" + strings.Join(entry.item.Categories, "\n") + "\n" + entry.item.Annotation)
 		}
 		out = append(out, ItemSkeletonDTO{
-			SearchText: searchText,
-			ID:         entry.item.ID,
-			Path:       entry.loc.Path,
-			Width:      entry.item.Width,
-			Height:     entry.item.Height,
-			Star:       entry.item.Star,
-			Size:       entry.loc.Size,
+			SearchText:   searchText,
+			ID:           entry.item.ID,
+			ResourceKind: ResourceKindForPath(entry.loc.Path),
+			Path:         entry.loc.Path,
+			Width:        entry.item.Width,
+			Height:       entry.item.Height,
+			Star:         entry.item.Star,
+			Size:         entry.loc.Size,
+			Media:        mediaAt(entry.loc.Path, entry.item.Media),
 		})
 	}
 	return out, totalSize
@@ -69,6 +71,7 @@ type querySnapshot struct {
 	URL        string
 	Width      int
 	Height     int
+	Media      *MediaInfo
 	Palette    []PaletteColor
 	Locations  []PathEntry
 }
@@ -115,6 +118,7 @@ func (s *querySnapshot) toDTOAt(loc *PathEntry, trashView bool) ItemDTO {
 	}
 	return ItemDTO{
 		ID:               s.ID,
+		ResourceKind:     ResourceKindForPath(loc.Path),
 		Path:             loc.Path,
 		Name:             NameOf(display),
 		Ext:              ExtOf(display),
@@ -130,6 +134,7 @@ func (s *querySnapshot) toDTOAt(loc *PathEntry, trashView bool) ItemDTO {
 		Annotation:       annotation,
 		ModificationTime: loc.ModificationTime,
 		Palette:          palette,
+		Media:            mediaAt(loc.Path, s.Media),
 	}
 }
 
@@ -292,6 +297,7 @@ func (idx *Index) filter(q ItemQuery) ([]queryEntry, int64) {
 			URL:        item.URL,
 			Width:      item.Width,
 			Height:     item.Height,
+			Media:      cloneMedia(item.Media),
 			Palette:    append([]PaletteColor{}, item.paletteLab...),
 			Locations:  append([]PathEntry{}, item.Locations...),
 		}

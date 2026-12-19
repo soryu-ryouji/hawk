@@ -23,4 +23,16 @@ nonisolated enum Format {
     static func dimensions(width: Int, height: Int) -> String {
         "\(width) × \(height)"
     }
+
+    static func duration(milliseconds: Int64) -> String? {
+        guard milliseconds >= 0 else { return nil }
+        let seconds = (milliseconds + 500) / 1000
+        let hours = seconds / 3600
+        let minutes = (seconds % 3600) / 60
+        let remainder = seconds % 60
+        if hours > 0 {
+            return String(format: "%lld:%02lld:%02lld", hours, minutes, remainder)
+        }
+        return String(format: "%lld:%02lld", minutes, remainder)
+    }
 }

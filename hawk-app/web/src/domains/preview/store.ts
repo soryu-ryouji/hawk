@@ -96,7 +96,7 @@ export const usePreviewStore = defineStore('preview', () => {
     try {
       // no-store:item/file 带 Cache-Control immutable,<img> 加载会把无 ACAO 的响应存进磁盘缓存,
       // 默认 cache 模式的 fetch 复用该缓存条目会被 CORS 拒绝(浏览器对 <img> 请求不携 Origin,服务端不返回 ACAO)
-      const res = await fetch(api.fileUrl(item.id), { cache: 'no-store' });
+      const res = await fetch(api.fileUrl(item.id, item.path), { cache: 'no-store' });
       if (!res.ok) {
         throw new Error('原图获取失败');
       }

@@ -4,7 +4,7 @@
 
 <h1 align="center">hawk</h1>
 
-<p align="center">对标 Eagle 的开源图片素材管理工具</p>
+<p align="center">对标 Eagle 的开源素材管理工具</p>
 
 <p align="center">
   <a href="https://github.com/soryu-ryouji/hawk/releases/latest"><img src="https://img.shields.io/github/v/release/soryu-ryouji/hawk" alt="release version"></a>
@@ -40,6 +40,12 @@ hawk 不会将你的素材"导入"到某个专有仓库中。你的文件始终�
 ### 前后端解耦
 
 后端是独立的 Go 服务，前端通过 REST API 和 SSE 通信。跨平台桌面端 hawk-app 和 Windows 原生端 hawk-win 都可拉起本地服务，也可像手机端一样直连局域网素材库。[浏览器插件](hawk-browser-extension/README.md) 可通过本机 hawk-app 或 hawk-win 保存图片到当前库。
+
+### 视频查看
+
+视频与图片共用文件夹、标签、分类、评分、锁和内容去重。桌面端、Web、iOS 和 Android 使用原生播放器，支持播放、暂停、拖动、音量和全屏；网格展示视频海报与时长，原文件和导出均使用流式传输。MP4 / H.264 / AAC 是跨端共同基线，其他容器与编码按设备能力处理，不承诺全格式直接播放。
+
+daemon 使用独立的 FFmpeg / FFprobe 进程提取视频元数据并生成海报，不修改原始素材。`resource_kind` 同时区分图片、视频、音频、模型、文档和其他文件，为后续派生预览保留统一边界。
 
 ### 局域网优先
 

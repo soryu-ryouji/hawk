@@ -38,7 +38,10 @@ it('先按文件夹筛选候选，再让骨架与分页详情按同一组相似�
   const store = useLibraryStore();
   store.setView({ kind: 'folder', path: '海报' });
   backend.aiSearch.mockResolvedValueOnce(['b', 'a']);
-  backend.itemSkeleton.mockResolvedValueOnce({ items: [{ id: 'b', path: 'b.png', width: 1, height: 1, star: 1, size: 1 }], total_size: 1 });
+  backend.itemSkeleton.mockResolvedValueOnce({
+    items: [{ id: 'b', path: 'b.png', width: 1, height: 1, star: 1, size: 1, resource_kind: 'image' }],
+    total_size: 1,
+  });
   await store.searchRanked({ text: '蓝色的正方形' }, '蓝色的正方形');
   expect(backend.aiSearch).toHaveBeenCalledWith({ text: '蓝色的正方形' }, expect.objectContaining({ folders: ['海报'] }));
   expect(backend.itemSkeleton).toHaveBeenLastCalledWith(expect.objectContaining({ ids: ['b', 'a'], order_by: 'ids' }));

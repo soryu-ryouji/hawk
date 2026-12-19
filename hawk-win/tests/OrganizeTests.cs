@@ -185,7 +185,7 @@ public partial class DaemonTests
     {
         using var bytes = new MemoryStream();
         using (var archive = new ZipArchive(bytes, ZipArchiveMode.Create, true))
-            foreach (var name in new[] { "hawk.exe", "hawk-daemon.exe" })
+            foreach (var name in new[] { "hawk.exe", "hawk-daemon.exe", "ffmpeg.exe", "ffprobe.exe", "ffmpeg-LICENSE.txt", "ffmpeg-SOURCE.txt" })
             {
                 using var stream = archive.CreateEntry(name).Open();
                 stream.WriteByte(1);
@@ -194,7 +194,7 @@ public partial class DaemonTests
         Assert.Throws<InvalidDataException>(() => Updates.Extract(bytes, "bad", temp.FullName));
         bytes.Position = 0;
         Updates.Extract(bytes, Convert.ToHexString(SHA256.HashData(bytes.ToArray())), temp.FullName);
-        Assert.Equal(2, temp.GetFiles().Length);
+        Assert.Equal(6, temp.GetFiles().Length);
         using (var archive = new ZipArchive(bytes, ZipArchiveMode.Update, true)) archive.CreateEntry("../escape");
         bytes.Position = 0;
         Assert.Throws<InvalidDataException>(() => Updates.Extract(bytes, Convert.ToHexString(SHA256.HashData(bytes.ToArray())), temp.FullName));

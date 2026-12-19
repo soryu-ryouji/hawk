@@ -36,7 +36,7 @@ describe('回收站顶栏操作', () => {
     const wrapper = mount(TrashToolbarAction);
     expect(wrapper.find('button').exists()).toBe(false);
 
-    store.skeleton = [{ id: 'a', path: 'a.jpg', size: 1, star: 0, width: 100, height: 100 }];
+    store.skeleton = [{ id: 'a', path: 'a.jpg', size: 1, star: 0, width: 100, height: 100, resource_kind: 'image' }];
     await nextTick();
     expect(wrapper.find('button').text()).toBe('清空回收站');
 
@@ -54,7 +54,7 @@ describe('回收站顶栏操作', () => {
   it('应用内对话框取消不删除，确认后才清空回收站', async () => {
     const store = useLibraryStore();
     store.view = { kind: 'trash' };
-    store.skeleton = [{ id: 'a', path: 'a.jpg', size: 1, star: 0, width: 100, height: 100 }];
+    store.skeleton = [{ id: 'a', path: 'a.jpg', size: 1, star: 0, width: 100, height: 100, resource_kind: 'image' }];
     const wrapper = mount(TrashToolbarAction, { attachTo: document.body });
 
     await wrapper.find('.trash-clear').trigger('click');

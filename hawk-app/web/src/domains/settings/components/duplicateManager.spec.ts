@@ -24,6 +24,7 @@ function entry(id: string, path: string): DuplicateEntry {
       folders: [],
       height: 1080,
       id,
+      resource_kind: 'image',
       modification_time: 1,
       name: id,
       palette: [],

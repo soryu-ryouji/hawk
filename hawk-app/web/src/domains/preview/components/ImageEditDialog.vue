@@ -29,7 +29,7 @@ const imageStyle = computed(() => {
     maxHeight: swapped ? '90vw' : '82vh',
   };
 });
-const imageUrl = computed(() => api.fileUrl(props.item.id));
+const imageUrl = computed(() => api.fileUrl(props.item.id, props.item.path));
 
 function rotate(step: 90 | -90) {
   angle.value = (angle.value + step + 360) % 360;

@@ -461,6 +461,9 @@ func (l *Library) RefreshCache(scope RefreshScope) (dispatched, removed int, err
 			removed++
 			continue
 		}
+		if ResourceKindForPath(abs) != ResourceVideo && !isImageExtension(ExtOf(abs)) {
+			continue
+		}
 		l.enqueueDerive(hash, true)
 		dispatched++
 	}

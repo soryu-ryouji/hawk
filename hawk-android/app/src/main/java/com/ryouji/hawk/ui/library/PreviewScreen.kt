@@ -76,11 +76,14 @@ import com.ryouji.hawk.data.library.LibraryStore
 import com.ryouji.hawk.data.library.displayTitle
 import com.ryouji.hawk.data.model.Item
 import com.ryouji.hawk.data.model.ItemKey
+import com.ryouji.hawk.data.model.MediaStatus
+import com.ryouji.hawk.data.model.ResourceKind
 import com.ryouji.hawk.data.model.SkeletonItem
+import com.ryouji.hawk.data.net.ApiClient
 import com.ryouji.hawk.ui.theme.HawkColors
 import com.ryouji.hawk.ui.theme.fromHex
 import com.ryouji.hawk.util.Format
-import com.ryouji.hawk.util.PhotoSaver
+import com.ryouji.hawk.util.MediaSaver
 import kotlin.math.abs
 import kotlin.math.max
 import kotlinx.coroutines.launch
@@ -108,9 +111,9 @@ fun PreviewScreen(store: LibraryStore, startIndex: Int, onClose: () -> Unit) {
 
     val currentPage = pagerState.currentPage
     val currentItem = items.getOrNull(currentPage)
-    val currentDetail = detail?.takeIf { it.id == currentItem?.id }
+    val currentDetail = detail?.takeIf { it.key == currentItem?.key }
 
-    LaunchedEffect(currentPage) {
+    LaunchedEffect(currentPage, currentItem?.key) {
         detail = null
         detail = store.detail(currentPage)
         liveScale = 1f
@@ -123,12 +126,12 @@ fun PreviewScreen(store: LibraryStore, startIndex: Int, onClose: () -> Unit) {
             scope.launch {
                 try {
                     val name = currentDetail?.displayName ?: fallbackName(item)
-                    PhotoSaver.save(
+                    MediaSaver.save(
                         context = context,
                         api = store.api,
-                        id = item.id,
+                        item = item,
                         fileName = name,
-                        ext = ItemKey.ext(item.path),
+                        preferredMimeType = currentDetail?.media?.mimeType ?: item.media?.mimeType,
                     )
                     Toast.makeText(context, "已保存到相册", Toast.LENGTH_SHORT).show()
                 } catch (error: Exception) {
@@ -150,7 +153,7 @@ fun PreviewScreen(store: LibraryStore, startIndex: Int, onClose: () -> Unit) {
         }
     }
     val onSave: () -> Unit = {
-        val needsPermission = PhotoSaver.needsLegacyPermission() &&
+        val needsPermission = MediaSaver.needsLegacyPermission() &&
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.WRITE_EXTERNAL_STORAGE,
@@ -172,9 +175,9 @@ fun PreviewScreen(store: LibraryStore, startIndex: Int, onClose: () -> Unit) {
             val item = items[page]
             PreviewPage(
                 item = item,
-                fileUrl = store.api.fileUrl(item.id),
-                accessKey = store.api.accessKey,
+                api = store.api,
                 isCurrent = page == currentPage,
+                onReleaseSession = store::releasePlaybackSession,
                 onScaleChanged = { liveScale = it },
                 onClose = onClose,
             )
@@ -283,6 +286,52 @@ private fun RoundIconButton(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PreviewPage(
+    item: SkeletonItem,
+    api: ApiClient,
+    isCurrent: Boolean,
+    onReleaseSession: (String) -> Unit,
+    onScaleChanged: (Float) -> Unit,
+    onClose: () -> Unit,
+) {
+    when (item.resourceKind) {
+        ResourceKind.Image -> ImagePreviewPage(
+            item = item,
+            fileUrl = api.fileUrl(item.id, item.path),
+            accessKey = api.accessKey,
+            isCurrent = isCurrent,
+            onScaleChanged = onScaleChanged,
+            onClose = onClose,
+        )
+        ResourceKind.Video -> if (isCurrent) {
+            ActiveVideoPlayer(
+                item = item,
+                api = api,
+                onReleaseSession = onReleaseSession,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            ThumbnailImage(
+                url = api.thumbnailUrl(item.id),
+                accessKey = api.accessKey,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit,
+                maxPixelSize = 4096,
+                backgroundColor = Color.Black,
+            )
+        }
+        else -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                text = "暂不支持预览${item.resourceKind.label}素材",
+                color = HawkColors.Fg1,
+                fontSize = 14.sp,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ImagePreviewPage(
     item: SkeletonItem,
     fileUrl: String,
     accessKey: String,
@@ -407,6 +456,7 @@ private fun subtitle(index: Int, total: Int, item: SkeletonItem?, scale: Float):
     if (item != null) {
         parts.add(Format.dimensions(item.width, item.height))
         parts.add(Format.bytes(item.size))
+        item.media?.durationMs?.takeIf { it > 0 }?.let { parts.add(Format.duration(it)) }
     }
     if (scale > 1.01f) parts.add(String.format(java.util.Locale.US, "%.1f×", scale))
     return parts.joinToString(" · ")
@@ -454,7 +504,8 @@ private fun PreviewInfoSheet(detail: Item?) {
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                InfoPill(detail.resourceKind.label)
                 InfoPill(Format.dimensions(detail.width, detail.height))
                 InfoPill(Format.bytes(detail.size))
                 if (detail.star > 0) {
@@ -466,6 +517,20 @@ private fun PreviewInfoSheet(detail: Item?) {
                 color = HawkColors.Fg1,
                 fontSize = 11.sp,
             )
+        }
+
+        detail.media?.let { media ->
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                SectionTitle("媒体信息")
+                InfoPill("状态：${media.status.label}")
+                media.durationMs?.takeIf { it > 0 }?.let { InfoPill("时长：${Format.duration(it)}") }
+                media.mimeType?.takeIf { it.isNotBlank() }?.let { InfoPill("MIME：$it") }
+                media.videoCodec?.takeIf { it.isNotBlank() }?.let { InfoPill("视频编码：$it") }
+                media.audioCodec?.takeIf { it.isNotBlank() }?.let { InfoPill("音频编码：$it") }
+                if (media.status == MediaStatus.Ready) {
+                    media.hasAudio?.let { InfoPill(if (it) "包含音轨" else "无音轨") }
+                }
+            }
         }
 
         if (detail.tags.isNotEmpty()) {

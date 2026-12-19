@@ -3,7 +3,10 @@ package com.ryouji.hawk.data.net
 import com.ryouji.hawk.data.model.ApiEnvelope
 import com.ryouji.hawk.data.model.ApiErrorPayload
 import com.ryouji.hawk.data.model.HawkJson
+import com.ryouji.hawk.data.model.PlaybackRequest
+import com.ryouji.hawk.data.model.PlaybackSessionResponse
 import java.io.IOException
+import java.io.OutputStream
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -13,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.serializer
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -36,7 +40,7 @@ class ApiException(
 class ApiClient(
     val baseUrl: HttpUrl,
     val accessKey: String,
-    private val client: OkHttpClient = defaultClient(),
+    val httpClient: OkHttpClient = defaultClient(),
 ) {
     private val json = HawkJson
     private val jsonMediaType = "application/json".toMediaType()
@@ -63,34 +67,59 @@ class ApiClient(
 
     fun thumbnailUrl(id: String): String = mediaUrl("/api/v1/item/thumbnail", id)
 
-    fun fileUrl(id: String): String = mediaUrl("/api/v1/item/file", id)
+    fun fileUrl(id: String, path: String? = null): String = buildUrl(
+        "/api/v1/item/file",
+        listOfNotNull("id" to id, path?.let { "path" to it }),
+    ).toString()
 
-    /** 下载原图（保存到相册用）。 */
-    suspend fun fetchFile(id: String): ByteArray {
+    suspend fun createPlaybackSession(id: String, path: String): PlaybackSession {
+        val response: PlaybackSessionResponse = post(
+            "/api/v1/item/playback",
+            PlaybackRequest(id = id, path = path),
+        )
+        val url = resolvePlaybackUrl(baseUrl, response.url)
+        val ticket = url.queryParameter("playback")?.takeIf { it.isNotEmpty() }
+            ?: throw ApiException("DECODE", "播放会话缺少票据", 0)
+        return PlaybackSession(url = url.toString(), ticket = ticket, expiresAt = response.expiresAt)
+    }
+
+    suspend fun releasePlaybackSession(ticket: String) {
+        val data = perform("DELETE", "/api/v1/item/playback/$ticket", emptyList(), null)
+        val envelope = try {
+            json.decodeFromString(ApiEnvelope.serializer(JsonElement.serializer()), data)
+        } catch (_: Exception) {
+            throw ApiException("DECODE", "无法解析服务端响应", 0)
+        }
+        if (envelope.status == "error") throw envelopeError(envelope.error, 200)
+    }
+
+    /** 将原始文件流式写入目标，不在内存中聚合完整文件。 */
+    suspend fun streamFile(id: String, path: String, output: OutputStream) {
         val request = Request.Builder()
-            .url(fileUrl(id))
+            .url(fileUrl(id, path))
             .header("Accept", "*/*")
             .header("Authorization", "Bearer $accessKey")
             .build()
-        return withContext(Dispatchers.IO) {
+        withContext<Unit>(Dispatchers.IO) {
             try {
-                val call = client.newCall(request)
-                call.timeout().timeout(120, TimeUnit.SECONDS)
+                val call = httpClient.newCall(request)
                 call.execute().use { response ->
                     if (!response.isSuccessful) {
+                        val payload = parseError(response.body.string())
                         throw ApiException(
-                            "HTTP_${response.code}",
-                            "下载原图失败（HTTP ${response.code}）",
+                            payload?.code ?: "HTTP_${response.code}",
+                            payload?.message ?: "下载素材失败（HTTP ${response.code}）",
                             response.code,
                         )
                     }
-                    response.body.bytes()
+                    response.body.byteStream().use { input -> input.copyTo(output) }
                 }
             } catch (error: ApiException) {
                 throw error
             } catch (error: IOException) {
                 throw ApiException("NETWORK", networkMessage(error), 0)
             }
+            Unit
         }
     }
 
@@ -129,7 +158,7 @@ class ApiClient(
         val request = builder.build()
         return withContext(Dispatchers.IO) {
             try {
-                client.newCall(request).execute().use { response ->
+                httpClient.newCall(request).execute().use { response ->
                     val text = response.body.string()
                     if (!response.isSuccessful) {
                         val payload = parseError(text)
@@ -188,6 +217,30 @@ class ApiClient(
             else -> "无法连接素材库服务（${error.message ?: "网络错误"}）"
         }
     }
+}
+
+data class PlaybackSession(
+    val url: String,
+    val ticket: String,
+    val expiresAt: Long,
+)
+
+internal fun resolvePlaybackUrl(baseUrl: HttpUrl, relativeUrl: String): HttpUrl {
+    val apiBase = baseUrl.newBuilder().addPathSegments("api/v1/").build()
+    val fileUrl = apiBase.resolve("item/file")
+        ?: throw ApiException("DECODE", "播放会话地址无效", 0)
+    val resolved = apiBase.resolve(relativeUrl)
+        ?: throw ApiException("DECODE", "播放会话地址无效", 0)
+    if (
+        resolved.scheme != baseUrl.scheme ||
+        resolved.host != baseUrl.host ||
+        resolved.port != baseUrl.port ||
+        resolved.encodedPath != fileUrl.encodedPath ||
+        resolved.queryParameter("playback").isNullOrEmpty()
+    ) {
+        throw ApiException("DECODE", "播放会话地址不受信任", 0)
+    }
+    return resolved
 }
 
 @kotlinx.serialization.Serializable

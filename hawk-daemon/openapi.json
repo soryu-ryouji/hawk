@@ -124,40 +124,6 @@
           "ready"
         ]
       },
-      "Envelope_AiSearchResult": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "status": {
-            "const": "success",
-            "type": "string"
-          },
-          "data": {
-            "$ref": "#/components/schemas/AiSearchResult"
-          }
-        },
-        "required": [
-          "status",
-          "data"
-        ]
-      },
-      "Envelope_AiStatus": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "status": {
-            "const": "success",
-            "type": "string"
-          },
-          "data": {
-            "$ref": "#/components/schemas/AiStatus"
-          }
-        },
-        "required": [
-          "status",
-          "data"
-        ]
-      },
       "AppInfo": {
         "properties": {
           "channel": {
@@ -384,6 +350,40 @@
           "limit"
         ],
         "type": "object"
+      },
+      "Envelope_AiSearchResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "const": "success",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AiSearchResult"
+          }
+        },
+        "required": [
+          "status",
+          "data"
+        ]
+      },
+      "Envelope_AiStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "const": "success",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AiStatus"
+          }
+        },
+        "required": [
+          "status",
+          "data"
+        ]
       },
       "Envelope_AppInfo": {
         "description": "统一成功信封；data 为空时省略该字段",
@@ -847,10 +847,17 @@
               "width": {
                 "format": "int32",
                 "type": "integer"
+              },
+              "resource_kind": {
+                "$ref": "#/components/schemas/ResourceKind"
+              },
+              "media": {
+                "$ref": "#/components/schemas/ItemMediaDto"
               }
             },
             "required": [
               "id",
+              "resource_kind",
               "path",
               "name",
               "ext",
@@ -921,6 +928,21 @@
           "status"
         ],
         "type": "object"
+      },
+      "Envelope_ItemPlaybackResponse": {
+        "type": "object",
+        "description": "统一成功信封；data 为空时省略该字段",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ItemPlaybackResponse"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ]
       },
       "Envelope_ItemSkeletonResponse": {
         "description": "统一成功信封；data 为空时省略该字段",
@@ -1127,6 +1149,21 @@
         ],
         "type": "object"
       },
+      "Envelope_LanPairRequestsDto": {
+        "description": "统一成功信封；data 为空时省略该字段",
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LanPairRequestsDto"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
       "Envelope_LanPairRequestStatusDto": {
         "description": "统一成功信封；data 为空时省略该字段",
         "properties": {
@@ -1178,21 +1215,6 @@
               "status"
             ],
             "type": "object"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "Envelope_LanPairRequestsDto": {
-        "description": "统一成功信封；data 为空时省略该字段",
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/LanPairRequestsDto"
           },
           "status": {
             "type": "string"
@@ -1542,6 +1564,22 @@
         ],
         "type": "object"
       },
+      "Envelope_usize": {
+        "description": "统一成功信封；data 为空时省略该字段",
+        "properties": {
+          "data": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
       "Envelope_Vec_TaxonInfo": {
         "description": "统一成功信封；data 为空时省略该字段",
         "properties": {
@@ -1563,22 +1601,6 @@
               "type": "object"
             },
             "type": "array"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "Envelope_usize": {
-        "description": "统一成功信封；data 为空时省略该字段",
-        "properties": {
-          "data": {
-            "minimum": 0,
-            "type": "integer"
           },
           "status": {
             "type": "string"
@@ -2139,10 +2161,17 @@
           "width": {
             "format": "int32",
             "type": "integer"
+          },
+          "resource_kind": {
+            "$ref": "#/components/schemas/ResourceKind"
+          },
+          "media": {
+            "$ref": "#/components/schemas/ItemMediaDto"
           }
         },
         "required": [
           "id",
+          "resource_kind",
           "path",
           "name",
           "ext",
@@ -2420,6 +2449,85 @@
         ],
         "type": "object"
       },
+      "ItemMediaDto": {
+        "type": "object",
+        "description": "视频可选派生媒体信息。pending 包括工具缺失，failed 不周期重试，手动 refresh_thumbnail 可重试。",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "ready",
+              "failed"
+            ]
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "mime_type": {
+            "type": "string"
+          },
+          "video_codec": {
+            "type": "string",
+            "description": "尚未探测或不可用时为空字符串"
+          },
+          "audio_codec": {
+            "type": "string",
+            "description": "无音频、尚未探测或不可用时为空字符串"
+          },
+          "has_audio": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "status",
+          "duration_ms",
+          "mime_type",
+          "video_codec",
+          "audio_codec",
+          "has_audio"
+        ]
+      },
+      "ItemPlaybackRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "要播放的库内相对位置；会话绑定此位置"
+          }
+        },
+        "required": [
+          "id",
+          "path"
+        ]
+      },
+      "ItemPlaybackResponse": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "相对 /api/v1/ 的 item/file URL，含高熵 playback；锁内位置另含必要 unlock。长期 AccessKey 不进入 URL。"
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Unix epoch 毫秒。初始及每次成功文件请求后滑动续期 2 小时。"
+          }
+        },
+        "required": [
+          "url",
+          "expires_at"
+        ]
+      },
       "ItemRefreshThumbnailRequest": {
         "properties": {
           "id": {
@@ -2456,6 +2564,20 @@
         "additionalProperties": false,
         "description": "替换一个已解锁位置的图像。请求体上限 256 MiB，最多 1000 个表单部分，文本字段值合计不超过 1 MiB。"
       },
+      "ItemsAddedPayload": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "type": "object"
+      },
       "ItemSkeletonDto": {
         "description": "网格骨架：虚拟布局所需的最低限度信息（ItemDto 的同序轻量投影）",
         "properties": {
@@ -2486,10 +2608,17 @@
           "width": {
             "format": "int32",
             "type": "integer"
+          },
+          "resource_kind": {
+            "$ref": "#/components/schemas/ResourceKind"
+          },
+          "media": {
+            "$ref": "#/components/schemas/ItemMediaDto"
           }
         },
         "required": [
           "id",
+          "resource_kind",
           "path",
           "width",
           "height",
@@ -2514,6 +2643,20 @@
         "required": [
           "items",
           "total_size"
+        ],
+        "type": "object"
+      },
+      "ItemsUpdatedPayload": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ItemDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -2650,34 +2793,6 @@
         ],
         "type": "object",
         "additionalProperties": false
-      },
-      "ItemsAddedPayload": {
-        "properties": {
-          "ids": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "ids"
-        ],
-        "type": "object"
-      },
-      "ItemsUpdatedPayload": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/ItemDto"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "type": "object"
       },
       "LanAccessChangedPayload": {
         "properties": {
@@ -2885,6 +3000,46 @@
         ],
         "type": "object"
       },
+      "LanKeyInfo": {
+        "properties": {
+          "created_at_ms": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "library_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "peer_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "created_at_ms"
+        ],
+        "type": "object",
+        "description": "局域网 Web 与 Peer 共用的密钥元数据，不包含密钥明文。"
+      },
       "LanPairDecisionBody": {
         "properties": {
           "allow": {
@@ -2914,6 +3069,37 @@
         },
         "required": [
           "status"
+        ],
+        "type": "object"
+      },
+      "LanPairedPeerDto": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "library_name": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "peer_key": {
+            "type": "string"
+          },
+          "target_library_id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "library_name",
+          "url",
+          "peer_key",
+          "target_library_id"
         ],
         "type": "object"
       },
@@ -2984,6 +3170,20 @@
         ],
         "type": "object"
       },
+      "LanPairRequestsDto": {
+        "properties": {
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/LanPairRequestDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "requests"
+        ],
+        "type": "object"
+      },
       "LanPairRequestStatusDto": {
         "properties": {
           "access_key": {
@@ -3030,51 +3230,6 @@
         "required": [
           "protocol",
           "status"
-        ],
-        "type": "object"
-      },
-      "LanPairRequestsDto": {
-        "properties": {
-          "requests": {
-            "items": {
-              "$ref": "#/components/schemas/LanPairRequestDto"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "requests"
-        ],
-        "type": "object"
-      },
-      "LanPairedPeerDto": {
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "library_name": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "peer_key": {
-            "type": "string"
-          },
-          "target_library_id": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "library_name",
-          "url",
-          "peer_key",
-          "target_library_id"
         ],
         "type": "object"
       },
@@ -3332,6 +3487,35 @@
           }
         ]
       },
+      "LocksSnapshot": {
+        "description": "锁快照（API 响应/事件负载：仅名称，不含密码哈希）",
+        "properties": {
+          "categories": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "folders": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "folders",
+          "categories",
+          "tags"
+        ],
+        "type": "object"
+      },
       "LockTarget": {
         "properties": {
           "dimension": {
@@ -3366,35 +3550,6 @@
             "type": "object"
           }
         ]
-      },
-      "LocksSnapshot": {
-        "description": "锁快照（API 响应/事件负载：仅名称，不含密码哈希）",
-        "properties": {
-          "categories": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "folders": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "tags": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "folders",
-          "categories",
-          "tags"
-        ],
-        "type": "object"
       },
       "PaletteColorDto": {
         "description": "API 的调色板颜色项",
@@ -3491,6 +3646,18 @@
           }
         },
         "type": "object"
+      },
+      "ResourceKind": {
+        "type": "string",
+        "enum": [
+          "image",
+          "video",
+          "audio",
+          "model",
+          "document",
+          "other"
+        ],
+        "description": "预览器共用的粗粒度资源分类；model 当前仅分类，不承诺模型预览。"
       },
       "Role": {
         "enum": [
@@ -3858,46 +4025,6 @@
           "order"
         ],
         "type": "object"
-      },
-      "LanKeyInfo": {
-        "properties": {
-          "created_at_ms": {
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "library_name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "peer_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "url": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "label",
-          "created_at_ms"
-        ],
-        "type": "object",
-        "description": "局域网 Web 与 Peer 共用的密钥元数据，不包含密钥明文。"
       }
     },
     "securitySchemes": {
@@ -3921,6 +4048,12 @@
         "type": "http",
         "scheme": "bearer",
         "description": "仅供本机插件调用，来自 integration/status 的短期 token"
+      },
+      "PlaybackTicket": {
+        "type": "apiKey",
+        "in": "query",
+        "name": "playback",
+        "description": "仅 item/file 在没有 Bearer/Cookie 时接受。票据绑定 library/item/path/原授权主体与通道，每次请求复查 AccessKey 和位置锁并滑动过期。"
       }
     }
   },
@@ -5099,6 +5232,24 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "unlock",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "锁解锁票据；多个票据以逗号分隔，也可使用 X-Hawk-Unlock 请求头"
+          },
+          {
+            "name": "playback",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "item/playback 签发的短期票据；存在 Authorization 或 hawk_session Cookie 时不回退到此凭证"
           }
         ],
         "responses": {
@@ -5115,15 +5266,164 @@
                 }
               }
             },
-            "description": "原图二进制"
+            "description": "完整原文件二进制，Cache-Control immutable"
+          },
+          "206": {
+            "description": "Range 部分内容，Content-Range 指示实际范围，Cache-Control immutable",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "items": {
+                    "format": "int32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "headers": {
+              "Content-Range": {
+                "schema": {
+                  "type": "string"
+                },
+                "required": true
+              }
+            }
+          },
+          "400": {
+            "description": "参数无效；Cache-Control: no-store"
+          },
+          "401": {
+            "description": "Bearer/Cookie/playback 均无效；Cache-Control: no-store"
           },
           "403": {
-            "description": "内容位于未解锁的锁覆盖内（LOCKED）"
+            "description": "所选位置位于未解锁的锁覆盖内（LOCKED）；Cache-Control: no-store"
+          },
+          "404": {
+            "description": "item、位置或文件不存在；Cache-Control: no-store"
+          },
+          "416": {
+            "description": "Range 不可满足，Content-Range: bytes */<size>；Cache-Control: no-store",
+            "headers": {
+              "Content-Range": {
+                "schema": {
+                  "type": "string"
+                },
+                "required": true
+              }
+            }
           }
         },
-        "summary": "主位置（优先库内）原图二进制：流式返回，Content-Type 按扩展名 mime_guess，Cache-Control immutable",
+        "summary": "按 id 和可选 path 流式返回原文件；位置选择、MIME 和锁使用同一位置。视频 MIME 显式固定，支持 GET/HEAD、Range/206/416，错误响应 Cache-Control: no-store。",
         "tags": [
           "item"
+        ],
+        "security": [
+          {
+            "DaemonBearer": []
+          },
+          {
+            "WebSession": []
+          },
+          {
+            "PlaybackTicket": []
+          }
+        ]
+      },
+      "head": {
+        "operationId": "item_file_head",
+        "parameters": [
+          {
+            "description": "item id（内容 BLAKE3 哈希 hex）",
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "可选：库内相对位置（缺省为主位置）",
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "unlock",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "锁解锁票据；多个票据以逗号分隔，也可使用 X-Hawk-Unlock 请求头"
+          },
+          {
+            "name": "playback",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "item/playback 签发的短期票据；存在 Authorization 或 hawk_session Cookie 时不回退到此凭证"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "完整原文件二进制，Cache-Control immutable"
+          },
+          "206": {
+            "description": "Range 部分内容，Content-Range 指示实际范围，Cache-Control immutable",
+            "headers": {
+              "Content-Range": {
+                "schema": {
+                  "type": "string"
+                },
+                "required": true
+              }
+            }
+          },
+          "400": {
+            "description": "参数无效；Cache-Control: no-store"
+          },
+          "401": {
+            "description": "Bearer/Cookie/playback 均无效；Cache-Control: no-store"
+          },
+          "403": {
+            "description": "所选位置位于未解锁的锁覆盖内（LOCKED）；Cache-Control: no-store"
+          },
+          "404": {
+            "description": "item、位置或文件不存在；Cache-Control: no-store"
+          },
+          "416": {
+            "description": "Range 不可满足，Content-Range: bytes */<size>；Cache-Control: no-store",
+            "headers": {
+              "Content-Range": {
+                "schema": {
+                  "type": "string"
+                },
+                "required": true
+              }
+            }
+          }
+        },
+        "summary": "item/file 的 HEAD 形式；返回与 GET 相同的元信息和 Range 状态，不返回响应体。",
+        "tags": [
+          "item"
+        ],
+        "security": [
+          {
+            "DaemonBearer": []
+          },
+          {
+            "WebSession": []
+          },
+          {
+            "PlaybackTicket": []
+          }
         ]
       }
     },
@@ -5161,6 +5461,88 @@
         ]
       }
     },
+    "/api/v1/item/playback": {
+      "post": {
+        "operationId": "item_playback_create",
+        "summary": "为原生播放器创建绑定 item/path/主体的 2 小时滑动会话；需 Read 与所选位置可见性。",
+        "tags": [
+          "item"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ItemPlaybackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_ItemPlaybackResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "id/path 无效"
+          },
+          "401": {
+            "description": "缺少有效 Bearer/Cookie"
+          },
+          "403": {
+            "description": "所选位置未解锁（LOCKED）"
+          },
+          "404": {
+            "description": "item 位置不存在"
+          }
+        }
+      }
+    },
+    "/api/v1/item/playback/{ticket}": {
+      "delete": {
+        "operationId": "item_playback_delete",
+        "summary": "释放当前 AccessKey/进程管理员主体拥有的播放会话；其他主体收到 404。",
+        "tags": [
+          "item"
+        ],
+        "parameters": [
+          {
+            "name": "ticket",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuccessOnly"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少有效 Bearer/Cookie"
+          },
+          "404": {
+            "description": "会话不存在或不属于当前主体（PLAYBACK_NOT_FOUND）"
+          }
+        }
+      }
+    },
     "/api/v1/item/refresh_thumbnail": {
       "post": {
         "operationId": "item_refresh_thumbnail",
@@ -5186,7 +5568,7 @@
             "description": "OK"
           }
         },
-        "summary": "强制重建缩略图（取可读主位置；完成后经 item.updated 通知前端重建 <img>）",
+        "summary": "强制重建缩略图/视频海报并补齐调色板、宽高和媒体信息；视频 failed 可由此手动重试，完成后经 item.updated 通知。",
         "tags": [
           "item"
         ]

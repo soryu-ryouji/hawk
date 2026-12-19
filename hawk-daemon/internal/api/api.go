@@ -53,6 +53,7 @@ const (
 	CodeThrottled         = "THROTTLED"
 	CodeLockNotFound      = "LOCK_NOT_FOUND"
 	CodeOldPasswordNeeded = "OLD_PASSWORD_REQUIRED"
+	CodePlaybackNotFound  = "PLAYBACK_NOT_FOUND"
 )
 
 type apiError struct {
@@ -141,6 +142,9 @@ func (s *Server) readyGate(next http.Handler) http.Handler {
 func (s *Server) authorize(capability library.Capability, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		access, ok := s.resolveAccess(r)
+		if !ok && r.URL.Path == "/api/v1/item/file" && !hasDirectCredential(r) {
+			access, ok = s.resolvePlaybackAccess(r)
+		}
 		if !ok {
 			writeError(w, http.StatusUnauthorized, CodeUnauthorized, "missing or invalid token")
 			return
@@ -158,6 +162,32 @@ func (s *Server) authorize(capability library.Capability, next http.Handler) htt
 		}
 		next.ServeHTTP(w, withAccess(r, access))
 	})
+}
+
+func hasDirectCredential(r *http.Request) bool {
+	if len(r.Header.Values("Authorization")) != 0 {
+		return true
+	}
+	_, err := r.Cookie(sessionCookieName)
+	return err == nil
+}
+
+func (s *Server) resolvePlaybackAccess(r *http.Request) (auth.AccessContext, bool) {
+	tickets := r.URL.Query()["playback"]
+	if len(tickets) != 1 || tickets[0] == "" {
+		return auth.AccessContext{}, false
+	}
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	var path *string
+	if r.URL.Query().Has("path") {
+		value := r.URL.Query().Get("path")
+		path = &value
+	}
+	loc, ok := s.Lib.Index.FindLocation(id, path, nil)
+	if !ok {
+		return auth.AccessContext{}, false
+	}
+	return s.Auth.ResolvePlayback(tickets[0], id, loc.Path, s.Mode.Channel())
 }
 
 // cookieWriteAllowed：只用 Cookie 认证的写请求必须带同源 Origin 与自定义头，
@@ -218,6 +248,7 @@ func writeSuccess(w http.ResponseWriter) {
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, status, envelope{Status: "error", Error: &apiError{Code: code, Message: message}})
 }
 

@@ -20,6 +20,7 @@ Go 1.27，见 [hawk-daemon](backend/server-go.md)（`hawk-daemon/`）：
 - 文件监听：`fsnotify`
 - 内容哈希：`zeebo/blake3`（item id = BLAKE3 hex，存储契约）
 - 图像：标准库 + `golang.org/x/image` + `disintegration/imaging`（Lanczos）+ `gen2brain/webp`（cgo-free WebP 编解码）
+- 视频：独立 `ffmpeg` / `ffprobe` 子进程，负责容器/流探测和海报抽帧；不链接 cgo，不修改原文件
 - 配置/注册表：`pelletier/go-toml/v2`
 - 密码哈希：`golang.org/x/crypto/argon2`（锁）
 
@@ -36,7 +37,7 @@ Electron 壳 + Vue 3 前端（Composition API + `<script setup>` + Pinia），�
 
 ## Windows 原生端 hawk-win/
 
-[hawk-win](frontend/hawk-win.md) 使用 .NET 10、WPF 和 XAML。WindowChrome 处理无边框窗口的拖动和调整大小，标题栏及按钮由客户端绘制。HttpClient、System.Text.Json 和 System.Net.ServerSentEvents 负责协议层，SkiaSharp 解码 WebP 缩略图及原图。MSBuild 调用 Go 编译随程序分发的 daemon，并用 Node.js 26 在构建期打包共享网站与插件运行时。脚本继续使用 hawk-app 的 QuickJS 沙箱，QRCoder 生成设备配对二维码。xUnit 覆盖布局、状态和真实 daemon 联调。
+[hawk-win](frontend/hawk-win.md) 使用 .NET 10、WPF 和 XAML。WindowChrome 处理无边框窗口的拖动和调整大小，标题栏及按钮由客户端绘制。HttpClient、System.Text.Json 和 System.Net.ServerSentEvents 负责协议层，SkiaSharp 解码 WebP 缩略图及原图，MediaElement 播放系统支持的视频。MSBuild 调用 Go 编译随程序分发的 daemon，并用 Node.js 26 在构建期打包共享网站与插件运行时。脚本继续使用 hawk-app 的 QuickJS 沙箱，QRCoder 生成设备配对二维码。xUnit 覆盖布局、状态和真实 daemon 联调。
 
 ## 移动端：hawk-ios/（M1 只读浏览已实现）
 
@@ -44,7 +45,7 @@ Electron 壳 + Vue 3 前端（Composition API + `<script setup>` + Pinia），�
 
 - Swift 6 + SwiftUI，部署目标 iOS 26.0，iPhone/iPad 单 target；不使用 WebView 壳、Kotlin Multiplatform、Flutter
 - 只走 HTTP 契约：局域网明文 HTTP 直连 daemon，Bearer AccessKey
-- iOS 当前无第三方依赖：网络用 URLSession，图片降采样用 ImageIO，凭证存 Keychain
+- iOS 当前无第三方依赖：网络用 URLSession，图片降采样用 ImageIO，视频用 AVKit / AVPlayer，凭证存 Keychain
 - AI 能力：App Intents（Spotlight 语义索引）、Foundation Models（本地推理）、Vision（OCR/分类）
 - M1 交付范围：局域网直连、扫码配对、齐行网格、首屏分页先出、预览/保存、搜索/筛选、文件夹树
 
@@ -54,7 +55,7 @@ Electron 壳 + Vue 3 前端（Composition API + `<script setup>` + Pinia），�
 
 - Kotlin 2.4 + Jetpack Compose（Material 3），单模块 `app`，minSdk 26 / targetSdk 37；不使用 XML 布局、Fragment、Navigation Compose
 - 只走 HTTP 契约：局域网明文 HTTP 直连 daemon，Bearer AccessKey
-- 依赖：OkHttp 5、kotlinx.serialization、Coil 3、CameraX + ZXing（扫码）；无 GMS 依赖
+- 依赖：OkHttp 5、kotlinx.serialization、Coil 3、Media3 / ExoPlayer（视频）、CameraX + ZXing（扫码）；无 GMS 依赖
 - 凭证存应用私有 SharedPreferences，备份通道关闭
 - M1 交付范围：连接管理、扫码配对、在线首屏、齐行网格、窗口分页、预览/保存、搜索筛选、自适应侧栏
 

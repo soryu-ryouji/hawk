@@ -96,9 +96,13 @@ nonisolated final class APIContractTests: XCTestCase {
         XCTAssertEqual(request.url?.path, "/api/v1/events")
         XCTAssertEqual(request.url?.query?.contains("access-key"), false)
 
-        let media = try XCTUnwrap(api.fileURL(id: "item/with space"))
+        let media = try XCTUnwrap(api.fileURL(id: "item/with space", path: "clips/a image.mov"))
         XCTAssertEqual(media.query?.contains("access-key"), false)
         XCTAssertEqual(media.query?.contains("unlock="), false)
+        let query = URLComponents(url: media, resolvingAgainstBaseURL: false)?.queryItems
+        XCTAssertEqual(query?.first(where: { $0.name == "id" })?.value, "item/with space")
+        XCTAssertEqual(
+            query?.first(where: { $0.name == "path" })?.value, "clips/a image.mov")
     }
 
     func testItemListRequestUsesCurrentSnakeCaseFields() throws {
@@ -163,5 +167,104 @@ nonisolated final class LanConnectionInfoTests: XCTestCase {
             kind: .lan, name: "书房桌面", url: "http://192.168.1.8:27375", accessKey: "hk_lan"
         ).resolving(with: info, at: baseURL)
         XCTAssertEqual(profile.name, "书房桌面")
+    }
+}
+
+nonisolated final class VideoContractTests: XCTestCase {
+    func testDecodesVideoSkeletonAndMedia() throws {
+        let data = Data(
+            #"{"id":"item-1","path":"clips/movie.mov","resource_kind":"video","width":1920,"height":1080,"star":0,"size":123456,"media":{"status":"ready","duration_ms":61500,"mime_type":"video/quicktime","video_codec":"h264","audio_codec":"aac","has_audio":true}}"#
+                .utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let item = try decoder.decode(SkeletonItem.self, from: data)
+        XCTAssertEqual(item.resourceKind, .video)
+        XCTAssertEqual(item.media?.status, .ready)
+        XCTAssertEqual(item.media?.durationMs, 61_500)
+        XCTAssertEqual(item.media?.mimeType, "video/quicktime")
+        XCTAssertEqual(item.media?.videoCodec, "h264")
+        XCTAssertEqual(item.media?.audioCodec, "aac")
+        XCTAssertEqual(item.media?.hasAudio, true)
+    }
+
+    func testNonVideoSkeletonOmitsMedia() throws {
+        let data = Data(
+            #"{"id":"item-2","path":"photos/a.jpg","resource_kind":"image","width":100,"height":80,"star":2,"size":1024}"#
+                .utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let item = try decoder.decode(SkeletonItem.self, from: data)
+        XCTAssertEqual(item.resourceKind, .image)
+        XCTAssertNil(item.media)
+    }
+
+    func testPlaybackRequestUsesItemIDAndPath() throws {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let data = try encoder.encode(PlaybackRequest(id: "item-1", path: "clips/movie.mov"))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(object["id"] as? String, "item-1")
+        XCTAssertEqual(object["path"] as? String, "clips/movie.mov")
+    }
+
+    func testResolvesRelativePlaybackURLAndTicket() throws {
+        let data = Data(
+            #"{"url":"item/file?id=item-1&path=clips%2Fmovie.mov&playback=ticket-123&unlock=unlock-token","expires_at":1800000000000}"#
+                .utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let response = try decoder.decode(PlaybackResponse.self, from: data)
+        let session = try APIClient.playbackSession(
+            from: response, baseURL: try XCTUnwrap(URL(string: "http://192.168.1.8:27375")))
+        XCTAssertEqual(session.ticket, "ticket-123")
+        XCTAssertEqual(session.expiresAt, 1_800_000_000_000)
+        XCTAssertEqual(session.url.host, "192.168.1.8")
+        XCTAssertEqual(session.url.path, "/api/v1/item/file")
+        XCTAssertEqual(session.url.query?.contains("access-key"), false)
+        let query = URLComponents(url: session.url, resolvingAgainstBaseURL: false)?.queryItems
+        XCTAssertEqual(query?.first(where: { $0.name == "path" })?.value, "clips/movie.mov")
+        XCTAssertEqual(query?.first(where: { $0.name == "unlock" })?.value, "unlock-token")
+    }
+
+    func testRejectsRemoteOrTicketlessPlaybackURL() throws {
+        let baseURL = try XCTUnwrap(URL(string: "http://192.168.1.8:27375"))
+        XCTAssertThrowsError(
+            try APIClient.playbackSession(
+                from: PlaybackResponse(
+                    url: "http://example.com/api/v1/item/file?playback=ticket", expiresAt: 1),
+                baseURL: baseURL))
+        XCTAssertThrowsError(
+            try APIClient.playbackSession(
+                from: PlaybackResponse(url: "/api/v1/item/file?id=item-1", expiresAt: 1),
+                baseURL: baseURL))
+        XCTAssertThrowsError(
+            try APIClient.playbackSession(
+                from: PlaybackResponse(
+                    url: "/proxy/api/v1/item/file?playback=ticket", expiresAt: 1),
+                baseURL: baseURL))
+    }
+
+    func testFormatsVideoDuration() {
+        XCTAssertEqual(Format.duration(milliseconds: 0), "0:00")
+        XCTAssertEqual(Format.duration(milliseconds: 59_499), "0:59")
+        XCTAssertEqual(Format.duration(milliseconds: 59_500), "1:00")
+        XCTAssertEqual(Format.duration(milliseconds: 3_661_000), "1:01:01")
+        XCTAssertNil(Format.duration(milliseconds: -1))
+    }
+
+    func testShareStagingMovesDownloadedFileWithoutRewritingIt() throws {
+        let manager = FileManager.default
+        let directory = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("download.tmp")
+        let payload = Data([0, 1, 2, 3, 4])
+        try payload.write(to: source)
+
+        let shared = try MediaExporter.stageForShare(source, name: "folder/movie.mov")
+        defer { try? manager.removeItem(at: shared.deletingLastPathComponent()) }
+        XCTAssertFalse(manager.fileExists(atPath: source.path))
+        XCTAssertEqual(shared.lastPathComponent, "movie.mov")
+        XCTAssertEqual(try Data(contentsOf: shared), payload)
     }
 }

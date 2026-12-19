@@ -1,6 +1,7 @@
 package library
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/media"
 )
 
 // StartupState 是 /app/startup 与就绪网关的共同数据源。
@@ -82,6 +85,7 @@ type Library struct {
 	DB     *MetadataDB
 	Index  *Index
 	Bus    *EventBus
+	Media  media.Processor
 
 	Categories *CategoryRegistry
 	Tags       *TagRegistry
@@ -106,6 +110,13 @@ type Library struct {
 	inflight     map[string]struct{}
 	inflightMu   sync.Mutex
 	deriveActive atomic.Int32
+
+	videoDeriveCh     chan deriveJob
+	videoInflight     map[string]struct{}
+	videoInflightMu   sync.Mutex
+	videoDeriveActive atomic.Int32
+	deriveCtx         context.Context
+	deriveCancel      context.CancelFunc
 
 	taskMu          sync.Mutex
 	lastTaskPublish time.Time
@@ -184,6 +195,7 @@ func OpenLibrary(root, cacheParent string) (*Library, error) {
 		valid = append(valid, item)
 	}
 	index.Hydrate(valid)
+	deriveCtx, deriveCancel := context.WithCancel(context.Background())
 
 	lib := &Library{
 		Paths:            paths,
@@ -191,6 +203,7 @@ func OpenLibrary(root, cacheParent string) (*Library, error) {
 		DB:               db,
 		Index:            index,
 		Bus:              NewEventBus(),
+		Media:            media.NewRunner(media.Discover()),
 		Categories:       NewCategoryRegistry(paths),
 		Tags:             NewTagRegistry(paths),
 		Prefs:            NewViewPreferences(paths),
@@ -200,6 +213,10 @@ func OpenLibrary(root, cacheParent string) (*Library, error) {
 		deriveCh:         make(chan deriveJob, 4096),
 		deriveStop:       make(chan struct{}),
 		inflight:         map[string]struct{}{},
+		videoDeriveCh:    make(chan deriveJob, 4096),
+		videoInflight:    map[string]struct{}{},
+		deriveCtx:        deriveCtx,
+		deriveCancel:     deriveCancel,
 		stopCh:           make(chan struct{}),
 		suppressedPaths:  map[string]time.Time{},
 		suppressedPrefix: map[string]time.Time{},
@@ -215,6 +232,7 @@ func (l *Library) Close() {
 	l.scanStopped = true
 	l.scanRequestMu.Unlock()
 	close(l.deriveStop)
+	l.deriveCancel()
 	l.deriveWG.Wait()
 	l.stopWG.Wait()
 	if l.watcher != nil {

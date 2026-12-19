@@ -3,6 +3,7 @@ using System.Windows.Input;
 using System.Windows.Controls;
 using System.Diagnostics;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Hawk.Win.Core;
 
 namespace Hawk.Win;
@@ -11,11 +12,19 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
 {
     private readonly LibrarySession session;
     private readonly Asset[] items;
+    private readonly DispatcherTimer positionTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private CancellationTokenSource? loading;
+    private HawkApi.PlaybackSession? playback;
     private double zoom = 1;
     private bool fit = true;
     private Point dragStart;
     private Vector scrollStart;
+    private bool pinching;
+    private bool mediaReady, playRequested, playing, seeking, syncingSeek;
+    private Window? host;
+    private bool fullScreen;
+    private WindowState restoreState;
+    private bool restoreTopmost;
     internal int Index { get; private set; }
 
     internal PreviewOverlay(LibrarySession session, Asset[] items, int index)
@@ -24,15 +33,21 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
         this.session = session;
         this.items = items;
         Index = index;
+        positionTimer.Tick += (_, _) => UpdateTimeline();
     }
 
     internal bool InTrash { get; set; }
     internal bool AllowEdit { get; set; }
     internal event Action<Asset>? ExportRequested;
-    private bool pinching;
+    internal event Action<Asset>? EditRequested;
+    internal event Action<Asset>? TrashRequested;
+    internal event Action? Dismissed;
+    private bool IsCurrentVideo => Index >= 0 && Index < items.Length && items[Index].IsVideo;
+    private bool IsCurrentImage => Index >= 0 && Index < items.Length && items[Index].IsImage;
 
     private void StartTouch(object sender, ManipulationStartingEventArgs e)
     {
+        if (IsCurrentVideo) return;
         pinching = false;
         e.ManipulationContainer = Viewport;
         e.Mode = ManipulationModes.Translate | ManipulationModes.Scale;
@@ -41,6 +56,7 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
 
     private void TouchDelta(object sender, ManipulationDeltaEventArgs e)
     {
+        if (IsCurrentVideo) return;
         var delta = e.DeltaManipulation;
         if (Math.Abs(delta.Scale.X - 1) > .001)
         {
@@ -57,6 +73,7 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
 
     private void EndTouch(object sender, ManipulationCompletedEventArgs e)
     {
+        if (IsCurrentVideo) return;
         var distance = e.TotalManipulation.Translation;
         if (fit && !pinching && Math.Abs(distance.X) > Math.Max(60, Math.Abs(distance.Y))) ShowItem(Index - Math.Sign(distance.X));
         e.Handled = true;
@@ -64,6 +81,7 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
 
     private void OnMenu(object sender, MouseButtonEventArgs e)
     {
+        if (items.Length == 0) return;
         var asset = items[Index];
         var menu = new ContextMenu();
         void Add(string title, Action action)
@@ -72,8 +90,8 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
             option.Click += (_, _) => { try { action(); } catch (Exception error) { Status.Text = error.Message; } };
             menu.Items.Add(option);
         }
-        Add("复制图片", () => CopyClick(sender, e));
-        Add("图片另存为…", () => ExportRequested?.Invoke(asset));
+        if (asset.IsImage) Add("复制图片", () => CopyClick(sender, e));
+        Add(asset.IsVideo ? "视频另存为…" : asset.IsImage ? "图片另存为…" : "素材另存为…", () => ExportRequested?.Invoke(asset));
         Add("复制文件路径", () => Clipboard.SetText(session.Root == null ? asset.Path : Path.GetFullPath(asset.Path, session.Root)));
         if (session.Root != null && !InTrash) Add("在资源管理器中显示", () => Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{Path.GetFullPath(asset.Path, session.Root)}\"")));
         if (Edit.IsVisible) Add("编辑图片…", () => EditClick(sender, e));
@@ -81,51 +99,310 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
         menu.IsOpen = true;
         e.Handled = true;
     }
-    internal event Action<Asset>? EditRequested;
-    internal event Action<Asset>? TrashRequested;
-    internal event Action? Dismissed;
 
-    private void EditClick(object sender, RoutedEventArgs e) { Close(); EditRequested?.Invoke(items[Index]); }
+    private void EditClick(object sender, RoutedEventArgs e)
+    {
+        if (!IsCurrentImage) return;
+        Close();
+        EditRequested?.Invoke(items[Index]);
+    }
+
     private void CopyClick(object sender, RoutedEventArgs e)
     {
-        if (Photo.Source is not BitmapSource source) return;
+        if (!IsCurrentImage || Photo.Source is not BitmapSource source) return;
         try { Clipboard.SetImage(source); Copy.Content = "已复制"; }
         catch (Exception ex) { Status.Text = ex.Message; }
     }
-    private void BeginPreview(object sender, RoutedEventArgs e) { Focus(); ShowItem(Index); }
-    private void EndPreview(object sender, RoutedEventArgs e) => loading?.Cancel();
-    private void Close() => Dismissed?.Invoke();
+
+    private void BeginPreview(object sender, RoutedEventArgs e)
+    {
+        Focus();
+        host = Window.GetWindow(this);
+        if (host != null) host.Deactivated += HostDeactivated;
+        ShowItem(Index);
+    }
+
+    private void EndPreview(object sender, RoutedEventArgs e)
+    {
+        loading?.Cancel();
+        StopPlayback();
+        SetFullScreen(false);
+        if (host != null) host.Deactivated -= HostDeactivated;
+        host = null;
+    }
+
+    private void HostDeactivated(object? sender, EventArgs e)
+    {
+        if (playback != null && playRequested) PauseVideo();
+    }
+
+    private void Close()
+    {
+        loading?.Cancel();
+        StopPlayback();
+        SetFullScreen(false);
+        Dismissed?.Invoke();
+    }
 
     private async void ShowItem(int index)
     {
         if (index < 0 || index >= items.Length) return;
         loading?.Cancel();
+        StopPlayback();
         using var request = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
         loading = request;
         Index = index;
         var item = items[index];
-        Edit.Visibility = AllowEdit && !InTrash && Images.Editable(item.Path) ? Visibility.Visible : Visibility.Collapsed;
+        if (!item.IsVideo) SetFullScreen(false);
+        Edit.Visibility = item.IsImage && AllowEdit && !InTrash && Images.Editable(item.Path) ? Visibility.Visible : Visibility.Collapsed;
+        Copy.Visibility = item.IsImage ? Visibility.Visible : Visibility.Collapsed;
         Copy.Content = "复制";
         Counter.ToolTip = item.FileName;
         Counter.Text = $"{index + 1} / {items.Length}";
         Previous.IsEnabled = index > 0;
+        Previous.ToolTip = item.IsVideo ? "上一项" : "上一张";
         Next.IsEnabled = index < items.Length - 1;
+        Next.ToolTip = item.IsVideo ? "下一项" : "下一张";
         Photo.Source = null;
+        VideoPoster.Source = null;
+        Viewport.Visibility = item.IsImage ? Visibility.Visible : Visibility.Collapsed;
+        VideoSurface.Visibility = item.IsVideo ? Visibility.Visible : Visibility.Collapsed;
+        VideoControls.Visibility = item.IsVideo ? Visibility.Visible : Visibility.Collapsed;
         Scale.Visibility = Visibility.Collapsed;
-        Status.Text = "正在加载原图…";
+        Status.Text = item.IsVideo ? "正在打开视频…" : item.IsImage ? "正在加载原图…" : "该类型暂不支持预览。";
         try
         {
-            var image = await session.Images.Load(item.Id, true, request.Token);
-            request.Token.ThrowIfCancellationRequested();
-            Photo.Source = image;
-            Status.Text = "";
-            Fit();
+            if (item.IsVideo) await ShowVideo(item, request.Token);
+            else if (item.IsImage)
+            {
+                var image = await session.Images.Load(item.Id, true, request.Token);
+                request.Token.ThrowIfCancellationRequested();
+                Photo.Source = image;
+                Status.Text = "";
+                Fit();
+            }
         }
         catch (Exception e)
         {
-            if (!request.IsCancellationRequested) Status.Text = $"无法预览该文件。{e.Message}";
+            if (!request.IsCancellationRequested)
+            {
+                if (item.IsVideo) StopPlayback();
+                Status.Text = $"无法预览该文件。{e.Message}";
+            }
         }
         finally { if (loading == request) loading = null; }
+    }
+
+    private async Task ShowVideo(Asset item, CancellationToken token)
+    {
+        var poster = LoadPoster(item, token);
+        var started = await session.Api.StartPlayback(item.Key, token);
+        if (token.IsCancellationRequested)
+        {
+            _ = ReleasePlayback(started);
+            return;
+        }
+        playback = started;
+        playRequested = true;
+        PlayPause.Content = "暂停";
+        Video.Source = started.Url;
+        Video.Play();
+        VideoPoster.Source = await poster;
+        token.ThrowIfCancellationRequested();
+    }
+
+    private async Task<BitmapSource?> LoadPoster(Asset item, CancellationToken token)
+    {
+        try { return await session.Images.Load(item.Id, false, token); }
+        catch (Exception) when (token.IsCancellationRequested) { return null; }
+        catch (Exception e) when (e is not OutOfMemoryException) { return null; }
+    }
+
+    private void StopPlayback()
+    {
+        positionTimer.Stop();
+        var ended = playback;
+        playback = null;
+        mediaReady = playRequested = playing = seeking = false;
+        PlayPause.IsEnabled = false;
+        PlayPause.Content = "播放";
+        Seek.IsEnabled = false;
+        syncingSeek = true;
+        Seek.Value = 0;
+        syncingSeek = false;
+        Position.Text = Duration.Text = "00:00";
+        VideoPoster.Visibility = Visibility.Visible;
+        if (Video.Source != null)
+        {
+            Video.Stop();
+            Video.Source = null;
+        }
+        if (ended != null) _ = ReleasePlayback(ended);
+    }
+
+    private async Task ReleasePlayback(HawkApi.PlaybackSession ended)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await session.Api.DeletePlayback(ended.Ticket, timeout.Token);
+        }
+        catch (Exception) { /* 释放失败时由服务端滑动过期兜底，不在界面记录完整播放 URL。 */ }
+    }
+
+    private void VideoOpened(object sender, RoutedEventArgs e)
+    {
+        if (playback == null) return;
+        mediaReady = true;
+        PlayPause.IsEnabled = true;
+        VideoPoster.Visibility = Visibility.Collapsed;
+        Status.Text = "";
+        Seek.IsEnabled = Video.NaturalDuration.HasTimeSpan;
+        if (Video.NaturalDuration.HasTimeSpan)
+            Seek.Maximum = Math.Max(1, Video.NaturalDuration.TimeSpan.TotalMilliseconds);
+        if (playRequested) PlayVideo();
+        else PauseVideo();
+        UpdateTimeline();
+    }
+
+    private void VideoFailed(object sender, ExceptionRoutedEventArgs e)
+    {
+        if (playback == null) return;
+        StopPlayback();
+        Status.Text = "无法播放该视频。请确认 Windows 支持此编码。" +
+            (string.IsNullOrWhiteSpace(e.ErrorException?.Message) ? "" : e.ErrorException.Message);
+    }
+
+    private void VideoEnded(object sender, RoutedEventArgs e)
+    {
+        if (playback == null) return;
+        Video.Stop();
+        playing = playRequested = false;
+        positionTimer.Stop();
+        PlayPause.Content = "播放";
+        VideoPoster.Visibility = Visibility.Visible;
+        UpdateTimeline();
+    }
+
+    private void VideoClicked(object sender, MouseButtonEventArgs e)
+    {
+        if (playback == null) return;
+        if (e.ClickCount == 2) SetFullScreen(!fullScreen);
+        else ToggleVideo();
+        e.Handled = true;
+    }
+
+    private void TogglePlay(object sender, RoutedEventArgs e) => ToggleVideo();
+
+    private void ToggleVideo()
+    {
+        if (playback == null) return;
+        if (!mediaReady)
+        {
+            playRequested = !playRequested;
+            PlayPause.Content = playRequested ? "暂停" : "播放";
+            if (playRequested) Video.Play();
+            else Video.Pause();
+        }
+        else if (playing) PauseVideo();
+        else PlayVideo();
+    }
+
+    private void PlayVideo()
+    {
+        if (playback == null) return;
+        playRequested = true;
+        PlayPause.Content = "暂停";
+        if (!mediaReady) return;
+        VideoPoster.Visibility = Visibility.Collapsed;
+        Video.Play();
+        playing = true;
+        positionTimer.Start();
+    }
+
+    private void PauseVideo()
+    {
+        playRequested = false;
+        if (mediaReady) Video.Pause();
+        playing = false;
+        positionTimer.Stop();
+        PlayPause.Content = "播放";
+        UpdateTimeline();
+    }
+
+    private void UpdateTimeline()
+    {
+        if (!mediaReady || !Video.NaturalDuration.HasTimeSpan) return;
+        if (!seeking)
+        {
+            syncingSeek = true;
+            Seek.Value = Math.Clamp(Video.Position.TotalMilliseconds, 0, Seek.Maximum);
+            syncingSeek = false;
+        }
+        Position.Text = Asset.FormatDuration((long)Video.Position.TotalMilliseconds);
+        Duration.Text = Asset.FormatDuration((long)Video.NaturalDuration.TimeSpan.TotalMilliseconds);
+    }
+
+    private void SeekStarted(object sender, MouseButtonEventArgs e) => seeking = mediaReady;
+
+    private void SeekFinished(object sender, MouseButtonEventArgs e)
+    {
+        if (!seeking) return;
+        seeking = false;
+        SetPosition(Seek.Value);
+    }
+
+    private void SeekChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!syncingSeek) SetPosition(e.NewValue);
+    }
+
+    private void SetPosition(double milliseconds)
+    {
+        if (!mediaReady || playback == null || !Video.NaturalDuration.HasTimeSpan) return;
+        try
+        {
+            Video.Position = TimeSpan.FromMilliseconds(Math.Clamp(milliseconds, 0, Seek.Maximum));
+            VideoPoster.Visibility = Visibility.Collapsed;
+            Position.Text = Asset.FormatDuration((long)Video.Position.TotalMilliseconds);
+        }
+        catch (InvalidOperationException)
+        {
+            Seek.IsEnabled = false;
+            Status.Text = "当前视频不支持进度定位。";
+        }
+    }
+
+    private void VolumeChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (Video != null) Video.Volume = Math.Clamp(e.NewValue, 0, 1);
+    }
+
+    private void ToggleFullScreen(object sender, RoutedEventArgs e) => SetFullScreen(!fullScreen);
+
+    private void SetFullScreen(bool enabled)
+    {
+        if (enabled && !IsCurrentVideo || enabled == fullScreen) return;
+        if (enabled)
+        {
+            host ??= Window.GetWindow(this);
+            if (host == null) return;
+            restoreState = host.WindowState;
+            restoreTopmost = host.Topmost;
+            fullScreen = true;
+            host.WindowState = WindowState.Maximized;
+            host.Topmost = true;
+        }
+        else
+        {
+            fullScreen = false;
+            if (host is { IsVisible: true })
+            {
+                host.Topmost = restoreTopmost;
+                host.WindowState = restoreState;
+            }
+        }
+        FullScreen.Content = fullScreen ? "退出全屏" : "全屏";
     }
 
     private void SetZoom(double value, Point? center = null)
@@ -161,12 +438,14 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
 
     private void Wheel(object sender, MouseWheelEventArgs e)
     {
+        if (IsCurrentVideo) return;
         e.Handled = true;
         Magnify(e.Delta > 0 ? 1.15 : 1 / 1.15, e.GetPosition(Viewport));
     }
 
     private void Grab(object sender, MouseButtonEventArgs e)
     {
+        if (IsCurrentVideo) return;
         if (e.ClickCount == 2)
         {
             if (fit) ActualSize(sender, e);
@@ -181,7 +460,7 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
 
     private void Pan(object sender, MouseEventArgs e)
     {
-        if (!Viewport.IsMouseCaptured) return;
+        if (IsCurrentVideo || !Viewport.IsMouseCaptured) return;
         var offset = scrollStart + (dragStart - e.GetPosition(Viewport));
         Viewport.ScrollToHorizontalOffset(offset.X);
         Viewport.ScrollToVerticalOffset(offset.Y);
@@ -195,13 +474,20 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
 
     private void Navigate(object sender, KeyEventArgs e)
     {
+        if (items.Length == 0) return;
+        var video = IsCurrentVideo;
         switch (e.Key)
         {
-            case Key.C when Keyboard.Modifiers == ModifierKeys.Control: CopyClick(sender, e); break;
+            case Key.C when Keyboard.Modifiers == ModifierKeys.Control && IsCurrentImage: CopyClick(sender, e); break;
             case Key.Delete or Key.Back when AllowEdit && !e.IsRepeat: Close(); TrashRequested?.Invoke(items[Index]); break;
             case Key.Left: ShowItem(Index - 1); break;
             case Key.Right: ShowItem(Index + 1); break;
-            case Key.Escape or Key.Space: Close(); break;
+            case Key.Escape:
+                if (fullScreen) SetFullScreen(false);
+                else Close();
+                break;
+            case Key.Space: Close(); break;
+            case Key.F when video: SetFullScreen(!fullScreen); break;
             default: return;
         }
         e.Handled = true;

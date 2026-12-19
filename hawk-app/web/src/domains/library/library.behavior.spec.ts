@@ -43,7 +43,7 @@ import type { Item, LibraryInfo, SkeletonItem } from '@/shared/types';
 // ---- 夹具 ----
 
 function skel(id: string, path: string, size = 100): SkeletonItem {
-  return { id, path, size, star: 0, width: 100, height: 80 };
+  return { id, path, size, star: 0, width: 100, height: 80, resource_kind: 'image' };
 }
 
 function detail(id: string, path: string, over: Partial<Item> = {}): Item {
@@ -64,6 +64,7 @@ function detail(id: string, path: string, over: Partial<Item> = {}): Item {
     tags: [],
     url: null,
     width: 100,
+    resource_kind: 'image',
     ...over,
   };
 }

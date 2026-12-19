@@ -20,10 +20,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -59,6 +61,7 @@ import com.ryouji.hawk.data.library.LibraryUiState
 import com.ryouji.hawk.data.library.displayTitle
 import com.ryouji.hawk.data.model.Item
 import com.ryouji.hawk.data.model.LibraryView
+import com.ryouji.hawk.data.model.ResourceKind
 import com.ryouji.hawk.ui.connect.ErrorBanner
 import com.ryouji.hawk.ui.theme.HawkColors
 import com.ryouji.hawk.util.Format
@@ -187,6 +190,37 @@ private fun ItemCard(
                         .align(Alignment.TopEnd)
                         .padding(4.dp),
                 )
+            }
+            if (cell.item.resourceKind == ResourceKind.Video) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.48f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Outlined.PlayArrow,
+                        contentDescription = "播放视频",
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                cell.item.media?.durationMs?.takeIf { it > 0 }?.let { duration ->
+                    Text(
+                        text = Format.duration(duration),
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(5.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                    )
+                }
             }
         }
         Column(

@@ -7,6 +7,7 @@ import { itemKey } from '../logic/viewLogic';
 import { useLongPress } from '@/shared/composables/useLongPress';
 import { CARD_META_H } from '../logic/layout';
 import type { Item } from '@/shared/types';
+import VideoBadges from './VideoBadges.vue';
 
 const props = withDefaults(defineProps<{ item: Item; selected: boolean; width?: number; height?: number }>(), { width: 0, height: 0 });
 const emit = defineEmits<{
@@ -76,6 +77,7 @@ function onClick(e: MouseEvent) {
     <div class="thumb" :style="height ? { height: height + 'px' } : { aspectRatio: '1' }">
       <img v-if="!thumbFailed" :src="thumbSrc" :alt="item.name" loading="lazy" decoding="async" draggable="false" @error="thumbFailed = true" />
       <div v-else class="placeholder">{{ item.ext || '?' }}</div>
+      <VideoBadges v-if="item.resource_kind === 'video'" :duration="item.media?.duration_ms" />
       <span v-if="Number(item.star) > 0" class="star">★{{ item.star }}</span>
     </div>
     <div class="meta">

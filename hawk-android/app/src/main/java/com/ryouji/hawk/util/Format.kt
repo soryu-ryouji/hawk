@@ -27,4 +27,16 @@ object Format {
     }
 
     fun dimensions(width: Int, height: Int): String = "$width × $height"
+
+    fun duration(milliseconds: Long): String {
+        val totalSeconds = (milliseconds.coerceAtLeast(0L) + 500L) / 1_000L
+        val seconds = totalSeconds % 60
+        val minutes = (totalSeconds / 60) % 60
+        val hours = totalSeconds / 3_600
+        return if (hours > 0) {
+            String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            String.format(Locale.US, "%d:%02d", totalSeconds / 60, seconds)
+        }
+    }
 }

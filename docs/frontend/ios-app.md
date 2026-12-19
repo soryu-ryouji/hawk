@@ -24,7 +24,7 @@ iPhone / iPad 原生客户端使用 SwiftUI 与 Swift 6。本文记录当前协�
 | 并发 | Swift 6，`SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`，网络类型显式 `nonisolated` / `Sendable` |
 | 工程 | `hawk-ios.xcodeproj`、共享 scheme、同步文件夹；新增 Swift 文件无需逐个登记 |
 | 测试 | `hawk-iosTests` XCTest target，覆盖配对与网络契约 |
-| 原生依赖 | 无第三方原生依赖；纯 `URLSession` HTTP 客户端，GRDB 仅在实现离线索引时引入 |
+| 原生依赖 | 无第三方原生依赖；纯 `URLSession` HTTP 客户端，AVKit / AVPlayer 播放视频，GRDB 仅在实现离线索引时引入 |
 | 格式化 | `xcrun swift-format`，配置为 `hawk-ios/.swift-format` |
 
 ## 连接与凭证
@@ -71,6 +71,7 @@ iPhone / iPad 原生客户端使用 SwiftUI 与 Swift 6。本文记录当前协�
 - AccessKey 不进入媒体或 SSE URL。
 - 401 不做全局自动重认证：凭证失效与解锁密码错误必须保留各自的服务端错误语义。
 - `X-Hawk-Unlock` 用于 JSON 请求；媒体与 SSE 只通过 `?unlock=` 传解锁票据。
+- 原生视频先以 Bearer 调 `item/playback` 获取短期、单素材播放 URL，再交给 AVPlayer。播放 URL 严格校验同源和 `/api/v1/item/file`，关闭预览时注销会话；AccessKey 不进入 URL，也不使用未公开的 AVURLAsset 请求头选项。
 
 ## 首屏与浏览状态
 
@@ -101,6 +102,8 @@ iPhone / iPad 原生客户端使用 SwiftUI 与 Swift 6。本文记录当前协�
 - `ScanInfo.interval` 单位是**秒**，不是分钟。
 - 只有 editor/admin 可写 `view/preference`；局域网 AccessKey 恒为 editor。
 - 全屏预览支持翻页、双击/双指缩放、平移、下拉关闭、保存原图、系统分享和素材信息；原图与详情图展示具体错误并可手动重试，信息面板按 `id + path` 请求详情。
+- 视频在现有预览容器中按 `resource_kind` 分流，使用 AVPlayerViewController 系统控制，打开当前视频即自动开始播放。仅当前页创建播放器，邻页只取海报；切页、关闭和退后台暂停并释放。卡片显示播放标记和时长，详情显示视频元数据。
+- 图片/视频导出通过 URLSession.download 直接落临时文件；视频用 Photos 视频 API 写相册，分享复用文件 URL，不整读 Data，系统无法识别时不会报告假成功。
 - 锁定页的密码输入在键盘与动态字体下可滚动，连接和设置入口去重，主要自定义控件保持至少 44pt 命中区域。
 
 `ItemListRequest` 与 daemon 共用 snake_case 字段，包括 `categories_match`、尺寸区间和隐藏集排除字段。解码允许新增可选字段，但不保留已删除的 gate/login 等旧 DTO。
@@ -151,7 +154,7 @@ xcodebuild test -scheme hawk-ios -destination 'platform=iOS Simulator,name=iPhon
 
 | 阶段 | 内容 | 状态 |
 | -- | -- | -- |
-| M0/M1 | 工程、V3 局域网连接、浏览、筛选、预览、锁、SSE、原图保存、分享导入、协议测试 | 已完成核心链路；真机网络矩阵持续验收 |
+| M0/M1 | 工程、V3 局域网连接、浏览、筛选、图片/视频预览、锁、SSE、原文件保存、分享导入、协议测试 | 已完成核心链路；真机网络与播放矩阵持续验收 |
 | M2 | GRDB 本地索引、首屏快照、离线浏览、App Intents / Spotlight | 未开始；SSE 已提前落地 |
 | M3 | Foundation Models 自然语言查询、Vision / 图片理解 | 未开始；只生成结构化查询，不直接拼 URL |
 | M4 | 按明确安全边界评估标签/备注写回 | 未开始 |

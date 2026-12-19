@@ -133,13 +133,58 @@ nonisolated struct TaskStatus: Decodable, Sendable {
     let index: IndexBacklog
 }
 
+nonisolated enum ResourceKind: String, Decodable, Sendable, Hashable {
+    case image
+    case video
+    case audio
+    case model
+    case document
+    case other
+
+    var displayName: String {
+        switch self {
+        case .image: "图片"
+        case .video: "视频"
+        case .audio: "音频"
+        case .model: "模型"
+        case .document: "文档"
+        case .other: "其他"
+        }
+    }
+}
+
+nonisolated enum MediaStatus: String, Decodable, Sendable, Hashable {
+    case pending
+    case ready
+    case failed
+
+    var displayName: String {
+        switch self {
+        case .pending: "处理中"
+        case .ready: "就绪"
+        case .failed: "派生信息读取失败"
+        }
+    }
+}
+
+nonisolated struct MediaInfo: Decodable, Sendable, Hashable {
+    let status: MediaStatus
+    let durationMs: Int64?
+    let mimeType: String?
+    let videoCodec: String?
+    let audioCodec: String?
+    let hasAudio: Bool?
+}
+
 nonisolated struct SkeletonItem: Decodable, Sendable, Hashable {
     let id: String
     let path: String
+    let resourceKind: ResourceKind
     let width: Int
     let height: Int
     let star: Int
     let size: Int64
+    let media: MediaInfo?
 
     var key: String { "\(id)\n\(path)" }
     var aspectRatio: Double { width > 0 && height > 0 ? Double(width) / Double(height) : 1 }
@@ -148,6 +193,7 @@ nonisolated struct SkeletonItem: Decodable, Sendable, Hashable {
 nonisolated struct Item: Decodable, Sendable, Hashable {
     let id: String
     let path: String
+    let resourceKind: ResourceKind
     let name: String
     let ext: String
     let width: Int
@@ -162,6 +208,7 @@ nonisolated struct Item: Decodable, Sendable, Hashable {
     let annotation: String?
     let modificationTime: Int64
     let palette: [PaletteColor]
+    let media: MediaInfo?
 
     var key: String { "\(id)\n\(path)" }
     var displayName: String { ext.isEmpty ? name : "\(name).\(ext)" }
@@ -231,6 +278,23 @@ nonisolated struct UnlockRequest: Encodable, Sendable {
 
 nonisolated struct UnlockResponse: Decodable, Sendable {
     let unlockToken: String
+}
+
+nonisolated struct PlaybackRequest: Encodable, Sendable {
+    let id: String
+    let path: String
+}
+
+nonisolated struct PlaybackResponse: Decodable, Sendable {
+    let url: String
+    let expiresAt: Int64
+}
+
+/// 已解析的原生播放会话。AccessKey 不进入此 URL，ticket 只用于 DELETE 释放会话。
+nonisolated struct PlaybackSession: Sendable {
+    let url: URL
+    let ticket: String
+    let expiresAt: Int64
 }
 
 /// 视图排序偏好：服务端按 scope 存在 `.hawk/view.toml`，与桌面端同步。

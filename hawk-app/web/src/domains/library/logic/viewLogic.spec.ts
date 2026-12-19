@@ -119,7 +119,7 @@ describe('resolveSort', () => {
 });
 
 describe('skeletonNeedsPatch', () => {
-  const sk = { id: '1', path: 'a.png', width: 100, height: 50, star: 0, size: 10 };
+  const sk = { id: '1', path: 'a.png', width: 100, height: 50, star: 0, size: 10, resource_kind: 'image' as const };
   const item = { id: '1', width: 100, height: 50, star: 0 } as Item;
 
   it('star 或宽高任一变化才需要替换', () => {
@@ -193,6 +193,7 @@ const item = (patch: Partial<Item> = {}): Item => ({
   tags: [],
   categories: [],
   palette: [],
+  resource_kind: 'image' as const,
   ...patch,
 });
 
@@ -203,6 +204,7 @@ const skel = (id: string, path: string, patch: Partial<{ star: number; width: nu
   height: 8,
   star: 0,
   size: 100,
+  resource_kind: 'image' as const,
   ...patch,
 });
 

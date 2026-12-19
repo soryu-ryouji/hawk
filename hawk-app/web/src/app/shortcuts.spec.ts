@@ -8,7 +8,9 @@ const apiMocks = vi.hoisted(() => ({
   itemDelete: vi.fn((_id: string, _path?: string): Promise<void> => Promise.resolve()),
   itemRestore: vi.fn((_id: string, _path?: string): Promise<void> => Promise.resolve()),
 }));
+const clipboardMocks = vi.hoisted(() => ({ copyImageToClipboard: vi.fn(() => Promise.resolve()) }));
 vi.mock('@/shared/api/endpoints', () => ({ api: apiMocks }));
+vi.mock('@/shared/lib/clipboard', () => clipboardMocks);
 
 import { useContextMenu } from '@/shared/composables/useContextMenu';
 import { useShortcuts } from './shortcuts';
@@ -41,6 +43,7 @@ function fixture(id: string): Item {
     tags: [],
     url: null,
     width: 1200,
+    resource_kind: 'image',
   };
 }
 
@@ -52,6 +55,8 @@ function skeleton(item: Item): SkeletonItem {
     star: item.star,
     width: item.width,
     height: item.height,
+    resource_kind: item.resource_kind,
+    media: item.media,
   };
 }
 
@@ -63,6 +68,7 @@ beforeEach(() => {
   setActivePinia(createPinia());
   apiMocks.itemDelete.mockClear();
   apiMocks.itemRestore.mockClear();
+  clipboardMocks.copyImageToClipboard.mockClear();
 });
 
 afterEach(() => {
@@ -117,6 +123,45 @@ describe('预览快捷键', () => {
     expect(apiMocks.itemDelete).toHaveBeenCalledTimes(1);
     expect(apiMocks.itemDelete).toHaveBeenCalledWith('b', 'b.jpg');
     expect(store.selection).toEqual([itemKey('c', 'c.jpg')]);
+    wrapper.unmount();
+  });
+
+  it('Ctrl/Cmd+C 只复制图片，视频保留默认复制行为', () => {
+    const store = useLibraryStore();
+    const preview = usePreviewStore();
+    const image = fixture('image');
+    const video = { ...fixture('video'), resource_kind: 'video' as const };
+    store.skeleton = [skeleton(image), skeleton(video)];
+    store.details = new Map([
+      [itemKey(image.id, image.path), image],
+      [itemKey(video.id, video.path), video],
+    ]);
+    const wrapper = mount(ShortcutHost, { attachTo: document.body });
+    preview.openPreview(itemKey(video.id, video.path));
+    const videoEvent = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true });
+    window.dispatchEvent(videoEvent);
+    expect(videoEvent.defaultPrevented).toBe(false);
+    expect(clipboardMocks.copyImageToClipboard).not.toHaveBeenCalled();
+    preview.openPreview(itemKey(image.id, image.path));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true }));
+    expect(clipboardMocks.copyImageToClipboard).toHaveBeenCalledWith(image);
+    wrapper.unmount();
+  });
+
+  it('焦点在视频上时空格仍关闭预览', () => {
+    const store = useLibraryStore();
+    const preview = usePreviewStore();
+    const video = { ...fixture('video'), resource_kind: 'video' as const };
+    store.skeleton = [skeleton(video)];
+    store.details.set(itemKey(video.id, video.path), video);
+    const wrapper = mount(ShortcutHost, { attachTo: document.body });
+    preview.openPreview(itemKey(video.id, video.path));
+    const player = document.createElement('video');
+    document.body.append(player);
+    const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+    player.dispatchEvent(space);
+    expect(space.defaultPrevented).toBe(true);
+    expect(preview.previewId).toBeNull();
     wrapper.unmount();
   });
 });

@@ -10,8 +10,8 @@ hawk 素材管理后端，Go 实现（`hawk-daemon/`）。纯局域网：只提�
 
 - **app 唯一后端**：`hawk-app` 的开发态（`resolveServerCommand`）、打包（`scripts/build-server.mjs`）、
   原 CI（`ci.yml`，Actions 已停用）全部使用本实现
-- **已实现**：全部 REST API、SSE、文件监听、扫描、缩略图（WebP q80）、调色板（median-cut）、
-  按内容 hash 的重复位置分组、SQLite 元数据（schema v3）、局域网 Web/Peer 监听、UDP 发现与桌面配对
+- **已实现**：全部 REST API、SSE、文件监听、扫描、图片/视频缩略图（WebP q80）、调色板（median-cut）、
+  视频元数据与播放会话、按内容 hash 的重复位置分组、SQLite 元数据（schema v4）、局域网 Web/Peer 监听、UDP 发现与桌面配对
 - **已删除**：Rust 版、hawk-server、hawk-transport、iroh 隧道、TLS 证书、广域网远程访问
 
 ## 技术选型
@@ -24,6 +24,7 @@ hawk 素材管理后端，Go 实现（`hawk-daemon/`）。纯局域网：只提�
 | 哈希 | `zeebo/blake3` | item id = BLAKE3 hex（存储契约） |
 | 图像解码/缩放 | stdlib + `golang.org/x/image` + `disintegration/imaging` | Lanczos |
 | WebP 编码 | `gen2brain/webp` | cgo-free，q80 |
+| 视频探测/海报 | 独立 `ffprobe` / `ffmpeg` 进程 | 参数数组执行，超时/取消/输出限制，与 daemon 同目录分发 |
 | TOML | `pelletier/go-toml/v2` | 配置与小型注册表 |
 | 锁密码 | `golang.org/x/crypto/argon2` | Argon2id PHC，兼容旧 Rust 数据 |
 
@@ -51,6 +52,7 @@ hawk-daemon openapi              # 打印 openapi.json
 由系统分配空闲端口（仅供测试/脚本）。
 
 环境变量：`HAWK_ADMIN_TOKEN`、`HAWK_PORT`、`HAWK_WEB_DIST`、`HAWK_CACHE_PARENT`、`HAWK_IDENTITY_DIR`、
+`HAWK_FFMPEG`、`HAWK_FFPROBE`、`HAWK_MEDIA_TOOLS_DIR`（打包输入目录）、
 `HAWK_MAINTENANCE_INTERVAL`（秒，默认 60）。
 
 ## 测试
@@ -58,6 +60,7 @@ hawk-daemon openapi              # 打印 openapi.json
 ```bash
 go test ./... -count=1
 bash tools/smoke.sh               # 端到端 HTTP 冒烟（需先构建二进制；Linux 环境）
+node tools/video-smoke.mjs        # 真实视频 probe、海报、Range 和播放会话
 ```
 
 `tools/bench-*.py` 为性能压测脚本（启动/入库/图像管线/大库全链路），输出带 git SHA 的 `RESULT` 行。
@@ -66,6 +69,7 @@ bash tools/smoke.sh               # 端到端 HTTP 冒烟（需先构建二进�
 
 Electron 主进程的开发态直接运行 `hawk-daemon/hawk-daemon(.exe)`（`HAWK_DAEMON_EXE` 环境变量可覆盖）。
 打包与 CI 经 `scripts/build-server.mjs`（`go build`，按 RID 设置 `GOOS/GOARCH`，`CGO_ENABLED=0`）。
+Windows 先运行 `tools/fetch-ffmpeg.ps1` 下载并校验固定版本；其他平台以 `HAWK_MEDIA_TOOLS_DIR` 提供同目录的 ffmpeg、ffprobe 与上游许可证。两个工具随 daemon 一起分发。
 
 ## OpenAPI
 

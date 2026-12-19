@@ -101,7 +101,8 @@ tag 本身不是空 Release：只有完整门禁与三平台构建全部成功�
 ## 发布后验证
 
 - 五个桌面产物与五个 sha256 边车齐全，缺少边车时存量客户端无法自动更新。
-- Windows zip 包含 `resources/hawk-daemon/hawk-daemon.exe` 与 `resources/update.ps1`；Linux 产物包含对应 daemon。
+- Windows zip 的 `resources/hawk-daemon/` 包含 daemon、ffmpeg、ffprobe 及 FFmpeg 许可证/来源说明，另含 `resources/update.ps1`；Linux 和 macOS 产物包含对应 daemon 与媒体工具。
+- Windows 原生 zip 包含 `hawk.exe`、`hawk-daemon.exe`、`ffmpeg.exe`、`ffprobe.exe`、`ffmpeg-LICENSE.txt` 和 `ffmpeg-SOURCE.txt`；更新器支持首次新增工具及失败回滚。
 - stable 客户端在「设置 → 更新」能发现并完成新版本安装。
 - nightly 客户端切到 stable 后，可按正式版 semver 获取更新。
 

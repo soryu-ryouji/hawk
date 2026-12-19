@@ -4,7 +4,7 @@ Windows 原生桌面客户端，使用 C#、.NET 10 和 WPF。沿用 [hawk-app](
 
 ## 启动
 
-已有 Windows x64 压缩包时，解压到同一目录，保留 `hawk.exe` 和 `hawk-daemon.exe` 两个文件，运行 `hawk.exe`。默认包自带运行时。轻量包需要本机安装 [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0)，可用 `dotnet --list-runtimes` 检查是否已有 `Microsoft.WindowsDesktop.App 10.x`。
+已有 Windows x64 压缩包时，解压到同一目录，保留 `hawk.exe`、`hawk-daemon.exe`、`ffmpeg.exe`、`ffprobe.exe`、`ffmpeg-LICENSE.txt` 和 `ffmpeg-SOURCE.txt`，运行 `hawk.exe`。默认包自带运行时。轻量包需要本机安装 [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0)，可用 `dotnet --list-runtimes` 检查是否已有 `Microsoft.WindowsDesktop.App 10.x`。
 
 从源码运行需要 Windows x64、.NET 10 SDK、Node.js 26（含 npm）和 [go.mod](../hawk-daemon/go.mod) 指定的 Go 工具链。首次构建会使用 `hawk-app` 的锁文件安装前端依赖。网站与插件运行时嵌入 Windows 客户端，发布包用户不必另装 Node.js。以下命令在仓库根目录执行。
 
@@ -14,7 +14,7 @@ Windows 原生桌面客户端，使用 C#、.NET 10 和 WPF。沿用 [hawk-app](
 ./tools/install.ps1 --platform win --lite --path "D:\Tools\hawk"
 ```
 
-第一条命令安装到仓库的 `out/`，第二条指定安装目录，第三条在指定目录安装轻量版。安装时只复制 `hawk.exe` 和 `hawk-daemon.exe`，保留目录中的其他文件。省略 `--platform` 或指定 `--platform app` 会安装 Electron 版。两版主程序都叫 `hawk.exe`，要同时保留两版，请用 `--path` 指定不同目录，以免相互覆盖。也可以使用 `-Platform win -Path <目录>` 或 `--platform=win --path=<目录>`。
+第一条命令安装到仓库的 `out/`，第二条指定安装目录，第三条在指定目录安装轻量版。安装时复制客户端、daemon、FFmpeg 及许可证文件，保留目录中的其他文件。省略 `--platform` 或指定 `--platform app` 会安装 Electron 版。两版主程序都叫 `hawk.exe`，要同时保留两版，请用 `--path` 指定不同目录，以免相互覆盖。也可以使用 `-Platform win -Path <目录>` 或 `--platform=win --path=<目录>`。
 
 开发时可直接运行：
 
@@ -54,7 +54,8 @@ dotnet run --project hawk-win -- "D:\素材"
 | 侧栏文件夹 | 点击文件夹左侧箭头逐级展开或收起；筛选时展示命中文件夹及其祖先链，清空后恢复折叠状态 |
 | 多选 | Ctrl 或 Shift 单击，方向键移动，Ctrl+A 全选，Esc 取消。空白处拖动框选，靠近上下边缘自动滚动，Shift 追加、Ctrl 切换、Esc 放弃 |
 | 拖拽整理 | 从任一选中的卡片起拖。拖到左栏文件夹或「根目录素材」移动文件；拖到分类或标签追加分组，原文件不移动。落点高亮后松手，同名冲突不会覆盖 |
-| 预览 | 双击、空格或右栏缩略图。左右键或触屏滑动翻页，滚轮、双指缩放，拖动查看细节，Esc 关闭。Ctrl+C 复制图片，右键可另存或复制路径 |
+| 图片预览 | 双击、空格或右栏缩略图。左右键或触屏滑动翻页，滚轮、双指缩放，拖动查看细节，Esc 关闭。Ctrl+C 复制图片，右键可另存或复制路径 |
+| 视频预览 | 双击、空格或右栏海报。当前项通过短期播放会话渐进播放并自动开始播放，使用播放器按钮或点击画面播放 / 暂停，支持进度定位、音量和全屏；空格统一关闭预览，左右键切页，Esc 先退出全屏再关闭。切页、关闭和后台会停止声音，切页与关闭释放会话。右键可将视频流式另存到本机。网页/Electron 端的视频方向键 seek 不触发进度条键盘高亮 |
 | 旋转 | 右键、检查器或预览中选择「编辑」。支持 JPEG、PNG、WebP；保存会重新编码并替换选中的文件位置，其他副本不变 |
 | 编辑 | 修改后点击「保存」或 Ctrl+S。标签与分类使用逗号分隔。多选时追加标签和分类，评分统一设置 |
 | 导入 | 拖入文件或目录、库名菜单或 Ctrl+I。拖到左栏文件夹保留目录树（含空目录）；拖到网格平铺到当前视图。遇到重复内容时一次选择整批跳过、保留副本或停止 |
@@ -86,11 +87,12 @@ dotnet run --project hawk-win -- "D:\素材"
 ```powershell
 dotnet build hawk-win -c Release
 dotnet test hawk-win/tests -c Release
+./tools/fetch-ffmpeg.ps1
 ./hawk-win/publish.ps1
 ./hawk-win/publish.ps1 -Lite
 ```
 
-浏览器联调测试使用 Node.js 26 直接运行扩展的 TypeScript 接口，无需安装浏览器。MSBuild 自动构建 daemon，并将与 hawk-app 同源的多尺寸 [icon.ico](icon.ico) 嵌入 EXE。测试会创建临时素材库，其中 Peer 测试短暂开启真实直连监听器并通过环回地址访问。发布脚本面向 Windows x64，发布目录与同名压缩包都只包含两份 EXE，SkiaSharp 调试符号留在构建目录。Release 构建与 hawk-app 使用相同的 Go 符号精简参数。
+浏览器联调测试使用 Node.js 26 直接运行扩展的 TypeScript 接口，无需安装浏览器。MSBuild 自动构建 daemon，并将与 hawk-app 同源的多尺寸 [icon.ico](icon.ico) 嵌入 EXE。测试会创建临时素材库，其中 Peer 测试短暂开启真实直连监听器并通过环回地址访问。发布脚本面向 Windows x64，发布目录与同名压缩包包含客户端、daemon、FFmpeg 及许可证/来源说明，SkiaSharp 调试符号留在构建目录。Release 构建与 hawk-app 使用相同的 Go 符号精简参数。
 
 | 发布方式 | 输出文件 | 适用场景 |
 | --- | --- | --- |

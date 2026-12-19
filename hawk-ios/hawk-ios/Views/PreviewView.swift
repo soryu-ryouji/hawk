@@ -24,6 +24,8 @@ struct PreviewView: View {
     /// hero 进度：0 = 停在源格子，1 = 全屏（入场/回场都由它驱动）
     @State private var present: CGFloat = 0
     @State private var exporter = MediaExporter()
+    @State private var videoPlayback = VideoPlaybackController()
+    @Environment(\.scenePhase) private var scenePhase
 
     // 当前页的缩放层：收场前归零，缩放状态用于让出外层单指手势
     @State private var zoom = ZoomController()
@@ -60,6 +62,7 @@ struct PreviewView: View {
 
     private var items: [SkeletonItem] { store.displayItems }
     private var currentItem: SkeletonItem? { store.item(at: index) }
+    private var isImageZoomed: Bool { zoomed && currentItem?.resourceKind == .image }
     private var title: String {
         guard let item = currentItem else { return "" }
         return ItemKey.displayName(item: item, detail: detail)
@@ -126,7 +129,7 @@ struct PreviewView: View {
             }
             .contentShape(Rectangle())
             // 放大时整体让出单指手势：平移与缩放交给当前页的 UIScrollView
-            .gesture(dragGesture(size: size), including: zoomed || isClosing ? .none : .all)
+            .gesture(dragGesture(size: size), including: isImageZoomed || isClosing ? .none : .all)
         }
         .onAppear {
             coordinator.setActiveKey(store.item(at: index)?.key)
@@ -140,6 +143,16 @@ struct PreviewView: View {
             coordinator.setActiveKey(key)
             if let key { coordinator.requestCenterScroll(key) }
             prefetchNeighbours(index)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { videoPlayback.stop() }
+        }
+        .onChange(of: currentItem?.key) { _, _ in
+            zoom.reset()
+            zoomed = false
+        }
+        .onDisappear {
+            videoPlayback.stop()
         }
         .statusBarHidden(!showsChrome)
         .onGeometryChange(for: CGRect.self) {
@@ -168,10 +181,17 @@ struct PreviewView: View {
                 Task { await loadDetail(for: index) }
             }
         }
-        .sheet(item: Binding(get: { exporter.shareFile }, set: { exporter.shareFile = $0 })) {
+        .sheet(
+            item: Binding(
+                get: { exporter.shareFile },
+                set: { file in
+                    if let file { exporter.shareFile = file } else { exporter.clearShare() }
+                })
+        ) {
             ShareSheet(url: $0.url)
         }
-        .hawkToast($exporter.toast, bottomPadding: 104)
+        .hawkToast(
+            $exporter.toast, bottomPadding: currentItem?.resourceKind == .video ? 180 : 104)
         .alert(
             "操作失败",
             isPresented: Binding(
@@ -221,6 +241,7 @@ struct PreviewView: View {
     private func close(releaseSpeed: CGFloat = 0) {
         guard !isClosing, !pageAnimating else { return }
         isClosing = true
+        videoPlayback.stop()
         let sessionID = session.id
         let closingIndex = index
         let closingKey = store.item(at: index)?.key
@@ -289,24 +310,56 @@ struct PreviewView: View {
     private func pageView(at slot: Int, size: CGSize) -> some View {
         let item = items[slot]
         let isCurrent = slot == index
-        return ZoomableImage(
-            url: context.api.fileURL(id: item.id),
-            sessionToken: context.api.sessionToken,
-            mediaRevision: context.mediaRevision(for: item),
-            aspectRatio: item.aspectRatio,
-            zoomController: isCurrent ? zoom : nil,
-            onZoomChanged: { value in
-                guard isCurrent else { return }
-                zoomed = value
-                // 单指拖动中途加入第二根手指时外层 drag 可能已经走了一段：放大后归零，避免页面/下拉停在半路
-                if value {
-                    pageDrag = 0
-                    dismissTranslation = 0
-                    dragMode = .idle
+        return Group {
+            switch item.resourceKind {
+            case .image:
+                ZoomableImage(
+                    url: context.api.fileURL(id: item.id, path: item.path),
+                    sessionToken: context.api.sessionToken,
+                    mediaRevision: context.mediaRevision(for: item),
+                    aspectRatio: item.aspectRatio,
+                    zoomController: isCurrent ? zoom : nil,
+                    onZoomChanged: { value in
+                        guard isCurrent else { return }
+                        zoomed = value
+                        // 放大后清掉外层半截手势，避免页面/下拉停在半路
+                        if value {
+                            pageDrag = 0
+                            dismissTranslation = 0
+                            dragMode = .idle
+                        }
+                    },
+                    onSingleTap: toggleChrome
+                )
+            case .video:
+                if isCurrent {
+                    ActiveVideoPreview(
+                        item: item, api: context.api, mediaRevision: context.mediaRevision(for: item),
+                        isActive: scenePhase == .active && !isClosing, controller: videoPlayback)
+                } else {
+                    VideoPosterPreview(
+                        thumbnailURL: context.api.thumbnailURL(id: item.id),
+                        sessionToken: context.api.sessionToken,
+                        mediaRevision: context.mediaRevision(for: item))
                 }
-            },
-            onSingleTap: toggleChrome
-        )
+            default:
+                ZStack {
+                    NetworkImage(
+                        url: context.api.thumbnailURL(id: item.id),
+                        sessionToken: context.api.sessionToken,
+                        mediaRevision: context.mediaRevision(for: item), contentMode: .fit)
+                    VStack(spacing: 8) {
+                        Image(systemName: "doc")
+                            .font(.largeTitle)
+                        Text("暂不支持预览\(item.resourceKind.displayName)")
+                            .font(.footnote)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(16)
+                    .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 12))
+                }
+            }
+        }
         .frame(width: size.width, height: size.height)
         .contentShape(Rectangle())
     }
@@ -316,7 +369,7 @@ struct PreviewView: View {
     private func dragGesture(size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 6)
             .onChanged { value in
-                guard !pageAnimating, !zoomed else { return }
+                guard !pageAnimating, !isImageZoomed else { return }
                 if dragMode == .idle {
                     dragMode = mode(for: value.translation)
                 }
@@ -327,7 +380,7 @@ struct PreviewView: View {
                 }
             }
             .onEnded { value in
-                guard !pageAnimating, !zoomed else {
+                guard !pageAnimating, !isImageZoomed else {
                     dragMode = .idle
                     return
                 }
@@ -405,6 +458,7 @@ struct PreviewView: View {
         let target = index + direction
         guard items.indices.contains(target) else { return }
         pageAnimating = true
+        videoPlayback.stop()
         let destination = -CGFloat(direction) * (size.width + Self.pageGap)
         withAnimation(Self.settleAnimation(from: pageDrag, to: destination, predicted: predicted)) {
             pageDrag = destination
@@ -487,6 +541,9 @@ struct PreviewView: View {
         if !items.isEmpty { parts.append("\(index + 1) / \(items.count)") }
         if let item = currentItem {
             parts.append(Format.dimensions(width: item.width, height: item.height))
+            if let duration = item.media?.durationMs.flatMap(Format.duration) {
+                parts.append(duration)
+            }
             parts.append(Format.bytes(item.size))
         }
         if let annotation = detail?.annotation, !annotation.isEmpty {
@@ -506,6 +563,8 @@ struct PreviewView: View {
                 guard let item = currentItem else { return }
                 Task { await exporter.save(item, api: context.api) }
             }
+            .disabled(
+                currentItem.map { $0.resourceKind != .image && $0.resourceKind != .video } ?? true)
             toolButton(title: "分享", systemImage: "square.and.arrow.up") {
                 guard let item = currentItem else { return }
                 Task {
@@ -522,7 +581,7 @@ struct PreviewView: View {
         .padding(.vertical, 10)
         .padding(.horizontal, 22)
         .glassEffect(.regular, in: Capsule())
-        .padding(.bottom, 18)
+        .padding(.bottom, currentItem?.resourceKind == .video ? 92 : 18)
     }
 
     private func toolButton(
@@ -574,7 +633,9 @@ struct PreviewView: View {
     private func prefetchNeighbours(_ value: Int) {
         let requests = [value - 1, value + 1].compactMap { store.item(at: $0) }.compactMap {
             item -> (url: URL, mediaRevision: Int)? in
-            guard let url = context.api.fileURL(id: item.id) else { return nil }
+            guard item.resourceKind == .image,
+                let url = context.api.fileURL(id: item.id, path: item.path)
+            else { return nil }
             return (url, context.mediaRevision(for: item))
         }
         ImageStore.shared.prefetchOriginals(requests, sessionToken: context.api.sessionToken)
@@ -608,6 +669,9 @@ struct ItemInfoSheet: View {
                     }
                     if let item {
                         header(item)
+                        if item.resourceKind == .video, let media = item.media {
+                            mediaSection(media)
+                        }
                         if !item.tags.isEmpty {
                             chipsSection(title: "标签", values: item.tags, tint: HawkTheme.accent)
                         }
@@ -653,7 +717,12 @@ struct ItemInfoSheet: View {
                                 "\(Format.dimensions(width: fallback.width, height: fallback.height)) · \(Format.bytes(fallback.size))"
                             )
                             .font(.footnote)
-                            .foregroundStyle(HawkTheme.fg1)
+                                .foregroundStyle(HawkTheme.fg1)
+                            if let duration = fallback.media?.durationMs.flatMap(Format.duration) {
+                                Text("视频时长 \(duration)")
+                                    .font(.footnote)
+                                    .foregroundStyle(HawkTheme.fg1)
+                            }
                         }
                         if let error {
                             ErrorBanner(message: error, retry: retry)
@@ -692,6 +761,7 @@ struct ItemInfoSheet: View {
                 columns: [GridItem(.adaptive(minimum: 88), alignment: .leading)],
                 alignment: .leading, spacing: 6
             ) {
+                pill(item.resourceKind.displayName)
                 pill(Format.dimensions(width: item.width, height: item.height))
                 pill(Format.bytes(item.size))
                 if item.star > 0 {
@@ -711,6 +781,33 @@ struct ItemInfoSheet: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(HawkTheme.bg2, in: Capsule())
+    }
+
+    private func mediaSection(_ media: MediaInfo) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            SectionCaption(text: "视频信息")
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 128), alignment: .leading)],
+                alignment: .leading, spacing: 6
+            ) {
+                pill("状态 \(media.status.displayName)")
+                if let duration = media.durationMs.flatMap(Format.duration) {
+                    pill("时长 \(duration)")
+                }
+                if let mimeType = media.mimeType, !mimeType.isEmpty {
+                    pill(mimeType)
+                }
+                if let videoCodec = media.videoCodec, !videoCodec.isEmpty {
+                    pill("视频 \(videoCodec)")
+                }
+                if let audioCodec = media.audioCodec, !audioCodec.isEmpty {
+                    pill("音频 \(audioCodec)")
+                }
+                if let hasAudio = media.hasAudio {
+                    pill(hasAudio ? "有音轨" : "无音轨")
+                }
+            }
+        }
     }
 
     private func textSection(title: String, text: String) -> some View {

@@ -420,7 +420,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NSCameraUsageDescription = "扫描桌面端生成的配对二维码以连接素材库";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接同一局域网内的 hawk 素材库";
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "把素材原图保存到系统相册";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "把图片和视频保存到系统相册";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
@@ -475,7 +475,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NSCameraUsageDescription = "扫描桌面端生成的配对二维码以连接素材库";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "连接同一局域网内的 hawk 素材库";
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "把素材原图保存到系统相册";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "把图片和视频保存到系统相册";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;

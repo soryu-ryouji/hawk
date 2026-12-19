@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Net.ServerSentEvents;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.WebUtilities;
 
 namespace Hawk.Win.Core;
 
@@ -42,9 +43,11 @@ internal sealed class HawkApi : IDisposable
     internal sealed class ExistsException(string message) : IOException(message);
     private record Envelope<T>(string Status, T? Data, ApiError? Error);
 
-    public HawkApi(Uri address)
+    public HawkApi(Uri address) : this(address, new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false }) { }
+
+    internal HawkApi(Uri address, HttpMessageHandler handler)
     {
-        http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false })
+        http = new HttpClient(handler)
         {
             BaseAddress = new Uri(address, "/api/v1/"),
             Timeout = TimeSpan.FromSeconds(60)
@@ -116,6 +119,33 @@ internal sealed class HawkApi : IDisposable
         form.Add(new StringContent(item.Path), "path");
         form.Add(new ByteArrayContent(bytes), "file", Path.GetFileName(item.Path));
         return Send<Detail>(new HttpRequestMessage(HttpMethod.Post, "item/replace") { Content = form }, token);
+    }
+
+    private record PlaybackGrant(string Url, long ExpiresAt);
+    internal sealed record PlaybackSession(string Ticket, Uri Url, long ExpiresAt);
+
+    public async Task<PlaybackSession> StartPlayback(Location item, CancellationToken token)
+    {
+        var grant = await Post<PlaybackGrant>("item/playback", new { item.Id, item.Path }, token);
+        if (string.IsNullOrWhiteSpace(grant.Url) || !grant.Url.StartsWith("item/file?", StringComparison.Ordinal))
+            throw new InvalidDataException("服务返回的播放地址无效。");
+        var url = new Uri(http.BaseAddress!, grant.Url);
+        var query = QueryHelpers.ParseQuery(url.Query);
+        if (!query.TryGetValue("playback", out var values) || values.Count != 1 || string.IsNullOrEmpty(values[0]))
+            throw new InvalidDataException("服务返回的播放票据无效。");
+        return new(values[0]!, url, grant.ExpiresAt);
+    }
+
+    public Task DeletePlayback(string ticket, CancellationToken token) =>
+        Delete($"item/playback/{Uri.EscapeDataString(ticket)}", token);
+
+    public async Task Download(Location item, Stream target, CancellationToken token)
+    {
+        var path = $"item/file?id={Uri.EscapeDataString(item.Id)}&path={Uri.EscapeDataString(item.Path)}";
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        using var response = await SendRequest(request, token, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        await response.Content.CopyToAsync(target, token).ConfigureAwait(false);
     }
 
     public Task<ImportResult> Import(string file, View view, bool local, CancellationToken token, bool skipExisting = true)

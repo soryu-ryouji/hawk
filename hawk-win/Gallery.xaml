@@ -62,7 +62,7 @@
                                     <StackPanel Height="54">
                                         <TextBlock Text="{Binding Item.FileName}" Margin="6,6,6,0" TextWrapping="Wrap" LineHeight="14" MaxHeight="28"
                                                    TextTrimming="CharacterEllipsis" FontSize="12" TextAlignment="Center" Foreground="{StaticResource Text}"/>
-                                        <TextBlock Text="{Binding Item.Dimensions}" FontSize="11" TextAlignment="Center" Margin="2,2,2,0"
+                                        <TextBlock Text="{Binding Item.Caption}" FontSize="11" TextAlignment="Center" Margin="2,2,2,0"
                                                    Foreground="{StaticResource Muted}"/>
                                     </StackPanel>
                                 </StackPanel>

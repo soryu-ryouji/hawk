@@ -67,6 +67,16 @@ Set-Cookie: hawk_session=<opaque>; Path=/; HttpOnly; SameSite=Strict; Max-Age=25
 - 连续 5 次失败冷却 60 秒。
 - 文件系统层面无保护；拿到 `.hawk/locks.toml` 可离线爆破（慢哈希缓解）。
 
+## 原生播放会话
+
+系统播放器不方便为每个 HEAD / Range 请求附加 Bearer 时，客户端先以正常 Read 权限调用 `POST /api/v1/item/playback`，取得只含一个素材位置的短期播放 URL。该 URL 使用独立 `playback` 票据，不接受长期 AccessKey 作为 URL 登录凭证。
+
+- 会话绑定素材库、内容 ID、位置、原授权主体和监听通道，只允许对应 `item/file` 的 GET / HEAD / Range。
+- 票据在 daemon 内存保存并滑动过期，每次请求重新检查原 AccessKey；撤销设备密钥后，既有播放会话在下一次请求失效。
+- 位置锁仍在文件处理中单独检查；`unlock` 只表达解锁范围，不替代播放授权。
+- 客户端关闭预览时调用 `DELETE /api/v1/item/playback/{ticket}` 主动释放；过期由服务端兜底清理。
+- playback 不是 Web Session，不访问列表、编辑或其他 API，也不支持录像、转码任务或实时流。
+
 ## 不做的事
 
 - 不做传输加密/TLS/证书指纹；需要跨网段时由用户自行用 Tailscale 等工具组网。

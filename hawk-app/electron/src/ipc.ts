@@ -28,10 +28,11 @@ import {
   lanDeleteKey,
   lanDecidePairRequest,
 } from './connections';
-import type { LanPeer, LanKeyRequest, PutLanBody } from './ipc-contract';
+import type { LanPeer, LanKeyRequest, PutLanBody, SaveFileRequest } from './ipc-contract';
 import { changeCacheParent, currentCacheParent } from './cache';
 import { lanAddresses } from './lan';
 import { IPC } from './ipc-contract';
+import { downloadRemoteItem } from './file-download';
 
 export function registerIpc(): void {
   // 真正退出应用（启动错误屏的「退出 hawk」按钮）：置放行标志后退出，回收 server
@@ -191,6 +192,22 @@ export function registerIpc(): void {
     }
   });
 
+  ipcMain.handle(IPC.saveFile, async (_event, value: unknown): Promise<'saved' | 'cancelled'> => {
+    const request = parseSaveFileRequest(value);
+    const target = currentDescriptor();
+    if (!target?.remote) {
+      throw new Error('仅远程素材需要另存为');
+    }
+    const options = { title: '保存原文件', defaultPath: path.basename(request.filename) };
+    const win = getMainWindow();
+    const picked = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
+    if (picked.canceled || !picked.filePath) {
+      return 'cancelled';
+    }
+    await downloadRemoteItem(target, request, picked.filePath);
+    return 'saved';
+  });
+
   // ---- 连接描述符（本地库 / 局域网直连） ----
   ipcMain.handle(IPC.getConnection, () => currentDescriptor());
   ipcMain.handle(IPC.connectionStateGet, () => connectionState());
@@ -241,9 +258,26 @@ export function registerIpc(): void {
 /** 库内相对路径 → 绝对路径（含越界守卫），非法路径返回 null */
 function resolveLibraryPath(relPath: unknown): string | null {
   const libraryRoot = getLibraryRoot();
-  if (typeof relPath !== 'string' || relPath.includes('..') || !libraryRoot) {
+  if (currentDescriptor()?.kind !== 'local' || typeof relPath !== 'string' || relPath.includes('..') || !libraryRoot) {
     return null;
   }
   const abs = path.join(libraryRoot, ...relPath.split('/'));
   return path.resolve(abs).startsWith(path.resolve(libraryRoot)) ? abs : null;
+}
+
+function parseSaveFileRequest(value: unknown): SaveFileRequest {
+  const request = value as Partial<SaveFileRequest> | null;
+  if (
+    !request ||
+    typeof request.id !== 'string' ||
+    !request.id ||
+    typeof request.path !== 'string' ||
+    !request.path ||
+    typeof request.filename !== 'string' ||
+    !request.filename.trim() ||
+    (request.unlock !== undefined && typeof request.unlock !== 'string')
+  ) {
+    throw new Error('无效的原文件保存请求');
+  }
+  return { id: request.id, path: request.path, filename: request.filename, unlock: request.unlock };
 }

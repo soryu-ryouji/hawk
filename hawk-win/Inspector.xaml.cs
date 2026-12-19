@@ -156,7 +156,7 @@ public partial class Inspector : UserControl
             Remove.Visibility = current.CanEdit ? Visibility.Visible : Visibility.Collapsed;
             Remove.Content = trash ? "还原" : "移入回收站";
             Fields.IsEnabled = editable;
-            Rotate.Visibility = editable && single && Images.Editable(asset.Path) ? Visibility.Visible : Visibility.Collapsed;
+            Rotate.Visibility = editable && single && asset.IsImage && Images.Editable(asset.Path) ? Visibility.Visible : Visibility.Collapsed;
             BatchMove.Visibility = editable && !single ? Visibility.Visible : Visibility.Collapsed;
             Fields.Visibility = single || editable ? Visibility.Visible : Visibility.Collapsed;
             Single.Visibility = Move.Visibility = PreviewButton.Visibility = single ? Visibility.Visible : Visibility.Collapsed;
@@ -164,6 +164,7 @@ public partial class Inspector : UserControl
             PathLabel.Visibility = single ? Visibility.Visible : Visibility.Collapsed;
             Title.Visibility = single ? Visibility.Collapsed : Visibility.Visible;
             Title.Text = single ? asset.FileName : $"已选择 {items.Length:N0} 项";
+            PreviewButton.ToolTip = asset.IsVideo ? "播放视频 (空格)" : "查看原图 (空格)";
             RelativePath.Text = single ? asset.Path : "";
             TagLabel.Text = single ? "标签" : "追加标签（逗号分隔）";
             CategoryLabel.Text = single ? "分类" : "追加分类（逗号分隔）";
@@ -174,8 +175,29 @@ public partial class Inspector : UserControl
                 detail = data;
                 var modified = DateTimeOffset.FromUnixTimeMilliseconds(data.ModificationTime).LocalDateTime;
                 Ext.Text = data.Ext.ToUpperInvariant();
-                FactLabels.Text = "尺寸\n文件大小\n格式\n修改时间\nID";
-                Facts.Text = $"{asset.Dimensions}\n{Asset.FormatSize(asset.Size)}\n{Ext.Text}\n{modified:g}\n{asset.Id[..Math.Min(12, asset.Id.Length)]}…";
+                var labels = new List<string>();
+                var facts = new List<string>();
+                if (asset.IsVideo)
+                {
+                    labels.Add("类型");
+                    facts.Add("视频");
+                    labels.Add("时长");
+                    facts.Add(data.Media?.DurationMs is > 0 ? Asset.FormatDuration(data.Media.DurationMs.Value) : "未知");
+                    if (!string.IsNullOrWhiteSpace(data.Media?.VideoCodec))
+                    {
+                        labels.Add("视频编码");
+                        facts.Add(data.Media.VideoCodec);
+                    }
+                    if (!string.IsNullOrWhiteSpace(data.Media?.AudioCodec))
+                    {
+                        labels.Add("音频编码");
+                        facts.Add(data.Media.AudioCodec);
+                    }
+                }
+                labels.AddRange(["尺寸", "文件大小", "格式", "修改时间", "ID"]);
+                facts.AddRange([asset.Dimensions, Asset.FormatSize(asset.Size), Ext.Text, $"{modified:g}", $"{asset.Id[..Math.Min(12, asset.Id.Length)]}…"]);
+                FactLabels.Text = string.Join('\n', labels);
+                Facts.Text = string.Join('\n', facts);
                 folder = MetadataEdit.From(data).Folder;
                 var choices = folders.Prepend(folder).Prepend("").Distinct().Order()
                     .Select(p => new Destination(p, p.Length > 0 ? p : "根目录")).ToArray();

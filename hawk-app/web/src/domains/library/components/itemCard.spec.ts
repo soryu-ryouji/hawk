@@ -21,6 +21,7 @@ const item = {
   star: 0,
   width: 100,
   height: 100,
+  resource_kind: 'image',
 } as unknown as Item;
 
 /** jsdom 无 PointerEvent：MouseEvent 补 pointerType */
@@ -30,8 +31,8 @@ function pointer(type: string, pointerType: string, x = 0, y = 0): PointerEvent 
   return e as unknown as PointerEvent;
 }
 
-function mountCard() {
-  return mount(ItemCard, { props: { item, selected: false } });
+function mountCard(value = item) {
+  return mount(ItemCard, { props: { item: value, selected: false } });
 }
 
 async function pressAndHold(wrapper: ReturnType<typeof mountCard>, pointerType = 'touch') {
@@ -47,6 +48,21 @@ describe('ItemCard 缩略图', () => {
     setActivePinia(createPinia());
     mountCard();
     expect(api.thumbnailUrl).toHaveBeenCalledWith(item.id, 512);
+  });
+
+  it('视频显示播放与时长角标，图片不显示', () => {
+    setActivePinia(createPinia());
+    const wrapper = mountCard({
+      ...item,
+      resource_kind: 'video',
+      media: { status: 'ready', duration_ms: 65_000, mime_type: 'video/mp4', video_codec: 'h264', audio_codec: 'aac', has_audio: true },
+    });
+    expect(wrapper.find('.play-badge').exists()).toBe(true);
+    expect(wrapper.find('.duration-badge').text()).toBe('1:05');
+    wrapper.unmount();
+    const image = mountCard();
+    expect(image.find('.play-badge').exists()).toBe(false);
+    expect(image.find('.duration-badge').exists()).toBe(false);
   });
 });
 

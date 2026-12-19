@@ -1,6 +1,7 @@
 // 网格布局的共享常量与算法（ItemGrid 的行布局数学 + ItemCard 的卡片样式共同消费）。
 // 单一来源：改这里即全局生效，ItemCard 通过根元素 CSS 变量接收（避免「两处必须一致」的隐式耦合）。
 // 齐行布局纯函数（layoutRows）与本文件同处，避免文件碎片化。
+import type { SkeletonItem } from '@/shared/types';
 
 /** 行间距（ItemGrid .row 的 gap 与行推进共用） */
 export const GRID_GAP = 10;
@@ -26,6 +27,9 @@ export interface SkeletonLike {
   width: number;
   height: number;
   star: number;
+  /** 不参与布局计算，仅透传给视频卡片/占位角标。 */
+  resourceKind?: SkeletonItem['resource_kind'];
+  durationMs?: number | null;
 }
 
 export interface LayoutCell {
@@ -33,6 +37,8 @@ export interface LayoutCell {
   width: number;
   height: number;
   star: number;
+  resourceKind?: SkeletonItem['resource_kind'];
+  durationMs?: number | null;
 }
 
 export interface LayoutRow {
@@ -58,7 +64,7 @@ export function layoutRows(sk: readonly SkeletonLike[], containerWidth: number, 
   const width = containerWidth;
   const rows: LayoutRow[] = [];
   let y = 0;
-  let row: { idx: number; id: string; ratio: number; star: number }[] = [];
+  let row: { idx: number; id: string; ratio: number; star: number; resourceKind?: SkeletonItem['resource_kind']; durationMs?: number | null }[] = [];
   let ratiosSum = 0;
 
   const flush = (isLast: boolean) => {
@@ -85,7 +91,7 @@ export function layoutRows(sk: readonly SkeletonLike[], containerWidth: number, 
     const rowH = h + metaH;
     rows.push({
       key: row[0].id,
-      cells: row.map((r, i) => ({ id: r.id, width: widths[i], height: h, star: r.star })),
+      cells: row.map((r, i) => ({ id: r.id, width: widths[i], height: h, star: r.star, resourceKind: r.resourceKind, durationMs: r.durationMs })),
       y,
       height: rowH,
       startIdx: row[0].idx,
@@ -102,7 +108,7 @@ export function layoutRows(sk: readonly SkeletonLike[], containerWidth: number, 
     if (row.length > 0 && (ratiosSum + ratio) * targetH + row.length * gap > width) {
       flush(false);
     }
-    row.push({ idx, id: s.id, ratio, star: s.star });
+    row.push({ idx, id: s.id, ratio, star: s.star, resourceKind: s.resourceKind, durationMs: s.durationMs });
     ratiosSum += ratio;
   }
   flush(true);

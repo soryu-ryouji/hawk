@@ -52,7 +52,8 @@ Electron 主进程
 | `electron/src/lan.ts` | 本机局域网地址；daemon 不可用时的 UDP source 探测 |
 | `electron/src/ipc.ts` | 白名单 IPC：窗口、选库/历史、端口、缓存目录、LAN 管理、文件管理器/剪贴板 |
 | `electron/src/app-config.ts` | `~/.config/hawk/config.toml`（库路径、历史、apiPort、缓存父目录、lanPeers/lanTarget） |
-| `electron/src/resource-auth.ts` | 图片/SSE 等 `<img>` 直链的资源凭证 |
+| `electron/src/resource-auth.ts` | 图片、视频、SSE 等资源直链的凭证 |
+| `electron/src/file-download.ts` | 远程素材另存为，响应体分块写文件，不经过 renderer Blob |
 | `electron/src/paths.ts` | 应用配置/日志/身份目录路径 |
 | `electron/src/updater.ts` | GitHub Releases 自动更新（Windows PowerShell / macOS sh / Linux AppImage 接力安装） |
 
@@ -66,7 +67,7 @@ web/src/
 ├── domains/
 │   ├── library/   网格、检查器、筛选、查询、SSE 应用
 │   ├── taxonomy/  文件夹/分类/标签侧栏与库名下拉
-│   ├── preview/   预览/缩放/编辑
+│   ├── preview/   图片/视频预览、缩放/编辑
 │   ├── import/    拖拽/上传/重复策略
 │   ├── lan/       局域网发现、配对、已配对设备
 │   └── settings/  外观、隐藏项、网络、存储、更新
@@ -83,6 +84,9 @@ web/src/
 - 调整栏宽、窗口或缩略图大小时，网格优先保留可见选中项的位置，其次保留首个可见行。网格只为视口及上下各四行请求详情，重叠窗口与预览共用在途请求。条目用内容 ID 和路径共同定位。
 - 在网格空白处拖动鼠标可框选，拖到上下边缘自动滚动。按住 Shift 追加，Ctrl 或 ⌘ 切换选中状态。松手提交，Esc 放弃框选。按 Shift 点击或配合方向键可以从固定起点扩展、收缩选区。
 - 双击卡片、选中后按空格或单击右栏缩略图进入预览。左右键切换图片，滚轮围绕指针缩放，触屏支持滑动切图和双指缩放。右键菜单、预览、网格选择可按 Esc 逐层退出。
+- 视频卡片显示海报、播放标记与时长。预览按 `resource_kind` 分流：图片保留缩放/平移，视频使用原生 `<video controls playsinline>`，打开当前视频即自动播放，支持播放、暂停、seek、音量与全屏。只有当前页创建播放器，邻页仅显示海报；切页、关闭、断线时暂停并释放媒体源。浏览器拒绝有声自动播放时降级为静音自动播放，声音可经原生控件恢复。
+- 空格保持 Hawk 的统一语义：打开或关闭预览，视频获得焦点时也一样。播放/暂停使用原生播放器控件或点击画面；焦点在播放器上时，左右方向键快进/快退 5 秒，上下方向键调节音量，由播放器组件直接更新媒体状态并阻止原生控件进入键盘高亮态，视频焦点本身不显示轮廓。
+- Web 原文件下载使用同源 `<a download>`，远程 Electron 由主进程弹系统另存为并流式写盘；本地 Electron 继续使用文件管理器定位，不把远程 path 当成本机路径。复制图片、图片编辑仅对 `resource_kind=image` 开放。
 - Ctrl/⌘ + F 或 K 聚焦搜索。回车在当前视图按空格拆分关键词检索。方向键或鼠标可选择匹配的文件夹路径、分类、标签，跳转时清除原关键词。Esc 放弃草稿，清除按钮立即移除关键词。中文输入法选词期间不触发提交。
 - 左栏记住分区折叠状态，筛选时展开匹配路径。右栏在修改名称、备注或来源时支持 Esc 放弃修改。单选、多选与分类弹窗可通过方向键和回车选择已有标签或分类，也可输入新名称。
 - Ctrl/⌘ + 逗号打开设置。可按功能名或关键词过滤分区，回车进入首项，搜索「端口」可直达网络高级设置。首次访问时挂载各分区，同一次打开期间保留编辑状态。
@@ -128,6 +132,7 @@ npm run pack            # 前端 + Go daemon + electron-builder
 ```
 
 Go 二进制由 `scripts/build-server.mjs` 按 RID 交叉编译到 `resources/hawk-daemon/`；`pack` 时经 electron-builder `extraResources` 进入安装包。
+Windows 先运行 `tools/fetch-ffmpeg.ps1`，其他平台通过 `HAWK_MEDIA_TOOLS_DIR` 提供 ffmpeg、ffprobe 和上游许可证。媒体工具与 daemon 同目录分发，视频播放本身不依赖 Electron 自定义协议或 IPC；只有远程另存为使用主进程流式下载。
 
 ## 契约与测试
 

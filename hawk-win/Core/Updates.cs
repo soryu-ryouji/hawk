@@ -56,7 +56,7 @@ internal static class Updates
             throw new InvalidDataException("更新包 SHA-256 校验失败。");
         zip.Position = 0;
         using var archive = new ZipArchive(zip, ZipArchiveMode.Read, true);
-        string[] files = ["hawk.exe", "hawk-daemon.exe"];
+        string[] files = ["hawk.exe", "hawk-daemon.exe", "ffmpeg.exe", "ffprobe.exe", "ffmpeg-LICENSE.txt", "ffmpeg-SOURCE.txt"];
         if (archive.Entries.Count != files.Length || files.Any(f => archive.GetEntry(f) is not { Length: > 0 and < 536870912 }))
             throw new InvalidDataException("不是有效的 Windows 原生版安装包。");
         foreach (var name in files) archive.GetEntry(name)!.ExtractToFile(Path.Combine(directory, name));
@@ -95,13 +95,20 @@ internal static class Updates
             ArgumentList = { "-NoProfile", "-NonInteractive", "-Command", """
                 $ErrorActionPreference='Stop'
                 $stage=$env:HAWK_UPDATE_STAGE
-                $files='hawk-daemon.exe','hawk.exe'
+                $files='hawk-daemon.exe','ffmpeg.exe','ffprobe.exe','ffmpeg-LICENSE.txt','ffmpeg-SOURCE.txt','hawk.exe'
                 $app=Join-Path $PWD 'hawk.exe'
                 $old=Get-Process -Id $env:HAWK_UPDATE_PID -ErrorAction SilentlyContinue
                 if ($old -and !$old.WaitForExit(30000)) { exit 1 }
+                $added=@()
                 try {
                   foreach ($file in $files) {
-                    [IO.File]::Replace((Join-Path $stage $file),(Join-Path $PWD $file),(Join-Path $stage ($file+'.bak')))
+                    $target=Join-Path $PWD $file
+                    if (Test-Path -LiteralPath $target) {
+                      [IO.File]::Replace((Join-Path $stage $file),$target,(Join-Path $stage ($file+'.bak')))
+                    } else {
+                      [IO.File]::Copy((Join-Path $stage $file),$target)
+                      $added+=$target
+                    }
                   }
                   Start-Process -FilePath $app
                 } catch {
@@ -110,6 +117,7 @@ internal static class Updates
                     $backup=Join-Path $stage ($file+'.bak')
                     if (Test-Path -LiteralPath $backup) { [IO.File]::Replace($backup,(Join-Path $PWD $file),$null) }
                   }
+                  foreach ($target in $added) { if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force } }
                   Start-Process -FilePath $app
                   exit 1
                 }

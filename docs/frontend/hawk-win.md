@@ -51,7 +51,7 @@ Windows 原生端以一次素材库连接为生命周期边界。主窗口持有
 
 [构建脚本](../../hawk-win/tools/build-assets.mjs) 复用 hawk-app 的前端依赖、QuickJS worker、Extensions、PluginHost、MCP 服务与视觉整理实现，不加载 Electron 壳或 AI 搜索服务。Web 与插件分别压缩并作为程序集资源嵌入，按摘要解压到本机数据目录。插件包包含 Node.js 和 sharp，插件启用或进入设置时才按需解压启动。[PluginService](../../hawk-win/Core/PluginService.cs) 经标准输入输出传递 JSON 消息，子进程与当前会话同生命周期。密钥不出现在命令行或用户脚本中，MCP 与视觉模型密钥用 DPAPI 保存。
 
-[更新](../../hawk-win/Core/Updates.cs) 读取 GitHub Releases，稳定版比较版本号，nightly 比较提交 SHA。安装只接受同类型 Windows 原生压缩包和对应的 SHA-256 边车文件。只允许包根目录下两份 EXE；同卷暂存，PowerShell 等待关窗退出后逐个替换，失败恢复备份，不替换用户的整个安装目录。
+[更新](../../hawk-win/Core/Updates.cs) 读取 GitHub Releases，稳定版比较版本号，nightly 比较提交 SHA。安装只接受同类型 Windows 原生压缩包和对应的 SHA-256 边车文件。包根固定为客户端、daemon、ffmpeg、ffprobe 与 FFmpeg 许可证/来源说明；同卷暂存，PowerShell 等待关窗退出后原子替换已有文件并安装新增工具，失败恢复备份并清理新增文件，不替换用户的整个安装目录。
 
 ## 与 hawk-app 对齐
 
@@ -61,7 +61,9 @@ Windows 原生端以一次素材库连接为生命周期边界。主窗口持有
 | [窗口按钮](../../hawk-app/web/src/app/chrome/WindowControls.vue)、[标题栏](../../hawk-app/web/src/app/chrome/TitleBar.vue) | [WindowControls](../../hawk-win/WindowControls.xaml) 自绘三个 42 × 40 按钮。WindowChrome 负责拖动与边缘缩放，标题栏中的控件独立接收输入 |
 | [面板伸缩](../../hawk-app/web/src/app/panelResize.ts) | [面板控制](../../hawk-win/LibraryView.Panels.cs) 默认左栏 220、右栏 280，中栏至少 500。两侧通高，收起检查器时为窗口按钮预留位置 |
 | [网格布局](../../hawk-app/web/src/domains/library/logic/layout.ts)、[素材卡片](../../hawk-app/web/src/domains/library/components/ItemCard.vue) | [Gallery](../../hawk-win/Gallery.xaml) 按比例贪心装行，末行限制在目标高度以内。卡片元数据高 54，间距 10，选中不改变布局 |
-| [检查器](../../hawk-app/web/src/domains/library/components/inspector/Inspector.vue)、[预览](../../hawk-app/web/src/domains/preview/components/PreviewOverlay.vue) | [Inspector](../../hawk-win/Inspector.xaml) 按选择数切换视图概览、单项资料和批量操作。[PreviewOverlay](../../hawk-win/PreviewOverlay.xaml) 在主窗口内覆盖预览 |
+| [检查器](../../hawk-app/web/src/domains/library/components/inspector/Inspector.vue)、[预览](../../hawk-app/web/src/domains/preview/components/PreviewOverlay.vue) | [Inspector](../../hawk-win/Inspector.xaml) 按选择数切换视图概览、单项资料和批量操作。[PreviewOverlay](../../hawk-win/PreviewOverlay.xaml) 在主窗口内覆盖图片/视频预览 |
+
+视频使用短期播放会话和 WPF MediaElement，支持播放、暂停、seek、音量及全屏；切页、关闭和窗口失焦按状态暂停并释放。视频卡片与详情复用 daemon 海报和时长，图片缩放、复制、编辑只对图片生效。原文件导出由 HawkApi 流式复制到目标文件，不整读视频字节。
 | [设置弹窗](../../hawk-app/web/src/domains/settings/components/SettingsDialog.vue) 和 [分区样式](../../hawk-app/web/src/domains/settings/components/settings-shared.css) | [DialogHost](../../hawk-win/DialogHost.xaml) 提供遮罩、标题、关闭与键盘操作。[设置](../../hawk-win/SettingsDialog.xaml) 采用 720 × 570 上限、86% 窗高、158 宽导航及独立滚动区，[样式](../../hawk-win/SettingsStyles.xaml) 实现开关与选中态 |
 
 ## 设置与弹窗

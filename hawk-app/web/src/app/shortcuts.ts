@@ -1,5 +1,5 @@
 // 全局快捷键：焦点在输入框时跳过。
-// 空格 展开/关闭预览；←→ 预览中切换图片；方向键 网格中移动选中框；
+// 空格 展开/关闭预览（视频相同）；方向键 网格中移动选中框；
 // Delete 回收/恢复、Esc 关浮层、Cmd/Ctrl+A 全选、Cmd/Ctrl+C 复制图片。
 import { useEventListener } from '@vueuse/core';
 import { useLibraryStore } from '@/domains/library';
@@ -40,7 +40,6 @@ export function useShortcuts(grid: Readonly<Ref<InstanceType<typeof ItemGrid> | 
       }
     }
     if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest('input, textarea, select'))) return;
-
     if (grid.value?.selecting) {
       if (e.key === 'Escape') grid.value.cancelMarquee();
       return;
@@ -81,9 +80,9 @@ export function useShortcuts(grid: Readonly<Ref<InstanceType<typeof ItemGrid> | 
       // 复制图片：预览中复制当前图；网格中恰好单选时复制选中图。
       // 多选/无选不拦截——保留浏览器默认的文本复制行为
       const target = preview.previewId ? preview.previewItem : store.selection.length === 1 ? store.primarySelected : null;
-      if (target) {
+      if (target?.resource_kind === 'image') {
         e.preventDefault();
-        void copyImageToClipboard(target.id)
+        void copyImageToClipboard(target)
           .then(() => store.showToast('已复制图片'))
           .catch((err: unknown) => store.showToast(`复制图片失败：${err instanceof Error ? err.message : String(err)}`));
       }

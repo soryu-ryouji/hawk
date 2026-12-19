@@ -55,9 +55,21 @@ func (l *Library) startDeriveWorkers() {
 			}
 		}()
 	}
+	l.startVideoDeriveWorker()
 }
 
 func (l *Library) enqueueDerive(hash string, force bool) {
+	abs, ok := l.Index.MainSourceAbs(hash, l.Paths)
+	if !ok {
+		return
+	}
+	if ResourceKindForPath(abs) == ResourceVideo {
+		l.enqueueVideoDerive(hash, force)
+		return
+	}
+	if !isImageExtension(ExtOf(abs)) {
+		return
+	}
 	l.inflightMu.Lock()
 	if _, exists := l.inflight[hash]; exists && !force {
 		l.inflightMu.Unlock()
@@ -81,8 +93,10 @@ func (l *Library) runDerive(job deriveJob) {
 		return
 	}
 	ext := ExtOf(abs)
+	if ResourceKindForPath(abs) == ResourceVideo {
+		return
+	}
 	if !isImageExtension(ext) {
-		l.applyDerived(job.Hash, 0, 0, []PaletteEntry{}, true)
 		return
 	}
 	img, err := decodeImage(abs)
@@ -96,32 +110,31 @@ func (l *Library) runDerive(job deriveJob) {
 	if err := l.generateThumbnails(img, job.Hash, job.Force); err != nil {
 		fmt.Fprintf(os.Stderr, "缩略图生成失败 %s: %v\n", job.Hash, err)
 	}
-	l.applyDerived(job.Hash, width, height, palette, true)
+	l.applyImageDerived(job.Hash, width, height, palette, true)
 }
 
-func (l *Library) applyDerived(hash string, width, height int, palette []PaletteEntry, paletteSet bool) {
+func (l *Library) applyImageDerived(hash string, width, height int, palette []PaletteEntry, paletteSet bool) {
+	l.updateDerived(hash, func(item *Item) {
+		item.Width = width
+		item.Height = height
+		if paletteSet {
+			item.Palette = append([]PaletteEntry{}, palette...)
+			item.PaletteSet = true
+			item.rebuildPaletteLab()
+		}
+	})
+}
+
+// updateDerived 在库写锁内同步修改内存快照、索引与 SQLite，再广播一次变更。
+func (l *Library) updateDerived(hash string, mutate func(*Item)) {
 	l.writeMu.Lock()
 	defer l.writeMu.Unlock()
 	item, ok := l.Index.ItemSnapshot(hash)
 	if !ok {
 		return
 	}
-	item.Width = width
-	item.Height = height
-	if paletteSet {
-		item.Palette = palette
-		item.PaletteSet = true
-		item.rebuildPaletteLab()
-	}
-	l.Index.UpdateItem(hash, func(current *Item) {
-		current.Width = width
-		current.Height = height
-		if paletteSet {
-			current.Palette = append([]PaletteEntry{}, palette...)
-			current.PaletteSet = true
-			current.rebuildPaletteLab()
-		}
-	})
+	mutate(item)
+	l.Index.UpdateItem(hash, mutate)
 	if err := l.DB.Save(item); err != nil {
 		fmt.Fprintf(os.Stderr, "派生元数据写入失败 %s: %v\n", hash, err)
 		return
@@ -159,6 +172,10 @@ func (l *Library) thumbnailPath(hash string, size int) string {
 
 // ThumbnailFile 返回已缓存的缩略图路径；未命中时后台入队生成。
 func (l *Library) ThumbnailFile(hash string, size int) (string, bool) {
+	abs, ok := l.Index.MainSourceAbs(hash, l.Paths)
+	if !ok || (ResourceKindForPath(abs) != ResourceVideo && !isImageExtension(ExtOf(abs))) {
+		return "", false
+	}
 	path := l.thumbnailPath(hash, size)
 	if info, err := os.Stat(path); err == nil && info.Size() > 0 {
 		return path, true
@@ -213,6 +230,7 @@ func (l *Library) deleteThumbnails(hash string) {
 	for _, size := range thumbnailSizes {
 		_ = os.Remove(l.thumbnailPath(hash, size))
 	}
+	_ = os.Remove(l.posterPath(hash))
 }
 
 func (l *Library) runDerivedMaintenance() {
@@ -222,6 +240,18 @@ func (l *Library) runDerivedMaintenance() {
 		if !ok {
 			continue
 		}
+		if abs, ok := l.Index.MainSourceAbs(hash, l.Paths); ok {
+			if ResourceKindForPath(abs) == ResourceVideo {
+				if item.Media == nil || item.Media.Status == MediaPending ||
+					(item.Media.Status == MediaReady && (item.Width == 0 || !item.PaletteSet || !l.thumbnailsComplete(hash))) {
+					l.enqueueVideoDerive(hash, false)
+				}
+				continue
+			}
+			if !isImageExtension(ExtOf(abs)) {
+				continue
+			}
+		}
 		if item.Width == 0 || !item.PaletteSet {
 			l.enqueueDerive(hash, false)
 		}
@@ -230,8 +260,8 @@ func (l *Library) runDerivedMaintenance() {
 
 // ThumbnailStats 返回缩略图队列快照。
 func (l *Library) ThumbnailStats() ThumbnailStats {
-	pending := len(l.deriveCh)
-	active := int(l.deriveActive.Load())
+	pending := len(l.deriveCh) + len(l.videoDeriveCh)
+	active := int(l.deriveActive.Load() + l.videoDeriveActive.Load())
 	return ThumbnailStats{Pending: pending, Active: active}
 }
 

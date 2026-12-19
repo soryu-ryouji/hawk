@@ -608,13 +608,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 主位置（优先库内）原图二进制：流式返回，Content-Type 按扩展名 mime_guess，Cache-Control immutable */
+        /** 按 id 和可选 path 流式返回原文件；位置选择、MIME 和锁使用同一位置。视频 MIME 显式固定，支持 GET/HEAD、Range/206/416，错误响应 Cache-Control: no-store。 */
         get: operations["item_file"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
-        head?: never;
+        /** item/file 的 HEAD 形式；返回与 GET 相同的元信息和 Range 状态，不返回响应体。 */
+        head: operations["item_file_head"];
         patch?: never;
         trace?: never;
     };
@@ -635,6 +636,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/item/playback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 为原生播放器创建绑定 item/path/主体的 2 小时滑动会话；需 Read 与所选位置可见性。 */
+        post: operations["item_playback_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/item/playback/{ticket}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 释放当前 AccessKey/进程管理员主体拥有的播放会话；其他主体收到 404。 */
+        delete: operations["item_playback_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/item/refresh_thumbnail": {
         parameters: {
             query?: never;
@@ -644,7 +679,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 强制重建缩略图（取可读主位置；完成后经 item.updated 通知前端重建 <img>） */
+        /** 强制重建缩略图/视频海报并补齐调色板、宽高和媒体信息；视频 failed 可由此手动重试，完成后经 item.updated 通知。 */
         post: operations["item_refresh_thumbnail"];
         delete?: never;
         options?: never;
@@ -1164,16 +1199,6 @@ export interface components {
             ready: boolean;
             progress?: number;
         };
-        Envelope_AiSearchResult: {
-            /** @constant */
-            status: "success";
-            data: components["schemas"]["AiSearchResult"];
-        };
-        Envelope_AiStatus: {
-            /** @constant */
-            status: "success";
-            data: components["schemas"]["AiStatus"];
-        };
         AppInfo: {
             /** @description 当前请求进入 daemon 的通道（loopback/lan_web/lan_peer） */
             channel: string;
@@ -1243,6 +1268,16 @@ export interface components {
             offset: number;
             /** @description 过滤后的总组数（分页前） */
             total: number;
+        };
+        Envelope_AiSearchResult: {
+            /** @constant */
+            status: "success";
+            data: components["schemas"]["AiSearchResult"];
+        };
+        Envelope_AiStatus: {
+            /** @constant */
+            status: "success";
+            data: components["schemas"]["AiStatus"];
         };
         /** @description 统一成功信封；data 为空时省略该字段 */
         Envelope_AppInfo: {
@@ -1382,6 +1417,8 @@ export interface components {
                 url?: string | null;
                 /** Format: int32 */
                 width: number;
+                resource_kind: components["schemas"]["ResourceKind"];
+                media?: components["schemas"]["ItemMediaDto"];
             };
             status: string;
         };
@@ -1397,6 +1434,11 @@ export interface components {
                 /** Format: int64 */
                 total_size: number;
             };
+            status: string;
+        };
+        /** @description 统一成功信封；data 为空时省略该字段 */
+        Envelope_ItemPlaybackResponse: {
+            data?: components["schemas"]["ItemPlaybackResponse"];
             status: string;
         };
         /** @description 统一成功信封；data 为空时省略该字段 */
@@ -1460,6 +1502,11 @@ export interface components {
             status: string;
         };
         /** @description 统一成功信封；data 为空时省略该字段 */
+        Envelope_LanPairRequestsDto: {
+            data?: components["schemas"]["LanPairRequestsDto"];
+            status: string;
+        };
+        /** @description 统一成功信封；data 为空时省略该字段 */
         Envelope_LanPairRequestStatusDto: {
             data?: {
                 access_key?: string | null;
@@ -1475,11 +1522,6 @@ export interface components {
                 status: string;
                 target_library_id?: string | null;
             };
-            status: string;
-        };
-        /** @description 统一成功信封；data 为空时省略该字段 */
-        Envelope_LanPairRequestsDto: {
-            data?: components["schemas"]["LanPairRequestsDto"];
             status: string;
         };
         /** @description 统一成功信封；data 为空时省略该字段 */
@@ -1588,16 +1630,16 @@ export interface components {
             status: string;
         };
         /** @description 统一成功信封；data 为空时省略该字段 */
+        Envelope_usize: {
+            data?: number;
+            status: string;
+        };
+        /** @description 统一成功信封；data 为空时省略该字段 */
         Envelope_Vec_TaxonInfo: {
             data?: {
                 count: number;
                 name: string;
             }[];
-            status: string;
-        };
-        /** @description 统一成功信封；data 为空时省略该字段 */
-        Envelope_usize: {
-            data?: number;
             status: string;
         };
         /** @description reason 目前恒为 external，客户端应忽略取值（结构为将来预留） */
@@ -1740,6 +1782,8 @@ export interface components {
             url?: string | null;
             /** Format: int32 */
             width: number;
+            resource_kind: components["schemas"]["ResourceKind"];
+            media?: components["schemas"]["ItemMediaDto"];
         };
         ItemIdPayload: {
             id: string;
@@ -1818,6 +1862,33 @@ export interface components {
             /** Format: int64 */
             total_size: number;
         };
+        /** @description 视频可选派生媒体信息。pending 包括工具缺失，failed 不周期重试，手动 refresh_thumbnail 可重试。 */
+        ItemMediaDto: {
+            /** @enum {string} */
+            status: "pending" | "ready" | "failed";
+            /** Format: int64 */
+            duration_ms: number;
+            mime_type: string;
+            /** @description 尚未探测或不可用时为空字符串 */
+            video_codec: string;
+            /** @description 无音频、尚未探测或不可用时为空字符串 */
+            audio_codec: string;
+            has_audio: boolean;
+        };
+        ItemPlaybackRequest: {
+            id: string;
+            /** @description 要播放的库内相对位置；会话绑定此位置 */
+            path: string;
+        };
+        ItemPlaybackResponse: {
+            /** @description 相对 /api/v1/ 的 item/file URL，含高熵 playback；锁内位置另含必要 unlock。长期 AccessKey 不进入 URL。 */
+            url: string;
+            /**
+             * Format: int64
+             * @description Unix epoch 毫秒。初始及每次成功文件请求后滑动续期 2 小时。
+             */
+            expires_at: number;
+        };
         ItemRefreshThumbnailRequest: {
             id: string;
         };
@@ -1831,6 +1902,9 @@ export interface components {
             file: Blob;
             /** @description 库内相对路径，缺省为主位置 */
             path?: string;
+        };
+        ItemsAddedPayload: {
+            ids: string[];
         };
         /** @description 网格骨架：虚拟布局所需的最低限度信息（ItemDto 的同序轻量投影） */
         ItemSkeletonDto: {
@@ -1850,11 +1924,16 @@ export interface components {
             star: number;
             /** Format: int32 */
             width: number;
+            resource_kind: components["schemas"]["ResourceKind"];
+            media?: components["schemas"]["ItemMediaDto"];
         };
         ItemSkeletonResponse: {
             items: components["schemas"]["ItemSkeletonDto"][];
             /** Format: int64 */
             total_size: number;
+        };
+        ItemsUpdatedPayload: {
+            items: components["schemas"]["ItemDto"][];
         };
         ItemUpdateRequest: {
             /** @description 在素材现有分类中追加并去重，不可与 categories 同时设置。 */
@@ -1895,12 +1974,6 @@ export interface components {
             website?: string;
             /** @description 备注 */
             annotation?: string;
-        };
-        ItemsAddedPayload: {
-            ids: string[];
-        };
-        ItemsUpdatedPayload: {
-            items: components["schemas"]["ItemDto"][];
         };
         LanAccessChangedPayload: {
             changed: boolean;
@@ -1959,12 +2032,30 @@ export interface components {
             /** Format: int32 */
             port?: number | null;
         };
+        /** @description 局域网 Web 与 Peer 共用的密钥元数据，不包含密钥明文。 */
+        LanKeyInfo: {
+            /** Format: int64 */
+            created_at_ms: number;
+            id: string;
+            label: string;
+            library_name?: string | null;
+            peer_id?: string | null;
+            url?: string | null;
+        };
         LanPairDecisionBody: {
             allow: boolean;
         };
         LanPairDecisionDto: {
             peer?: null | components["schemas"]["LanPairedPeerDto"];
             status: string;
+        };
+        LanPairedPeerDto: {
+            id: string;
+            library_name: string;
+            name: string;
+            peer_key: string;
+            target_library_id: string;
+            url: string;
         };
         LanPairRequestCreateBody: {
             /** @description 源端设备名（仅用于目标端确认提示） */
@@ -1984,6 +2075,9 @@ export interface components {
             /** Format: int64 */
             expires_at_ms: number;
         };
+        LanPairRequestsDto: {
+            requests: components["schemas"]["LanPairRequestDto"][];
+        };
         LanPairRequestStatusDto: {
             access_key?: string | null;
             library_name?: string | null;
@@ -1997,17 +2091,6 @@ export interface components {
             /** @description pending / approved / denied / expired */
             status: string;
             target_library_id?: string | null;
-        };
-        LanPairRequestsDto: {
-            requests: components["schemas"]["LanPairRequestDto"][];
-        };
-        LanPairedPeerDto: {
-            id: string;
-            library_name: string;
-            name: string;
-            peer_key: string;
-            target_library_id: string;
-            url: string;
         };
         /** @description 发现到的局域网 hawk 设备（不回传 token；配对成功后才保存在源端连接配置中）。 */
         LanPeerDto: {
@@ -2083,6 +2166,12 @@ export interface components {
             /** @description 新密码（设置与修改共用） */
             password: string;
         };
+        /** @description 锁快照（API 响应/事件负载：仅名称，不含密码哈希） */
+        LocksSnapshot: {
+            categories: string[];
+            folders: string[];
+            tags: string[];
+        };
         LockTarget: {
             /** @description 维度：folder / category / tag */
             dimension: string;
@@ -2091,12 +2180,6 @@ export interface components {
         };
         LockUnlockRequest: components["schemas"]["LockTarget"] & {
             password: string;
-        };
-        /** @description 锁快照（API 响应/事件负载：仅名称，不含密码哈希） */
-        LocksSnapshot: {
-            categories: string[];
-            folders: string[];
-            tags: string[];
         };
         /** @description API 的调色板颜色项 */
         PaletteColorDto: {
@@ -2132,6 +2215,11 @@ export interface components {
             /** @description 只重扫该子目录（库内相对路径，含子目录；空/缺省 = 整库） */
             path?: string | null;
         };
+        /**
+         * @description 预览器共用的粗粒度资源分类；model 当前仅分类，不承诺模型预览。
+         * @enum {string}
+         */
+        ResourceKind: "image" | "video" | "audio" | "model" | "document" | "other";
         /** @enum {string} */
         Role: "viewer" | "importer" | "editor" | "admin";
         ScanInfo: {
@@ -2270,16 +2358,6 @@ export interface components {
         ViewSortDto: {
             order: string;
             order_by: string;
-        };
-        /** @description 局域网 Web 与 Peer 共用的密钥元数据，不包含密钥明文。 */
-        LanKeyInfo: {
-            /** Format: int64 */
-            created_at_ms: number;
-            id: string;
-            label: string;
-            library_name?: string | null;
-            peer_id?: string | null;
-            url?: string | null;
         };
     };
     responses: never;
@@ -3220,6 +3298,10 @@ export interface operations {
                 id: string;
                 /** @description 可选：库内相对位置（缺省为主位置） */
                 path?: string;
+                /** @description 锁解锁票据；多个票据以逗号分隔，也可使用 X-Hawk-Unlock 请求头 */
+                unlock?: string;
+                /** @description item/playback 签发的短期票据；存在 Authorization 或 hawk_session Cookie 时不回退到此凭证 */
+                playback?: string;
             };
             header?: never;
             path?: never;
@@ -3227,7 +3309,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 原图二进制 */
+            /** @description 完整原文件二进制，Cache-Control immutable */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3236,9 +3318,119 @@ export interface operations {
                     "application/octet-stream": number[];
                 };
             };
-            /** @description 内容位于未解锁的锁覆盖内（LOCKED） */
+            /** @description Range 部分内容，Content-Range 指示实际范围，Cache-Control immutable */
+            206: {
+                headers: {
+                    "Content-Range": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": number[];
+                };
+            };
+            /** @description 参数无效；Cache-Control: no-store */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bearer/Cookie/playback 均无效；Cache-Control: no-store */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 所选位置位于未解锁的锁覆盖内（LOCKED）；Cache-Control: no-store */
             403: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description item、位置或文件不存在；Cache-Control: no-store */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Range 不可满足，Content-Range: bytes *\/<size>；Cache-Control: no-store */
+            416: {
+                headers: {
+                    "Content-Range": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    item_file_head: {
+        parameters: {
+            query: {
+                /** @description item id（内容 BLAKE3 哈希 hex） */
+                id: string;
+                /** @description 可选：库内相对位置（缺省为主位置） */
+                path?: string;
+                /** @description 锁解锁票据；多个票据以逗号分隔，也可使用 X-Hawk-Unlock 请求头 */
+                unlock?: string;
+                /** @description item/playback 签发的短期票据；存在 Authorization 或 hawk_session Cookie 时不回退到此凭证 */
+                playback?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 完整原文件二进制，Cache-Control immutable */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Range 部分内容，Content-Range 指示实际范围，Cache-Control immutable */
+            206: {
+                headers: {
+                    "Content-Range": string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 参数无效；Cache-Control: no-store */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bearer/Cookie/playback 均无效；Cache-Control: no-store */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 所选位置位于未解锁的锁覆盖内（LOCKED）；Cache-Control: no-store */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description item、位置或文件不存在；Cache-Control: no-store */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Range 不可满足，Content-Range: bytes *\/<size>；Cache-Control: no-store */
+            416: {
+                headers: {
+                    "Content-Range": string;
                     [name: string]: unknown;
                 };
                 content?: never;
@@ -3269,6 +3461,94 @@ export interface operations {
             };
             /** @description 视图位于未解锁的锁定文件夹/分类/标签内（LOCKED） */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    item_playback_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemPlaybackRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_ItemPlaybackResponse"];
+                };
+            };
+            /** @description id/path 无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 缺少有效 Bearer/Cookie */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 所选位置未解锁（LOCKED） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description item 位置不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    item_playback_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuccessOnly"];
+                };
+            };
+            /** @description 缺少有效 Bearer/Cookie */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 会话不存在或不属于当前主体（PLAYBACK_NOT_FOUND） */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

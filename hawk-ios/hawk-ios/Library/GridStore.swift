@@ -129,8 +129,8 @@ final class GridStore {
             }
             provisionalSkeleton = response.items.map {
                 SkeletonItem(
-                    id: $0.id, path: $0.path, width: $0.width, height: $0.height, star: $0.star,
-                    size: $0.size)
+                    id: $0.id, path: $0.path, resourceKind: $0.resourceKind, width: $0.width,
+                    height: $0.height, star: $0.star, size: $0.size, media: $0.media)
             }
             totalSize = response.totalSize
             layoutVersion += 1

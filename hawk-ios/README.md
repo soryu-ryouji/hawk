@@ -26,7 +26,7 @@ iPhone / iPad 原生客户端（SwiftUI）。设计文档见 [../docs/frontend/i
 
 - `NSLocalNetworkUsageDescription`：局域网直连素材库
 - `NSCameraUsageDescription`：扫描配对二维码
-- `NSPhotoLibraryAddUsageDescription`：保存素材原图到相册（仅添加，不读取相册）
+- `NSPhotoLibraryAddUsageDescription`：保存图片和视频到相册（仅添加，不读取相册）
 - `UIUserInterfaceStyle = Dark`：与桌面/web 深色主题一致
 
 忽略规则在本目录的 `.gitignore`（与 `hawk-daemon/`、`hawk-app/` 的惯例一致，子项目自管）；仓库根 `.gitignore` 只放跨项目条目。
@@ -47,7 +47,9 @@ iPhone / iPad 原生客户端（SwiftUI）。设计文档见 [../docs/frontend/i
 - iPad：`NavigationSplitView`；横屏常驻侧栏，竖屏收起（detail 工具栏的系统按钮可随时拉出）；单栏（Split View / 窄窗口）自动退化为 Tab，两种导航切换保留当前视图
 - 在线首屏不建索引：库信息 + 隐藏集 + 锁集到了就进主界面，`item/list` 首页与 `item/skeleton` 并发，分类/标签与计数后台补齐
 - 齐行网格 + `LazyVStack` 懒渲染；默认行高按实际宽度调整，长文件名单行截断；滚动位置按视图记忆（切走再回来仍在原处）
-- 全屏预览（相册式手势）：横向翻页跟手（首尾页橡皮筋）、双击/双指缩放、放大后单指平移（越界回弹）、未放大时下拉关闭；卡片到预览的缩放转场；保存到相册、系统分享、带图片与完整元数据的素材信息
+- 全屏预览（相册式手势）：横向翻页跟手（首尾页橡皮筋）、图片双击/双指缩放、放大后单指平移（越界回弹）、未放大时下拉关闭；卡片到预览的缩放转场；保存到相册、系统分享、带海报与完整元数据的素材信息
+- 视频按 `resource_kind` 分流：仅当前页创建短期播放会话与 AVKit 系统播放器，邻页只读缩略图海报；切页、关闭和退后台立即暂停并释放会话；卡片显示播放/时长角标，详情显示时长、MIME、编码与音轨信息
+- 原文件导出使用 `URLSession.download` 临时文件，不把媒体整读进内存；图片与视频分别走 Photos 对应 API，系统分享直接复用文件 URL
 - 图片请求按凭证隔离内存与磁盘缓存；404、网络及服务端错误自动重试并绕过旧缓存，401/403 直接展示原因；全屏原图与详情图支持手动重新加载
 - 相册分享到素材库（Share Extension）：照片 App → 分享 → hawk → 选分类/标签（均可多选、可不选）→ 按当前连接的地址与 AccessKey 直连 daemon 存入素材库；HEIC 自动转 PNG（无损，JPEG/PNG 原样不重编码），最多 20 张，串行上传带进度；同内容重复跳过，同名不同内容明确报错，凭证失效/网络不通都有提示
 - 搜索（名称/备注）、排序、筛选（评分、短边像素区间、调色板颜色）、下拉刷新；筛选选项使用可换行布局，连接、设置与锁定页适配动态字体、键盘和 44pt 点击区域
@@ -67,7 +69,7 @@ iPhone / iPad 原生客户端（SwiftUI）。设计文档见 [../docs/frontend/i
 - Foundation Models 自然语言查询、Vision 图像理解（M3）
 - 写回（标签/备注）（M4）
 
-协议回归测试已就位：`hawk-iosTests` 覆盖 V3 局域网配对、Bearer/URL 凭证边界、查询 DTO、扫描间隔与连接信息解析。
+协议回归测试已就位：`hawk-iosTests` 覆盖 V3 局域网配对、Bearer/URL 凭证边界、查询与视频 DTO、播放会话 URL、扫描间隔、连接信息和分享文件 staging。
 
 ## 开发与自检
 
@@ -103,7 +105,7 @@ SIMCTL_CHILD_HAWK_IOS_DEBUG_PROFILE='{"id":"11111111-1111-1111-1111-111111111111
 均在 `#if DEBUG` 内，Release 构建不含这些路径。真机冒烟仍需覆盖：
 
 1. 局域网：扫码或手填 `http://<IP>:27375` + AccessKey，浏览缩略图、原图与 SSE；验证错误 AccessKey、daemon 未启动与多候选地址回退
-2. 相册保存与分享：主 App 保存的是原图；Share Extension 验证局域网导入、同内容跳过与同名冲突报错
+2. 相册保存与分享：主 App 流式下载并保存原图/视频，分享复用文件 URL；Share Extension 验证局域网导入、同内容跳过与同名冲突报错
 3. 锁定视图：输入密码解锁、错误密码保留服务端提示、退出重进需重新解锁
 4. 凭证与前台：目标端删除设备后凭证失效并回到连接页；切后台再回来，列表、锁集和隐藏集刷新且不白屏
 
@@ -136,7 +138,7 @@ hawk-ios/hawk-ios/
 │   └── JustifiedLayout.swift 齐行布局纯函数
 ├── Support/
 │   ├── ImageStore.swift     缩略图/原图降采样、凭证隔离缓存、错误重试与相邻页预取
-│   ├── MediaExporter.swift  保存到相册 / 分享原图
+│   ├── MediaExporter.swift  保存到相册 / 分享原文件
 │   ├── PhotoSaver.swift
 │   └── Format.swift
 └── Views/
@@ -146,6 +148,7 @@ hawk-ios/hawk-ios/
     ├── GridScreen.swift     网格页：工具栏、筛选、锁定态、预览入口
     ├── ItemGrid.swift       卡片、长按菜单、滚动位置、空态
     ├── PreviewView.swift    全屏预览、玻璃工具条、素材信息
+    ├── VideoPreview.swift   当前页 AVKit 播放、播放会话生命周期与邻页海报
     ├── ZoomableImage.swift  预览缩放层：UIScrollView 双击/双指缩放、越界回弹
     ├── LockScreen.swift     解锁界面
     ├── FilterSheet.swift / SettingsView.swift / ConnectView.swift / ProfileFormView.swift / QRScannerView.swift

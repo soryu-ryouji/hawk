@@ -66,4 +66,13 @@ describe('HTTP 请求', () => {
     const file = form.get('file') as File;
     expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes);
   });
+
+  it('原文件 URL 传递位置并附加当前解锁票据', async () => {
+    const { addUnlockTicket, clearUnlockTickets } = await import('./client');
+    clearUnlockTickets();
+    expect(api.fileUrl('a/b', '收藏/片段 #1.mp4')).toBe('http://localhost/api/v1/item/file?id=a%2Fb&path=%E6%94%B6%E8%97%8F%2F%E7%89%87%E6%AE%B5%20%231.mp4');
+    addUnlockTicket('folder', '收藏', 'ticket');
+    expect(api.fileUrl('hash', '收藏/片段.mp4')).toContain('&unlock=ticket');
+    clearUnlockTickets();
+  });
 });

@@ -13,6 +13,7 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);tests/**</DefaultItemExcludes>
     <DaemonFlags Condition="'$(Configuration)' == 'Release'">-trimpath -ldflags &quot;-s -w&quot;</DaemonFlags>
     <DaemonExe>$(MSBuildProjectDirectory)\obj\$(Configuration)\hawk-daemon.exe</DaemonExe>
+    <MediaToolsDir>$(MSBuildProjectDirectory)\..\tools\.tmp\ffmpeg-9.1\ffmpeg-9.1-essentials_build\bin</MediaToolsDir>
   </PropertyGroup>
   <ItemGroup>
     <Using Remove="System.Windows.Forms" />
@@ -31,6 +32,10 @@
     <EmbeddedResource Include="obj\$(Configuration)\plugins.zip" LogicalName="plugins.zip" />
     <DaemonSource Include="..\hawk-daemon\**\*.go;..\hawk-daemon\go.*;..\hawk-daemon\internal\api\openapi.json" />
     <Content Include="$(DaemonExe)" Link="hawk-daemon.exe" ExcludeFromSingleFile="true" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(MediaToolsDir)\ffmpeg.exe" Condition="Exists('$(MediaToolsDir)\ffmpeg.exe')" Link="ffmpeg.exe" ExcludeFromSingleFile="true" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(MediaToolsDir)\ffprobe.exe" Condition="Exists('$(MediaToolsDir)\ffprobe.exe')" Link="ffprobe.exe" ExcludeFromSingleFile="true" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(MediaToolsDir)\..\LICENSE" Condition="Exists('$(MediaToolsDir)\..\LICENSE')" Link="ffmpeg-LICENSE.txt" ExcludeFromSingleFile="true" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\licenses\FFmpeg-SOURCE.txt" Link="ffmpeg-SOURCE.txt" ExcludeFromSingleFile="true" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="BuildAssets" BeforeTargets="PrepareForBuild" Inputs="@(ClientSource)" Outputs="obj\$(Configuration)\web.zip;obj\$(Configuration)\plugins.zip"
           Condition="'$(DesignTimeBuild)' != 'true'">

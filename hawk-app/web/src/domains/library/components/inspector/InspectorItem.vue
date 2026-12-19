@@ -195,7 +195,11 @@ function finishField(e: KeyboardEvent, reset?: 'name' | 'annotation' | 'url') {
 
 <template>
   <template v-if="item">
-    <button class="preview" title="打开原图（空格）" @click="preview.openPreview(itemKey(item.id, item.path))">
+    <button
+      class="preview"
+      :title="item.resource_kind === 'video' ? '打开视频（空格）' : '打开原图（空格）'"
+      @click="preview.openPreview(itemKey(item.id, item.path))"
+    >
       <span class="ext-badge">{{ item.ext.toUpperCase() }}</span>
       <img :src="previewUrl" :alt="item.name" draggable="false" decoding="async" />
     </button>

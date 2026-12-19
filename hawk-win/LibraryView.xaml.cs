@@ -354,7 +354,7 @@ public partial class LibraryView : UserControl
                 case Key.O: SwitchClick(sender, e); break;
                 case Key.I: PickFiles(sender, e); break;
                 case Key.S: Save(); break;
-                case Key.C when GridView.IsKeyboardFocusWithin && GridView.Selection is [var item]: CopyImage(item); break;
+                case Key.C when GridView.IsKeyboardFocusWithin && GridView.Selection is [var item] && item.IsImage: CopyImage(item); break;
                 case Key.OemComma: ShowSettings(sender, e); break;
                 default: return;
             }

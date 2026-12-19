@@ -17,11 +17,13 @@ import LockScreen from './LockScreen.vue';
 import SuggestionDialog from './SuggestionDialog.vue';
 import PromptDialog from '@/shared/ui/PromptDialog.vue';
 import { isRotatableImage } from '@/shared/lib/imageEdit';
-import { saveImageToDisk } from '@/shared/lib/saveImage';
+import { saveItemToDisk } from '@/shared/lib/saveItem';
+import { useConnectionLabel } from '@/shared/connection';
 import { itemKey, selectionUniqueIds } from '../logic/viewLogic';
 import { useLayout } from '@/shared/composables/useLayout';
 import { firstRowAt, GRID_GAP, layoutRows, type LayoutRow } from '../logic/layout';
 import { FolderPickerDialog, CategoryPickerDialog } from '@/domains/taxonomy';
+import VideoBadges from './VideoBadges.vue';
 
 const store = useLibraryStore();
 const plugins = usePluginStore();
@@ -37,6 +39,7 @@ const taxonomy = useTaxonomyStore();
 const preview = usePreviewStore();
 const menu = useContextMenu();
 const { narrow } = useLayout();
+const { isLan } = useConnectionLabel();
 
 const showTagDialog = ref(false);
 const showFolderDialog = ref(false);
@@ -111,6 +114,8 @@ const cells = computed(() =>
     width: Number(s.width),
     height: Number(s.height),
     star: Number(s.star),
+    resourceKind: s.resource_kind,
+    durationMs: s.media?.duration_ms,
   })),
 );
 const layout = computed<LayoutRow[]>(() => (containerWidth.value > 0 ? layoutRows(cells.value, containerWidth.value, store.thumbSize) : []));
@@ -223,43 +228,48 @@ function onMenu(item: Item, e: MouseEvent) {
     store.select(key);
   }
 
-  /** 保存原图到本机（浏览器端移动端的主保存路径；结果/失败反馈见 saveImage.ts 与 toast） */
+  const isImage = item.resource_kind === 'image';
+  const noun = item.resource_kind === 'video' ? '视频' : isImage ? '图片' : '文件';
+
+  /** Web 直接下载，远程 Electron 流式另存为；结果/失败反馈见 saveItem.ts 与 toast。 */
   function saveItem() {
-    saveImageToDisk(item)
+    saveItemToDisk(item)
       .then((r) => {
         if (r === 'saved') {
-          store.showToast('已保存图片');
+          store.showToast(`已保存${noun}`);
         }
       })
-      .catch(() => store.showToast('保存图片失败'));
+      .catch(() => store.showToast(`保存${noun}失败`));
   }
 
   // 保存是读操作，viewer/importer 同样可用；编辑类入口仍由 editLocked 隐藏
-  const readItems = [...(!hasShell ? [{ label: '保存图片', action: saveItem }] : [])];
+  const readItems = [...(!hasShell || isLan.value ? [{ label: hasShell ? '另存为…' : `保存${noun}`, action: saveItem }] : [])];
   const items = store.isTrash
     ? [...readItems, ...(!store.editLocked ? [{ label: '恢复', action: () => void restoreSelected() }] : [])]
     : [
         ...readItems,
-        ...(plugins.aiAvailable ? [{ label: '查找相似图片', action: () => void store.searchRanked({ id: item.id }, '相似 · ' + item.name) }] : []),
+        ...(isImage && plugins.aiAvailable ? [{ label: '查找相似图片', action: () => void store.searchRanked({ id: item.id }, '相似 · ' + item.name) }] : []),
         ...(!store.editLocked
           ? [
-              ...plugins.snapshot.list.flatMap((p) =>
-                p.enabled && p.commands
-                  ? p.commands
-                      .filter((c) => c.scope === 'selection' || c.scope === 'suggest')
-                      .map((c) => ({
-                        label: p.name + ' · ' + c.title,
-                        action: () => void runPlugin(p.id, c.id, c.scope === 'suggest' ? p.name + ' · ' + c.title : undefined),
-                      }))
-                  : [],
-              ),
+              ...(isImage
+                ? plugins.snapshot.list.flatMap((p) =>
+                    p.enabled && p.commands
+                      ? p.commands
+                          .filter((c) => c.scope === 'selection' || c.scope === 'suggest')
+                          .map((c) => ({
+                            label: p.name + ' · ' + c.title,
+                            action: () => void runPlugin(p.id, c.id, c.scope === 'suggest' ? p.name + ' · ' + c.title : undefined),
+                          }))
+                      : [],
+                  )
+                : []),
               { label: '添加标签…', action: () => (showTagDialog.value = true) },
               { label: '添加到分类…', action: () => (showCategoryDialog.value = true) },
               { label: '移动到文件夹…', action: () => (showFolderDialog.value = true) },
               // 编辑仅支持 canvas 可重编码的格式(见 imageEdit.ts 白名单),其余不出现该入口
-              ...(isRotatableImage(item.ext) ? [{ label: '编辑图片…', action: () => preview.openEditor(item) }] : []),
-              // 「在文件管理器中显示」依赖 Electron 主进程,浏览器（局域网查看）不出现；定位本卡片对应的位置
-              ...(hasShell ? [{ label: showInFileManagerLabel, action: () => void shell.showInFinder(item.path) }] : []),
+              ...(isImage && isRotatableImage(item.ext) ? [{ label: '编辑图片…', action: () => preview.openEditor(item) }] : []),
+              // 远程路径不属于本机文件系统，不能定位；由上面的「另存为」代替。
+              ...(hasShell && !isLan.value ? [{ label: showInFileManagerLabel, action: () => void shell.showInFinder(item.path) }] : []),
               { separator: true, label: '' },
               { label: '移入回收站', danger: true, action: () => void trashSelected() },
             ]
@@ -305,6 +315,7 @@ function onMenu(item: Item, e: MouseEvent) {
             :data-item-id="cell.id"
           >
             <span v-if="cell.star > 0" class="star">★{{ cell.star }}</span>
+            <VideoBadges v-if="cell.resourceKind === 'video'" :duration="cell.durationMs" />
           </div>
         </template>
       </div>

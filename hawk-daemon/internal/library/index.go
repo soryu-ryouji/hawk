@@ -147,6 +147,7 @@ func (idx *Index) GetOrAddWithLocation(hash, path string, size, mtime int64) (bo
 		idx.hashByLoc[path] = hash
 		added = true
 	}
+	item.ensureMediaState()
 	return created, added
 }
 
@@ -582,6 +583,7 @@ func cloneItem(item *Item) *Item {
 	clone.Annotation = item.Annotation
 	clone.Width = item.Width
 	clone.Height = item.Height
+	clone.Media = cloneMedia(item.Media)
 	clone.PaletteSet = item.PaletteSet
 	clone.Palette = append([]PaletteEntry{}, item.Palette...)
 	clone.paletteLab = append([]PaletteColor{}, item.paletteLab...)

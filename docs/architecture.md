@@ -21,8 +21,8 @@ hawk 是纯局域网素材管理工具，前后端通过 HTTP API 通信。桌�
 ┌──────────────────────────────────────────────────────┐
 │                 hawk-daemon (Go)                     │
 │  ┌───────────┐  ┌───────────┐  ┌───────────────────┐│
-│  │ Watcher   │  │ Hash      │  │ Thumbnail          ││
-│  │ (fsnotify)│  │ (blake3)  │  │ (image + webp)     ││
+│  │ Watcher   │  │ Hash      │  │ Thumbnail/Poster   ││
+│  │ (fsnotify)│  │ (blake3)  │  │ (image/video/webp) ││
 │  └───────────┘  └───────────┘  └───────────────────┘│
 │  ┌────────────────────────┐                         │
 │  │ In-Memory Index/Search │                         │
@@ -64,6 +64,12 @@ REST API 由 `hawk-daemon/openapi.json` 固化契约；Go handler 与 DTO 按它
 **5. 局域网明文，不做传输加密**
 
 产品边界是同一可信局域网。传输层不做 TLS/QUIC 加密，访问控制由目标 daemon 的 AccessKey + 能力表强制执行。需要跨网段时由用户自行用 Tailscale 等工具组网。
+
+**6. 原文件播放与派生预览分离**
+
+素材以 `resource_kind` 粗分为图片、视频、音频、模型、文档和其他文件。视频播放直接复用 `item/file` 的 HEAD / Range / 206，浏览器和原生播放器不需要另一套视频文件服务。FFmpeg / FFprobe 只负责视频探测与海报派生，原文件不被改写；后续兼容转码、模型 GLB/USDZ 等交互预览都作为独立 rendition 扩展，不与原始素材混存。
+
+Web 和 Electron 的媒体请求复用现有 Cookie 或同源 Bearer 注入。系统播放器使用短期、单素材、单位置的 playback 会话，长期 AccessKey 不进入播放 URL。客户端按资源类型选择预览器，只有当前页创建活跃播放器，邻页仅加载海报。
 
 ## 部署形态
 

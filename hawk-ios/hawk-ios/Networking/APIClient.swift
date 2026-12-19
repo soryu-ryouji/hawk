@@ -104,9 +104,12 @@ nonisolated final class APIClient: @unchecked Sendable {
 
     // MARK: - Media
 
-    /// 缩略图 / 原图地址：加载时附 Bearer，解锁票据只表达锁可见范围。
-    func mediaURL(path: String, id: String) -> URL? {
+    /// 缩略图 / 原文件地址：加载时附 Bearer，解锁票据只表达锁可见范围。
+    func mediaURL(path: String, id: String, itemPath: String? = nil) -> URL? {
         var query = [URLQueryItem(name: "id", value: id)]
+        if let itemPath {
+            query.append(URLQueryItem(name: "path", value: itemPath))
+        }
         if let unlock = tickets.headerValue() {
             query.append(URLQueryItem(name: "unlock", value: unlock))
         }
@@ -117,27 +120,76 @@ nonisolated final class APIClient: @unchecked Sendable {
         mediaURL(path: "/api/v1/item/thumbnail", id: id)
     }
 
-    func fileURL(id: String) -> URL? {
-        mediaURL(path: "/api/v1/item/file", id: id)
+    func fileURL(id: String, path: String) -> URL? {
+        mediaURL(path: "/api/v1/item/file", id: id, itemPath: path)
     }
 
-    func fetchFileData(id: String) async throws -> Data {
-        guard let url = fileURL(id: id) else {
-            throw APIError(code: "INVALID_URL", message: "图片地址无效", status: 0)
+    func createPlayback(id: String, path: String) async throws -> PlaybackSession {
+        let response: PlaybackResponse = try await post(
+            "/api/v1/item/playback", PlaybackRequest(id: id, path: path))
+        return try Self.playbackSession(from: response, baseURL: baseURL)
+    }
+
+    func deletePlayback(ticket: String) async throws {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        guard let segment = ticket.addingPercentEncoding(withAllowedCharacters: allowed) else {
+            throw APIError(code: "INVALID_TICKET", message: "播放会话票据无效", status: 0)
+        }
+        try await delete("/api/v1/item/playback/\(segment)")
+    }
+
+    nonisolated static func playbackSession(
+        from response: PlaybackResponse, baseURL: URL
+    ) throws -> PlaybackSession {
+        guard
+            let relative = URLComponents(string: response.url),
+            relative.scheme == nil, relative.host == nil,
+            let apiBaseURL = URL(string: "/api/v1/", relativeTo: baseURL)?.absoluteURL,
+            let url = URL(string: response.url, relativeTo: apiBaseURL)?.absoluteURL,
+            url.scheme == baseURL.scheme, url.host == baseURL.host, url.port == baseURL.port,
+            url.path == "/api/v1/item/file",
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+            let ticket = components.queryItems?.first(where: { $0.name == "playback" })?.value,
+            !ticket.isEmpty
+        else {
+            throw APIError(code: "INVALID_PLAYBACK", message: "播放会话地址无效", status: 0)
+        }
+        return PlaybackSession(url: url, ticket: ticket, expiresAt: response.expiresAt)
+    }
+
+    /// 原文件导出统一走 download，响应体由 URLSession 直接写入临时文件。
+    func downloadFile(id: String, path: String) async throws -> URL {
+        guard let url = fileURL(id: id, path: path) else {
+            throw APIError(code: "INVALID_URL", message: "原文件地址无效", status: 0)
         }
         var request = URLRequest(url: url)
         request.timeoutInterval = 120
         Self.authorize(&request, credential: credentials.current())
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw APIError(code: "NETWORK", message: "网络响应无效", status: 0)
+        if let unlock = tickets.headerValue() {
+            request.setValue(unlock, forHTTPHeaderField: "X-Hawk-Unlock")
         }
-        guard (200..<300).contains(http.statusCode) else {
-            throw APIError(
-                code: "HTTP_\(http.statusCode)", message: "下载原图失败（HTTP \(http.statusCode)）",
-                status: http.statusCode)
+        do {
+            let (location, response) = try await session.download(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                try? FileManager.default.removeItem(at: location)
+                throw APIError(code: "NETWORK", message: "网络响应无效", status: 0)
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                try? FileManager.default.removeItem(at: location)
+                throw APIError(
+                    code: "HTTP_\(http.statusCode)",
+                    message: "下载原文件失败（HTTP \(http.statusCode)）", status: http.statusCode)
+            }
+            return location
+        } catch let error as APIError {
+            throw error
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch let error as URLError {
+            throw APIError(code: "NETWORK", message: Self.networkMessage(for: error), status: 0)
+        } catch {
+            throw APIError(code: "NETWORK", message: "下载原文件失败，请稍后重试", status: 0)
         }
-        return data
     }
 
     // MARK: - Event stream

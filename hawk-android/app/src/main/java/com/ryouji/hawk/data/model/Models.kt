@@ -72,6 +72,33 @@ data class GlobalFilterSnapshot(
 )
 
 @Serializable
+enum class ResourceKind(val label: String) {
+    @SerialName("image") Image("图片"),
+    @SerialName("video") Video("视频"),
+    @SerialName("audio") Audio("音频"),
+    @SerialName("model") Model("模型"),
+    @SerialName("document") Document("文档"),
+    @SerialName("other") Other("其他"),
+}
+
+@Serializable
+enum class MediaStatus(val label: String) {
+    @SerialName("pending") Pending("处理中"),
+    @SerialName("ready") Ready("就绪"),
+    @SerialName("failed") Failed("读取失败"),
+}
+
+@Serializable
+data class MediaInfo(
+    val status: MediaStatus = MediaStatus.Pending,
+    @SerialName("duration_ms") val durationMs: Long? = null,
+    @SerialName("mime_type") val mimeType: String? = null,
+    @SerialName("video_codec") val videoCodec: String? = null,
+    @SerialName("audio_codec") val audioCodec: String? = null,
+    @SerialName("has_audio") val hasAudio: Boolean? = null,
+)
+
+@Serializable
 data class SkeletonItem(
     val id: String,
     val path: String,
@@ -79,6 +106,8 @@ data class SkeletonItem(
     val height: Int,
     val star: Int = 0,
     val size: Long = 0,
+    @SerialName("resource_kind") val resourceKind: ResourceKind = ResourceKind.Image,
+    val media: MediaInfo? = null,
 ) {
     val key: String get() = "$id\n$path"
     val aspectRatio: Float
@@ -103,6 +132,8 @@ data class Item(
     val annotation: String? = null,
     @SerialName("modification_time") val modificationTime: Long = 0,
     val palette: List<PaletteColor> = emptyList(),
+    @SerialName("resource_kind") val resourceKind: ResourceKind = ResourceKind.Image,
+    val media: MediaInfo? = null,
 ) {
     val key: String get() = "$id\n${path.ifEmpty { paths.firstOrNull().orEmpty() }}"
     val displayName: String get() = if (ext.isEmpty()) name else "$name.$ext"
@@ -150,6 +181,15 @@ data class ItemListRequest(
     val order: String = "desc",
     val offset: Int? = null,
     val limit: Int? = null,
+)
+
+@Serializable
+data class PlaybackRequest(val id: String, val path: String)
+
+@Serializable
+data class PlaybackSessionResponse(
+    val url: String,
+    @SerialName("expires_at") val expiresAt: Long,
 )
 
 // MARK: - 本地浏览状态

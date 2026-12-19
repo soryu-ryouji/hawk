@@ -11,8 +11,40 @@
             <Image x:Name="Photo" Stretch="Fill" HorizontalAlignment="Center" VerticalAlignment="Center"
                    RenderOptions.BitmapScalingMode="HighQuality"/>
         </ScrollViewer>
-        <TextBlock x:Name="Status" TextWrapping="Wrap" VerticalAlignment="Center" HorizontalAlignment="Center"/>
-        <Border Background="#B5151515" CornerRadius="18" Padding="6,3" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,18">
+        <Grid x:Name="VideoSurface" Background="Black" Visibility="Collapsed" PreviewMouseLeftButtonUp="VideoClicked">
+            <MediaElement x:Name="Video" LoadedBehavior="Manual" UnloadedBehavior="Manual" ScrubbingEnabled="True"
+                          Stretch="Uniform" Volume="0.8" MediaOpened="VideoOpened" MediaFailed="VideoFailed" MediaEnded="VideoEnded"/>
+            <Image x:Name="VideoPoster" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" IsHitTestVisible="False"/>
+        </Grid>
+        <TextBlock x:Name="Status" TextWrapping="Wrap" TextAlignment="Center" Margin="40" IsHitTestVisible="False"
+                   VerticalAlignment="Center" HorizontalAlignment="Center"/>
+        <Border x:Name="VideoControls" Background="#D0151515" CornerRadius="8" Padding="10,8" MaxWidth="680" Margin="24,0,24,66"
+                HorizontalAlignment="Stretch" VerticalAlignment="Bottom" Visibility="Collapsed">
+            <StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="Position" Text="00:00" VerticalAlignment="Center" FontSize="12" Foreground="#DDDDDD"/>
+                    <Slider x:Name="Seek" Grid.Column="1" Minimum="0" Maximum="1000" Value="0" Margin="10,0" VerticalAlignment="Center"
+                            ValueChanged="SeekChanged" PreviewMouseLeftButtonDown="SeekStarted" PreviewMouseLeftButtonUp="SeekFinished"
+                            IsEnabled="False" ToolTip="播放进度"/>
+                    <TextBlock x:Name="Duration" Grid.Column="2" Text="00:00" VerticalAlignment="Center" FontSize="12" Foreground="#DDDDDD"/>
+                </Grid>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,4,0,0">
+                    <Button x:Name="PlayPause" Content="播放" Padding="12,2" Click="TogglePlay" ToolTip="播放 / 暂停 (Space)"/>
+                    <StackPanel Orientation="Horizontal" Margin="16,0" VerticalAlignment="Center">
+                        <TextBlock Text="音量" VerticalAlignment="Center" FontSize="12" Foreground="#DDDDDD"/>
+                        <Slider x:Name="Volume" Minimum="0" Maximum="1" Value="0.8" Width="110" Margin="8,0,0,0"
+                                VerticalAlignment="Center" ValueChanged="VolumeChanged" ToolTip="音量"/>
+                    </StackPanel>
+                    <Button x:Name="FullScreen" Content="全屏" Padding="12,2" Click="ToggleFullScreen" ToolTip="全屏 (F)"/>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+        <Border x:Name="NavigationBar" Background="#B5151515" CornerRadius="18" Padding="6,3" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,18">
             <StackPanel Orientation="Horizontal">
                 <Button x:Name="Previous" Style="{StaticResource Tool}" Content="{StaticResource chevronLeft}" Click="GoBack" ToolTip="上一张"/>
                 <TextBlock x:Name="Counter" VerticalAlignment="Center" Margin="9,0"/>

@@ -34,6 +34,7 @@ Android 手机 / 平板原生客户端。约束来源：[architecture.md](../arc
 | 语言 | Kotlin 2.4 + Jetpack Compose（Material 3） | 不使用 XML 布局、Fragment、Navigation Compose（单 Activity 内的状态机已足够） |
 | 工程 | `hawk-android/`，Gradle Kotlin DSL | 版本集中在 `gradle/libs.versions.toml` |
 | 网络 | OkHttp 5 + kotlinx.serialization | 信封解包、Bearer、`snake_case` 字段显式映射 |
+| 视频 | Media3 / ExoPlayer + PlayerView | 播放会话 URL，当前页激活，系统支持的原文件渐进式播放 |
 | 图片 | Coil 3（OkHttp fetcher） | 缩略图按视图尺寸解码；原图预览限 4096px；内存 + 512MB 磁盘缓存 |
 | 二维码 | CameraX + ZXing core | 不依赖 Google Play Services，模拟器/无 GMS 设备可用 |
 | 凭证 | 应用私有 SharedPreferences | 见「鉴权与配对」的取舍说明 |
@@ -89,7 +90,8 @@ Android 手机 / 平板原生客户端。约束来源：[architecture.md](../arc
 
 ## Android 特有实现
 
-- 保存到相册：API 29+ 用 `MediaStore` 的 `RELATIVE_PATH=Pictures/hawk` + `IS_PENDING`，无需权限；API 26–28 申请 `WRITE_EXTERNAL_STORAGE`
+- 保存到相册：图片使用 `MediaStore.Images` / `Pictures/hawk`，视频使用 `MediaStore.Video` / `Movies/hawk`；API 29+ 无需权限，API 26–28 申请 `WRITE_EXTERNAL_STORAGE`。OkHttp 响应体直接写 MediaStore output stream，不整读 ByteArray，未知视频 MIME 不伪装成 MP4。
+- 视频预览复用 HorizontalPager，按 `resource_kind` 选择 Media3 播放器；仅当前页创建/激活播放器，邻页只显示 Coil 海报，切页、关闭、退后台暂停或释放。播放 URL 严格校验同源、路径与 playback 票据。
 - 缩略图重试：新入库素材缩略图可能 404，首次失败后 1.5s 重试最多 3 次（与 iOS 一致）
 - 调试预置连接：Debug 构建读取 `/sdcard/Android/data/com.ryouji.hawk/files/hawk_profile.json`（`BuildConfig.DEBUG` 限定，Release 不含），用于模拟器/自动化冒烟
 
@@ -103,7 +105,8 @@ Android 手机 / 平板原生客户端。约束来源：[architecture.md](../arc
 | 在线首屏 | ✅ | 库信息+隐藏集后立即进主界面；首页与骨架并发 |
 | 齐行网格 + 分页详情 | ✅ | 骨架 + `item/list` 窗口分页 + `LazyColumn`；缩略图尺寸可调 |
 | 全屏预览 | ✅ | 双指/双击缩放、拖动、左右切换、下拉关闭 |
-| 保存到相册 | ✅ | MediaStore；26–28 权限处理 |
+| 图片/视频保存到相册 | ✅ | MediaStore 流式写入；26–28 权限处理 |
+| 视频播放 | ✅ | Media3 当前页播放器、海报、时长与播放会话 |
 | 搜索 / 排序 / 筛选 | ✅ | 名称备注搜索、八种排序、评分/短边/颜色 |
 | 侧栏导航 | ✅ | 智能条目、文件夹树、分类、标签与计数；手机底部「浏览」Tab、平板竖屏抽屉、平板横屏常驻 |
 | 自适应布局 | ✅ | 手机/平板与横竖屏动态切换；连接页与弹层在宽屏居中限宽 |

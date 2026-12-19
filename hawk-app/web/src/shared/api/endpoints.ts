@@ -159,10 +159,10 @@ export const api = {
     return `${base}/api/v1/item/thumbnail?id=${encodeURIComponent(id)}${sizeQuery}${unlock ? `&unlock=${encodeURIComponent(unlock)}` : ''}`;
   },
 
-  /** 原图 URL：使用同一 Session Cookie，不携带长期 token */
-  fileUrl(id: string): string {
+  /** 原文件 URL：使用同一 Session Cookie，不携带长期 token；path 与文件选择/锁使用同一位置。 */
+  fileUrl(id: string, path: string): string {
     const { api: base } = apiConfig();
     const unlock = unlockQueryValue();
-    return `${base}/api/v1/item/file?id=${encodeURIComponent(id)}${unlock ? `&unlock=${encodeURIComponent(unlock)}` : ''}`;
+    return `${base}/api/v1/item/file?id=${encodeURIComponent(id)}&path=${encodeURIComponent(path)}${unlock ? `&unlock=${encodeURIComponent(unlock)}` : ''}`;
   },
 };

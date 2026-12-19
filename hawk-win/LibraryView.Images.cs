@@ -10,6 +10,7 @@ public partial class LibraryView
 {
     private async void CopyImage(Asset asset)
     {
+        if (!asset.IsImage) return;
         try
         {
             var image = await session.Images.Load(asset.Id, true, session.Token);
@@ -22,15 +23,31 @@ public partial class LibraryView
 
     private async void Export(Asset asset)
     {
-        var picker = new SaveFileDialog { FileName = asset.FileName, Title = "图片另存为" };
+        var picker = new SaveFileDialog { FileName = asset.FileName, Title = asset.IsVideo ? "视频另存为" : asset.IsImage ? "图片另存为" : "素材另存为" };
         if (picker.ShowDialog(Window.GetWindow(this)) != true) return;
+        string? temporary = null;
         try
         {
-            var bytes = await session.Api.ImageBytes(asset.Id, true, session.Token);
-            await File.WriteAllBytesAsync(picker.FileName, bytes, session.Token);
-            ShowMessage("已保存图片");
+            if (!asset.IsImage)
+            {
+                temporary = Path.Combine(Path.GetDirectoryName(picker.FileName)!, $".hawk-{Guid.NewGuid():N}.download");
+                await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
+                    await session.Api.Download(asset.Key, output, session.Token);
+                File.Move(temporary, picker.FileName, true);
+            }
+            else
+            {
+                var bytes = await session.Api.ImageBytes(asset.Id, true, session.Token);
+                await File.WriteAllBytesAsync(picker.FileName, bytes, session.Token);
+            }
+            ShowMessage(asset.IsVideo ? "已保存视频" : asset.IsImage ? "已保存图片" : "已保存素材");
         }
         catch (Exception error) { ShowMessage(error.Message, true); }
+        finally
+        {
+            if (temporary != null)
+                try { File.Delete(temporary); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     private void RefreshThumbnail(Asset asset)
@@ -47,7 +64,7 @@ public partial class LibraryView
 
     private async void EditImage(Asset asset)
     {
-        if (!session.CanEdit || view.Trash || !Images.Editable(asset.Path) || !ConfirmDiscard()) return;
+        if (!asset.IsImage || !session.CanEdit || view.Trash || !Images.Editable(asset.Path) || !ConfirmDiscard()) return;
         var angle = 0;
         byte[]? bytes = null;
         var image = new Image { Height = Math.Clamp(ActualHeight - 360, 120, 480), Stretch = Stretch.Uniform };

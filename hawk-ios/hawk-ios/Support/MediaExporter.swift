@@ -8,8 +8,7 @@ struct ShareFile: Identifiable {
     let url: URL
 }
 
-/// 原图导出：保存到相册 / 分享。两条路径都先取原图数据（预览里看到的可能是缩略图），
-/// 分享用系统分享面板，文件落在临时目录，会话结束由系统回收。
+/// 原文件导出：URLSession 直接下载到临时文件，相册保存与系统分享复用文件 URL。
 @MainActor
 @Observable
 final class MediaExporter {
@@ -24,11 +23,17 @@ final class MediaExporter {
 
     func save(_ item: SkeletonItem, api: APIClient) async {
         guard busyItemID == nil else { return }
+        guard item.resourceKind == .image || item.resourceKind == .video else {
+            Haptics.warning()
+            error = PhotoSaveError.unsupported(item.resourceKind).errorDescription
+            return
+        }
         busyItemID = item.id
         defer { busyItemID = nil }
         do {
-            let data = try await api.fetchFileData(id: item.id)
-            try await PhotoSaver.save(data)
+            let fileURL = try await api.downloadFile(id: item.id, path: item.path)
+            defer { try? FileManager.default.removeItem(at: fileURL) }
+            try await PhotoSaver.save(fileURL, resourceKind: item.resourceKind)
             Haptics.success()
             toast = "已保存到相册"
         } catch {
@@ -42,21 +47,44 @@ final class MediaExporter {
         busyItemID = item.id
         defer { busyItemID = nil }
         do {
-            let data = try await api.fetchFileData(id: item.id)
-            let directory = FileManager.default.temporaryDirectory
-                .appendingPathComponent("hawk-share", isDirectory: true)
-            try FileManager.default.createDirectory(
-                at: directory, withIntermediateDirectories: true)
-            let url = directory.appendingPathComponent(name)
-            try data.write(to: url, options: .atomic)
-            shareFile = ShareFile(url: url)
+            clearShare()
+            let downloaded = try await api.downloadFile(id: item.id, path: item.path)
+            do {
+                let url = try Self.stageForShare(downloaded, name: name)
+                shareFile = ShareFile(url: url)
+            } catch {
+                try? FileManager.default.removeItem(at: downloaded)
+                throw error
+            }
         } catch {
             Haptics.warning()
             self.error = message(for: error)
         }
     }
 
+    func clearShare() {
+        guard let shareFile else { return }
+        self.shareFile = nil
+        try? FileManager.default.removeItem(at: shareFile.url.deletingLastPathComponent())
+    }
+
     func clearError() { error = nil }
+
+    nonisolated static func stageForShare(_ downloaded: URL, name: String) throws -> URL {
+        let filename = name.split(separator: "/").last.map(String.init) ?? "shared-file"
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hawk-share", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let destination = directory.appendingPathComponent(filename)
+        do {
+            try FileManager.default.moveItem(at: downloaded, to: destination)
+            return destination
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+    }
 
     private func message(for error: any Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? error.localizedDescription

@@ -1,4 +1,4 @@
-// 发布当前平台的 hawk-daemon（Go）到 resources/hawk-daemon/（electron-builder 的 extraResources 来源）。
+// 发布当前平台的 hawk-daemon（Go）与 FFmpeg 到 resources/hawk-daemon/（electron-builder 的 extraResources 来源）。
 // 用法：node scripts/build-server.mjs [RID]   例：node scripts/build-server.mjs osx-arm64
 // RID：win-x64 / osx-arm64 / osx-x64 / linux-x64；内部映射到 GOOS/GOARCH。
 import { spawnSync } from 'node:child_process';
@@ -44,4 +44,19 @@ const result = spawnSync('go', ['build', '-trimpath', '-ldflags', '-s -w', '-o',
 if (result.error || result.status !== 0) {
   process.exit(result.status ?? 1);
 }
-console.log(`已发布 ${target.goos}/${target.goarch} → resources/hawk-daemon`);
+
+// FFmpeg 与 daemon 同目录，daemon 启动时直接发现，无需额外环境变量。
+// Windows 默认使用 tools/fetch-ffmpeg.ps1 下载并校验的固定版本；其他平台由构建机显式提供。
+const windowsTools = path.join(root, '..', 'tools', '.tmp', 'ffmpeg-9.1', 'ffmpeg-9.1-essentials_build', 'bin');
+const toolsDir = process.env.HAWK_MEDIA_TOOLS_DIR ?? (target.goos === 'windows' ? windowsTools : '');
+for (const name of ['ffmpeg', 'ffprobe']) {
+  const source = path.join(toolsDir, `${name}${ext}`);
+  if (!fs.existsSync(source)) {
+    console.error(`缺少 ${source}。Windows 先运行 tools/fetch-ffmpeg.ps1，其他平台设置 HAWK_MEDIA_TOOLS_DIR。`);
+    process.exit(1);
+  }
+  fs.copyFileSync(source, path.join(out, `${name}${ext}`));
+}
+fs.copyFileSync(path.join(toolsDir, '..', 'LICENSE'), path.join(out, 'ffmpeg-LICENSE.txt'));
+fs.copyFileSync(path.join(root, '..', 'licenses', 'FFmpeg-SOURCE.txt'), path.join(out, 'ffmpeg-SOURCE.txt'));
+console.log(`已发布 ${target.goos}/${target.goarch} 与 FFmpeg → resources/hawk-daemon`);

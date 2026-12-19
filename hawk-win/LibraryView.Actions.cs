@@ -89,9 +89,9 @@ public partial class LibraryView
         {
             var item = selected[0];
             Add("预览", GridView.OpenPreview);
-            Add("复制图片", () => CopyImage(item));
-            Add("图片另存为…", () => Export(item));
-            if (!view.Trash && session.CanEdit && Images.Editable(item.Path)) Add("编辑图片…", () => EditImage(item));
+            if (item.IsImage) Add("复制图片", () => CopyImage(item));
+            Add(item.IsVideo ? "视频另存为…" : item.IsImage ? "图片另存为…" : "素材另存为…", () => Export(item));
+            if (item.IsImage && !view.Trash && session.CanEdit && Images.Editable(item.Path)) Add("编辑图片…", () => EditImage(item));
             if (session.Local && !view.Trash) Add("在资源管理器中显示", Editor.RevealItem);
             if (session.CanEdit && !view.Trash) Add("刷新缩略图", () => RefreshThumbnail(item));
         }

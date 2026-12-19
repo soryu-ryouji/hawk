@@ -109,7 +109,13 @@ struct GridScreen: View {
         .sheet(isPresented: $showSettings) {
             SettingsView(context: context)
         }
-        .sheet(item: Binding(get: { exporter.shareFile }, set: { exporter.shareFile = $0 })) {
+        .sheet(
+            item: Binding(
+                get: { exporter.shareFile },
+                set: { file in
+                    if let file { exporter.shareFile = file } else { exporter.clearShare() }
+                })
+        ) {
             ShareSheet(url: $0.url)
         }
         .hawkToast($exporter.toast)

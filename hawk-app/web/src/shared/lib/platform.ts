@@ -47,6 +47,7 @@ const noopShell: NonNullable<Window['hawkShell']> = {
   setApiPort: async () => '浏览器端不支持',
   retryServerPort: async () => '浏览器端不支持',
   copyPath: async () => {},
+  saveFile: async () => 'cancelled' as const,
   restartServer: async () => {},
   getPathForFile: () => '',
   minimizeWindow: async () => {},

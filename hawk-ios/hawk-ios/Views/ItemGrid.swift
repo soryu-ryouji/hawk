@@ -126,6 +126,29 @@ struct ItemCard: View {
                     .accessibilityLabel("\(starCount) 星")
             }
         }
+        .overlay(alignment: .bottomLeading) {
+            if !thumbHidden, cell.item.resourceKind == .video {
+                Image(systemName: "play.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
+                    .background(.black.opacity(0.5), in: Circle())
+                    .padding(5)
+                    .accessibilityLabel("视频")
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if !thumbHidden, let duration = cell.item.media?.durationMs.flatMap(Format.duration) {
+                Text(duration)
+                    .font(.caption2.monospacedDigit().weight(.medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 3)
+                    .background(.black.opacity(0.55), in: Capsule())
+                    .padding(5)
+                    .accessibilityLabel("时长 \(duration)")
+            }
+        }
     }
 
     var body: some View {
@@ -139,14 +162,14 @@ struct ItemCard: View {
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(title)，\(cell.item.width) × \(cell.item.height)")
+            .accessibilityLabel(accessibilityTitle)
             .accessibilityHint("打开预览")
             .contextMenu {
                 Button("打开预览", systemImage: "arrow.up.left.and.arrow.down.right") {
                     onOpen(nil)
                 }
                 Button("保存到相册", systemImage: "square.and.arrow.down", action: onSave)
-                Button("分享原图", systemImage: "square.and.arrow.up", action: onShare)
+                Button("分享原文件", systemImage: "square.and.arrow.up", action: onShare)
                 Button("素材信息", systemImage: "info.circle", action: onInfo)
                 Divider()
                 Button("复制名称", systemImage: "doc.on.doc", action: onCopyName)
@@ -193,6 +216,18 @@ struct ItemCard: View {
         .background(HawkTheme.bg2)
         .clipShape(RoundedRectangle(cornerRadius: HawkTheme.cardRadius, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: HawkTheme.cardRadius, style: .continuous))
+    }
+
+    private var accessibilityTitle: String {
+        var parts = [title]
+        if cell.item.resourceKind == .video {
+            parts.append("视频")
+            if let duration = cell.item.media?.durationMs.flatMap(Format.duration) {
+                parts.append("时长 \(duration)")
+            }
+        }
+        parts.append("\(cell.item.width) × \(cell.item.height)")
+        return parts.joined(separator: "，")
     }
 }
 

@@ -139,6 +139,7 @@ type Service struct {
 	Keys       *KeyStore
 	Sessions   *Sessions
 	Identity   Identity
+	playback   *playbackSessions
 }
 
 func NewService(adminToken, identityDir string, identity Identity) (*Service, error) {
@@ -154,6 +155,7 @@ func NewService(adminToken, identityDir string, identity Identity) (*Service, er
 		Keys:       keys,
 		Sessions:   NewSessions(),
 		Identity:   identity,
+		playback:   newPlaybackSessions(),
 	}, nil
 }
 

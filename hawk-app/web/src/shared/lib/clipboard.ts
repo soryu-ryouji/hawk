@@ -7,6 +7,7 @@
 // Chromium 的 clipboard.write 只接受 image/png：非 PNG 统一经 canvas 转码（动图取首帧，
 // 元数据不保留），边长超 canvas 上限时等比降采样。失败以异常上抛，调用方负责 toast 原因。
 import { api } from '@/shared/api/endpoints';
+import type { Item } from '@/shared/types';
 
 /** canvas 单边长上限（与 imageEdit 的保守取值一致），超出时等比降采样避免编码失败 */
 const MAX_CANVAS_SIDE = 16384;
@@ -22,14 +23,14 @@ export function canCopyImageToClipboard(): boolean {
 }
 
 /** 复制指定素材的原图到剪贴板（fetch 经本机 daemon；write 同步发起，取图经 Promise 异步补齐） */
-export async function copyImageToClipboard(id: string): Promise<void> {
+export async function copyImageToClipboard(item: Pick<Item, 'id' | 'path'>): Promise<void> {
   if (!window.isSecureContext) {
     throw new Error('HTTP 访问下浏览器禁止写入剪贴板，无法复制图片；请用「保存图片」，或改用 localhost / HTTPS 访问');
   }
   if (!canCopyImageToClipboard()) {
     throw new Error('当前浏览器不支持复制图片');
   }
-  const png = fetch(api.fileUrl(id))
+  const png = fetch(api.fileUrl(item.id, item.path))
     .then((r) => r.blob())
     .then(toPngBlob);
   await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);

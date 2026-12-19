@@ -25,12 +25,34 @@ internal record Hidden(string[] Folders, string[] Categories, string[] Tags)
 internal record Swatch(string Color, double Percentage);
 internal record Skeleton(Asset[] Items, long TotalSize);
 internal readonly record struct Location(string Id, string Path);
-internal record Asset(string Id, string Path, int Width, int Height, int Star, long Size)
+internal record MediaInfo(string Status, long? DurationMs = null, string? MimeType = null,
+    string? VideoCodec = null, string? AudioCodec = null, bool? HasAudio = null);
+
+internal record Asset(string Id, string Path, int Width, int Height, int Star, long Size,
+    string ResourceKind = "image", MediaInfo? Media = null)
 {
     public Location Key => new(Id, Path);
     public string FileName => System.IO.Path.GetFileName(Path);
+    public bool IsImage => ResourceKind == "image";
+    public bool IsVideo => ResourceKind == "video";
     public string Dimensions => Width > 0 && Height > 0 ? $"{Width} × {Height}" : FormatSize(Size);
+    public string Caption
+    {
+        get
+        {
+            if (!IsVideo) return Dimensions;
+            return Media?.DurationMs is > 0 ? $"视频 · {FormatDuration(Media.DurationMs.Value)}" : "视频";
+        }
+    }
     public string Stars => Star > 0 ? $"★{Star}" : "";
+
+    public static string FormatDuration(long milliseconds)
+    {
+        var duration = TimeSpan.FromMilliseconds(Math.Max(0, milliseconds));
+        return duration.TotalHours >= 1
+            ? $"{(int)duration.TotalHours}:{duration.Minutes:00}:{duration.Seconds:00}"
+            : $"{duration.Minutes:00}:{duration.Seconds:00}";
+    }
 
     public static string FormatSize(long bytes) => bytes switch
     {
@@ -42,7 +64,8 @@ internal record Asset(string Id, string Path, int Width, int Height, int Star, l
 }
 
 internal record Detail(string Id, string Path, string Name, string Ext, string[] Tags, string[] Categories,
-    string? Annotation, string? Url, int Star, Swatch[] Palette, long ModificationTime, string[]? Paths = null, int Width = 0, int Height = 0, long Size = 0);
+    string? Annotation, string? Url, int Star, Swatch[] Palette, long ModificationTime, string[]? Paths = null,
+    int Width = 0, int Height = 0, long Size = 0, string ResourceKind = "image", MediaInfo? Media = null);
 internal record ImportResult(Detail Item, bool Skipped);
 internal record BatchResult(int Updated, string[] MissingIds, string[] Conflicts)
 {

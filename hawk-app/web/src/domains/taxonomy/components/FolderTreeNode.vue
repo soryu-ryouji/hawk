@@ -8,6 +8,7 @@ import { useImporterStore } from '@/domains/import';
 import { useContextMenu } from '@/shared/composables/useContextMenu';
 import { isItemsDrag, itemsDragOver, readItemsDrop, isFilesDrag, filesDragOver, droppedEntries } from '@/shared/lib/dnd';
 import { hasShell, shell, fileManagerName } from '@/shared/lib/platform';
+import { useConnectionLabel } from '@/shared/connection';
 import Icon from '@/shared/ui/Icon.vue';
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue';
 import type { FolderNode } from '@/shared/types';
@@ -25,6 +26,7 @@ const store = useLibraryStore();
 const taxonomy = useTaxonomyStore();
 const importer = useImporterStore();
 const menu = useContextMenu();
+const { isLan } = useConnectionLabel();
 
 const expanded = ref(props.depth < 1);
 const editing = ref<false | 'rename' | 'create'>(false);
@@ -133,7 +135,7 @@ function onContextMenu(e: MouseEvent) {
       { label: '新建子文件夹', action: () => startEdit('create') },
       { label: '重命名', action: () => startEdit('rename') },
       // 「在文件管理器中打开」依赖 Electron 主进程，浏览器（局域网查看）不出现
-      ...(hasShell ? [{ label: `在${fileManagerName}中打开`, action: () => void shell.openFolder(props.node.path) }] : []),
+      ...(hasShell && !isLan.value ? [{ label: `在${fileManagerName}中打开`, action: () => void shell.openFolder(props.node.path) }] : []),
       { separator: true, label: '' },
       {
         label: hidden.value ? '恢复在全局列表显示' : '不在全局列表显示',

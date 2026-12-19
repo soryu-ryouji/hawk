@@ -90,6 +90,7 @@ type Item struct {
 
 	Width  int
 	Height int
+	Media  *MediaInfo
 	// Palette nil = 未提炼；非 nil 空切片 = 已确认非图像（负缓存）
 	Palette    []PaletteEntry
 	PaletteSet bool
@@ -159,6 +160,7 @@ type PaletteColorDTO struct {
 // ItemDTO 是 API 的 Item 对象。
 type ItemDTO struct {
 	ID               string            `json:"id"`
+	ResourceKind     ResourceKind      `json:"resource_kind"`
 	Path             string            `json:"path"`
 	Name             string            `json:"name"`
 	Ext              string            `json:"ext"`
@@ -174,17 +176,20 @@ type ItemDTO struct {
 	Annotation       *string           `json:"annotation,omitempty"`
 	ModificationTime int64             `json:"modification_time"`
 	Palette          []PaletteColorDTO `json:"palette"`
+	Media            *MediaDTO         `json:"media,omitempty"`
 }
 
 // ItemSkeletonDTO 是网格虚拟布局所需的最低限度信息。
 type ItemSkeletonDTO struct {
-	SearchText string `json:"search_text,omitempty"`
-	ID         string `json:"id"`
-	Path       string `json:"path"`
-	Width      int    `json:"width"`
-	Height     int    `json:"height"`
-	Star       int    `json:"star"`
-	Size       int64  `json:"size"`
+	SearchText   string       `json:"search_text,omitempty"`
+	ID           string       `json:"id"`
+	ResourceKind ResourceKind `json:"resource_kind"`
+	Path         string       `json:"path"`
+	Width        int          `json:"width"`
+	Height       int          `json:"height"`
+	Star         int          `json:"star"`
+	Size         int64        `json:"size"`
+	Media        *MediaDTO    `json:"media,omitempty"`
 }
 
 func (it *Item) toDTOAt(loc *PathEntry, trashView bool) ItemDTO {
@@ -232,6 +237,7 @@ func (it *Item) toDTOAt(loc *PathEntry, trashView bool) ItemDTO {
 
 	return ItemDTO{
 		ID:               it.ID,
+		ResourceKind:     ResourceKindForPath(loc.Path),
 		Path:             loc.Path,
 		Name:             NameOf(display),
 		Ext:              ExtOf(display),
@@ -247,6 +253,7 @@ func (it *Item) toDTOAt(loc *PathEntry, trashView bool) ItemDTO {
 		Annotation:       annotation,
 		ModificationTime: loc.ModificationTime,
 		Palette:          palette,
+		Media:            mediaAt(loc.Path, it.Media),
 	}
 }
 

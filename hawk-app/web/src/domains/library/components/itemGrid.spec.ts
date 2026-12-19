@@ -70,6 +70,7 @@ describe('ItemGrid 整表加载', () => {
       folders: [],
       height: 800,
       id: String(i),
+      resource_kind: 'image',
       modification_time: 1,
       name: String(i),
       palette: [],
@@ -88,6 +89,7 @@ describe('ItemGrid 整表加载', () => {
       star: item.star,
       width: item.width,
       height: item.height,
+      resource_kind: item.resource_kind,
     }));
     store.details = new Map(items.map((item) => [itemKey(item.id, item.path), item]));
     const wrapper = mount(ItemGrid, { attachTo: document.body });

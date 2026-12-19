@@ -21,7 +21,7 @@
 }
 ```
 
-错误码：`INVALID_PARAM`、`ITEM_NOT_FOUND`、`KEY_NOT_FOUND`（当前库中找不到该密钥，404）、`FOLDER_NOT_FOUND`、`FILE_EXISTS`、`UNSUPPORTED_FORMAT`、`CATEGORY_NOT_FOUND`、`CATEGORY_EXISTS`、`TAG_NOT_FOUND`、`INTERNAL`、`READ_ONLY`（凭证能力不足，403）、`UNAUTHORIZED`（token 缺失或无效，401）、`NOT_READY`（初始索引构建中，503；唯一放行端点为 `app/startup`）、`LOCKED`（未解锁锁覆盖，403）、`THROTTLED`（解锁失败冷却，429）
+错误码：`INVALID_PARAM`、`ITEM_NOT_FOUND`、`KEY_NOT_FOUND`（当前库中找不到该密钥，404）、`FOLDER_NOT_FOUND`、`FILE_EXISTS`、`UNSUPPORTED_FORMAT`、`CATEGORY_NOT_FOUND`、`CATEGORY_EXISTS`、`TAG_NOT_FOUND`、`INTERNAL`、`READ_ONLY`（凭证能力不足，403）、`UNAUTHORIZED`（token 缺失或无效，401）、`NOT_READY`（初始索引构建中，503；唯一放行端点为 `app/startup`）、`LOCKED`（未解锁锁覆盖，403）、`THROTTLED`（解锁失败冷却，429）、`PLAYBACK_NOT_FOUND`（播放会话不存在、已过期或不属于当前主体，404）
 
 ### ID 规范
 
@@ -525,7 +525,9 @@ folder 即素材库中的真实目录。对 folder 的操作会直接操作文�
 | POST | `/api/v1/item/delete`            | 移入回收站     |
 | POST | `/api/v1/item/restore`           | 从回收站恢复   |
 | GET  | `/api/v1/item/thumbnail`         | 获取缩略图     |
-| GET  | `/api/v1/item/file`              | 获取原图文件   |
+| GET  | `/api/v1/item/file`              | 获取原始素材文件（含 Range） |
+| POST | `/api/v1/item/playback`          | 创建单素材原生播放会话 |
+| DELETE | `/api/v1/item/playback/{ticket}` | 释放当前主体的播放会话 |
 | POST | `/api/v1/item/refresh_thumbnail` | 重新生成缩略图 |
 | POST | `/api/v1/item/replace`           | 替换文件内容（客户端编辑后提交存储层） |
 
@@ -534,6 +536,7 @@ folder 即素材库中的真实目录。对 folder 的操作会直接操作文�
 | 字段              | 类型     | 说明                                       |
 | ----------------- | -------- | ------------------------------------------ |
 | id                | string   | 内容哈希（BLAKE3 hex）                     |
+| resource_kind     | string   | 资源类型：`image` / `video` / `audio` / `model` / `document` / `other` |
 | name              | string   | 文件名（不含扩展名），取主路径             |
 | ext               | string   | 扩展名，小写，不含点                       |
 | width / height    | number   | 像素尺寸                                   |
@@ -547,6 +550,7 @@ folder 即素材库中的真实目录。对 folder 的操作会直接操作文�
 | annotation        | string   | 备注                                       |
 | modification_time | number   | 修改时间（Unix 毫秒）                      |
 | palette           | object[] | 调色板（按占比降序，最多 10 项；未提炼或不可解码时为空数组） |
+| media             | object   | 仅视频：`status`（pending/ready/failed）、`duration_ms`、`mime_type`、`video_codec`、`audio_codec`、`has_audio`；其他资源省略 |
 
 palette 项：`{ "color": "#344441", "percentage": 3.1 }`——color 为 # 前缀小写 hex，percentage 为像素覆盖占比（0–100，1 位小数）。调色板由后台异步提炼（见 [颜色提炼与颜色检索](color-search.md)），新入库素材稍后才就绪；就绪后通过 `item.updated` 事件推送。
 
@@ -907,18 +911,43 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 | id | string | 是 | item 内容哈希 |
 | size | number | 否 | `512`（网格）或 `1024`（检查器/预览），缺省 `1024`；其他值返回 400 |
 
-缩略图为固定 512/1024 两档 WebP 缓存（等比缩入边长内，不放大）。**扫描导入即时生成**：首扫并行阶段单次解码同出全部缺失尺寸+调色板+宽高；增量/对账不生成，由读取端兜底。旧库已有 1024 档时，补 512 档直接解码 1024 缓存，无需重读原图。
+图片缩略图和视频海报统一为固定 512/1024 两档 WebP 缓存（等比缩入边长内，不放大）。图片由单次解码生成；视频由独立单并发队列执行 FFprobe 和 FFmpeg 抽帧，再复用相同 WebP、宽高与调色板逻辑。视频海报缓存帧最长边为 2048，原视频不被修改。
 
 - **命中请求尺寸** → 200，返回对应 `image/webp`，带 `Cache-Control: public, max-age=31536000, immutable`
-- **未命中** → 后台入队生成全部缺失档并返回 404；完成后经 `item.updated` 通知客户端重建 `<img>` 重试
+- **支持的素材未命中** → 后台入队生成全部缺失档并返回 404；完成后经 `item.updated` 通知客户端重建 `<img>` 重试
+- **不支持的类型** → 模型、文档、其他文件及当前不可解码扩展稳定返回 404，不入队、不发布更新事件；视频探测失败也避免无意义重试
 - **错误不缓存**：403、404 等错误响应带 `Cache-Control: no-store`，避免缩略图生成完成后仍读到旧失败响应
 - **不回源原图**：缩略图端点只返回 WebP，避免低带宽下按卡片下载整份原图，也避免 immutable 缓存永久钉住原图回退响应
 
 ### file
 
-`GET /api/v1/item/file?id=<hash>`
+`GET /api/v1/item/file?id=<hash>&path=<位置>`
 
-返回原图文件二进制，Content-Type 按扩展名推断（无法识别时为 `application/octet-stream`）。本地/局域网预览浮层直接用它。文件位置取 item 主位置（优先非回收站位置）；文件已缺失时返回 404。成功响应与缩略图同理带 `Cache-Control: immutable`，403、404 等错误响应带 `Cache-Control: no-store`。原图和缩略图使用相同的 Bearer 或 Web 会话认证。
+返回原始素材文件二进制。`path` 可选，缺省为主位置；指定时必须属于该内容。文件选择和锁判定使用同一位置，无法识别 MIME 时为 `application/octet-stream`，常见视频使用固定映射，避免操作系统差异。文件已缺失或位置不存在时返回 404。
+
+- 支持 HEAD 和 Range：完整响应为 200，合法分段为 206，非法范围为 416；响应含 `Accept-Ranges: bytes`，分段含 `Content-Range`。
+- 成功响应与缩略图同理带 `Cache-Control: immutable`；403、404、416 等错误响应带 `Cache-Control: no-store`。
+- Bearer、Web Session Cookie 和下文的 playback 会话均可授权；锁票据使用 `?unlock=`。长期 AccessKey 不允许放在 URL 中。
+
+### playback
+
+`POST /api/v1/item/playback`
+
+为系统播放器创建短期、单素材、单位置的播放会话。请求和文件位置锁均使用正常 Read 鉴权；响应 `url` 是相对 `/api/v1/` 的 `item/file?...` 地址，包含高熵 `playback` 票据和必要的 `unlock` 参数。`expires_at` 为 Unix 毫秒，后续每个 Range 请求都会复查授权并滑动续期。
+
+```json
+{
+  "status": "success",
+  "data": {
+    "url": "item/file?id=9b1f2c...&path=videos%2Fa.mp4&playback=opaque...",
+    "expires_at": 1780000000000
+  }
+}
+```
+
+播放 URL 仅允许对应 `item/file` 的 GET / HEAD / Range，不授权其他 API。会话绑定素材库、内容 ID、位置、原授权主体和监听通道；撤销 AccessKey 后下一次请求失效。客户端解析时必须校验同源和精确路径，不把长期 AccessKey 放进 URL。
+
+`DELETE /api/v1/item/playback/{ticket}` 释放当前主体拥有的会话；不存在、过期或不属于当前主体时返回 404 `PLAYBACK_NOT_FOUND`。成功响应为 `{ "status": "success" }`。
 
 ### refresh_thumbnail
 
@@ -1122,4 +1151,3 @@ Server-Sent Events 订阅素材库变更，前端据此增量刷新界面。浏�
 - **初始索引期间**:就绪网关拦截期内不推事件(订阅端点同样 503),主界面加载完成后订阅即可
 - **顺序**:同一 item 的事件按流水线处理顺序发出;不同 item 之间无全局顺序保证
 - **重连**:EventSource 断线自动重连,`onopen` 再次触发即对齐时机(参考前端 `events.ts` 的 `onReconnect` 约定)
-

@@ -10,7 +10,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const sqliteSchemaVersion = "3"
+const sqliteSchemaVersion = "4"
 
 // MetadataDB 是 .hawk/metadata.db 的唯一读写入口。
 type MetadataDB struct {
@@ -49,7 +49,9 @@ func (m *MetadataDB) initSchema() error {
 		"CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
 		`CREATE TABLE IF NOT EXISTS items (hash TEXT PRIMARY KEY, url TEXT, star INTEGER NOT NULL DEFAULT 0,
 		 annotation TEXT, source_mtime INTEGER NOT NULL DEFAULT 0, width INTEGER NOT NULL DEFAULT 0,
-		 height INTEGER NOT NULL DEFAULT 0, palette TEXT)`,
+		 height INTEGER NOT NULL DEFAULT 0, palette TEXT, media_status TEXT,
+		 media_duration_ms INTEGER, media_video_codec TEXT, media_audio_codec TEXT,
+		 media_has_audio INTEGER)`,
 		"CREATE TABLE IF NOT EXISTS paths (hash TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, PRIMARY KEY (hash, path))",
 		"CREATE TABLE IF NOT EXISTS tags (hash TEXT NOT NULL, tag TEXT NOT NULL, PRIMARY KEY (hash, tag))",
 		"CREATE TABLE IF NOT EXISTS categories (hash TEXT NOT NULL, category TEXT NOT NULL, PRIMARY KEY (hash, category))",
@@ -59,6 +61,9 @@ func (m *MetadataDB) initSchema() error {
 		if _, err := m.db.Exec(statement); err != nil {
 			return err
 		}
+	}
+	if err := m.ensureMediaColumns(); err != nil {
+		return err
 	}
 	var version string
 	err := m.db.QueryRow("SELECT value FROM meta WHERE key='schema_version'").Scan(&version)
@@ -75,10 +80,54 @@ func (m *MetadataDB) initSchema() error {
 	return err
 }
 
+func (m *MetadataDB) ensureMediaColumns() error {
+	rows, err := m.db.Query("PRAGMA table_info(items)")
+	if err != nil {
+		return err
+	}
+	columns := map[string]bool{}
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var name, kind string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&cid, &name, &kind, &notNull, &defaultValue, &primaryKey); err != nil {
+			rows.Close()
+			return err
+		}
+		columns[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	migrations := []struct {
+		name string
+		ddl  string
+	}{
+		{"media_status", "ALTER TABLE items ADD COLUMN media_status TEXT"},
+		{"media_duration_ms", "ALTER TABLE items ADD COLUMN media_duration_ms INTEGER"},
+		{"media_video_codec", "ALTER TABLE items ADD COLUMN media_video_codec TEXT"},
+		{"media_audio_codec", "ALTER TABLE items ADD COLUMN media_audio_codec TEXT"},
+		{"media_has_audio", "ALTER TABLE items ADD COLUMN media_has_audio INTEGER"},
+	}
+	for _, migration := range migrations {
+		if columns[migration.name] {
+			continue
+		}
+		if _, err := m.db.Exec(migration.ddl); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // LoadAll 一次读取全部素材，作为内存索引的注水来源。
 func (m *MetadataDB) LoadAll() ([]*Item, error) {
 	items := make(map[string]*Item)
-	rows, err := m.db.Query("SELECT hash, url, star, annotation, width, height, palette FROM items")
+	rows, err := m.db.Query(`SELECT hash, url, star, annotation, width, height, palette,
+		media_status, media_duration_ms, media_video_codec, media_audio_codec,
+		media_has_audio FROM items`)
 	if err != nil {
 		return nil, err
 	}
@@ -88,8 +137,14 @@ func (m *MetadataDB) LoadAll() ([]*Item, error) {
 			hash            string
 			star, width, h  int64
 			palette         sql.NullString
+			mediaStatus     sql.NullString
+			mediaDuration   sql.NullInt64
+			mediaVideo      sql.NullString
+			mediaAudio      sql.NullString
+			mediaHasAudio   sql.NullInt64
 		)
-		if err := rows.Scan(&hash, &url, &star, &annotation, &width, &h, &palette); err != nil {
+		if err := rows.Scan(&hash, &url, &star, &annotation, &width, &h, &palette,
+			&mediaStatus, &mediaDuration, &mediaVideo, &mediaAudio, &mediaHasAudio); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -99,6 +154,13 @@ func (m *MetadataDB) LoadAll() ([]*Item, error) {
 		item.Annotation = annotation.String
 		item.Width = int(width)
 		item.Height = int(h)
+		if mediaStatus.Valid {
+			item.Media = &MediaInfo{
+				Status: mediaStatus.String, DurationMS: mediaDuration.Int64,
+				VideoCodec: mediaVideo.String, AudioCodec: mediaAudio.String,
+				HasAudio: mediaHasAudio.Int64 != 0,
+			}
+		}
 		if palette.Valid {
 			item.PaletteSet = true
 			if palette.String != "" {
@@ -119,6 +181,9 @@ func (m *MetadataDB) LoadAll() ([]*Item, error) {
 
 	if err := m.loadLocations(items); err != nil {
 		return nil, err
+	}
+	for _, item := range items {
+		item.ensureMediaState()
 	}
 	if err := m.loadTags(items); err != nil {
 		return nil, err
@@ -207,6 +272,18 @@ func (m *MetadataDB) SaveBatch(items []*Item) error {
 
 	for _, item := range items {
 		var palette any
+		var mediaStatus, mediaDuration, mediaVideo, mediaAudio, mediaHasAudio any
+		if item.Media != nil {
+			mediaStatus = item.Media.Status
+			mediaDuration = item.Media.DurationMS
+			mediaVideo = item.Media.VideoCodec
+			mediaAudio = item.Media.AudioCodec
+			if item.Media.HasAudio {
+				mediaHasAudio = 1
+			} else {
+				mediaHasAudio = 0
+			}
+		}
 		if item.PaletteSet {
 			data, err := json.Marshal(item.Palette)
 			if err != nil {
@@ -215,11 +292,15 @@ func (m *MetadataDB) SaveBatch(items []*Item) error {
 			palette = string(data)
 		}
 		if _, err := tx.Exec(
-			`INSERT INTO items (hash, url, star, annotation, source_mtime, width, height, palette)
-			 VALUES (?1, NULLIF(?2, ''), ?3, NULLIF(?4, ''), 0, ?5, ?6, ?7)
+			`INSERT INTO items (hash, url, star, annotation, source_mtime, width, height, palette,
+			 media_status, media_duration_ms, media_video_codec, media_audio_codec, media_has_audio)
+			 VALUES (?1, NULLIF(?2, ''), ?3, NULLIF(?4, ''), 0, ?5, ?6, ?7,
+			 ?8, ?9, ?10, ?11, ?12)
 			 ON CONFLICT(hash) DO UPDATE SET url=NULLIF(?2, ''), star=?3, annotation=NULLIF(?4, ''),
-			 source_mtime=0, width=?5, height=?6, palette=?7`,
+			 source_mtime=0, width=?5, height=?6, palette=?7, media_status=?8,
+			 media_duration_ms=?9, media_video_codec=?10, media_audio_codec=?11, media_has_audio=?12`,
 			item.ID, item.URL, item.Star, item.Annotation, item.Width, item.Height, palette,
+			mediaStatus, mediaDuration, mediaVideo, mediaAudio, mediaHasAudio,
 		); err != nil {
 			return err
 		}

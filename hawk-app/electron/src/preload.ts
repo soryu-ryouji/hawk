@@ -24,6 +24,7 @@ const shell: HawkShell = {
   openLibraryFolder: (path) => ipcRenderer.invoke(IPC.openLibraryFolder, path),
   removeLibrary: (path) => ipcRenderer.invoke(IPC.removeLibrary, path),
   copyPath: (relPath) => ipcRenderer.invoke(IPC.copyPath, relPath),
+  saveFile: (request) => ipcRenderer.invoke(IPC.saveFile, request),
   restartServer: () => ipcRenderer.invoke(IPC.restartServer),
   lanAddresses: () => ipcRenderer.invoke(IPC.lanAddresses),
   quitApp: () => ipcRenderer.invoke(IPC.quitApp),

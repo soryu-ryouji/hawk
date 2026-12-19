@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -104,8 +105,13 @@ func TestOpenAPIDaemonRoutes(t *testing.T) {
 				want = security{{"DaemonBearer": {}}}
 			case r.pattern == "DELETE /api/v1/app/session":
 				want = security{{"WebSession": {}}}
+			case r.pattern == "GET /api/v1/item/file":
+				want = security{{"DaemonBearer": {}}, {"WebSession": {}}, {"PlaybackTicket": {}}}
 			}
 			registered[r.pattern] = want
+			if r.pattern == "GET /api/v1/item/file" {
+				registered["HEAD /api/v1/item/file"] = want
+			}
 			if !reflect.DeepEqual(operations[r.pattern], want) {
 				t.Errorf("OpenAPI 缺少 %s 或认证不匹配: got %v want %v", r.pattern, operations[r.pattern], want)
 			}
@@ -118,5 +124,45 @@ func TestOpenAPIDaemonRoutes(t *testing.T) {
 		if _, ok := registered[pattern]; !ok {
 			t.Errorf("daemon 未注册 %s", pattern)
 		}
+	}
+}
+
+func TestOpenAPIVideoContract(t *testing.T) {
+	var doc struct {
+		Components struct {
+			Schemas map[string]struct {
+				Required   []string                   `json:"required"`
+				Enum       []string                   `json:"enum"`
+				Properties map[string]json.RawMessage `json:"properties"`
+			} `json:"schemas"`
+		} `json:"components"`
+		Paths map[string]map[string]struct {
+			Responses map[string]json.RawMessage `json:"responses"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(openapiJSON, &doc); err != nil {
+		t.Fatal(err)
+	}
+	wantKinds := []string{"image", "video", "audio", "model", "document", "other"}
+	if !reflect.DeepEqual(doc.Components.Schemas["ResourceKind"].Enum, wantKinds) {
+		t.Fatalf("resource kinds = %v", doc.Components.Schemas["ResourceKind"].Enum)
+	}
+	for _, name := range []string{"ItemDto", "ItemSkeletonDto"} {
+		schema := doc.Components.Schemas[name]
+		if !slices.Contains(schema.Required, "resource_kind") || schema.Properties["media"] == nil {
+			t.Errorf("%s 缺少 resource_kind/media 契约", name)
+		}
+	}
+	for _, method := range []string{"get", "head"} {
+		operation := doc.Paths["/api/v1/item/file"][method]
+		for _, status := range []string{"200", "206", "403", "416"} {
+			if operation.Responses[status] == nil {
+				t.Errorf("%s item/file 缺少 %s", method, status)
+			}
+		}
+	}
+	if doc.Paths["/api/v1/item/playback"]["post"].Responses["200"] == nil ||
+		doc.Paths["/api/v1/item/playback/{ticket}"]["delete"].Responses["200"] == nil {
+		t.Fatal("playback POST/DELETE 契约缺失")
 	}
 }
