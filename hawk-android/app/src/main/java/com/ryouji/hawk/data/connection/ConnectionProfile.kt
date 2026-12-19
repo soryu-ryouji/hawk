@@ -25,6 +25,11 @@ data class ConnectionProfile(
     /** 目标端「局域网网站访问」里创建的访问密钥，明文只在创建时显示。 */
     val accessKey: String = "",
 ) {
+    companion object {
+        /** 手动地址省略端口时使用的 peer 端口，与 daemon 的默认 peer_port 一致。 */
+        const val DEFAULT_PEER_PORT = 27375
+    }
+
     val displayName: String
         get() {
             val trimmed = name.trim()
@@ -51,10 +56,18 @@ data class ConnectionProfile(
         if (raw.isEmpty()) throw ConnectionException("请填写服务地址")
         if (!raw.contains("://")) raw = "${kind.defaultScheme}://$raw"
         val parsed = raw.toHttpUrlOrNull()
-            ?: throw ConnectionException("服务地址无效，请填写形如 192.168.1.5:27375 的地址")
+            ?: throw ConnectionException("服务地址无效，请填写形如 192.168.1.5 的地址")
         val builder = parsed.newBuilder().query(null).fragment(null)
+        if (parsed.scheme == "http" && !hasExplicitPort(raw)) builder.port(DEFAULT_PEER_PORT)
         if (!parsed.encodedPath.endsWith("/")) builder.addPathSegment("")
         return builder.build()
+    }
+
+    /** OkHttp 会把默认端口补成 80，这里直接看原始 authority 是否写了端口。 */
+    private fun hasExplicitPort(raw: String): Boolean {
+        val authority = raw.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#')
+        val hostPort = authority.substringAfterLast('@')
+        return if (hostPort.startsWith("[")) hostPort.contains("]:") else hostPort.contains(':')
     }
 }
 

@@ -158,11 +158,25 @@ interface TargetAppInfo {
   has_library: boolean;
 }
 
-function normalizeLanURL(url: string): string {
+/** 手动连接地址省略端口时使用的 peer 端口，与 daemon 的默认 peer_port 一致。 */
+export const DEFAULT_LAN_PEER_PORT = 27375;
+
+/** URL 解析会把 :80 归一为空端口，这里直接看原始 authority 是否写了端口。 */
+function hasExplicitPort(candidate: string): boolean {
+  const authority = candidate.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split(/[/?#]/, 1)[0] ?? '';
+  const hostPort = authority.slice(authority.lastIndexOf('@') + 1);
+  return hostPort.startsWith('[') ? /^\[[^\]]+\]:\d+$/.test(hostPort) : /:\d+$/.test(hostPort);
+}
+
+/** 规范化手动输入的局域网地址：补 http、去掉尾部斜杠；http 未写端口时补默认 peer 端口。 */
+export function normalizeLanURL(url: string): string {
   const candidate = /^https?:\/\//i.test(url.trim()) ? url.trim() : `http://${url.trim()}`;
   const parsed = new URL(candidate);
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error('局域网设备地址必须使用 http/https');
+  }
+  if (parsed.protocol === 'http:' && !hasExplicitPort(candidate)) {
+    parsed.port = String(DEFAULT_LAN_PEER_PORT);
   }
   return parsed.toString().replace(/\/+$/, '');
 }

@@ -25,7 +25,7 @@ struct ProfileFormView: View {
         NavigationStack {
             Form {
                 Section("局域网地址") {
-                    TextField("192.168.1.5:27375", text: $url)
+                    TextField("192.168.1.5（端口可省略）", text: $url)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()

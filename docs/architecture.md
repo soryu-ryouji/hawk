@@ -111,13 +111,13 @@ AI 搜索在独立的 utility process 中加载 ONNX 模型。按库保存向量
 daemon 提供两个可独立启停的监听器。`[web].enabled` 控制网站，`[web].peer_enabled` 控制其他设备直连和发现本机。关闭直连仍可主动连接其他设备。
 
 - **Web 端口**（默认 27372）：托管 Web 前端，浏览器只在登录时提交 AccessKey，后续请求、图片和 SSE 复用 HttpOnly 会话 Cookie。退出时服务端撤销会话。
-- **Peer 端口**（默认 27375）：给 hawk-app / iOS / Android 直连，Bearer AccessKey，不托管网页。
+- **Peer 端口**（默认 27375）：给 hawk-app / iOS / Android 直连，Bearer AccessKey，不托管网页。手动连接地址省略端口时按 27375 补全；发现、配对、二维码和已保存连接使用实际监听端口。
 
 两个端口都只监听局域网，不做 TLS。访问密钥由目标端签发、按库隔离；局域网密钥统一为 editor，撤销在下一请求生效。
 
 ### 局域网发现与配对
 
-- 直连监听启动后，通过 UDP 27374 广播 probe/announce，公告只含设备名、库名、端口与写能力提示，不含任何 token。
+- 直连监听启动后，通过 UDP 27374 广播 probe/announce；在 Tailscale 等没有广播域的网络里，向 `tailscale status --json` 列出的同 tailnet 节点单播同一 probe。公告只含设备名、库名、端口与写能力提示，不含任何 token。
 - 桌面端之间通过 `POST /api/v1/app/lan/pair-requests` 发起配对，目标端用户确认后签发专用 AccessKey；一次审批可双向保存回连 profile。
 - 手机端通过二维码或手动输入「地址 + AccessKey」直连，二维码载荷只含 `access_key`、`lan_endpoints` 与库标识。
 

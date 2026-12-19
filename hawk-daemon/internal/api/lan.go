@@ -330,6 +330,10 @@ func (s *LANSupervisor) Discover() ([]lanPeerDTO, error) {
 	for _, addr := range broadcastAddresses() {
 		_, _ = conn.WriteToUDP(probe, &net.UDPAddr{IP: addr, Port: discoveryPort})
 	}
+	// Tailscale 等三层覆盖网络没有广播域，广播探测到不了对端；用 tailnet 节点列表逐个单播。
+	for _, ip := range tailscalePeerIPv4s() {
+		_, _ = conn.WriteToUDP(probe, &net.UDPAddr{IP: ip, Port: discoveryPort})
+	}
 
 	peers := map[string]lanPeerDTO{}
 	buf := make([]byte, 4096)

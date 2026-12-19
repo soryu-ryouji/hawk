@@ -37,7 +37,7 @@ iPhone / iPad 原生客户端（SwiftUI）。设计文档见 [../docs/frontend/i
 
 - 纯局域网直连：候选地址依次读取 `/api/v1/app/lan/connection-info`，校验 `protocol=3` 后用 AccessKey 直接访问 daemon HTTP API（默认端口 27375）
 - V3 配对载荷：`v=3`、可选 `target_library_id`、`access_key` 与 `lan_endpoints`；AccessKey 存 Keychain
-- 手动填写局域网地址（默认 27375）+ AccessKey；首个候选失败后自动尝试其余地址
+- 手动填写局域网地址（端口可省略，默认 27375）+ AccessKey；首个候选失败后自动尝试其余地址
 - 扫码、剪贴板导入与手动填写；载荷版本或必填字段不符时明确提示
 - 连接阶段可视化（读取连接信息 → 索引就绪）与取消；失败回连接列表并展示服务端错误
 

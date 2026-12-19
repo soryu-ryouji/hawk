@@ -18,6 +18,9 @@ nonisolated enum ConnectionKind: String, Codable, Sendable {
 
 /// 一条纯局域网直连配置：daemon 地址 + AccessKey。
 nonisolated struct ConnectionProfile: Codable, Sendable, Identifiable, Hashable {
+    /// 手动地址省略端口时使用的 peer 端口，与 daemon 的默认 peer_port 一致。
+    static let defaultPeerPort = 27375
+
     var id: UUID
     var kind: ConnectionKind
     var name: String
@@ -95,7 +98,10 @@ nonisolated struct ConnectionProfile: Codable, Sendable, Identifiable, Hashable 
             !host.isEmpty
         else {
             throw ConnectionError.message(
-                "局域网地址无效，请填写形如 192.168.1.5:27375 的地址")
+                "局域网地址无效，请填写形如 192.168.1.5 的地址")
+        }
+        if scheme == "http", components.port == nil {
+            components.port = Self.defaultPeerPort
         }
         components.query = nil
         components.fragment = nil

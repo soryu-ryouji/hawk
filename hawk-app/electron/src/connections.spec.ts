@@ -257,3 +257,16 @@ describe('本机局域网密钥', () => {
     ]);
   });
 });
+
+describe('局域网地址规范化', () => {
+  it('省略端口时补默认 peer 端口', () => {
+    expect(connections.normalizeLanURL('192.168.1.5')).toBe('http://192.168.1.5:27375');
+    expect(connections.normalizeLanURL('http://192.168.1.5/')).toBe('http://192.168.1.5:27375');
+  });
+
+  it('保留显式端口与 https 的默认端口', () => {
+    expect(connections.normalizeLanURL('192.168.1.5:28000')).toBe('http://192.168.1.5:28000');
+    expect(connections.normalizeLanURL('http://192.168.1.5:80')).toBe('http://192.168.1.5');
+    expect(connections.normalizeLanURL('https://example.com')).toBe('https://example.com');
+  });
+});

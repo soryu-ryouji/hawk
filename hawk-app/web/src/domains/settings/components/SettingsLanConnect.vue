@@ -134,7 +134,7 @@ async function testSpeed(): Promise<void> {
     </div>
 
     <div class="connect-box">
-      <input v-model="url" placeholder="地址，例如 100.64.0.2:27375" autocomplete="off" spellcheck="false" />
+      <input v-model="url" placeholder="地址，例如 100.64.0.2（端口可省略）" autocomplete="off" spellcheck="false" />
       <input v-model="accessKey" type="password" placeholder="目标设备的访问密钥" autocomplete="off" spellcheck="false" />
       <div class="connect-actions">
         <button class="secondary" :disabled="!url.trim() || store.connectingId !== null" @click="requestPairByAddress">

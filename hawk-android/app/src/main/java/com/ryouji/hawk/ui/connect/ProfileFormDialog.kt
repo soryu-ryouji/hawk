@@ -97,7 +97,7 @@ fun ProfileFormDialog(
                 OutlinedTextField(
                     value = url,
                     onValueChange = { url = it },
-                    placeholder = { Text("192.168.1.5:27375", color = HawkColors.Fg1) },
+                    placeholder = { Text("192.168.1.5（端口可省略）", color = HawkColors.Fg1) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Uri,

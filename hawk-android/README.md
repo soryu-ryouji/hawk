@@ -28,6 +28,7 @@ Android 原生客户端（Kotlin + Jetpack Compose）。设计文档见 [../docs
 - 连接管理
   - 纯局域网直连：daemon 的 peer 端口地址 + 访问密钥（`Authorization: Bearer <access_key>`），验证通过后记住；启动自动连接上次使用的连接
   - 扫码导入 V3 配对载荷（`{v:3, target_library_id?, access_key, lan_endpoints[]}`）与手动输入；版本不符提示升级
+  - 手动输入地址可省略端口，按 `http` 补默认 Peer 端口 27375
   - 连接增删改、重新连接、切换连接、断开（断开只做本地清理）
 - 浏览
   - 在线首屏不建索引：库信息 + 全局隐藏集到位即进主界面；`item/list` 首页与 `item/skeleton` 并发，分类/标签与计数后台补齐

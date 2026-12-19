@@ -7,7 +7,7 @@ Electron 壳 + Vue 3 前端。前端只吃 HTTP API，不依赖 Electron IPC 做
 纯局域网版本：
 
 - 本地库：Electron 拉起本机 Go daemon（`127.0.0.1:<apiPort>`，admin token）。
-- 局域网库：主进程把前端 API base 直接指向目标 daemon 的 Peer 端口（`http://<ip>:27375`），Bearer 目标 AccessKey。
+- 局域网库：主进程把前端 API base 直接指向目标 daemon 的 Peer 端口（`http://<ip>:27375`），Bearer 目标 AccessKey。手动输入地址时端口可省略，默认补 27375。
 - 没有远程会话代理、hawk-server、iroh 隧道或 TLS。
 
 ## 进程与连接模型
@@ -98,10 +98,10 @@ web/src/
 
 ## 局域网连接
 
-- 发现：daemon 可用时经 `GET /api/v1/app/lan/peers` 发 UDP probe；无本地库或 daemon 尚未 ready 时由 Electron `lan.ts` 直接发同一协议的 probe，IPC 返回形状不变。
+- 发现：daemon 可用时经 `GET /api/v1/app/lan/peers` 发 UDP probe；无本地库或 daemon 尚未 ready 时由 Electron `lan.ts` 直接发同一协议的 probe，IPC 返回形状不变。两条路径都同时向 `tailscale status --json` 里的同 tailnet 节点 IPv4 地址单播，Tailscale 这类三层网络无需手填地址。
 - 启动页：`SetupScreen` 自动加载在线设备与最近连接，按 `peer_id` 去重；在线已保存设备直接连接，在线新设备申请配对，未发现的保存设备也可一键重试。扫描失败会清除旧在线结果，但保留历史列表。
 - 配对：有本地库时本机创建反向设备密钥；无本地库时省略可选 `reverse`，走单向配对。随后 `POST 目标 /app/lan/pair-requests` → 轮询结果 → 保存目标 profile → 直连。
-- 手动：目标地址 + 预创建 AccessKey，读取目标 `connection-info` 与 `app/info` 后保存直连。启动页使用独立弹窗，地址框 Enter 聚焦密钥框，密钥框 Enter 提交，重复按键不会建立多个连接。
+- 手动：目标地址 + 预创建 AccessKey，读取目标 `connection-info` 与 `app/info` 后保存直连。地址的端口可省略，默认 27375；显式写的端口保留。启动页使用独立弹窗，地址框 Enter 聚焦密钥框，密钥框 Enter 提交，重复按键不会建立多个连接。
 - 目标端确认：`LanPairRequestPrompt` 轮询本机 daemon 的待确认请求，只选择允许或拒绝；局域网钥匙统一可读写。
 - 本地管理员可在「设置 → 网络」管理本机连接密钥和端口。远程会话只显示设备扫描和连接。网络设置没有统一的保存按钮，网站开关切换后立即应用。请求失败时恢复开关并显示原因，网站成功监听后才显示访问地址。
 - 「高级」里的端口在按回车或焦点离开输入框时自动保存，Esc 撤销本次编辑。局域网网站和直连端口立即应用，本地 API 端口重启后生效。无效、重复或写入失败的端口恢复原值并显示原因。三个面板共用一次配置读取，密钥刷新不会覆盖输入中的端口，网页链接、配对二维码和设备回连使用实际监听端口。若首选端口被占用，高级页会同时显示配置值和当前使用的端口。

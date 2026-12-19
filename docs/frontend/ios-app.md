@@ -46,6 +46,7 @@ iPhone / iPad 原生客户端使用 SwiftUI 与 Swift 6。本文记录当前协�
 
 - `access_key` 与至少一个 `lan_endpoints` 必填；`target_library_id` 可选。
 - 地址只接受 `http`；未写 scheme 时按 `http` 补全。AccessKey 是长期凭证，存 Keychain。
+- 手动地址未写端口时补默认 Peer 端口 27375；二维码下发的候选地址保留载荷里的实际端口。
 - 依次尝试 `lan_endpoints`，首个作为连接的展示地址；连接前用公开的 `app/lan/connection-info` 校验 `protocol=3`。
 - 连接以地址 + AccessKey 定位，保存时按地址去重。
 - 不支持其他 `v`，不向旧 V1/V2 载荷降级。

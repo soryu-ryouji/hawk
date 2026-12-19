@@ -12,6 +12,15 @@ class ConnectionProfileTest {
     }
 
     @Test
+    fun `omitted port uses default peer port`() {
+        assertEquals("http://192.168.1.5:27375/", ConnectionProfile(url = "192.168.1.5").baseUrl().toString())
+        assertEquals(
+            "http://192.168.1.5:28000/",
+            ConnectionProfile(url = "http://192.168.1.5:28000").baseUrl().toString(),
+        )
+    }
+
+    @Test
     fun `keeps explicit https address and sub path`() {
         val profile = ConnectionProfile(url = "https://example.com/hawk")
         assertEquals("https://example.com/hawk/", profile.baseUrl().toString())
@@ -30,7 +39,7 @@ class ConnectionProfileTest {
         val error = assertThrows(ConnectionException::class.java) {
             ConnectionProfile(url = "ftp://192.168.1.5:27375").baseUrl()
         }
-        assertEquals("服务地址无效，请填写形如 192.168.1.5:27375 的地址", error.message)
+        assertEquals("服务地址无效，请填写形如 192.168.1.5 的地址", error.message)
     }
 
     @Test

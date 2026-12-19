@@ -56,6 +56,7 @@ Android 手机 / 平板原生客户端。约束来源：[architecture.md](../arc
 - 配对载荷（V3，与 iOS 及桌面端 `pairing.ts` 一致）：
   - `{ "v": 3, "target_library_id": "...", "access_key": "hk-...", "lan_endpoints": ["http://192.168.1.5:27375"] }`
   - 字段都可选，但 `access_key` 与至少一个 `lan_endpoints` 必填；多个地址按顺序逐个尝试
+- 手动地址未写端口时按 `http` 补默认 Peer 端口 27375；候选地址保留载荷里的实际端口
 - `v` 不等于 3 时提示升级，不静默失败
 - 扫码（CameraX + ZXing）为主路径，手动输入地址 + 访问密钥兜底
 - 凭证存应用私有 SharedPreferences（`ConnectionStore`），`allowBackup=false` 且 `dataExtractionRules` / `fullBackupContent` 排除全部应用数据，凭证不离开设备

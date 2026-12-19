@@ -17,7 +17,7 @@ Windows 原生端以一次素材库连接为生命周期边界。主窗口持有
 | [Preferences](../../hawk-win/Core/Preferences.cs) | 在主窗口中共享本机偏好，通知界面刷新，合并连续更改并原子写盘 |
 | [RowLayout](../../hawk-win/Core/RowLayout.cs) 和 [Images](../../hawk-win/Core/Images.cs) | 齐行计算、后台解码与会话内缩略图缓存 |
 
-本地模式在环回地址预选端口，随机生成 32 字节管理员令牌，通过子进程环境变量 `HAWK_ADMIN_TOKEN` 注入。客户端轮询 `app/startup`，索引就绪后读取 `app/info`。外部设备走 [UDP 发现](../../hawk-win/Core/Discovery.cs) 或手动地址，使用 Peer 端口与访问密钥直连。单个广播目标引起的 UDP 连接重置不会打断其他设备的响应。连接中断后先在原地址重建 SSE，已保存设备可重新发现。切库前取消旧会话，不会将旧的拖动、上传或脚本操作投递到新库。
+本地模式在环回地址预选端口，随机生成 32 字节管理员令牌，通过子进程环境变量 `HAWK_ADMIN_TOKEN` 注入。客户端轮询 `app/startup`，索引就绪后读取 `app/info`。外部设备走 [UDP 发现](../../hawk-win/Core/Discovery.cs)（广播加 Tailscale 节点单播）或手动地址，使用 Peer 端口与访问密钥直连；手动地址省略端口时默认 27375。单个广播目标引起的 UDP 连接重置不会打断其他设备的响应。连接中断后先在原地址重建 SSE，已保存设备可重新发现。切库前取消旧会话，不会将旧的拖动、上传或脚本操作投递到新库。
 
 ### 启动与连接恢复
 
