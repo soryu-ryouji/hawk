@@ -251,8 +251,9 @@ public partial class LibraryView
         void Add(string text, Action action) => menu.Items.Add(Command(text, action));
         if (target.Scope == Scope.Trash && session.CanEdit) Add("清空回收站…", () => ClearTrash(this, e));
         if (target.Scope == Scope.Folder && session.CanImport) Add("新建子文件夹…", () => CreateEntry(Scope.Folder, target.Value));
-        if (target.Scope == Scope.Folder && session.Local) Add("在资源管理器中打开", () => OpenFolder(target.Value));
-        if (target.Kind != null && session.CanEdit)
+        var locked = catalog.Locks.Covering(target) is { } entry && !session.Api.Unlocked(entry);
+        if (target.Scope == Scope.Folder && session.Local && !locked) Add("在资源管理器中打开", () => OpenFolder(target.Value));
+        if (target.Kind != null && session.CanEdit && !locked)
         {
             Add("重命名…", () => RenameEntry(target));
             Add(target.Scope == Scope.Folder ? "移入回收站…" : "删除分组…", () => DeleteEntry(target));

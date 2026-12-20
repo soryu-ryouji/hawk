@@ -24,7 +24,7 @@ public partial class MainWindow
         using var icon = Application.GetResourceStream(new Uri("/hawk;component/icon.ico", UriKind.Relative)).Stream;
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("打开 hawk-win", null, (_, _) => RestoreWindow());
-        var hide = menu.Items.Add("收起到托盘", null, (_, _) => Hide());
+        var hide = menu.Items.Add("收起到托盘", null, (_, _) => SendToBackground(CloseAction.Tray));
         menu.Opening += (_, _) => hide.Enabled = IsVisible;
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) => ExitApplication());
@@ -41,18 +41,24 @@ public partial class MainWindow
         };
     }
 
+    private void SendToBackground(CloseAction action)
+    {
+        if (Workspace.Content is LibraryView view && !view.PrepareForBackground()) return;
+        // 先结束 Closing 并让清空后的工作区渲染，再收起窗口。保留连接和 daemon。
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (action == CloseAction.Taskbar) WindowState = WindowState.Minimized;
+            else Hide();
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
     private void HandleClose(object? sender, CancelEventArgs e)
     {
         settings.Flush();
         if (!exiting && settings.CloseAction != CloseAction.Exit)
         {
             e.Cancel = true;
-            // 先让 WPF 结束本次关闭，再改变窗口状态。后台保留当前会话和 daemon。
-            Dispatcher.InvokeAsync(() =>
-            {
-                if (settings.CloseAction == CloseAction.Taskbar) WindowState = WindowState.Minimized;
-                else Hide();
-            });
+            SendToBackground(settings.CloseAction);
             return;
         }
         if (Workspace.Content is LibraryView view && !view.ConfirmDiscard()) { e.Cancel = true; return; }

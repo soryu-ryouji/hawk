@@ -45,6 +45,7 @@ const { globalFilterSet } = mocks;
 import FolderTreeNode from './FolderTreeNode.vue';
 import TaxonomyRow from './TaxonomyRow.vue';
 import { useContextMenu } from '@/shared/composables/useContextMenu';
+import { addUnlockTicket, clearUnlockTickets } from '@/shared/api/client';
 import { useLibraryStore } from '@/domains/library';
 import { useTaxonomyStore } from '@/domains/taxonomy';
 import type { FolderNode } from '@/shared/types';
@@ -86,7 +87,10 @@ beforeEach(() => {
   mocks.itemList.mockClear();
 });
 
-afterEach(cleanupDom);
+afterEach(() => {
+  clearUnlockTickets();
+  cleanupDom();
+});
 
 describe('TaxonomyRow', () => {
   function mountRow(props: { kind: 'category' | 'tag'; name: string }) {
@@ -120,6 +124,13 @@ describe('TaxonomyRow', () => {
     taxonomy.globalFilter = { folders: [], categories: [], tags: ['量大'] };
     const items2 = await openMenu(wrapper, '.tax-row');
     expect(items2.some((i) => i.label === '恢复在全局列表显示')).toBe(true);
+  });
+
+  it.each(['tag', 'category'] as const)('锁定的 %s 不能直接删除或重命名', async (kind) => {
+    useTaxonomyStore().locks = { folders: [], categories: ['海报'], tags: ['海报'] };
+    const wrapper = mountRow({ kind, name: '海报' });
+    const items = await openMenu(wrapper, '.tax-row');
+    expect(items.map((i) => i.label)).toEqual(['解锁…', '修改锁密码…', '移除锁…']);
   });
 
   it('只读 viewer 不出右键菜单', async () => {
@@ -185,6 +196,18 @@ describe('FolderTreeNode', () => {
     expect(hide).toBeTruthy();
     hide!.action!();
     expect(globalFilterSet).toHaveBeenCalledWith('folder', '素材堆', true);
+  });
+
+  it('父锁未解锁时不提供文件管理器入口，票据增删时菜单同步更新', async () => {
+    useTaxonomyStore().locks.folders = ['私密'];
+    const wrapper = mountNode(makeNode({ path: '私密/子目录' }));
+    const labels = async () => (await openMenu(wrapper, '.node')).map((i) => i.label);
+    expect(await labels()).toEqual(['解锁…', '修改锁密码…', '移除锁…']);
+    addUnlockTicket('folder', '私密', 'token');
+    expect(await labels()).toContain('锁定回去');
+    expect((await labels()).some((label) => label.includes('中打开'))).toBe(true);
+    clearUnlockTickets();
+    expect((await labels()).some((label) => label.includes('中打开'))).toBe(false);
   });
 
   it('右键菜单含「在文件管理器中打开」，动作调用 shell.openFolder', async () => {

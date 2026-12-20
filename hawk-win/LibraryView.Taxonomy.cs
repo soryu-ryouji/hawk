@@ -137,7 +137,10 @@ public partial class LibraryView
             second.Clear();
             Write(async () =>
             {
-                if (action == "解锁") await session.Api.Unlock(entry, password, session.Token);
+                if (action == "解锁")
+                {
+                    if (!await session.Api.Unlock(entry, password, session.Token)) return "已重新锁定";
+                }
                 else
                 {
                     var path = action == "移除锁" ? "lock/remove" : "lock/set";
@@ -154,6 +157,8 @@ public partial class LibraryView
             dialog.Extra.Children.Add(new TextBlock { Text = "新密码", Margin = new Thickness(0, 10, 0, 5) });
             dialog.Extra.Children.Add(second);
         }
+        if (action is "设置密码锁" or "解锁")
+            dialog.Extra.Children.Add(new TextBlock { Text = "关闭窗口后需要重新输入密码，收起到托盘也会重新锁定。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) });
         dialog.AcceptButton.IsEnabled = false;
         foreach (var box in new[] { first, second })
         {
@@ -170,6 +175,18 @@ public partial class LibraryView
         OpenDialog(dialog);
     }
 
+    internal bool PrepareForBackground()
+    {
+        var unlocked = session.Api.HasUnlockTickets;
+        if (unlocked && (!ConfirmDiscard() || modal?.CanClose?.Invoke() == false)) return false;
+
+        // 没有票据也要作废在途解锁，且不能留下填好密码、只需点确定的弹窗。
+        session.Api.Relock();
+        if (unlocked) ResetVisibility();
+        else if (modal?.Extra.Children.OfType<PasswordBox>().Any() == true) modal.Close();
+        return true;
+    }
+
     private void ResetVisibility()
     {
         if (previewing && LayoutRoot.Children[^1] is PreviewOverlay overlay)
@@ -178,6 +195,10 @@ public partial class LibraryView
             previewing = false;
         }
         modal?.Close();
+        GridView.ContextMenu!.IsOpen = false;
+        GridView.ContextMenu.Items.Clear();
+        Notice.Visibility = Visibility.Collapsed;
+        totalSize = 0;
         session.Images.Clear();
         GridView.Show([], false);
         Reload(true);

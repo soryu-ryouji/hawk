@@ -42,6 +42,10 @@ function onClick() {
 
 /** 锁定菜单段（admin）：未锁→设锁；已锁→锁定回去/改密/移除 */
 function lockMenuItems() {
+  const relock = unlocked.value
+    ? [{ label: '锁定回去', title: '仅重新隐藏本客户端（其他已解锁的客户端不受影响）', action: () => taxonomy.relock(props.kind, props.name) }]
+    : [];
+  if (store.role !== 'admin') return relock;
   if (!locked.value) {
     return [
       {
@@ -52,9 +56,7 @@ function lockMenuItems() {
     ];
   }
   return [
-    ...(unlocked.value
-      ? [{ label: '锁定回去', title: '仅重新隐藏本客户端（其他已解锁的客户端不受影响）', action: () => taxonomy.relock(props.kind, props.name) }]
-      : []),
+    ...relock,
     {
       label: '修改锁密码…',
       action: () => (taxonomy.lockDialog = { mode: 'change', dimension: props.kind, name: props.name }),
@@ -70,6 +72,10 @@ function lockMenuItems() {
 /** 右键：重命名/刷新缓存/删除（只读查看 viewer 无写操作菜单，整体不出） */
 function onContextMenu(e: MouseEvent) {
   if (store.editLocked) {
+    return;
+  }
+  if (locked.value && !unlocked.value) {
+    menu.open([{ label: '解锁…', action: onClick }, ...lockMenuItems()], e);
     return;
   }
   menu.open(

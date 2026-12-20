@@ -1,6 +1,7 @@
 // API 连接配置与请求封装：baseURL、Bearer 头、信封解包、ApiError。
 // Electron 从主进程取得连接参数。局域网 Web 始终使用同源 Session Cookie。
 
+import { shallowReactive } from 'vue';
 import { hasShell } from '@/shared/lib/platform';
 
 interface ApiConfig {
@@ -36,7 +37,9 @@ export function initApi(): ApiConfig | null {
 // 票据由各客户端独立持有：分享页面链接不带票据，解锁状态不扩散
 
 /** 已解锁的锁条目：key = `${dimension}:${name}`（name 为锁条目名，文件夹是覆盖该路径的最近锁定祖先） */
-const unlockTickets = new Map<string, string>();
+const unlockTickets = shallowReactive(new Map<string, string>());
+/** 关窗、切库后，之前发出的解锁请求不能把票据带进新会话。 */
+export let unlockGeneration = 0;
 
 export function lockKey(dimension: 'folder' | 'category' | 'tag', name: string): string {
   return `${dimension}:${name}`;
@@ -56,9 +59,12 @@ export function dropUnlockTicket(dimension: 'folder' | 'category' | 'tag', name:
   unlockTickets.delete(lockKey(dimension, name));
 }
 
-/** 清空全部票据（换连接/测试用） */
-export function clearUnlockTickets(): void {
+/** 即使尚无票据也作废在途验证。返回是否曾有解锁内容。 */
+export function clearUnlockTickets(): boolean {
+  unlockGeneration++;
+  const hadTickets = unlockTickets.size > 0;
   unlockTickets.clear();
+  return hadTickets;
 }
 
 /** 全部票据的请求头值（逗号拼接；无票据返回 null） */

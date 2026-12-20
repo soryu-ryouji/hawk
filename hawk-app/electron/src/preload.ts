@@ -15,6 +15,13 @@ function subscribe<T extends unknown[]>(channel: string, cb: (...args: T) => voi
   return () => ipcRenderer.removeListener(channel, listener);
 }
 
+// 启动页尚未挂载时也要能关窗；已挂载后等页面撤掉受保护的画面再通知主进程。
+let prepareForTray: (() => Promise<void>) | undefined;
+ipcRenderer.on(IPC.winCloseToTray, async () => {
+  await prepareForTray?.();
+  ipcRenderer.send(IPC.winReadyToHide);
+});
+
 const shell: HawkShell = {
   // 运行平台（darwin/win32/linux），前端据此区分系统称呼
   platform: process.platform,
@@ -63,6 +70,12 @@ const shell: HawkShell = {
   onServerRestarting: (cb) => subscribe(IPC.serverRestarting, cb),
   onServerProgress: (cb) => subscribe(IPC.serverProgress, cb),
   onWindowMaximized: (cb) => subscribe(IPC.winMaximized, cb),
+  onCloseToTray: (cb) => {
+    prepareForTray = cb;
+    return () => {
+      prepareForTray = undefined;
+    };
+  },
   getConnection: () => ipcRenderer.invoke(IPC.getConnection),
   getConnectionState: () => ipcRenderer.invoke(IPC.connectionStateGet),
   disconnectConnection: () => ipcRenderer.invoke(IPC.disconnectConnection),

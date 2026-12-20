@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 装配根组件：相位分发（启动/引导/门页/错误 ↔ 主界面）与布局模板。
 // 启动状态机在 app/boot.ts，面板拖拽在 app/panelResize.ts，本组件只做接线与胶水。
-import { ref, useTemplateRef, watch } from 'vue';
+import { onUnmounted, ref, useTemplateRef, watch } from 'vue';
 import { useLibraryStore, FilterBar, ItemGrid, Inspector } from '@/domains/library';
 import { useImporterStore } from '@/domains/import';
 import { usePreviewStore } from '@/domains/preview';
@@ -13,7 +13,8 @@ import { usePanelResize } from './panelResize';
 import { initConnectionLabel } from '@/shared/connection';
 import { startupAutoCheck } from '@/domains/settings';
 import { shell } from '@/shared/lib/platform';
-import { Sidebar } from '@/domains/taxonomy';
+import { Sidebar, useTaxonomyStore } from '@/domains/taxonomy';
+import { useContextMenu } from '@/shared/composables/useContextMenu';
 import TitleBar from './chrome/TitleBar.vue';
 import WindowControls from './chrome/WindowControls.vue';
 import { PreviewOverlay } from '@/domains/preview';
@@ -42,6 +43,35 @@ watch(
   { immediate: true },
 );
 const showSettings = ref(false);
+const taxonomy = useTaxonomyStore();
+const menu = useContextMenu();
+
+onUnmounted(
+  shell.onCloseToTray(async () => {
+    if (!taxonomy.relockAll() || document.hidden) return;
+    // 让清空后的画面实际绘制一帧，避免从托盘恢复时闪现旧预览。不等网络重查。
+    await new Promise<void>((resolve) => {
+      const ready = () => {
+        document.removeEventListener('visibilitychange', ready);
+        resolve();
+      };
+      document.addEventListener('visibilitychange', ready);
+      requestAnimationFrame(() => requestAnimationFrame(ready));
+    });
+  }),
+);
+watch(
+  () => taxonomy.visibilityRevision,
+  () => {
+    // 预览、编辑器、重复图片面板和菜单可能独立持有素材，不能只清列表。
+    preview.closePreview();
+    preview.closeEditor();
+    showSettings.value = false;
+    menu.close();
+    menu.setItems([]);
+    store.toast = null;
+  },
+);
 
 function openSettings(): void {
   showSettings.value = true;
@@ -123,7 +153,7 @@ useDragImport();
     <TitleBar class="titlebar" @open-settings="openSettings" />
     <!-- 筛选工具列：顶栏漏斗按钮展开，或评分/颜色/尺寸条件激活时常驻 -->
     <FilterBar v-if="store.filterBarVisible || store.hasActiveFilters" />
-    <ItemGrid ref="grid" />
+    <ItemGrid :key="taxonomy.visibilityRevision" ref="grid" />
     <!-- 索引进度指示：入库队列/扫描进度（与缩略图条同为只读指示） -->
     <div v-if="store.indexProgress" class="task-bar index">
       <div class="task-bar-fill" />

@@ -77,9 +77,12 @@ export function createWindow(): void {
     }
     if (getCloseAction() === 'tray') {
       event.preventDefault();
-      win.hide();
+      // 隐藏后 Chromium 会暂停绘制。让渲染进程先撤掉受保护的画面，再收起窗口。
+      if (win.webContents.isCrashed()) win.hide();
+      else win.webContents.send(IPC.winCloseToTray);
     }
   });
+  win.webContents.ipc.on(IPC.winReadyToHide, () => win.hide());
   // 同步最大化状态给渲染进程（标题栏 最大化/还原 图标切换）
   win.on('maximize', () => win.webContents.send(IPC.winMaximized, true));
   win.on('unmaximize', () => win.webContents.send(IPC.winMaximized, false));

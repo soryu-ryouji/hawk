@@ -72,6 +72,7 @@ public class PresentationTests
                 var check = app.Dispatcher.InvokeAsync(async () =>
                 {
                     await VerifyStartupConnection();
+                    await VerifyBackgroundLocks();
                     await DragSmoke.Run();
                 }).Task.Unwrap();
                 var frame = new DispatcherFrame();
@@ -389,6 +390,80 @@ public class PresentationTests
             restored.ExitApplication();
         }
         finally { directory.Delete(true); }
+    }
+
+    private static async Task VerifyBackgroundLocks()
+    {
+        var directory = Directory.CreateTempSubdirectory("hawk-win-locks-");
+        var prefs = new Preferences { UpdateChannel = "off" };
+        var window = new MainWindow(prefs) { ShowActivated = false, ShowInTaskbar = false, Opacity = 0 };
+        try
+        {
+            var root = directory.CreateSubdirectory("library");
+            using var session = LibrarySession.OpenLocal(root.FullName, directory.FullName);
+            await session.Ready(_ => { });
+            var api = session.Api;
+            var token = session.Token;
+            const string password = "测试口令";
+            var item = (await api.Post<ImportResult>("item/add", new
+            {
+                path = Path.Combine(AppContext.BaseDirectory, "source.png"), folder_path = "私密/内部",
+                categories = new[] { "参考" }, tags = new[] { "风景" }
+            }, token)).Item;
+            Dimension[] locks = [new("folder", "私密"), new("category", "参考"), new("tag", "风景")];
+            foreach (var entry in locks)
+                await api.Post("lock/set", new { dimension = entry.DimensionName, entry.Name, password }, token);
+            prefs.RememberView(session.Root!, new(Scope.Folder, "内部", "私密/内部"));
+            var view = new LibraryView(session, prefs, window.Integration);
+            window.Workspace.Content = view;
+            window.Welcome.Visibility = Visibility.Collapsed;
+            window.Show();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            async Task WaitFor(Func<bool> ready)
+            {
+                while (!ready()) await Task.Delay(20, timeout.Token);
+            }
+            DialogHost Prompt()
+            {
+                view.UnlockButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                return Assert.Single(view.Layers.Children.OfType<DialogHost>());
+            }
+            foreach (var action in new[] { CloseAction.Tray, CloseAction.Taskbar })
+            {
+                prefs.CloseAction = action;
+                await WaitFor(() => view.UnlockButton.IsVisible);
+                foreach (var entry in locks.Skip(1)) Assert.True(await api.Unlock(entry, password, token));
+                var dialog = Prompt();
+                Assert.Single(dialog.Extra.Children.OfType<PasswordBox>()).Password = password;
+                dialog.AcceptButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await WaitFor(() => view.GridView.Items.Length == 1);
+                view.GridView.Select(0);
+                view.GridView.OpenPreview();
+                Assert.Single(view.LayoutRoot.Children.OfType<PreviewOverlay>());
+                window.Close();
+                Assert.False(api.HasUnlockTickets);
+                Assert.Empty(view.LayoutRoot.Children.OfType<PreviewOverlay>());
+                Assert.Empty(view.GridView.Selection);
+                Assert.Empty(view.GridView.Items);
+                Assert.Null(view.Editor.Photo.Source);
+                await Dispatcher.Yield(DispatcherPriority.Background);
+                window.RestoreWindow();
+                await WaitFor(() => view.UnlockButton.IsVisible);
+                Assert.Empty(view.GridView.Items);
+                await Assert.ThrowsAsync<HawkApi.LockedException>(() => api.DetailAsync(new(item.Id, item.Path), token));
+            }
+            var pending = api.Unlock(locks[0], password, token);
+            window.Close();
+            Assert.False(await pending);
+            Assert.False(api.HasUnlockTickets);
+            window.RestoreWindow();
+            var prompt = Prompt();
+            Assert.Single(prompt.Extra.Children.OfType<PasswordBox>()).Password = password;
+            window.Close();
+            Assert.Empty(view.Layers.Children.OfType<DialogHost>());
+            await Dispatcher.Yield(DispatcherPriority.Background);
+        }
+        finally { window.ExitApplication(); directory.Delete(true); }
     }
 
     private static void VerifyBackgroundWindow()

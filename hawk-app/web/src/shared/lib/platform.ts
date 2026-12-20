@@ -71,6 +71,7 @@ const noopShell: NonNullable<Window['hawkShell']> = {
   onServerRestarting: () => () => {},
   onServerProgress: () => () => {},
   onWindowMaximized: () => () => {},
+  onCloseToTray: () => () => {},
   getConnection: async () => null,
   getConnectionState: async () => ({ reconnecting: false, label: null }),
   disconnectConnection: async () => null,

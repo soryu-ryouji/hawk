@@ -80,6 +80,7 @@ async function submit() {
       <div class="dialog">
         <div class="title">{{ title }}</div>
         <div class="target">{{ dimLabel }}「{{ displayName }}」</div>
+        <div v-if="mode === 'set'" class="target">关闭窗口后需重新输入密码。密码锁只限制在 hawk 中查看，不加密原文件。</div>
         <input v-if="mode === 'change'" v-model="oldPassword" class="text-input" type="password" placeholder="旧密码" autocomplete="off" />
         <input
           v-model="password"

@@ -53,6 +53,10 @@ function onClick() {
 /** 锁定菜单段（admin）：未锁→设锁；已锁→锁定回去/改密/移除 */
 function lockMenuItems() {
   const entry = lockEntry.value;
+  const relock = unlocked.value
+    ? [{ label: '锁定回去', title: '仅重新隐藏本客户端（其他已解锁的客户端不受影响）', action: () => taxonomy.relock('folder', props.node.path) }]
+    : [];
+  if (store.role !== 'admin') return relock;
   if (!entry) {
     return [
       {
@@ -63,9 +67,7 @@ function lockMenuItems() {
     ];
   }
   return [
-    ...(unlocked.value
-      ? [{ label: '锁定回去', title: '仅重新隐藏本客户端（其他已解锁的客户端不受影响）', action: () => taxonomy.relock('folder', props.node.path) }]
-      : []),
+    ...relock,
     {
       label: '修改锁密码…',
       action: () => (taxonomy.lockDialog = { mode: 'change', dimension: 'folder', name: entry }),
@@ -122,6 +124,11 @@ async function submitEdit() {
 function onContextMenu(e: MouseEvent) {
   // 只读查看（局域网 viewer）：文件夹写操作入口整体隐藏
   if (store.viewerMode) {
+    return;
+  }
+  // 继承父锁的子目录也不能通过「在资源管理器中打开」直接查看。
+  if (locked.value && !unlocked.value) {
+    menu.open([{ label: '解锁…', action: onClick }, ...lockMenuItems()], e);
     return;
   }
   // 远端 importer：只留新建子文件夹（folder/create 属于 Import）；

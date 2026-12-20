@@ -106,6 +106,7 @@ export const IPC = {
   winMinimize: 'hawk:win-minimize',
   winMaximizeToggle: 'hawk:win-maximize-toggle',
   winClose: 'hawk:win-close',
+  winReadyToHide: 'hawk:win-ready-to-hide',
   getConnection: 'hawk:get-connection',
   connectionStateGet: 'hawk:connection-state-get',
   disconnectConnection: 'hawk:disconnect-connection',
@@ -126,6 +127,7 @@ export const IPC = {
   lanDecidePairRequest: 'hawk:lan-decide-pair-request',
   // ---- 主进程 → 渲染进程（webContents.send / ipcRenderer.on） ----
   winMaximized: 'hawk:win-maximized',
+  winCloseToTray: 'hawk:win-close-to-tray',
   serverProgress: 'hawk:server-progress',
   serverRestarting: 'hawk:server-restarting',
   serverStarted: 'hawk:server-started',
@@ -379,6 +381,8 @@ export interface HawkShell {
   onServerProgress(cb: (progress: ServerProgress) => void): () => void;
   /** 订阅最大化状态变化（含 Aero Snap 等系统途径），返回退订函数 */
   onWindowMaximized(cb: (maximized: boolean) => void): () => void;
+  /** 关窗到托盘前清理敏感内容，处理完成后才隐藏窗口。普通最小化不触发。 */
+  onCloseToTray(cb: () => Promise<void>): () => void;
   /** 当前活动连接描述符（本地库 / 局域网直连）；server 未就绪返回 null */
   getConnection(): Promise<ConnectionDescriptor | null>;
   /** 当前局域网连接是否处于恢复等待（页面加载晚于断线/恢复事件的兜底） */

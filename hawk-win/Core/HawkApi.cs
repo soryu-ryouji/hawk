@@ -12,18 +12,25 @@ internal sealed class HawkApi : IDisposable
 {
     private readonly HttpClient http;
     private readonly Dictionary<Dimension, string> tickets = [];
+    private int unlockVersion;
 
+    public bool HasUnlockTickets => tickets.Count > 0;
     public bool Unlocked(Dimension entry) => tickets.ContainsKey(entry);
     public void Relock(Dimension? entry = null)
     {
+        unlockVersion++;
         if (entry == null) tickets.Clear();
         else tickets.Remove(entry);
     }
 
-    public async Task Unlock(Dimension entry, string password, CancellationToken token)
+    public async Task<bool> Unlock(Dimension entry, string password, CancellationToken token)
     {
+        var version = unlockVersion;
         var grant = await Post<Ticket>("lock/unlock", new { dimension = entry.DimensionName, entry.Name, password }, token);
+        // 关窗或重新锁定时，已经提交但尚未返回的密码验证也作废。
+        if (version != unlockVersion || token.IsCancellationRequested) return false;
         tickets[entry] = grant.UnlockToken;
+        return true;
     }
 
     private Task<HttpResponseMessage> SendRequest(HttpRequestMessage request, CancellationToken token,

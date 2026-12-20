@@ -4,7 +4,7 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import { api } from '@/shared/api/endpoints';
-import { addUnlockTicket, dropUnlockTicket, hasUnlockTicket } from '@/shared/api/client';
+import { addUnlockTicket, clearUnlockTickets, dropUnlockTicket, hasUnlockTicket, unlockGeneration } from '@/shared/api/client';
 import { debounce, errorText } from '@/shared/lib/storeUtil';
 import { registerTaxonomyHooks, useLibraryStore } from '@/domains/library';
 import type { CategoryInfo, FolderNode, GlobalFilter, Locks, TagInfo } from '@/shared/types';
@@ -106,11 +106,28 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     return entry !== null && hasUnlockTicket(kind, entry);
   }
 
-  /** 锁集落位 + 联动：列表成员与侧栏计数均可能变化 → 重查骨架与计数 */
+  /** 权限收紧时不能用保留旧卡片的后台刷新。同步清空内容、作废旧请求，并通知界面撤掉浮层。 */
+  const visibilityRevision = ref(0);
+  function resetVisibility() {
+    visibilityRevision.value++;
+    void library.resetList();
+    refreshTaxonomySoon();
+  }
+
+  function relockAll(): boolean {
+    const hadTickets = clearUnlockTickets();
+    const hadDialog = !!lockDialog.value;
+    lockDialog.value = null;
+    if (!hadTickets && !library.lockedView) return hadDialog;
+    resetVisibility();
+    return true;
+  }
+
   function onLocksUpdated(next: Locks) {
     locks.value = next;
-    debouncedRefreshTaxonomy(() => void refreshTaxonomy());
-    void library.reloadSkeleton();
+    // 事件只带锁名称，不能区分改密与其他变更，和原生端一样重新验证。
+    clearUnlockTickets();
+    resetVisibility();
   }
 
   async function refreshLocks() {
@@ -125,7 +142,9 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
    *  密码正确即从锁界面替换为实际内容） */
   async function unlock(kind: 'folder' | 'category' | 'tag', name: string, password: string): Promise<boolean> {
     try {
+      const generation = unlockGeneration;
       const res = await api.lockUnlock(kind, name, password);
+      if (generation !== unlockGeneration) return false;
       addUnlockTicket(kind, name, res.unlock_token);
       library.setLockedView(null);
       void library.reloadSkeleton();
@@ -142,8 +161,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     const entry = coveringLock(kind, name);
     if (entry) {
       dropUnlockTicket(kind, entry);
-      void library.reloadSkeleton();
-      refreshTaxonomySoon();
+      resetVisibility();
     }
   }
 
@@ -476,8 +494,10 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     isUnlocked,
     coveringLock,
     lockDialog,
+    visibilityRevision,
     unlock,
     relock,
+    relockAll,
     lockSet,
     lockRemove,
     refreshLocks,
