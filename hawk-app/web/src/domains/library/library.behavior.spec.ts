@@ -469,6 +469,27 @@ describe('写操作', () => {
     expect(store.toast).toBe('已设置评分（a.png、b.png、c.png 等 4 个：目标文件夹已存在同名文件，2 个未处理）');
   });
 
+  it('拖入锁定文件夹：收不到 SSE 也会移除旧卡片和选中态，保留同名冲突的位置', async () => {
+    const store = useLibraryStore();
+    useTaxonomyStore().locks = { folders: ['private'], categories: [], tags: [] };
+    const moved = skel('a', 'source/a.png');
+    const kept = skel('a', 'source/b.png');
+    const keptKey = itemKey(kept.id, kept.path);
+    store.skeleton = [moved, kept];
+    store.details = new Map(store.skeleton.map(({ id, path }) => [itemKey(id, path), detail(id, path)]));
+    store.selectAll();
+    mocks.itemBatchUpdate.mockResolvedValueOnce({ updated: 1, missing_ids: [], conflicts: ['b.png'] });
+    mocks.itemSkeleton.mockResolvedValueOnce({ items: [kept], total_size: kept.size });
+
+    await moveSelectedToFolder('private');
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(mocks.itemSkeleton).toHaveBeenCalledTimes(1);
+    expect(store.skeleton).toEqual([kept]);
+    expect([...store.details.keys()]).toEqual([keptKey]);
+    expect(store.selection).toEqual([keptKey]);
+  });
+
   it('批量移动：全部同名冲突时显示具体原因且不误报为已移动', async () => {
     const store = useLibraryStore();
     store.skeleton = [skel('a', 'source/a.png')];
@@ -488,6 +509,8 @@ describe('写操作', () => {
     expect(store.toast).toBe('未移动（a.png：目标文件夹已存在同名文件）');
     expect(refreshTaxonomySoon).toHaveBeenCalledTimes(1);
     expect(refreshFoldersSoon).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(mocks.itemSkeleton).not.toHaveBeenCalled();
   });
 
   it('addCategoryToSelected：已加载详情中已有该分类的 id 不重复提交', async () => {

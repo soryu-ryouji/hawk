@@ -72,10 +72,10 @@ export function probeFreePort() {
   });
 }
 
-// 两个浏览器端到端测试都走真实的 LAN Web 端口和临时访问密钥。
+// 浏览器端到端测试走真实的 LAN Web 端口和临时访问密钥，管理员操作只在测试进程内执行。
 async function enableTestWeb(base, adminToken) {
   async function call(method, path, body) {
-    const response = await fetch(base + '/api/v1/app/lan' + path, {
+    const response = await fetch(base + '/api/v1/' + path, {
       method,
       headers: { Authorization: 'Bearer ' + adminToken, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -84,13 +84,14 @@ async function enableTestWeb(base, adminToken) {
     if (!response.ok || result.status !== 'success') throw new Error(result.error?.message ?? '无法启用 Web 测试');
     return result.data;
   }
-  const key = await call('POST', '/device-keys', { label: 'Web smoke' });
+  const key = await call('POST', 'app/lan/device-keys', { label: 'Web smoke' });
   const port = await probeFreePort();
   let peerPort = await probeFreePort();
   while (peerPort === port) peerPort = await probeFreePort();
-  const settings = await call('PUT', '', { enabled: true, port, peer_port: peerPort });
+  const settings = await call('PUT', 'app/lan', { enabled: true, port, peer_enabled: false, peer_port: peerPort });
   if (!settings.active) throw new Error(settings.error || 'Web 服务未启动');
-  return { url: 'http://127.0.0.1:' + settings.port + '/', accessKey: key.access_key };
+  const lockFolder = (name, password) => call('POST', 'lock/set', { dimension: 'folder', name, password });
+  return { url: 'http://127.0.0.1:' + settings.port + '/', accessKey: key.access_key, lockFolder };
 }
 
 export async function startTestWeb(images, folders = []) {
@@ -141,14 +142,14 @@ export async function startTestWeb(images, folders = []) {
       if (server.exitCode !== null) throw new Error('daemon 启动失败');
       const response = await fetch(base + '/health').catch(() => null);
       if (response?.ok) {
-        const { url, accessKey } = await enableTestWeb(base, token);
+        const { url, accessKey, lockFolder } = await enableTestWeb(base, token);
         async function login(page) {
           await page.goto(url);
           await page.locator('.connect-card input').fill(accessKey);
           await page.locator('.connect-card button').click();
           await page.locator('.app').waitFor();
         }
-        return { login, close, accessKey };
+        return { login, close, accessKey, lockFolder, library };
       }
       await delay(200);
     }

@@ -1,8 +1,9 @@
 // 拖拽功能端到端复现：真实浏览器（系统 Chrome）+ 真实鼠标事件。
-// 场景：多选两张素材 → 拖到侧栏文件夹 → 断言移动生效；过程中断言行高亮出现（证明 dragover MIME 检查通过）。
+// 场景：多选拖到侧栏文件夹，检查高亮和移动；锁定该文件夹后再拖入，核对磁盘位置与网格可见性。
 // 用法：node tools/dnd-test.mjs（需先构建 hawk-daemon + npm run build；临时库与进程自动清理）
 import { chromium } from 'playwright-core';
 import { startTestWeb } from '../scripts/test-web-server.mjs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -191,6 +192,21 @@ try {
   // 断言移动结果：两张图进入 sub（通过 API 查文件夹过滤）
   const list = await listFolder();
   check(`drop 后 sub 文件夹内 item 数 = ${list.data.total}（期望 2）`, list.data.total === 2);
+
+  // 锁住已移入两张图片的 sub，再把最后一张拖进去。此时服务端不会推送这次移动的 item.updated。
+  await server.lockFolder('sub', 'smoke');
+  await page.waitForFunction(() => document.querySelectorAll('.card').length === 1);
+  const filename = await cards.locator('.name').textContent();
+  await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith('/api/v1/item/batch_update')),
+    cards.dragTo(sidebarFolder),
+  ]);
+  check(
+    '拖入锁定文件夹后文件实际移入且原位置不再存在',
+    existsSync(path.join(server.library, 'sub', filename)) && !existsSync(path.join(server.library, filename)),
+  );
+  await page.getByText('暂无素材', { exact: true }).waitFor({ timeout: 5000 });
+  check('未解锁时网格不再显示原卡片', (await cards.count()) === 0);
 
   check('页面无致命错误（资源 404 如 favicon/索引中缩略图属预期）', consoleErrors.every((e) => e.includes('404')));
   if (consoleErrors.length) console.log('console errors:', consoleErrors.slice(0, 5));
