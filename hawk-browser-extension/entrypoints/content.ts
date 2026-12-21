@@ -6,7 +6,9 @@
 // 面板首屏用 background 存在 storage.local 的目录快照先画，再等实时请求替换：
 // MV3 后台空闲 30 秒即被回收，内存缓存活不过一次间隔，落盘的快照避免了每次拖拽都要等一轮网络。
 import { browser } from 'wxt/browser';
-import { collectPage, foldersInTree, type FolderView } from '../lib/collect';
+import { collectPage } from '../lib/collect';
+import { openFolderPicker } from '../lib/folder-picker';
+import type { FolderView } from '../lib/folders';
 import { dragEnabled, quickSave } from '../lib/preferences';
 import type { FolderNode as TreeNode } from '../lib/api';
 
@@ -32,8 +34,13 @@ let dragThumb: HTMLDivElement | null = null;
 let startX = 0;
 let startY = 0;
 let dragging = false;
-/** 投到「新建文件夹」区块后待保存的图片（命名模式期间面板保留） */
-let pendingSave: { url: string; pageUrl: string; targetId?: string } | null = null;
+type PendingSave = { url: string; pageUrl: string; targetId?: string };
+
+/** 投到后续选择区后待保存的图片（命名或完整选择期间保留） */
+let pendingSave: PendingSave | null = null;
+/** 完整选择器打开期间，由选择器自己处理 Esc，拖拽面板不再抢先取消。 */
+let choosingFolder: PendingSave | null = null;
+let folderPickerAbort: AbortController | null = null;
 /** 本次面板的实时目录是否已到：到了之后首屏快照不再回填，避免旧数据盖掉新数据 */
 let foldersLoaded = false;
 
@@ -47,7 +54,7 @@ export default defineContentScript({
     ctx.onInvalidated(
       dragEnabled.watch((value) => {
         dragOn = value;
-        if (!value) cancelNaming();
+        if (!value) cancelPendingSave();
       }),
     );
     ctx.onInvalidated(
@@ -68,7 +75,7 @@ export default defineContentScript({
       collectPage(message.targetId);
       return Promise.resolve(true);
     });
-    ctx.onInvalidated(cancelNaming);
+    ctx.onInvalidated(cancelPendingSave);
     ctx.addEventListener(
       document,
       'contextmenu',
@@ -106,7 +113,7 @@ function onDragStart(e: DragEvent) {
   if (!img || !src) {
     return; // 非图片拖拽（文本、链接等）不介入
   }
-  cancelNaming();
+  cancelPendingSave();
   const host = document.createElement('div');
   host.style.setProperty('all', 'initial', 'important');
   surface = host.attachShadow({ mode: 'closed' });
@@ -223,16 +230,21 @@ function showPanel(x: number, y: number) {
       <small class="hawk-drop-target">根目录</small>
     </div>
     <div class="hawk-drop-lists">
+      <div class="hawk-drop-recent-title">最近使用</div>
       <div class="hawk-drop-rows">
         <div class="hawk-drop-hint">加载中…</div>
+      </div>
+      <div class="hawk-drop-choose" title="拖入图片后选择任意文件夹">
+        <span class="hawk-drop-choose-label">选择文件夹…</span>
       </div>
       <div class="hawk-drop-create" title="拖入图片以新建文件夹并保存">
         <span class="hawk-drop-create-label">＋ 新建文件夹</span>
       </div>
     </div>`;
   makeDroppable(panel.querySelector('.hawk-drop-zone')!, { folderPath: '' }); // 空串 = 存根目录
+  makeDroppable(panel.querySelector('.hawk-drop-choose')!, { action: 'choose' });
   const createBlock = panel.querySelector<HTMLElement>('.hawk-drop-create')!;
-  makeDroppable(createBlock, {}); // folderPath 缺省 = 进入命名模式（新建文件夹并保存）
+  makeDroppable(createBlock, { action: 'create' });
   surface?.appendChild(panel);
 
   // 量出实际尺寸后锚定到指针处，再显示
@@ -280,42 +292,96 @@ async function loadFolders() {
 }
 
 function applyFolders(data: FolderView) {
-  if (!panel || panel.querySelector('.hawk-drop-naming')) return;
+  if (!panel) return;
+  lastFolders = data;
+  if (panel.querySelector('.hawk-drop-naming') || choosingFolder) return;
   const target = panel.querySelector<HTMLElement>('.hawk-drop-target');
   if (target) target.textContent = `${data.targetLabel} · 根目录`;
   const rows = panel.querySelector<HTMLElement>('.hawk-drop-rows')!;
   const scrollTop = rows.scrollTop;
-  renderFolders(data.folders);
+  renderRecentFolders(data.recent);
   rows.scrollTop = scrollTop;
-  lastFolders = data;
 }
 
-function renderFolders(tree: TreeNode) {
+function renderRecentFolders(folders: TreeNode[]) {
   if (!panel) {
     return;
   }
   const rows = panel.querySelector<HTMLElement>('.hawk-drop-rows')!;
   rows.innerHTML = '';
-  if (tree.children.length === 0) {
-    rows.innerHTML = '<div class="hawk-drop-hint">（暂无文件夹）</div>';
+  if (folders.length === 0) {
+    rows.innerHTML = '<div class="hawk-drop-hint">暂无最近使用<br>可拖到下方选择任意文件夹</div>';
     return;
   }
   const fragment = document.createDocumentFragment();
-  for (const node of foldersInTree(tree)) fragment.appendChild(makeTreeRow(node));
+  for (const node of folders) fragment.appendChild(makeRecentRow(node));
   rows.appendChild(fragment);
 }
 
-function makeTreeRow(node: TreeNode): HTMLElement {
+function makeRecentRow(node: TreeNode): HTMLElement {
   const row = document.createElement('div');
   row.className = 'hawk-drop-row';
   row.title = node.path;
-  row.insertAdjacentHTML('beforeend', `${FOLDER_ICON}<span class="hawk-drop-row-name">${escapeHtml(node.path)}</span>`);
+  row.dataset.path = node.path;
+  row.insertAdjacentHTML('beforeend', `${FOLDER_ICON}<span class="hawk-drop-row-name">${escapeHtml(node.name)}</span>`);
   makeDroppable(row, { folderPath: node.path });
   return row;
 }
 
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+}
+
+/** 拖到「选择文件夹」后保留待保存图片，选择或新建目录再继续原保存链路。 */
+async function enterFolderPicker() {
+  const pending = pendingSave;
+  if (!pending || choosingFolder) return;
+  let abort: AbortController | null = null;
+  try {
+    const data = lastFolders ?? ((await browser.runtime.sendMessage({ type: GET_FOLDERS_MESSAGE })) as FolderView);
+    if (pendingSave !== pending) return;
+    const expectedTarget = pending.targetId ?? data.key;
+    choosingFolder = pending;
+    if (panel) panel.style.visibility = 'hidden';
+    abort = new AbortController();
+    folderPickerAbort = abort;
+    const choice = await openFolderPicker(data, '', abort.signal);
+    if (folderPickerAbort === abort) folderPickerAbort = null;
+    if (choosingFolder === pending) choosingFolder = null;
+    if (pendingSave !== pending) return;
+    if (!choice) {
+      cancelPendingSave();
+      return;
+    }
+    const folderPath = choice.kind === 'folder' ? choice.path : choice.name;
+    let targetId = expectedTarget;
+    if (choice.kind === 'create') {
+      targetId = await browser.runtime.sendMessage({
+        type: CREATE_FOLDER_MESSAGE,
+        value: choice.name,
+        targetId: expectedTarget,
+      });
+    }
+    if (pendingSave !== pending) return;
+    pendingSave = null;
+    cleanup();
+    void browser.runtime.sendMessage({
+      type: SAVE_MESSAGE,
+      targetId,
+      url: pending.url,
+      pageUrl: pending.pageUrl,
+      ...(folderPath ? { folderPath } : {}),
+    });
+  } catch (e) {
+    void browser.runtime.sendMessage({
+      type: NOTIFY_MESSAGE,
+      message: `选择文件夹失败：${e instanceof Error ? e.message : String(e)}`,
+    });
+    if (pendingSave === pending) cancelPendingSave();
+  } finally {
+    if (folderPickerAbort === abort) folderPickerAbort = null;
+    if (choosingFolder === pending) choosingFolder = null;
+  }
 }
 
 /** 新建文件夹：区块切换为内联输入。pendingSave 存在时（拖入图片触发），命名后连图片一起入库 */
@@ -329,7 +395,7 @@ function enterNamingMode() {
   const input = document.createElement('input');
   input.className = 'hawk-drop-create-input';
   input.placeholder = '输入文件夹名，回车保存';
-  input.addEventListener('blur', cancelNaming);
+  input.addEventListener('blur', cancelPendingSave);
   block.appendChild(input);
   input.focus();
 
@@ -337,7 +403,7 @@ function enterNamingMode() {
     if (!e.isTrusted || e.isComposing) return;
     if (e.key === 'Escape') {
       e.stopPropagation(); // 面板级的 Esc 取消统一走这里
-      cancelNaming();
+      cancelPendingSave();
       return;
     }
     if (e.key === 'Enter' && !e.repeat) {
@@ -349,7 +415,7 @@ function enterNamingMode() {
 
 async function submitNaming(name: string) {
   const pending = pendingSave;
-  cancelNaming();
+  cancelPendingSave();
   if (!name || !pending) return;
   try {
     const targetId = await browser.runtime.sendMessage({
@@ -372,14 +438,17 @@ async function submitNaming(name: string) {
   }
 }
 
-/** 取消命名：收起面板并丢弃待保存图片 */
-function cancelNaming() {
+/** 取消后续选择：收起拖拽面板并丢弃待保存图片。 */
+function cancelPendingSave() {
+  folderPickerAbort?.abort();
+  folderPickerAbort = null;
+  choosingFolder = null;
   pendingSave = null;
   cleanup();
 }
 
-/** 让元素成为投放目标；extra.folderPath 非空时存入该文件夹，否则存根目录 */
-function makeDroppable(el: HTMLElement, extra: { folderPath?: string }) {
+/** 让元素成为投放目标；可直接选择目录，也可进入完整选择器或新建流程。 */
+function makeDroppable(el: HTMLElement, extra: { folderPath: string } | { action: 'choose' | 'create' }) {
   el.addEventListener('dragover', (e) => {
     e.preventDefault(); // 必须阻止默认，否则无法触发 drop
     e.stopPropagation();
@@ -397,12 +466,11 @@ function makeDroppable(el: HTMLElement, extra: { folderPath?: string }) {
     e.stopPropagation();
     const src = draggedSrc;
     const pageUrl = location.href;
-    const folderPath = extra.folderPath;
     if (!src) {
       cleanup();
       return;
     }
-    if (folderPath !== undefined) {
+    if ('folderPath' in extra) {
       // 投到文件夹行 / 根目录区域：直接保存
       cleanup();
       void browser.runtime.sendMessage({
@@ -410,21 +478,22 @@ function makeDroppable(el: HTMLElement, extra: { folderPath?: string }) {
         targetId: lastFolders?.key,
         url: src,
         pageUrl,
-        ...(folderPath ? { folderPath } : {}),
+        ...(extra.folderPath ? { folderPath: extra.folderPath } : {}),
       });
       return;
     }
-    // 投到「新建文件夹」区块：进入命名模式，面板保留等待输入
+    // 后续选择期间 dragend 只结束拖拽态，面板保留到选择完成。
     pendingSave = { url: src, pageUrl, targetId: lastFolders?.key };
     draggedSrc = null;
-    enterNamingMode();
+    if (extra.action === 'choose') void enterFolderPicker();
+    else enterNamingMode();
   });
 }
 
 function cleanup() {
   removeDragThumbnail(); // 拖拽已结束，残影快照源一并移除（命名模式分支同样适用）
   if (pendingSave) {
-    // 命名模式：dragend 会走到这里，但面板要保留等输入，只解除拖拽态
+    // 命名或选择目录模式：dragend 会走到这里，但面板要保留，只解除拖拽态
     dragging = false;
     draggedSrc = null;
     window.removeEventListener('dragend', cleanup, true);
@@ -446,8 +515,8 @@ function cleanup() {
 
 /** Esc 取消本次拖拽保存（HTML5 拖拽无法编程取消，只能收起面板并忽略 drop） */
 function onKeyDown(e: KeyboardEvent) {
-  if (!e.isComposing && e.key === 'Escape') {
-    cancelNaming();
+  if (!choosingFolder && !e.isComposing && e.key === 'Escape') {
+    cancelPendingSave();
   }
 }
 
@@ -523,6 +592,12 @@ function injectStyles(root: ShadowRoot) {
   flex:1;
   min-width:0;
 }
+.hawk-drop-recent-title {
+  padding: 0 10px 4px;
+  color: #737984;
+  font-size: 11px;
+  font-weight: 600;
+}
 .hawk-drop-rows {
   flex: 1;
   display: flex;
@@ -572,17 +647,27 @@ function injectStyles(root: ShadowRoot) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* 「新建文件夹」投放区：分隔线 + 整行，拖入后显示命名框 */
+/* 完整选择与新建投放区 */
+.hawk-drop-choose,
 .hawk-drop-create {
-  margin-top: 8px;
-  padding: 12px;
+  padding: 10px 12px;
   border-top: 1px solid #2c313a;
-  color: #4a7dff;
   text-align: center;
   cursor: pointer;
 }
+.hawk-drop-choose {
+  margin-top: 8px;
+  color: #d6d9de;
+}
+.hawk-drop-create {
+  color: #4a7dff;
+}
+.hawk-drop-choose-label,
 .hawk-drop-create-label {
   font-size: 14px;
+}
+.hawk-drop-choose:hover {
+  color: #fff;
 }
 .hawk-drop-create:hover {
   color: #5d8bff;

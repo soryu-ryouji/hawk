@@ -1,6 +1,7 @@
 // 后台下载网页图片，经本机 hawk-app 或 hawk-win 保存。内容脚本只接收目录和显示信息。
 import { browser } from 'wxt/browser';
 import { uploadItem, createFolder, fetchFolderList, currentTarget, type FolderNode } from '../lib/api';
+import { recentFolders, type FolderView } from '../lib/folders';
 import { notify } from '../lib/notify';
 
 const MENU_ID = 'hawk-save-image';
@@ -13,13 +14,14 @@ const NOTIFY_MESSAGE = 'hawk:notify';
 type FolderUsage = Record<string, number>;
 const USAGE_KEY = 'folderLastUse';
 
-let foldersCache: { key: string; folders: FolderNode; at: number } | null = null;
+let foldersCache: { key: string; folders: FolderNode; recent: FolderNode[]; at: number } | null = null;
+let foldersVersion = 0;
 const FOLDERS_CACHE_TTL = 30_000;
 
-type FoldersResult = { folders: FolderNode; targetLabel: string; key: string };
+type FoldersResult = FolderView;
 
-/** 同一目标的并发面板请求共用一次目录查询 */
-let foldersPending: { key: string; promise: Promise<FoldersResult> } | null = null;
+/** 同一目标、同一失效代次的并发面板请求共用一次目录查询。 */
+let foldersPending: { key: string; version: number; promise: Promise<FoldersResult> } | null = null;
 
 /** 面板首屏快照：MV3 后台空闲 30 秒就被回收，内存缓存随之消失——
  *  落一份到 storage.local，面板一打开就能拿旧树先画，再等这次的实际请求替换。
@@ -34,7 +36,7 @@ const SNAPSHOT_MAX_AGE = 24 * 60 * 60 * 1000;
 async function readSnapshot(): Promise<FoldersSnapshot | null> {
   const stored = await browser.storage.local.get(SNAPSHOT_KEY);
   const snapshot = stored[SNAPSHOT_KEY] as FoldersSnapshot | undefined;
-  if (!snapshot || typeof snapshot.at !== 'number' || Date.now() - snapshot.at > SNAPSHOT_MAX_AGE) {
+  if (!snapshot || !Array.isArray(snapshot.recent) || typeof snapshot.at !== 'number' || Date.now() - snapshot.at > SNAPSHOT_MAX_AGE) {
     return null;
   }
   return snapshot;
@@ -46,41 +48,43 @@ async function getUsage(key: string): Promise<FolderUsage> {
   return (stored[storageKey] as FolderUsage | undefined) ?? {};
 }
 
+function invalidateFolders() {
+  foldersVersion++;
+  foldersCache = null;
+}
+
 /** 保存成功后记录时间戳，并作废缓存让下次面板拿到新排序 */
 async function recordUsage(id: string, path: string) {
+  invalidateFolders();
   const key = `${USAGE_KEY}:${id}`;
   const usage = await getUsage(id);
   usage[path] = Date.now();
   await browser.storage.local.set({ [key]: usage });
-  foldersCache = null;
+  invalidateFolders();
 }
 
-/** 目录按最近使用排序：用过的在前（最近优先），没用过的保持服务端顺序排在后面；每层都排 */
-function sortByLastUse(nodes: FolderNode[], usage: FolderUsage): FolderNode[] {
-  return nodes.map((node) => ({ ...node, children: sortByLastUse(node.children, usage) })).sort((a, b) => (usage[b.path] ?? 0) - (usage[a.path] ?? 0));
-}
-
-/** 按最近使用排序后的文件夹树（拖拽保存面板展示用） */
+/** 原树保持服务端顺序；最近列表单独按保存时间排序，供拖拽面板与选择器共用。 */
 async function getFolders(): Promise<FoldersResult> {
   const target = await currentTarget();
   const key = target.target_id;
   if (foldersCache?.key === key && Date.now() - foldersCache.at < FOLDERS_CACHE_TTL) {
-    return { key, folders: foldersCache.folders, targetLabel: target.label };
+    return { key, folders: foldersCache.folders, recent: foldersCache.recent, targetLabel: target.label };
   }
-  if (foldersPending?.key === key) return foldersPending.promise;
+  if (foldersPending?.key === key && foldersPending.version === foldersVersion) return foldersPending.promise;
+  const version = foldersVersion;
   const promise = (async () => {
     const root = await fetchFolderList(target);
-    const folders = {
-      ...root,
-      children: sortByLastUse(root.children, await getUsage(key)),
-    };
+    const recent = recentFolders(root, await getUsage(key));
     const at = Date.now();
-    foldersCache = { key, folders, at };
-    const result = { key, folders, targetLabel: target.label };
-    void browser.storage.local.set({ [SNAPSHOT_KEY]: { ...result, at } }).catch(() => {});
+    const result = { key, folders: root, recent, targetLabel: target.label };
+    // 查询期间保存或新建已使结果过期：可返回给原调用方，但不能写回缓存或被后续请求复用。
+    if (version === foldersVersion) {
+      foldersCache = { key, folders: root, recent, at };
+      void browser.storage.local.set({ [SNAPSHOT_KEY]: { ...result, at } }).catch(() => {});
+    }
     return result;
   })();
-  foldersPending = { key, promise };
+  foldersPending = { key, version, promise };
   try {
     return await promise;
   } finally {
@@ -91,7 +95,7 @@ async function getFolders(): Promise<FoldersResult> {
 async function createRootFolder(name: string, expected?: string) {
   const target = await currentTarget(expected);
   await createFolder(target, name);
-  foldersCache = null;
+  invalidateFolders();
   return target.target_id;
 }
 
@@ -191,7 +195,7 @@ async function saveImage(srcUrl: string, pageUrl?: string, folderPath?: string, 
       folder_path: folderPath,
     });
     if (folderPath) {
-      void recordUsage(target.target_id, folderPath).catch(() => {});
+      await recordUsage(target.target_id, folderPath).catch(() => {});
     }
     if (!silent) await notify('已保存到 ' + target.label + (folderPath ? ' / ' + folderPath : '')).catch(() => {});
     return {};

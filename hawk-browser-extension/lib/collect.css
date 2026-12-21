@@ -40,8 +40,7 @@ footer {
   background: #2c2c2e;
   justify-content: space-between;
 }
-button,
-select {
+button {
   color: inherit;
   background: #38383e;
   border: 1px solid transparent;
@@ -99,9 +98,17 @@ p {
   color: #c4c5ca;
   overflow-wrap: anywhere;
 }
-select {
+.destination {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
   max-width: 70%;
+}
+.destination-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .save {
   background: #346ad9;
