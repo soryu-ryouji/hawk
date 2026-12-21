@@ -40,6 +40,7 @@ const hidden = computed(() => taxonomy.isHidden('folder', props.node.path));
 /** 锁（服务端强制）：被覆盖的文件夹点击时要求解锁；已解锁显示解锁图标 */
 const locked = computed(() => taxonomy.isLocked('folder', props.node.path));
 const unlocked = computed(() => taxonomy.isUnlocked('folder', props.node.path));
+const canExpand = computed(() => !locked.value || unlocked.value);
 
 /** 覆盖本节点的锁条目（菜单改密/移除/锁定回去的定位；可能锁定的是祖先文件夹） */
 const lockEntry = computed(() => taxonomy.coveringLock('folder', props.node.path));
@@ -53,9 +54,7 @@ function onClick() {
 /** 锁定菜单段（admin）：未锁→设锁；已锁→锁定回去/改密/移除 */
 function lockMenuItems() {
   const entry = lockEntry.value;
-  const relock = unlocked.value
-    ? [{ label: '锁定回去', title: '仅重新隐藏本客户端（其他已解锁的客户端不受影响）', action: () => taxonomy.relock('folder', props.node.path) }]
-    : [];
+  const relock = unlocked.value ? [{ label: '锁定回去', title: '重新隐藏本客户端的全部锁定内容（其他客户端不受影响）', action: () => taxonomy.relock() }] : [];
   if (store.role !== 'admin') return relock;
   if (!entry) {
     return [
@@ -88,9 +87,9 @@ function subtreeMatches(node: FolderNode): boolean {
 }
 
 const visible = computed(() => !props.filter || subtreeMatches(props.node));
-const forcedExpand = computed(() => !!props.filter && props.node.children.some(subtreeMatches));
+const forcedExpand = computed(() => canExpand.value && !!props.filter && props.node.children.some(subtreeMatches));
 /** 展开箭头：筛选态下只有含匹配后代时才出现（否则点开是空链） */
-const hasVisibleChildren = computed(() => (props.filter ? props.node.children.some(subtreeMatches) : props.node.children.length > 0));
+const hasVisibleChildren = computed(() => canExpand.value && (props.filter ? props.node.children.some(subtreeMatches) : props.node.children.length > 0));
 
 function isActive() {
   return store.view.kind === 'folder' && store.view.path === props.node.path;
@@ -255,7 +254,7 @@ function onDrop(e: DragEvent) {
       <input v-model="editText" v-focus class="edit" placeholder="新文件夹名称" @keydown.enter="submitEdit" @keydown.esc="editing = false" @blur="submitEdit" />
     </div>
 
-    <template v-if="expanded || forcedExpand">
+    <template v-if="canExpand && (expanded || forcedExpand)">
       <FolderTreeNode v-for="child in node.children" :key="child.path" :node="child" :depth="depth + 1" :filter="filter" />
     </template>
 

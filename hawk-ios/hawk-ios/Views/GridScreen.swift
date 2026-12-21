@@ -229,7 +229,7 @@ struct GridScreen: View {
                     context.isUnlocked(store.view)
                 {
                     Button("重新锁定此\(target.dimension.title)", systemImage: "lock") {
-                        context.relock(target)
+                        context.relock()
                     }
                 }
                 Divider()

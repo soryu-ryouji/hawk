@@ -57,8 +57,8 @@ iPhone / iPad 原生客户端（SwiftUI）。设计文档见 [../docs/frontend/i
 
 ### 锁与实时性
 
-- 锁集 `lock/list` 进 bootstrap；锁定视图展示解锁界面（密码 → 票据），票据以 `X-Hawk-Unlock` 头与媒体 URL 的 `?unlock=` 附带；列表、详情、缩略图与原图在 daemon 使用同一请求级票据判定
-- 侧栏对锁定条目显示锁图标，解锁后可长按「重新锁定」；工具栏也可「重新锁定此视图」
+- 锁集 `lock/list` 进 bootstrap；锁定视图展示解锁界面（密码 → 全局票据），票据以 `X-Hawk-Unlock` 头与媒体 URL 的 `?unlock=` 附带；所有 folder/category/tag 共用同一密码，任一位置解锁后票据解锁全部锁，重新锁定任一位置或收到 `locks.changed` 都清空票据；列表、详情、缩略图与原图在 daemon 使用同一请求级票据判定
+- 侧栏对锁定条目显示锁图标，未解锁的锁定文件夹不可展开，解锁后可展开；解锁后可长按「重新锁定」，清空全局票据后已展开的锁定子树不再渲染，再次解锁恢复展开；工具栏也可「重新锁定此视图」
 - SSE `/api/v1/events` 使用 Bearer：`item.*` / `items.*` 更新详情与媒体版本，成员变化刷新骨架与计数，`locks.changed` / `global_filter.changed` / `library.updated` / `task.progress` / `lan.access.changed` 就地应用；断线按退避重连并对齐访问信息、锁、隐藏集、分类与计数；前后台切换自动停/启订阅
 
 ## 未实现 / 后续里程碑
@@ -124,7 +124,7 @@ hawk-ios/hawk-ios/
 │   ├── APIClient.swift      信封解包、Bearer 鉴权、解锁票据头、SSE 会话、错误映射
 │   ├── Models.swift         REST DTO、查询状态、视图/锁/排序偏好模型
 │   ├── EventStream.swift    SSE 帧解析
-│   └── UnlockTicketStore.swift  解锁票据（按维度:名称）
+│   └── UnlockTicketStore.swift  解锁票据（全局单份）
 ├── Connection/
 │   ├── ConnectionProfile.swift
 │   ├── ConnectionStore.swift

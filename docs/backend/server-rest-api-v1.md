@@ -717,7 +717,7 @@ palette 项：`{ "color": "#344441", "percentage": 3.1 }`——color 为 # 前�
 
 仅允许本机环回端口的管理员用 JSON 提交本机文件绝对路径。首次复制时保留源文件的修改时间。局域网 Web 和 Peer 对该接口返回 `403 READ_ONLY`，请使用 `item/upload` 传输内容。
 
-`item/add` 和 `item/upload` 共用入库逻辑。目标路径非法或含隐藏目录时返回 `INVALID_PARAM`，命中 `ignore` 或扩展名白名单排除规则时返回 `UNSUPPORTED_FORMAT`。目标文件夹或已存在的内容被锁定时，需要相应解锁票据。
+`item/add` 和 `item/upload` 共用入库逻辑。目标路径非法或含隐藏目录时返回 `INVALID_PARAM`，命中 `ignore` 或扩展名白名单排除规则时返回 `UNSUPPORTED_FORMAT`。浏览器扩展提交的无原始文件名 Blob 无需解锁即可按内容哈希命名写入锁定目录；自定义文件名仍需解锁，避免利用返回路径探测锁内文件名。相同内容已经存在（含回收站独存）且当前不可见时返回 `403 LOCKED`，导入后与并发结果汇合还会再次检查，避免通过响应读取锁内元数据。
 
 #### 请求
 
@@ -1055,16 +1055,16 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 
 判定语义（OR 剔除）：条目命中任一未解锁的锁即不可见；同内容多路径时，存在任一「无锁或已解锁」位置即位置维度放行，分类/标签锁与位置无关（item 属性）。锁定文件夹移入回收站后保持锁定（条目随路径迁移）。**锁不是加密**：文件系统层面无保护，仅防止「通过 hawk 查看」；密码哈希（Argon2id）参与同步，拿到 `.hawk/` 的人可离线爆破（慢哈希缓解）。
 
-**解锁票据**：`lock/unlock` 校验密码后发放随机票据（daemon 内存态，重启失效），由各客户端独立持有——解锁状态不随分享的链接扩散。后续请求经 `X-Hawk-Unlock: <t1>,<t2>` 请求头附带；`<img>` 直链与 SSE 无法设头，改用查询参数 `?unlock=<t1>,<t2>`（仅用于解锁，不代替登录凭证）。**不要把带 unlock 参数的图片 URL 分享给他人**（等同分享该内容的解锁能力）。前端丢弃票据即「锁定回去」。
+**全局密码与解锁票据**：所有文件夹、分类和标签共用一套密码。首次设锁确定密码；新增锁的 `password` 必须是当前全局密码；修改任意已锁条目的密码时，`old_password` 为当前密码、`password` 为新的全局密码，成功后全部锁一起改密。旧库若存在不同密码，首次成功解锁会以该次使用的密码统一全部锁。`lock/unlock` 发放随机全局票据（daemon 内存态，重启失效），一张票据解锁全部锁，由各客户端独立持有——解锁状态不随分享的链接扩散。后续请求经 `X-Hawk-Unlock: <ticket>` 请求头附带；`<img>` 直链与 SSE 无法设头，改用查询参数 `?unlock=<ticket>`（仅用于解锁，不代替登录凭证）。**不要把带 unlock 参数的图片 URL 分享给他人**（等同分享全部锁定内容的解锁能力）。前端丢弃票据即全部「锁定回去」。设锁、改密和锁结构变化会作废旧票据。
 
-级联跟随与 global_filter 同款：文件夹移动/重命名（含移入回收站，恢复时回归）自动迁移，删除/清空回收站自动清除；分类/标签重命名跟随（目标已锁时合并，保留目标密码）、删除清除。变更广播 `locks.changed`（含外部同步写入的重载）。验证失败全局节流：连续 5 次失败冷却 60s（`429 THROTTLED`）。
+级联跟随与 global_filter 同款：文件夹移动/重命名（含移入回收站，恢复时回归）自动迁移，删除/清空回收站自动清除；分类/标签重命名跟随（目标已锁时合并，保留目标锁条目）、删除清除。变更广播 `locks.changed`（含外部同步写入的重载）。验证失败全局节流：连续 5 次失败冷却 60s（`429 THROTTLED`）。
 
 | 方法 | 端点 | 说明 |
 | ---- | ---- | ---- |
 | GET | `/api/v1/lock/list` | 全部锁（仅名称，不含密码哈希）：`{ "folders": [...], "categories": [...], "tags": [...] }` |
-| POST | `/api/v1/lock/set` | `{ "dimension": "folder" \| "category" \| "tag", "name", "password", "old_password"? }`；已锁条目改密必须带正确旧密码（否则 `403 OLD_PASSWORD_REQUIRED`）。admin 限定 |
+| POST | `/api/v1/lock/set` | `{ "dimension": "folder" \| "category" \| "tag", "name", "password", "old_password"? }`；新增锁需当前全局密码，已锁条目改密必须带正确 `old_password`（否则 `403 OLD_PASSWORD_REQUIRED`）。admin 限定 |
 | POST | `/api/v1/lock/remove` | `{ "dimension", "name", "password" }`，解除锁需密码。admin 限定 |
-| POST | `/api/v1/lock/unlock` | `{ "dimension", "name", "password" }` → `{ "unlock_token": "..." }`；任何有效 token（含局域网 AccessKey）可解锁；锁不存在 `404 LOCK_NOT_FOUND`、密码错误 `401` |
+| POST | `/api/v1/lock/unlock` | `{ "dimension", "name", "password" }` → `{ "unlock_token": "..." }`；任何有效 token（含局域网 AccessKey）可解锁；一张票据解锁全部锁。锁不存在 `404 LOCK_NOT_FOUND`、密码错误 `401` |
 
 ## trash
 
@@ -1106,11 +1106,11 @@ Server-Sent Events 订阅素材库变更，前端据此增量刷新界面。浏�
 | `folder.changed`  | `{ "reason": "external" }` | 目录结构可能变化,客户端应重拉 `folder/list`;reason 恒为 `external`,客户端必须忽略取值(结构为将来预留) |
 | `library.updated` | LibraryInfo 对象 | 库显示名变更（`PATCH library/info`）；负载为完整库信息，客户端就地替换 |
 | `global_filter.changed` | `{ "folders": [...], "categories": [...], "tags": [...] }` | 全局列表隐藏集变更（标记/取消、级联跟随、外部同步重载）；负载为完整快照，客户端就地替换并重查列表 |
-| `locks.changed` | `{ "folders": [...], "categories": [...], "tags": [...] }` | 锁集变更（设锁/解除/改密、级联跟随、外部同步重载）；负载为名称快照，客户端重拉锁标记并重查列表。锁覆盖内的素材不发 `item.*` 事件（保守过滤，已解锁客户端可能漏收，靠解锁后的重查兕底） |
+| `locks.changed` | `{ "folders": [...], "categories": [...], "tags": [...] }` | 锁集变更（设锁/解除/改密、级联跟随、外部同步重载）；负载为名称快照，客户端重拉锁标记并重查列表 |
 | `lan.access.changed` | `{ "changed": true }` | 局域网访问密钥创建/删除 |
 | `task.progress`   | `{ "task": "thumbnail", "pending": 236, "active": 4 }` | 后台任务积压变化(缩略图/调色板队列与索引管道;服务端 500ms 节流,积压倒零后补发一帧清零帧) |
 
-事件名与负载即持久契约；后端以常量集中定义（`internal/library/events.go`），客户端不许凭代码反推。
+`item.added`、`item.updated`、`item.restored` 和 `items.updated` 的完整 Item 负载按每条 SSE 连接携带的解锁票据过滤；批量更新只保留可见项，混合公开/锁内位置的 DTO 保守跳过，避免 `paths` 泄露锁内位置。仅含 id 的新增/删除结构信号不携带路径或元数据。事件名与负载即持久契约；后端以常量集中定义（`internal/library/events.go`），客户端不许凭代码反推。
 
 ### 负载契约
 

@@ -42,9 +42,7 @@ function onClick() {
 
 /** 锁定菜单段（admin）：未锁→设锁；已锁→锁定回去/改密/移除 */
 function lockMenuItems() {
-  const relock = unlocked.value
-    ? [{ label: '锁定回去', title: '仅重新隐藏本客户端（其他已解锁的客户端不受影响）', action: () => taxonomy.relock(props.kind, props.name) }]
-    : [];
+  const relock = unlocked.value ? [{ label: '锁定回去', title: '重新隐藏本客户端的全部锁定内容（其他客户端不受影响）', action: () => taxonomy.relock() }] : [];
   if (store.role !== 'admin') return relock;
   if (!locked.value) {
     return [

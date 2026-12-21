@@ -96,6 +96,7 @@ func (s *Server) handleItemUpload(w http.ResponseWriter, r *http.Request) {
 func (s *Server) importItem(w http.ResponseWriter, r *http.Request, opts importOptions, file io.ReadSeeker, hash, filename string, mtime time.Time) {
 	folder := strings.TrimSpace(opts.FolderPath)
 	name := strings.TrimSpace(opts.Name)
+	hasSourceName := name != "" || library.ExtOf(filename) != ""
 	ext := library.ExtOf(filename)
 	if ext == "" {
 		// Blob 没有可信文件名。只接受可识别的图像，并以哈希作为缺省名。
@@ -118,13 +119,20 @@ func (s *Server) importItem(w http.ResponseWriter, r *http.Request, opts importO
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "非法文件名")
 		return
 	}
+	// 锁内匿名导入只用于浏览器扩展的内容哈希命名，避免自定义文件名形成路径探测。
+	if hasSourceName && s.lockGuard(r).FolderViewLocked(folder) {
+		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
+		return
+	}
 	rel := library.NormalizeFilePath(folder, name, ext)
 	if !s.Lib.Config.IsFileIncluded(rel) {
 		writeError(w, http.StatusBadRequest, CodeUnsupportedFormat, "目标路径被 ignore 规则或扩展名白名单排除")
 		return
 	}
+	known := s.Lib.Index.Contains(hash)
 	existed := s.Lib.Index.HasLibraryLocation(hash)
-	if s.lockGuard(r).FolderViewLocked(folder) || (existed && !s.itemVisible(r, hash)) {
+	// 全新内容可匿名写入锁内；任意已有内容（含回收站独存）仍须可见，避免响应泄露元数据。
+	if known && !s.itemVisible(r, hash) {
 		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
 		return
 	}
@@ -140,6 +148,11 @@ func (s *Server) importItem(w http.ResponseWriter, r *http.Request, opts importO
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, CodeInternal, fmt.Sprintf("导入文件失败: %v", err))
+		return
+	}
+	// 与并发导入或扫描汇合时，在返回 DTO 前再次检查，不能靠导入前的快照放行。
+	if !result.Created && !s.itemVisible(r, hash) {
+		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
 		return
 	}
 	dto := result.DTO

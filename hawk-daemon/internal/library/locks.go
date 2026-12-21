@@ -176,22 +176,17 @@ type Locks struct {
 	folders    []lockEntry
 	categories []lockEntry
 	tags       []lockEntry
-	tickets    map[string]lockTicket
+	tickets    map[string]struct{}
 
 	throttleMu    sync.Mutex
 	failures      int
 	throttleUntil time.Time
 }
 
-type lockTicket struct {
-	Dim  LockDim
-	Name string
-}
-
 func NewLocks(paths *Paths) *Locks {
 	lock := &Locks{
 		file:    paths.LocksFile,
-		tickets: map[string]lockTicket{},
+		tickets: map[string]struct{}{},
 	}
 	lock.reloadFromDisk()
 	return lock
@@ -226,24 +221,21 @@ func (l *Locks) Contains(dim LockDim, name string) bool {
 func (l *Locks) Guard(tickets []string) LockGuard {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	unlocked := make(map[lockTicket]struct{}, len(tickets))
 	for _, ticket := range tickets {
-		if key, ok := l.tickets[ticket]; ok {
-			unlocked[key] = struct{}{}
+		if _, ok := l.tickets[ticket]; ok {
+			return LockGuard{}
 		}
 	}
 	guard := LockGuard{folders: map[string]struct{}{}, categories: map[string]struct{}{}, tags: map[string]struct{}{}}
-	fillGuard(guard.folders, l.folders, LockFolder, unlocked)
-	fillGuard(guard.categories, l.categories, LockCategory, unlocked)
-	fillGuard(guard.tags, l.tags, LockTag, unlocked)
+	fillGuard(guard.folders, l.folders)
+	fillGuard(guard.categories, l.categories)
+	fillGuard(guard.tags, l.tags)
 	return guard
 }
 
-func fillGuard(dest map[string]struct{}, entries []lockEntry, dim LockDim, unlocked map[lockTicket]struct{}) {
+func fillGuard(dest map[string]struct{}, entries []lockEntry) {
 	for _, entry := range entries {
-		if _, ok := unlocked[lockTicket{Dim: dim, Name: entry.Name}]; !ok {
-			dest[entry.Name] = struct{}{}
-		}
+		dest[entry.Name] = struct{}{}
 	}
 }
 
@@ -254,30 +246,7 @@ func (l *Locks) Unlock(dim LockDim, name, password string) (UnlockOutcome, strin
 		return UnlockThrottled, ""
 	}
 	l.mu.Lock()
-	var entry *lockEntry
-	switch dim {
-	case LockFolder:
-		for i := range l.folders {
-			if l.folders[i].Name == name {
-				entry = &l.folders[i]
-				break
-			}
-		}
-	case LockCategory:
-		for i := range l.categories {
-			if l.categories[i].Name == name {
-				entry = &l.categories[i]
-				break
-			}
-		}
-	case LockTag:
-		for i := range l.tags {
-			if l.tags[i].Name == name {
-				entry = &l.tags[i]
-				break
-			}
-		}
-	}
+	entry := l.entryLocked(dim, name)
 	if entry == nil {
 		l.mu.Unlock()
 		return UnlockNotFound, ""
@@ -291,8 +260,19 @@ func (l *Locks) Unlock(dim LockDim, name, password string) (UnlockOutcome, strin
 	l.clearFailures()
 	ticket := randomHex(32)
 	l.mu.Lock()
-	l.tickets[ticket] = lockTicket{Dim: dim, Name: name}
-	l.mu.Unlock()
+	defer l.mu.Unlock()
+	entry = l.entryLocked(dim, name)
+	if entry == nil {
+		return UnlockNotFound, ""
+	}
+	if entry.Password != phc {
+		return UnlockWrongPassword, ""
+	}
+	// 旧库可能留有不同密码：首次成功解锁时，以本次验证的密码统一全库。
+	if l.unifyPasswordLocked(phc) {
+		l.persistLocked()
+	}
+	l.tickets[ticket] = struct{}{}
 	return UnlockGranted, ticket
 }
 
@@ -310,17 +290,32 @@ func (l *Locks) Set(dim LockDim, name, password string, oldPassword *string) Man
 			break
 		}
 	}
+	passwordHash := ""
 	if index >= 0 {
 		if oldPassword == nil || !verifyPassword(entries[index].Password, *oldPassword) {
 			l.recordFailureLocked()
 			return ManageWrongOldPassword
 		}
 		l.clearFailuresLocked()
-		entries[index].Password = hashPassword(password)
+		passwordHash = hashPassword(password)
+		entries[index].Password = passwordHash
 	} else {
-		entries = append(entries, lockEntry{Name: name, Password: hashPassword(password)})
+		phc, exists := l.globalPasswordLocked()
+		if exists {
+			if !verifyPassword(phc, password) {
+				l.recordFailureLocked()
+				return ManageWrongOldPassword
+			}
+			l.clearFailuresLocked()
+		} else {
+			phc = hashPassword(password)
+		}
+		passwordHash = phc
+		entries = append(entries, lockEntry{Name: name, Password: phc})
 	}
 	l.setListLocked(dim, entries)
+	l.unifyPasswordLocked(passwordHash)
+	l.tickets = map[string]struct{}{}
 	l.persistLocked()
 	return ManageOK
 }
@@ -349,8 +344,49 @@ func (l *Locks) Remove(dim LockDim, name, password string) ManageOutcome {
 	l.clearFailuresLocked()
 	entries = append(entries[:index], entries[index+1:]...)
 	l.setListLocked(dim, entries)
+	l.tickets = map[string]struct{}{}
 	l.persistLocked()
 	return ManageOK
+}
+
+func (l *Locks) entryLocked(dim LockDim, name string) *lockEntry {
+	var entries []lockEntry
+	switch dim {
+	case LockFolder:
+		entries = l.folders
+	case LockCategory:
+		entries = l.categories
+	case LockTag:
+		entries = l.tags
+	}
+	for i := range entries {
+		if entries[i].Name == name {
+			return &entries[i]
+		}
+	}
+	return nil
+}
+
+func (l *Locks) globalPasswordLocked() (string, bool) {
+	for _, entries := range [][]lockEntry{l.folders, l.categories, l.tags} {
+		if len(entries) > 0 {
+			return entries[0].Password, true
+		}
+	}
+	return "", false
+}
+
+func (l *Locks) unifyPasswordLocked(phc string) bool {
+	changed := false
+	for _, entries := range [][]lockEntry{l.folders, l.categories, l.tags} {
+		for i := range entries {
+			if entries[i].Password != phc {
+				entries[i].Password = phc
+				changed = true
+			}
+		}
+	}
+	return changed
 }
 
 func (l *Locks) RenameFolderPrefix(oldDir, newDir string) bool {
@@ -374,6 +410,7 @@ func (l *Locks) RenameFolderPrefix(oldDir, newDir string) bool {
 		}
 	}
 	sortLockEntries(l.folders)
+	l.tickets = map[string]struct{}{}
 	l.persistLocked()
 	return true
 }
@@ -393,6 +430,7 @@ func (l *Locks) DeleteFolderPrefix(dir string) bool {
 	if len(l.folders) == before {
 		return false
 	}
+	l.tickets = map[string]struct{}{}
 	l.persistLocked()
 	return true
 }
@@ -420,6 +458,7 @@ func (l *Locks) RenameTaxonomy(dim LockDim, oldName, newName string) bool {
 		entries[index].Name = newName
 	}
 	l.setListLocked(dim, entries)
+	l.tickets = map[string]struct{}{}
 	l.persistLocked()
 	return true
 }
@@ -434,6 +473,7 @@ func (l *Locks) DeleteTaxonomy(dim LockDim, name string) bool {
 		return false
 	}
 	l.setListLocked(dim, entries)
+	l.tickets = map[string]struct{}{}
 	l.persistLocked()
 	return true
 }
@@ -441,14 +481,29 @@ func (l *Locks) DeleteTaxonomy(dim LockDim, name string) bool {
 func (l *Locks) Reload() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	oldFolders := lockNames(l.folders)
-	oldCategories := lockNames(l.categories)
-	oldTags := lockNames(l.tags)
+	oldFolders := append([]lockEntry{}, l.folders...)
+	oldCategories := append([]lockEntry{}, l.categories...)
+	oldTags := append([]lockEntry{}, l.tags...)
 	l.reloadFromDiskLocked()
-	changed := !equalStrings(oldFolders, lockNames(l.folders)) ||
-		!equalStrings(oldCategories, lockNames(l.categories)) ||
-		!equalStrings(oldTags, lockNames(l.tags))
+	changed := !equalLockEntries(oldFolders, l.folders) ||
+		!equalLockEntries(oldCategories, l.categories) ||
+		!equalLockEntries(oldTags, l.tags)
+	if changed {
+		l.tickets = map[string]struct{}{}
+	}
 	return changed
+}
+
+func equalLockEntries(a, b []lockEntry) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func (l *Locks) listLocked(dim LockDim) []lockEntry {
@@ -542,8 +597,6 @@ func namesOf(entries []lockEntry) []string {
 	}
 	return out
 }
-
-func lockNames(entries []lockEntry) []string { return namesOf(entries) }
 
 func hasEntry(entries []lockEntry, name string) bool { return indexOfEntry(entries, name) >= 0 }
 

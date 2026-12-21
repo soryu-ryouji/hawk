@@ -60,6 +60,7 @@ for (let dir = props.current; dir.includes('/'); dir = dir.slice(0, dir.lastInde
 }
 
 function toggle(path: string) {
+  if (!canExpand(path)) return;
   const next = new Set(expanded.value);
   if (next.has(path)) {
     next.delete(path);
@@ -69,13 +70,18 @@ function toggle(path: string) {
   expanded.value = next;
 }
 
+function canExpand(path: string): boolean {
+  return !taxonomy.isLocked('folder', path) || taxonomy.isUnlocked('folder', path);
+}
+
 /** 展开过滤后的可见行（平铺渲染，与 taxonomy.flatFolders 同款思路） */
 const rows = computed(() => {
   const out: { path: string; name: string; depth: number; hasChildren: boolean }[] = [];
   const walk = (children: FolderNode['children'], depth: number) => {
     for (const child of children) {
-      out.push({ path: child.path, name: child.name, depth, hasChildren: child.children.length > 0 });
-      if (expanded.value.has(child.path)) {
+      const expandable = canExpand(child.path);
+      out.push({ path: child.path, name: child.name, depth, hasChildren: expandable && child.children.length > 0 });
+      if (expandable && expanded.value.has(child.path)) {
         walk(child.children, depth + 1);
       }
     }

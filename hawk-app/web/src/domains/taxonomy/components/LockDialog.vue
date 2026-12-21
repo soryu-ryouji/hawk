@@ -13,6 +13,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>();
 
 const taxonomy = useTaxonomyStore();
+const hasLocks = computed(() => taxonomy.locks.folders.length + taxonomy.locks.categories.length + taxonomy.locks.tags.length > 0);
 
 const dimLabel = computed(() => (props.dimension === 'folder' ? '文件夹' : props.dimension === 'category' ? '分类' : '标签'));
 const displayName = computed(() => (props.dimension === 'folder' ? (props.name.split('/').pop() ?? props.name) : props.name));
@@ -80,14 +81,17 @@ async function submit() {
       <div class="dialog">
         <div class="title">{{ title }}</div>
         <div class="target">{{ dimLabel }}「{{ displayName }}」</div>
-        <div v-if="mode === 'set'" class="target">关闭窗口后需重新输入密码。密码锁只限制在 hawk 中查看，不加密原文件。</div>
-        <input v-if="mode === 'change'" v-model="oldPassword" class="text-input" type="password" placeholder="旧密码" autocomplete="off" />
+        <div v-if="mode === 'set'" class="target">
+          {{ hasLocks ? '所有锁定位置共用一套密码，请输入当前内容锁密码。' : '首次设锁将确定全局内容锁密码。' }}关闭窗口后需重新解锁；密码锁不加密原文件。
+        </div>
+        <div v-else-if="mode === 'change'" class="target">修改后，所有锁定的文件夹、分类和标签同步使用新密码。</div>
+        <input v-if="mode === 'change'" v-model="oldPassword" class="text-input" type="password" placeholder="当前全局密码" autocomplete="off" />
         <input
           v-model="password"
           v-focus
           class="text-input"
           type="password"
-          :placeholder="mode === 'remove' ? '密码' : mode === 'change' ? '新密码' : '设置密码（请牢记）'"
+          :placeholder="mode === 'remove' ? '内容锁密码' : mode === 'change' ? '新的全局密码' : hasLocks ? '当前内容锁密码' : '设置全局密码（请牢记）'"
           autocomplete="off"
           @keydown.enter="submit"
           @keydown.esc="emit('close')"

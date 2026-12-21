@@ -11,16 +11,16 @@ namespace Hawk.Win.Core;
 internal sealed class HawkApi : IDisposable
 {
     private readonly HttpClient http;
-    private readonly Dictionary<Dimension, string> tickets = [];
+    private string? unlockTicket;
     private int unlockVersion;
 
-    public bool HasUnlockTickets => tickets.Count > 0;
-    public bool Unlocked(Dimension entry) => tickets.ContainsKey(entry);
+    public bool HasUnlockTicket => unlockTicket != null;
+    // 所有锁共用一份全局票据：任一入口解锁后全部锁解锁，任一入口重新锁定都清空它。
+    public bool Unlocked(Dimension entry) => unlockTicket != null;
     public void Relock(Dimension? entry = null)
     {
         unlockVersion++;
-        if (entry == null) tickets.Clear();
-        else tickets.Remove(entry);
+        unlockTicket = null;
     }
 
     public async Task<bool> Unlock(Dimension entry, string password, CancellationToken token)
@@ -29,14 +29,14 @@ internal sealed class HawkApi : IDisposable
         var grant = await Post<Ticket>("lock/unlock", new { dimension = entry.DimensionName, entry.Name, password }, token);
         // 关窗或重新锁定时，已经提交但尚未返回的密码验证也作废。
         if (version != unlockVersion || token.IsCancellationRequested) return false;
-        tickets[entry] = grant.UnlockToken;
+        unlockTicket = grant.UnlockToken;
         return true;
     }
 
     private Task<HttpResponseMessage> SendRequest(HttpRequestMessage request, CancellationToken token,
         HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead)
     {
-        if (tickets.Count > 0) request.Headers.Add("X-Hawk-Unlock", string.Join(',', tickets.Values));
+        if (unlockTicket != null) request.Headers.Add("X-Hawk-Unlock", unlockTicket);
         return http.SendAsync(request, completion, token);
     }
     private static readonly JsonSerializerOptions Json = new()

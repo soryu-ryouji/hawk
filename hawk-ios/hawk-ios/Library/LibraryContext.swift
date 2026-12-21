@@ -48,11 +48,17 @@ final class LibraryContext {
     private var eventsTask: Task<Void, Never>?
     private var backgrounded = false
 
-    init(api: APIClient, profile: ConnectionProfile, info: AppInfo) {
+    init(
+        api: APIClient,
+        profile: ConnectionProfile,
+        info: AppInfo,
+        locks: LockSnapshot = .empty
+    ) {
         self.api = api
         self.profile = profile
         self.info = info
         self.tickets = api.tickets
+        self.locks = locks
     }
 
     var canWrite: Bool {
@@ -182,8 +188,7 @@ final class LibraryContext {
     }
 
     func isUnlocked(_ view: LibraryView) -> Bool {
-        guard let target = lockTarget(for: view) else { return false }
-        return tickets.contains(target)
+        lockTarget(for: view) != nil && tickets.hasTicket
     }
 
     func folderIsLocked(_ path: String) -> Bool {
@@ -191,16 +196,15 @@ final class LibraryContext {
     }
 
     func isUnlocked(folder path: String) -> Bool {
-        guard let target = LockCoverage.target(for: .folder(path), in: locks) else { return false }
-        return tickets.contains(target)
+        LockCoverage.folderIsLocked(path, in: locks) && tickets.hasTicket
     }
 
     func isUnlocked(category name: String) -> Bool {
-        tickets.contains(LockTarget(dimension: .category, name: name))
+        categoryIsLocked(name) && tickets.hasTicket
     }
 
     func isUnlocked(tag name: String) -> Bool {
-        tickets.contains(LockTarget(dimension: .tag, name: name))
+        tagIsLocked(name) && tickets.hasTicket
     }
 
     func categoryIsLocked(_ name: String) -> Bool {
@@ -217,13 +221,14 @@ final class LibraryContext {
             UnlockRequest(
                 dimension: target.dimension.rawValue, name: target.name, password: password)
         )
-        tickets.add(response.unlockToken, for: target)
+        tickets.replace(response.unlockToken)
         structureRevision += 1
         scheduleTaxonomyRefresh()
     }
 
-    func relock(_ target: LockTarget) {
-        tickets.drop(target)
+    /// 任一位置重新锁定都会清空全局票据，所有锁一起回到锁定状态。
+    func relock() {
+        tickets.clear()
         structureRevision += 1
         scheduleTaxonomyRefresh()
     }
@@ -413,6 +418,7 @@ final class LibraryContext {
             scheduleTaxonomyRefresh()
         case "locks.changed":
             if let snapshot = decode(LockSnapshot.self, from: event.data) {
+                tickets.clear()
                 locks = snapshot
                 structureRevision += 1
                 scheduleTaxonomyRefresh()

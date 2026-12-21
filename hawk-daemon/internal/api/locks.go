@@ -67,7 +67,7 @@ func (s *Server) handleLockSet(w http.ResponseWriter, r *http.Request) {
 		s.Lib.Bus.Publish(library.LocksChangedEvent, s.Lib.Locks.Snapshot())
 		writeSuccess(w)
 	case library.ManageWrongOldPassword:
-		writeError(w, http.StatusForbidden, CodeOldPasswordNeeded, "旧密码错误或缺失")
+		writeError(w, http.StatusForbidden, CodeOldPasswordNeeded, "内容锁密码错误或缺失")
 	case library.ManageThrottled:
 		writeError(w, http.StatusTooManyRequests, CodeThrottled, "尝试过于频繁，请稍后再试")
 	default:

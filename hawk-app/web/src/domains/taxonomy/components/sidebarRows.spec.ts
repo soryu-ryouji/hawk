@@ -43,9 +43,10 @@ vi.mock('@/shared/lib/platform', async (importOriginal) => {
 const { globalFilterSet } = mocks;
 
 import FolderTreeNode from './FolderTreeNode.vue';
+import FolderTreePicker from './FolderTreePicker.vue';
 import TaxonomyRow from './TaxonomyRow.vue';
 import { useContextMenu } from '@/shared/composables/useContextMenu';
-import { addUnlockTicket, clearUnlockTickets } from '@/shared/api/client';
+import { clearUnlockTicket, setUnlockTicket } from '@/shared/api/client';
 import { useLibraryStore } from '@/domains/library';
 import { useTaxonomyStore } from '@/domains/taxonomy';
 import type { FolderNode } from '@/shared/types';
@@ -88,7 +89,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  clearUnlockTickets();
+  clearUnlockTicket();
   cleanupDom();
 });
 
@@ -203,10 +204,10 @@ describe('FolderTreeNode', () => {
     const wrapper = mountNode(makeNode({ path: '私密/子目录' }));
     const labels = async () => (await openMenu(wrapper, '.node')).map((i) => i.label);
     expect(await labels()).toEqual(['解锁…', '修改锁密码…', '移除锁…']);
-    addUnlockTicket('folder', '私密', 'token');
+    setUnlockTicket('token');
     expect(await labels()).toContain('锁定回去');
     expect((await labels()).some((label) => label.includes('中打开'))).toBe(true);
-    clearUnlockTickets();
+    clearUnlockTicket();
     expect((await labels()).some((label) => label.includes('中打开'))).toBe(false);
   });
 
@@ -217,6 +218,22 @@ describe('FolderTreeNode', () => {
     expect(open).toBeTruthy();
     open!.action!();
     expect(mocks.openFolder).toHaveBeenCalledWith('素材堆');
+  });
+
+  it('未解锁的锁定文件夹不能展开，解锁后才能展开子目录', async () => {
+    const taxonomy = useTaxonomyStore();
+    taxonomy.locks.folders = ['私密'];
+    const child = makeNode({ path: '私密/子目录', name: '子目录', children: [] });
+    const wrapper = mountNode(makeNode({ path: '私密', name: '私密', children: [child] }));
+    expect(wrapper.find('.arrow').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('子目录');
+
+    setUnlockTicket('global');
+    await wrapper.vm.$nextTick();
+    expect(wrapper.text()).toContain('子目录');
+    clearUnlockTicket();
+    await wrapper.vm.$nextTick();
+    expect(wrapper.text()).not.toContain('子目录');
   });
 
   it('删除文件夹走应用内确认框：取消不删，确认后才调用 folderDelete', async () => {
@@ -236,5 +253,28 @@ describe('FolderTreeNode', () => {
     await nextTick();
     dialogButton('移入回收站').click();
     await vi.waitFor(() => expect(mocks.folderDelete).toHaveBeenCalledWith('素材堆'));
+  });
+});
+
+describe('FolderTreePicker', () => {
+  it('未解锁时不展开锁内子目录', async () => {
+    const taxonomy = useTaxonomyStore();
+    taxonomy.locks.folders = ['私密'];
+    taxonomy.folders = {
+      path: '',
+      name: '',
+      modification_time: 0,
+      count: 0,
+      children: [makeNode({ path: '私密', name: '私密', children: [makeNode({ path: '私密/子目录', name: '子目录' })] })],
+    };
+    const trigger = document.createElement('button');
+    document.body.append(trigger);
+    const wrapper = mount(FolderTreePicker, { props: { current: '', trigger }, attachTo: document.body });
+    await nextTick();
+    expect(document.body.textContent).toContain('私密');
+    expect(document.body.textContent).not.toContain('子目录');
+    expect(document.body.querySelector('.folder-picker .arrow')).toBeNull();
+    wrapper.unmount();
+    trigger.remove();
   });
 });

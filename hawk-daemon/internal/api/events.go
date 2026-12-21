@@ -1,8 +1,65 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
+
+	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/library"
 )
+
+func eventDTOVisible(guard library.LockGuard, dto library.ItemDTO) bool {
+	paths := dto.Paths
+	if len(paths) == 0 {
+		paths = []string{dto.Path}
+	}
+	if !guard.ItemVisible(paths, dto.Categories, dto.Tags) {
+		return false
+	}
+	// DTO 会携带全部位置；混合公开/锁内位置时保守跳过，不能只放行后把锁内路径一起广播。
+	for _, path := range paths {
+		if !guard.EntryVisible(path, nil, nil) {
+			return false
+		}
+	}
+	return true
+}
+
+// filterEvent 按当前 SSE 连接的票据过滤完整素材负载；仅 id 的结构信号不含锁内元数据。
+func (s *Server) filterEvent(r *http.Request, event library.Event) (library.Event, bool) {
+	guard := s.lockGuard(r)
+	switch event.Name {
+	case library.EventItemAdded, library.EventItemUpdated, library.EventItemRestored:
+		var dto library.ItemDTO
+		if json.Unmarshal(event.Data, &dto) != nil {
+			return event, false
+		}
+		return event, eventDTOVisible(guard, dto)
+	case library.EventItemsUpdated:
+		var payload struct {
+			Items []library.ItemDTO `json:"items"`
+		}
+		if json.Unmarshal(event.Data, &payload) != nil {
+			return event, false
+		}
+		visible := make([]library.ItemDTO, 0, len(payload.Items))
+		for _, dto := range payload.Items {
+			if eventDTOVisible(guard, dto) {
+				visible = append(visible, dto)
+			}
+		}
+		if len(visible) == 0 {
+			return event, false
+		}
+		payload.Items = visible
+		data, err := json.Marshal(payload)
+		if err != nil {
+			return event, false
+		}
+		event.Data = data
+		return event, true
+	}
+	return event, true
+}
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
@@ -35,6 +92,10 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 				if _, valid := s.resolveAccess(r); !valid {
 					return
 				}
+			}
+			event, visible := s.filterEvent(r, event)
+			if !visible {
+				continue
 			}
 			_, _ = w.Write([]byte("event: " + event.Name + "\n"))
 			_, _ = w.Write([]byte("data: "))

@@ -64,10 +64,7 @@ struct BrowseScreen: View {
                             unlocked: context.isUnlocked(category: category.name),
                             isActive: active == view,
                             onRelock: context.isUnlocked(category: category.name)
-                                ? {
-                                    context.relock(
-                                        LockTarget(dimension: .category, name: category.name))
-                                }
+                                ? { context.relock() }
                                 : nil
                         ) {
                             onSelect(view)
@@ -93,7 +90,7 @@ struct BrowseScreen: View {
                             unlocked: context.isUnlocked(tag: tag.name),
                             isActive: active == view,
                             onRelock: context.isUnlocked(tag: tag.name)
-                                ? { context.relock(LockTarget(dimension: .tag, name: tag.name)) }
+                                ? { context.relock() }
                                 : nil
                         ) {
                             onSelect(view)
@@ -234,11 +231,22 @@ private struct FolderRow: View {
 
     private var isExpanded: Bool { expanded.contains(node.path) }
 
+    private var isLocked: Bool { context.folderIsLocked(node.path) }
+
+    private var isUnlocked: Bool { context.isUnlocked(folder: node.path) }
+
+    private var canExpand: Bool { !node.children.isEmpty && (!isLocked || isUnlocked) }
+
+    private var disclosureLabel: String {
+        if isLocked && !isUnlocked {
+            return "文件夹已锁定"
+        }
+        return isExpanded ? "折叠子文件夹" : "展开子文件夹"
+    }
+
     private var relockAction: (() -> Void)? {
-        guard context.isUnlocked(folder: node.path),
-            let target = LockCoverage.target(for: .folder(node.path), in: context.locks)
-        else { return nil }
-        return { context.relock(target) }
+        guard context.isUnlocked(folder: node.path) else { return nil }
+        return { context.relock() }
     }
 
     var body: some View {
@@ -261,9 +269,9 @@ private struct FolderRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .opacity(node.children.isEmpty ? 0 : 1)
-                .disabled(node.children.isEmpty)
-                .accessibilityLabel(isExpanded ? "折叠子文件夹" : "展开子文件夹")
+                .opacity(canExpand ? 1 : 0)
+                .disabled(!canExpand)
+                .accessibilityLabel(disclosureLabel)
 
                 BrowseRow(
                     view: .folder(node.path),
@@ -280,7 +288,7 @@ private struct FolderRow: View {
             }
             .padding(.leading, CGFloat(depth) * 14)
 
-            if isExpanded {
+            if isExpanded && canExpand {
                 ForEach(node.children) { child in
                     FolderRow(
                         context: context,

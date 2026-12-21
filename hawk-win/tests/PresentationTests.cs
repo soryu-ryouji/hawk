@@ -428,24 +428,37 @@ public class PresentationTests
                 view.UnlockButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 return Assert.Single(view.Layers.Children.OfType<DialogHost>());
             }
+            string[] NavLabels() => view.Navigation.Items.Cast<LibraryView.NavRow>().Select(row => row.Label).ToArray();
             foreach (var action in new[] { CloseAction.Tray, CloseAction.Taskbar })
             {
                 prefs.CloseAction = action;
                 await WaitFor(() => view.UnlockButton.IsVisible);
-                foreach (var entry in locks.Skip(1)) Assert.True(await api.Unlock(entry, password, token));
+                await WaitFor(() => NavLabels().Contains("私密") && !NavLabels().Contains("内部"));
+                var lockedFolder = Assert.Single(view.Navigation.Items.Cast<LibraryView.NavRow>(), row => row.Label == "私密");
+                Assert.True(lockedFolder.Locked);
+                Assert.False(lockedFolder.HasChildren);
+                Assert.Equal(Visibility.Hidden, lockedFolder.ArrowVisible);
                 var dialog = Prompt();
                 Assert.Single(dialog.Extra.Children.OfType<PasswordBox>()).Password = password;
                 dialog.AcceptButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await WaitFor(() => view.GridView.Items.Length == 1);
+                // 只输入文件夹锁的密码也会解锁分类和标签锁，并恢复此前展开的文件夹子树。
+                await WaitFor(() => NavLabels().Contains("内部"));
+                var unlockedFolder = Assert.Single(view.Navigation.Items.Cast<LibraryView.NavRow>(), row => row.Label == "私密");
+                Assert.False(unlockedFolder.Locked);
+                Assert.True(unlockedFolder.HasChildren);
+                Assert.True(unlockedFolder.Expanded);
+                Assert.Equal(Visibility.Visible, unlockedFolder.ArrowVisible);
                 view.GridView.Select(0);
                 view.GridView.OpenPreview();
                 Assert.Single(view.LayoutRoot.Children.OfType<PreviewOverlay>());
                 window.Close();
-                Assert.False(api.HasUnlockTickets);
+                Assert.False(api.HasUnlockTicket);
                 Assert.Empty(view.LayoutRoot.Children.OfType<PreviewOverlay>());
                 Assert.Empty(view.GridView.Selection);
                 Assert.Empty(view.GridView.Items);
                 Assert.Null(view.Editor.Photo.Source);
+                await WaitFor(() => !NavLabels().Contains("内部"));
                 await Dispatcher.Yield(DispatcherPriority.Background);
                 window.RestoreWindow();
                 await WaitFor(() => view.UnlockButton.IsVisible);
@@ -455,7 +468,7 @@ public class PresentationTests
             var pending = api.Unlock(locks[0], password, token);
             window.Close();
             Assert.False(await pending);
-            Assert.False(api.HasUnlockTickets);
+            Assert.False(api.HasUnlockTicket);
             window.RestoreWindow();
             var prompt = Prompt();
             Assert.Single(prompt.Extra.Children.OfType<PasswordBox>()).Password = password;

@@ -154,11 +154,13 @@ public partial class LibraryView
         dialog.Extra.Children.Add(first);
         if (change)
         {
-            dialog.Extra.Children.Add(new TextBlock { Text = "新密码", Margin = new Thickness(0, 10, 0, 5) });
+            dialog.Extra.Children.Add(new TextBlock { Text = "新的全局密码（所有锁定位置同步修改）", Margin = new Thickness(0, 10, 0, 5) });
             dialog.Extra.Children.Add(second);
         }
-        if (action is "设置密码锁" or "解锁")
-            dialog.Extra.Children.Add(new TextBlock { Text = "关闭窗口后需要重新输入密码，收起到托盘也会重新锁定。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) });
+        if (action == "设置密码锁")
+            dialog.Extra.Children.Add(new TextBlock { Text = "所有锁定位置共用一套密码；已有其他锁时，请输入当前内容锁密码。关闭窗口或收起到托盘后会重新锁定。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) });
+        else if (action == "解锁")
+            dialog.Extra.Children.Add(new TextBlock { Text = "解锁一次即可查看全部锁定位置。关闭窗口或收起到托盘后会重新锁定。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) });
         dialog.AcceptButton.IsEnabled = false;
         foreach (var box in new[] { first, second })
         {
@@ -177,7 +179,7 @@ public partial class LibraryView
 
     internal bool PrepareForBackground()
     {
-        var unlocked = session.Api.HasUnlockTickets;
+        var unlocked = session.Api.HasUnlockTicket;
         if (unlocked && (!ConfirmDiscard() || modal?.CanClose?.Invoke() == false)) return false;
 
         // 没有票据也要作废在途解锁，且不能留下填好密码、只需点确定的弹窗。

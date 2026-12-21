@@ -4,7 +4,7 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import { api } from '@/shared/api/endpoints';
-import { addUnlockTicket, clearUnlockTickets, dropUnlockTicket, hasUnlockTicket, unlockGeneration } from '@/shared/api/client';
+import { clearUnlockTicket, hasUnlockTicket, setUnlockTicket, unlockGeneration } from '@/shared/api/client';
 import { debounce, errorText } from '@/shared/lib/storeUtil';
 import { registerTaxonomyHooks, useLibraryStore } from '@/domains/library';
 import type { CategoryInfo, FolderNode, GlobalFilter, Locks, TagInfo } from '@/shared/types';
@@ -100,10 +100,10 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     return coveringLock(kind, name) !== null;
   }
 
-  /** 本客户端是否已解锁该维度（票据持有即视为解锁；文件夹按覆盖锁条目判定） */
+  /** 本客户端是否已解锁该维度（全局票据解锁所有锁；无锁路径仍返回 false） */
   function isUnlocked(kind: 'folder' | 'category' | 'tag', name: string): boolean {
     const entry = coveringLock(kind, name);
-    return entry !== null && hasUnlockTicket(kind, entry);
+    return entry !== null && hasUnlockTicket();
   }
 
   /** 权限收紧时不能用保留旧卡片的后台刷新。同步清空内容、作废旧请求，并通知界面撤掉浮层。 */
@@ -115,10 +115,10 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   }
 
   function relockAll(): boolean {
-    const hadTickets = clearUnlockTickets();
+    const hadTicket = clearUnlockTicket();
     const hadDialog = !!lockDialog.value;
     lockDialog.value = null;
-    if (!hadTickets && !library.lockedView) return hadDialog;
+    if (!hadTicket && !library.lockedView) return hadDialog;
     resetVisibility();
     return true;
   }
@@ -126,7 +126,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   function onLocksUpdated(next: Locks) {
     locks.value = next;
     // 事件只带锁名称，不能区分改密与其他变更，和原生端一样重新验证。
-    clearUnlockTickets();
+    clearUnlockTicket();
     resetVisibility();
   }
 
@@ -145,7 +145,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
       const generation = unlockGeneration;
       const res = await api.lockUnlock(kind, name, password);
       if (generation !== unlockGeneration) return false;
-      addUnlockTicket(kind, name, res.unlock_token);
+      setUnlockTicket(res.unlock_token);
       library.setLockedView(null);
       void library.reloadSkeleton();
       refreshTaxonomySoon();
@@ -156,13 +156,9 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     }
   }
 
-  /** 锁定回去：仅丢弃本客户端票据（不影响其他已解锁的客户端） */
-  function relock(kind: 'folder' | 'category' | 'tag', name: string) {
-    const entry = coveringLock(kind, name);
-    if (entry) {
-      dropUnlockTicket(kind, entry);
-      resetVisibility();
-    }
+  /** 锁定回去：仅丢弃本客户端全局票据（不影响其他已解锁的客户端） */
+  function relock() {
+    if (clearUnlockTicket()) resetVisibility();
   }
 
   /** 设锁/改密（admin）：成功后刷新锁集（locks.changed 事件也会到达，幂等） */

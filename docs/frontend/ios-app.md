@@ -70,7 +70,7 @@ iPhone / iPad 原生客户端使用 SwiftUI 与 Swift 6。本文记录当前协�
 - JSON REST、缩略图、原图下载和 SSE 全部使用 `Authorization: Bearer <access_key>`。
 - AccessKey 不进入媒体或 SSE URL。
 - 401 不做全局自动重认证：凭证失效与解锁密码错误必须保留各自的服务端错误语义。
-- `X-Hawk-Unlock` 用于 JSON 请求；媒体与 SSE 只通过 `?unlock=` 传解锁票据。
+- 全库只持有一张全局解锁票据，任一锁解锁后所有文件夹、分类和标签一起解锁，重新锁定或收到 `locks.changed` 则清空整张票据。`X-Hawk-Unlock` 用于 JSON 请求；媒体与 SSE 只通过 `?unlock=` 传解锁票据。
 - 原生视频先以 Bearer 调 `item/playback` 获取短期、单素材播放 URL，再交给 AVPlayer。播放 URL 严格校验同源和 `/api/v1/item/file`，关闭预览时注销会话；AccessKey 不进入 URL，也不使用未公开的 AVURLAsset 请求头选项。
 
 ## 首屏与浏览状态
@@ -105,6 +105,7 @@ iPhone / iPad 原生客户端使用 SwiftUI 与 Swift 6。本文记录当前协�
 - 视频在现有预览容器中按 `resource_kind` 分流，使用 AVPlayerViewController 系统控制，打开当前视频即自动开始播放。仅当前页创建播放器，邻页只取海报；切页、关闭和退后台暂停并释放。卡片显示播放标记和时长，详情显示视频元数据。
 - 图片/视频导出通过 URLSession.download 直接落临时文件；视频用 Photos 视频 API 写相册，分享复用文件 URL，不整读 Data，系统无法识别时不会报告假成功。
 - 锁定页的密码输入在键盘与动态字体下可滚动，连接和设置入口去重，主要自定义控件保持至少 44pt 命中区域。
+- 未解锁的锁定文件夹不显示可用展开箭头，子树不渲染；全局解锁后恢复原展开状态。
 
 `ItemListRequest` 与 daemon 共用 snake_case 字段，包括 `categories_match`、尺寸区间和隐藏集排除字段。解码允许新增可选字段，但不保留已删除的 gate/login 等旧 DTO。
 

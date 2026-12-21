@@ -10,12 +10,13 @@ namespace Hawk.Win;
 public partial class LibraryView
 {
     internal record NavRow(string Label, Geometry Icon, View? Target, int? Count = null, int Depth = 0,
-        Scope? Section = null, bool Writable = false, string Marker = "", bool HasChildren = false, bool Expanded = false, Geometry? Toggle = null)
+        Scope? Section = null, bool Writable = false, string Marker = "", bool HasChildren = false, bool Expanded = false,
+        Geometry? Toggle = null, bool Locked = false)
     {
         public bool IsSection => Section != null;
         private bool IsFolder => Target?.Scope == Scope.Folder;
         public Visibility AddVisible => Writable ? Visibility.Visible : Visibility.Collapsed;
-        public Visibility ArrowVisible => IsFolder ? HasChildren ? Visibility.Visible : Visibility.Hidden : Visibility.Collapsed;
+        public Visibility ArrowVisible => IsFolder ? HasChildren && !Locked ? Visibility.Visible : Visibility.Hidden : Visibility.Collapsed;
         public string CreateLabel => "新建" + Label;
         public Thickness Indent => new(Math.Min(Depth, 6) * 12, 0, 0, 0);
         public string Hint => string.IsNullOrEmpty(Target?.Value) ? Label : Target.Value;
@@ -32,8 +33,11 @@ public partial class LibraryView
             Writable: scope == Scope.Folder ? session.CanImport : session.CanEdit));
         void AddFolder(Folder node, int depth)
         {
-            next.Add(new(node.Name, Icon("folder"), new View(Scope.Folder, node.Name, node.Path), node.Count, depth,
-                HasChildren: node.Children.Length > 0));
+            var target = new View(Scope.Folder, node.Name, node.Path);
+            var entry = catalog.Locks.Covering(target);
+            var locked = entry != null && !session.Api.Unlocked(entry);
+            next.Add(new(node.Name, Icon("folder"), target, node.Count, depth,
+                HasChildren: node.Children.Length > 0 && !locked, Locked: locked));
             foreach (var child in node.Children) AddFolder(child, depth + 1);
         }
         AddSection(Scope.Folder, "文件夹");
@@ -113,7 +117,7 @@ public partial class LibraryView
                 if (collapsed.Contains(target.Scope)) continue;
                 if (target.Scope == Scope.Folder)
                 {
-                    if (HasCollapsedAncestor(target.Value)) continue;
+                    if (HasCollapsedAncestor(target.Value) || HasLockedAncestor(target.Value)) continue;
                     var expanded = entry.HasChildren && !collapsedFolders.Contains(target.Value);
                     rows.Add(entry with
                     {
@@ -151,6 +155,7 @@ public partial class LibraryView
                 }
                 if (target.Scope == Scope.Folder)
                 {
+                    if (HasLockedAncestor(target.Value)) continue;
                     if (!matchedFolders.Contains(target.Value) && !ancestorFolders.Contains(target.Value)) continue;
                     rows.Add(entry with { HasChildren = false, Expanded = true, Toggle = null });
                 }
@@ -171,6 +176,10 @@ public partial class LibraryView
             if (collapsedFolders.Contains(path[..i])) return true;
         return false;
     }
+
+    private bool HasLockedAncestor(string path) =>
+        entries.Any(entry => entry.Locked && entry.Target is { Scope: Scope.Folder } target &&
+            path.StartsWith(target.Value + "/", StringComparison.Ordinal));
 
     private void Navigate(object sender, SelectionChangedEventArgs e)
     {

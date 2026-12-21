@@ -33,13 +33,13 @@ vi.mock('@/shared/lib/platform', async (importOriginal) => {
 import { useTaxonomyStore } from '@/domains/taxonomy';
 import { useLibraryStore } from '@/domains/library';
 import { registerTaxonomyHooks } from '@/domains/library';
-import { addUnlockTicket, clearUnlockTickets } from '@/shared/api/client';
+import { clearUnlockTicket, setUnlockTicket } from '@/shared/api/client';
 import { ApiError } from '@/shared/api/client';
 
 describe('taxonomy 锁判定', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
-    clearUnlockTickets(); // 票据是模块级 Map，跨用例隔离
+    clearUnlockTicket(); // 票据是模块级状态，跨用例隔离
   });
 
   it('coveringLock：文件夹取自身或最近锁定祖先；分类/标签精确匹配', () => {
@@ -62,21 +62,26 @@ describe('taxonomy 锁判定', () => {
     expect(taxonomy.coveringLock('tag', 'nsfw')).toBe('nsfw');
   });
 
-  it('isLocked / isUnlocked：票据持有即解锁，且按覆盖锁条目判定', () => {
+  it('isLocked / isUnlocked：全局票据解锁所有维度，无锁路径不算已解锁', () => {
     const taxonomy = useTaxonomyStore();
-    taxonomy.locks.folders = ['private'];
+    taxonomy.locks = { folders: ['private', 'other'], categories: ['secret'], tags: [] };
 
     // 覆盖但未解锁
     expect(taxonomy.isLocked('folder', 'private/photos')).toBe(true);
     expect(taxonomy.isUnlocked('folder', 'private/photos')).toBe(false);
 
-    // 解锁锁条目（而非子路径）：子孙随之解锁
-    addUnlockTicket('folder', 'private', 't1');
+    setUnlockTicket('t1');
     expect(taxonomy.isUnlocked('folder', 'private/photos')).toBe(true);
+    expect(taxonomy.isUnlocked('folder', 'other')).toBe(true);
+    expect(taxonomy.isUnlocked('category', 'secret')).toBe(true);
 
     // 未锁路径：isLocked false，isUnlocked false（无锁可解）
     expect(taxonomy.isLocked('folder', 'public')).toBe(false);
     expect(taxonomy.isUnlocked('folder', 'public')).toBe(false);
+
+    clearUnlockTicket();
+    expect(taxonomy.isUnlocked('folder', 'other')).toBe(false);
+    expect(taxonomy.isUnlocked('category', 'secret')).toBe(false);
   });
 
   it('进入锁定文件夹视图：查询 403 → lockedView 锁占位（不弹框、不导航回退），覆盖锁为祖先', async () => {

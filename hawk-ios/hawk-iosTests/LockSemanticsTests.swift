@@ -1,0 +1,106 @@
+import XCTest
+
+@testable import hawk_ios
+
+nonisolated final class UnlockTicketStoreTests: XCTestCase {
+    func testSingleGlobalTicketReplacesAndClears() {
+        let store = UnlockTicketStore()
+        XCTAssertNil(store.headerValue())
+        XCTAssertFalse(store.hasTicket)
+
+        store.replace("first-token")
+        XCTAssertEqual(store.headerValue(), "first-token")
+        XCTAssertTrue(store.hasTicket)
+
+        store.replace("second-token")
+        XCTAssertEqual(store.headerValue(), "second-token")
+
+        store.clear()
+        XCTAssertNil(store.headerValue())
+        XCTAssertFalse(store.hasTicket)
+    }
+
+    func testAPIClientAttachesTheSameGlobalTicketToMediaAndEvents() throws {
+        let store = UnlockTicketStore()
+        let api = APIClient(
+            baseURL: try XCTUnwrap(URL(string: "http://127.0.0.1:32123")),
+            credentials: SessionCredentials(token: "access-key"),
+            tickets: store)
+
+        store.replace("global-token")
+        let media = try XCTUnwrap(api.thumbnailURL(id: "item-1"))
+        let mediaQuery = URLComponents(url: media, resolvingAgainstBaseURL: false)?.queryItems
+        XCTAssertEqual(mediaQuery?.first(where: { $0.name == "unlock" })?.value, "global-token")
+        let event = try XCTUnwrap(api.eventRequest())
+        let eventQuery = URLComponents(url: event.url, resolvingAgainstBaseURL: false)?.queryItems
+        XCTAssertEqual(eventQuery?.first(where: { $0.name == "unlock" })?.value, "global-token")
+
+        store.clear()
+        let lockedMedia = try XCTUnwrap(api.thumbnailURL(id: "item-1"))
+        XCTAssertEqual(lockedMedia.query?.contains("unlock="), false)
+        XCTAssertEqual(api.eventRequest()?.url?.query, "unlock=")
+    }
+}
+
+nonisolated final class LibraryContextLockTests: XCTestCase {
+    @MainActor
+    private func makeContext() throws -> (LibraryContext, UnlockTicketStore) {
+        let tickets = UnlockTicketStore()
+        let baseURL = try XCTUnwrap(URL(string: "http://127.0.0.1:32123"))
+        let api = APIClient(
+            baseURL: baseURL,
+            credentials: SessionCredentials(token: "access-key"),
+            tickets: tickets)
+        let profile = ConnectionProfile(
+            kind: .lan, url: baseURL.absoluteString, accessKey: "access-key")
+        let info = AppInfo(
+            version: "1.0.0", platform: nil, execPath: nil, role: "admin", channel: "stable",
+            hasLibrary: true, lan: nil)
+        let context = LibraryContext(
+            api: api,
+            profile: profile,
+            info: info,
+            locks: LockSnapshot(
+                folders: ["private", "private/nested"], categories: ["secret"], tags: ["hidden"]))
+        return (context, tickets)
+    }
+
+    @MainActor
+    func testGlobalTicketUnlocksEveryLock() async throws {
+        let (context, tickets) = try makeContext()
+
+        XCTAssertTrue(context.isLocked(.folder("private/nested")))
+        XCTAssertFalse(context.isUnlocked(.folder("private/nested")))
+        XCTAssertFalse(context.isUnlocked(folder: "private/nested"))
+        XCTAssertFalse(context.isUnlocked(category: "secret"))
+        XCTAssertFalse(context.isUnlocked(tag: "hidden"))
+
+        tickets.replace("global-token")
+
+        XCTAssertTrue(context.isUnlocked(.folder("private")))
+        XCTAssertTrue(context.isUnlocked(.folder("private/nested")))
+        XCTAssertTrue(context.isUnlocked(folder: "private/nested"))
+        XCTAssertTrue(context.isUnlocked(.category("secret")))
+        XCTAssertTrue(context.isUnlocked(category: "secret"))
+        XCTAssertTrue(context.isUnlocked(.tag("hidden")))
+        XCTAssertTrue(context.isUnlocked(tag: "hidden"))
+        XCTAssertFalse(context.isUnlocked(.folder("public")))
+        XCTAssertFalse(context.isUnlocked(.category("other")))
+        XCTAssertFalse(context.isUnlocked(.tag("other")))
+        XCTAssertFalse(context.isUnlocked(.all))
+    }
+
+    @MainActor
+    func testRelockClearsTicketForEveryLock() async throws {
+        let (context, tickets) = try makeContext()
+        tickets.replace("global-token")
+
+        context.relock()
+
+        XCTAssertNil(tickets.headerValue())
+        XCTAssertFalse(context.isUnlocked(.folder("private")))
+        XCTAssertFalse(context.isUnlocked(folder: "private/nested"))
+        XCTAssertFalse(context.isUnlocked(category: "secret"))
+        XCTAssertFalse(context.isUnlocked(tag: "hidden"))
+    }
+}

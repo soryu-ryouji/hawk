@@ -486,7 +486,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 仅本机管理员可从本机绝对路径导入，保留源文件修改时间。重名同内容刷新时间，重名不同内容加序号另存。 */
+        /** 仅本机管理员可从本机绝对路径导入，保留源文件修改时间。带原始文件名的导入进入锁定目录仍需解锁；已存在且不可见的内容也需解锁。重名同内容刷新时间，重名不同内容加序号另存。 */
         post: operations["item_add"];
         delete?: never;
         options?: never;
@@ -785,7 +785,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 上传二进制文件及元数据。Web、远程桌面、iOS 分享扩展和插件使用此接口，重名与去重规则同 item/add。 */
+        /** 上传二进制文件及元数据。Web、远程桌面、iOS 分享扩展和插件使用此接口，重名与去重规则同 item/add。锁定目录只接受无原始文件名的全新 Blob，由内容哈希命名；已存在且不可见的内容（含回收站独存）仍需解锁。 */
         post: operations["item_upload"];
         delete?: never;
         options?: never;
@@ -956,7 +956,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 设置/修改锁（admin 限定；已锁条目改密需旧密码）。变更经 locks.changed 广播 */
+        /** 设置/修改锁（admin 限定；所有锁共用密码，新增锁需当前密码，改密需 old_password）。变更经 locks.changed 广播并作废旧票据 */
         post: operations["lock_set"];
         delete?: never;
         options?: never;
@@ -973,7 +973,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 解锁（任何有效 token，含局域网 AccessKey）：校验密码发放票据，票据由各客户端独立持有 */
+        /** 解锁（任何有效 token，含局域网 AccessKey）：校验全局密码发放票据，一张票据解锁全部文件夹、分类和标签 */
         post: operations["lock_unlock"];
         delete?: never;
         options?: never;
@@ -1622,8 +1622,8 @@ export interface components {
         Envelope_UnlockResponse: {
             data?: {
                 /**
-                 * @description 解锁票据：后续请求经 `X-Hawk-Unlock` 头或 `?unlock=` 查询参数附带（img/SSE 通道）；
-                 *     daemon 重启失效，前端丢弃即「锁定回去」。注意：不要把带 unlock 参数的图片 URL 分享给他人
+                 * @description 全局解锁票据：一张票据解锁全部文件夹、分类和标签。后续请求经 `X-Hawk-Unlock` 头或 `?unlock=` 查询参数附带（img/SSE 通道）；
+                 *     daemon 重启失效，前端丢弃即全部「锁定回去」。注意：不要把带 unlock 参数的图片 URL 分享给他人
                  */
                 unlock_token: string;
             };
@@ -2161,9 +2161,9 @@ export interface components {
             password: string;
         };
         LockSetRequest: components["schemas"]["LockTarget"] & {
-            /** @description 已上锁条目修改密码时必须提供旧密码；首次设置省略 */
+            /** @description 修改全局内容锁密码时必须提供当前密码；新增锁或首次设置省略 */
             old_password?: string | null;
-            /** @description 新密码（设置与修改共用） */
+            /** @description 首次设锁时确定全局密码；新增锁时填写当前全局密码；修改已锁条目时填写新的全局密码 */
             password: string;
         };
         /** @description 锁快照（API 响应/事件负载：仅名称，不含密码哈希） */
@@ -2345,8 +2345,8 @@ export interface components {
         };
         UnlockResponse: {
             /**
-             * @description 解锁票据：后续请求经 `X-Hawk-Unlock` 头或 `?unlock=` 查询参数附带（img/SSE 通道）；
-             *     daemon 重启失效，前端丢弃即「锁定回去」。注意：不要把带 unlock 参数的图片 URL 分享给他人
+             * @description 全局解锁票据：一张票据解锁全部文件夹、分类和标签。后续请求经 `X-Hawk-Unlock` 头或 `?unlock=` 查询参数附带（img/SSE 通道）；
+             *     daemon 重启失效，前端丢弃即全部「锁定回去」。注意：不要把带 unlock 参数的图片 URL 分享给他人
              */
             unlock_token: string;
         };
@@ -3298,7 +3298,7 @@ export interface operations {
                 id: string;
                 /** @description 可选：库内相对位置（缺省为主位置） */
                 path?: string;
-                /** @description 锁解锁票据；多个票据以逗号分隔，也可使用 X-Hawk-Unlock 请求头 */
+                /** @description 全局内容锁解锁票据，也可使用 X-Hawk-Unlock 请求头 */
                 unlock?: string;
                 /** @description item/playback 签发的短期票据；存在 Authorization 或 hawk_session Cookie 时不回退到此凭证 */
                 playback?: string;
@@ -3373,7 +3373,7 @@ export interface operations {
                 id: string;
                 /** @description 可选：库内相对位置（缺省为主位置） */
                 path?: string;
-                /** @description 锁解锁票据；多个票据以逗号分隔，也可使用 X-Hawk-Unlock 请求头 */
+                /** @description 全局内容锁解锁票据，也可使用 X-Hawk-Unlock 请求头 */
                 unlock?: string;
                 /** @description item/playback 签发的短期票据；存在 Authorization 或 hawk_session Cookie 时不回退到此凭证 */
                 playback?: string;
@@ -3975,7 +3975,7 @@ export interface operations {
                     "application/json": components["schemas"]["SuccessOnly"];
                 };
             };
-            /** @description 需要 admin 权限或旧密码错误（OLD_PASSWORD_REQUIRED） */
+            /** @description 需要 admin 权限或全局内容锁密码错误（OLD_PASSWORD_REQUIRED） */
             403: {
                 headers: {
                     [name: string]: unknown;

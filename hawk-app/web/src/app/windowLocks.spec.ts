@@ -8,7 +8,7 @@ import { useLibraryStore, itemKey } from '@/domains/library';
 import { useTaxonomyStore } from '@/domains/taxonomy';
 import { usePreviewStore } from '@/domains/preview';
 import { api } from '@/shared/api/endpoints';
-import { addUnlockTicket, ApiError, clearUnlockTickets, unlockHeaderValue, unlockQueryValue } from '@/shared/api/client';
+import { ApiError, clearUnlockTicket, setUnlockTicket, unlockHeaderValue, unlockQueryValue } from '@/shared/api/client';
 import { useContextMenu } from '@/shared/composables/useContextMenu';
 import { shell } from '@/shared/lib/platform';
 import type { Item } from '@/shared/types';
@@ -22,13 +22,13 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  clearUnlockTickets();
+  clearUnlockTicket();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
-it('关窗到托盘后清空所有维度票据、旧列表和预览，原视图重新要求密码', async () => {
+it('关窗到托盘后清空全局票据、旧列表和预览，原视图重新要求密码', async () => {
   const subscribe = vi.spyOn(shell, 'onCloseToTray');
   const wrapper = shallowMount(App);
   const close = subscribe.mock.calls[0][0];
@@ -45,9 +45,7 @@ it('关窗到托盘后清空所有维度票据、旧列表和预览，原视图�
   preview.openEditor(item);
   menu.open([{ label: '编辑图片' }], new MouseEvent('contextmenu'));
   taxonomy.locks = { folders: ['私密'], categories: ['参考'], tags: ['风景'] };
-  addUnlockTicket('folder', '私密', 'a');
-  addUnlockTicket('category', '参考', 'b');
-  addUnlockTicket('tag', '风景', 'c');
+  setUnlockTicket('global');
   const reload = vi.spyOn(api, 'itemSkeleton').mockRejectedValueOnce(new ApiError('LOCKED', '已锁定', 403));
 
   const closing = close();

@@ -156,3 +156,115 @@ func TestUploadCacheCleanup(t *testing.T) {
 		})
 	}
 }
+
+func TestUploadNewItemIntoLockedFolder(t *testing.T) {
+	server, lib, token := setupAPI(t)
+	httpServer := httptest.NewServer(server.Handler())
+	defer httpServer.Close()
+	if outcome := lib.Locks.Set(library.LockFolder, "private", "pw", nil); outcome != library.ManageOK {
+		t.Fatalf("set lock = %v", outcome)
+	}
+	fields := url.Values{"folder_path": {"private"}}
+	picture := makePNG(t, color.Black)
+	status, reply := sendFile(t, httpServer.URL, "upload", token, "blob", picture, fields)
+	if status != http.StatusOK {
+		t.Fatalf("locked folder rejected new upload = %d %v", status, reply)
+	}
+	status, reply = sendFile(t, httpServer.URL, "upload", token, "blob", picture, fields)
+	if status != http.StatusForbidden || reply["error"].(map[string]any)["code"] != CodeLocked {
+		t.Fatalf("duplicate locked item must not leak metadata = %d %v", status, reply)
+	}
+	status, reply = sendFile(t, httpServer.URL, "upload", token, "blob", makePNG(t, color.White), url.Values{
+		"folder_path": {"private"}, "name": {"custom"},
+	})
+	if status != http.StatusForbidden || reply["error"].(map[string]any)["code"] != CodeLocked {
+		t.Fatalf("custom name can probe locked paths = %d %v", status, reply)
+	}
+}
+
+func TestUploadTrashOnlyDuplicateIntoLockedFolder(t *testing.T) {
+	server, lib, token := setupAPI(t)
+	httpServer := httptest.NewServer(server.Handler())
+	defer httpServer.Close()
+	picture := makePNG(t, color.Black)
+	status, reply := sendFile(t, httpServer.URL, "upload", token, "blob", picture, url.Values{"tags": {"secret"}})
+	if status != http.StatusOK {
+		t.Fatalf("seed upload = %d %v", status, reply)
+	}
+	id := reply["data"].(map[string]any)["item"].(map[string]any)["id"].(string)
+	status, reply = request(t, httpServer.URL, http.MethodPost, "/api/v1/item/delete", token, map[string]any{"id": id})
+	if status != http.StatusOK || lib.Index.HasLibraryLocation(id) || !lib.Index.Contains(id) {
+		t.Fatalf("seed item must be trash-only = %d %v", status, reply)
+	}
+	if outcome := lib.Locks.Set(library.LockTag, "secret", "pw", nil); outcome != library.ManageOK {
+		t.Fatal(outcome)
+	}
+	if outcome := lib.Locks.Set(library.LockFolder, "private", "pw", nil); outcome != library.ManageOK {
+		t.Fatal(outcome)
+	}
+	status, reply = sendFile(t, httpServer.URL, "upload", token, "blob", picture, url.Values{"folder_path": {"private"}})
+	if status != http.StatusForbidden || reply["error"].(map[string]any)["code"] != CodeLocked {
+		t.Fatalf("trash-only locked metadata leaked = %d %v", status, reply)
+	}
+}
+
+func TestConcurrentDuplicateUploadIntoLockedFolder(t *testing.T) {
+	server, lib, token := setupAPI(t)
+	httpServer := httptest.NewServer(server.Handler())
+	defer httpServer.Close()
+	if outcome := lib.Locks.Set(library.LockFolder, "private", "pw", nil); outcome != library.ManageOK {
+		t.Fatal(outcome)
+	}
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("folder_path", "private"); err != nil {
+		t.Fatal(err)
+	}
+	part, err := writer.CreateFormFile("file", "blob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(makePNG(t, color.Black)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	type outcome struct {
+		status int
+		err    error
+	}
+	start := make(chan struct{})
+	results := make(chan outcome, 2)
+	for range 2 {
+		go func() {
+			<-start
+			req, err := http.NewRequest(http.MethodPost, httpServer.URL+"/api/v1/item/upload", bytes.NewReader(body.Bytes()))
+			if err != nil {
+				results <- outcome{err: err}
+				return
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", writer.FormDataContentType())
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				results <- outcome{err: err}
+				return
+			}
+			defer resp.Body.Close()
+			results <- outcome{status: resp.StatusCode}
+		}()
+	}
+	close(start)
+	counts := map[int]int{}
+	for range 2 {
+		result := <-results
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		counts[result.status]++
+	}
+	if counts[http.StatusOK] != 1 || counts[http.StatusForbidden] != 1 {
+		t.Fatalf("concurrent duplicate statuses = %v", counts)
+	}
+}

@@ -167,3 +167,65 @@ func TestLocksUnlockAndGuard(t *testing.T) {
 		t.Fatal("解锁后应可见")
 	}
 }
+
+func TestLocksSharePasswordAndUnlock(t *testing.T) {
+	lib := openTestLibrary(t)
+	if outcome := lib.Locks.Set(LockFolder, "private", "pw", nil); outcome != ManageOK {
+		t.Fatalf("set first lock = %v", outcome)
+	}
+	if outcome := lib.Locks.Set(LockCategory, "secret", "wrong", nil); outcome != ManageWrongOldPassword {
+		t.Fatalf("different global password accepted = %v", outcome)
+	}
+	if outcome := lib.Locks.Set(LockCategory, "secret", "pw", nil); outcome != ManageOK {
+		t.Fatalf("set category lock = %v", outcome)
+	}
+	if outcome := lib.Locks.Set(LockTag, "hidden", "pw", nil); outcome != ManageOK {
+		t.Fatalf("set tag lock = %v", outcome)
+	}
+	outcome, ticket := lib.Locks.Unlock(LockFolder, "private", "pw")
+	if outcome != UnlockGranted {
+		t.Fatalf("unlock = %v", outcome)
+	}
+	guard := lib.Locks.Guard([]string{ticket})
+	if !guard.EntryVisible("elsewhere/a.png", []string{"secret"}, []string{"hidden"}) {
+		t.Fatal("任一锁解锁后应放行全部维度")
+	}
+
+	oldPassword := "pw"
+	if outcome := lib.Locks.Set(LockFolder, "private", "new-pw", &oldPassword); outcome != ManageOK {
+		t.Fatalf("change global password = %v", outcome)
+	}
+	if lib.Locks.Guard([]string{ticket}).IsEmpty() {
+		t.Fatal("改密后旧票据应失效")
+	}
+	outcome, ticket = lib.Locks.Unlock(LockTag, "hidden", "new-pw")
+	if outcome != UnlockGranted || !lib.Locks.Guard([]string{ticket}).IsEmpty() {
+		t.Fatalf("新密码应能解锁全部维度: %v", outcome)
+	}
+}
+
+func TestLocksFirstUnlockUnifiesExistingPasswords(t *testing.T) {
+	lib := openTestLibrary(t)
+	if outcome := lib.Locks.Set(LockFolder, "first", "one", nil); outcome != ManageOK {
+		t.Fatal(outcome)
+	}
+	if outcome := lib.Locks.Set(LockFolder, "second", "one", nil); outcome != ManageOK {
+		t.Fatal(outcome)
+	}
+	lib.Locks.mu.Lock()
+	lib.Locks.folders[1].Password = hashPassword("two")
+	lib.Locks.persistLocked()
+	lib.Locks.mu.Unlock()
+
+	outcome, ticket := lib.Locks.Unlock(LockFolder, "second", "two")
+	if outcome != UnlockGranted || ticket == "" {
+		t.Fatalf("unlock old lock = %v", outcome)
+	}
+	lib.Locks.mu.RLock()
+	firstPassword := lib.Locks.folders[0].Password
+	secondPassword := lib.Locks.folders[1].Password
+	lib.Locks.mu.RUnlock()
+	if firstPassword != secondPassword {
+		t.Fatal("首次解锁后所有锁应共用密码哈希")
+	}
+}
