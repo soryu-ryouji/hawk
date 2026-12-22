@@ -1,17 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// 全屏预览（相册式）：横向翻页跟手、双击/双指缩放、放大后单指平移，未放大时下拉关闭；
-/// 顶部标题与底部玻璃工具条（保存/分享/信息）。
-///
-/// 为什么自绘轮播而不是 ScrollView 分页：iOS 26 起放在滚动内容里的 DragGesture 会取消 ScrollView 的 pan
-/// （rdar://FB10091372），而翻页与下拉关闭需要在同一个手势里按主轴锁定。
-/// 这里用三段式画面（上一张/当前/下一张）+ 单个 DragGesture 编排：
-///   - 未放大：水平拖动 = 轮播位移（首尾页橡皮筋抵抗），竖直拖动 = 下拉关闭
-///   - 放大：缩放与平移交给当前页的 UIScrollView（ZoomableImage），外层手势整体让出
-/// 手势轴在拖动开始时锁定一次（水平/竖直），之后不再改判，避免相册里常见的抖动。
+/// 同一拖动手势按主轴区分翻页和下拉关闭，避免与分页 ScrollView 的 pan 冲突。
+/// 图片放大后，平移手势交给 ZoomableImage。
 struct PreviewView: View {
-    /// 根层 overlay 的呈现协调器（关闭时清空 session）
     @Environment(PreviewCoordinator.self) private var coordinator
     let session: PreviewCoordinator.Session
     private var context: LibraryContext { session.context }
@@ -31,7 +23,6 @@ struct PreviewView: View {
     @State private var zoom = ZoomController()
     @State private var zoomed = false
 
-    // 手势过程态
     @State private var dragMode: DragMode = .idle
     @State private var pageDrag: CGFloat = 0
     @State private var dismissTranslation: CGFloat = 0
@@ -78,14 +69,12 @@ struct PreviewView: View {
     /// chrome 比 scrim 收得更快：开始下拉就淡出，避免文字压在半透明背景上
     private var chromeOpacity: Double { Double(present) * Double(max(0, 1 - dismissProgress * 2)) }
 
-    /// 内容随下拉收向缩略图：到关闭阈值时缩到 60%（按需求调大「往回收」的幅度）
     private var contentScale: CGFloat { 1 - 0.4 * dismissProgress }
 
     /// 相邻页之间的固定间距（只拉开页与页的步距，不改变图片尺寸，翻页时不会忽大忽小）
     private static let pageGap: CGFloat = 14
 
-    /// 缩小的同时逐渐带上卡片圆角，和缩略图形态衔接
-    private var contentCornerRadius: CGFloat { 14 * dismissProgress }
+    private var contentCornerRadius: CGFloat { HawkTheme.thumbnailRadius * dismissProgress }
 
     var body: some View {
         GeometryReader { proxy in
@@ -167,13 +156,6 @@ struct PreviewView: View {
         ) {
             await loadDetail(for: index)
         }
-        .task {
-            guard showsInfo else { return }
-            if detail == nil { await loadDetail(for: index) }
-            // 信息面板在预览出现后再推，避免和缩放转场同时发生
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            showsInfo = true
-        }
         .sheet(isPresented: $showsInfo) {
             ItemInfoSheet(
                 item: detail, fallback: currentItem, context: context, error: detailError
@@ -191,7 +173,8 @@ struct PreviewView: View {
             ShareSheet(url: $0.url)
         }
         .hawkToast(
-            $exporter.toast, bottomPadding: currentItem?.resourceKind == .video ? 180 : 104)
+            $exporter.toast, bottomPadding: currentItem?.resourceKind == .video ? 180 : 104
+        )
         .alert(
             "操作失败",
             isPresented: Binding(
@@ -233,11 +216,7 @@ struct PreviewView: View {
         return (scaleX, scaleY, CGSize(width: dx, height: dy))
     }
 
-    /// 关闭：hero 收向源格子 + 遮罩淡出。
-    /// 用无过冲的缓出（弹簧会在末尾回弹，落点对不上格子时会「顿一下再跳」），
-    /// 动画时长结束后再清空 session——缩略图恢复必须晚于最后一帧，否则会闪一下。
-    /// releaseSpeed：松手时的竖向预测位移（pt）。折算成弹簧初速度，
-    /// 让回场动画延续手指的速度，而不是从 0 起步（这是「丝滑」的关键）
+    /// 回场动画结束后再清空 session，避免缩略图闪烁。
     private func close(releaseSpeed: CGFloat = 0) {
         guard !isClosing, !pageAnimating else { return }
         isClosing = true
@@ -334,7 +313,8 @@ struct PreviewView: View {
             case .video:
                 if isCurrent {
                     ActiveVideoPreview(
-                        item: item, api: context.api, mediaRevision: context.mediaRevision(for: item),
+                        item: item, api: context.api,
+                        mediaRevision: context.mediaRevision(for: item),
                         isActive: scenePhase == .active && !isClosing, controller: videoPlayback)
                 } else {
                     VideoPosterPreview(
@@ -496,68 +476,46 @@ struct PreviewView: View {
         return sign * (1 - 1 / (distance / limit + 1)) * limit
     }
 
-    // MARK: - 顶部 / 底部
+    // MARK: - 工具栏
 
     private var topBar: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Button {
-                close()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
-            }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .disabled(pageAnimating || isClosing)
-            .accessibilityLabel("关闭预览")
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
+        HStack(spacing: 12) {
+            Button("关闭预览", systemImage: "xmark") { close() }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .controlSize(.large)
+                .disabled(pageAnimating || isClosing)
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if items.count > 1 {
+                Text("\(index + 1) / \(items.count)")
+                    .font(.footnote.monospacedDigit())
                     .lineLimit(1)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.72))
-                    .lineLimit(1)
+                    .layoutPriority(1)
             }
-            Spacer(minLength: 0)
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, HawkTheme.screenPadding)
-        .padding(.top, 8)
-        .padding(.bottom, 56)
-        .background(
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 24)
+        .background {
             LinearGradient(
-                colors: [.black.opacity(0.8), .black.opacity(0.55), .black.opacity(0)],
+                colors: [.black.opacity(0.75), .black.opacity(0.55), .clear],
                 startPoint: .top, endPoint: .bottom
             )
             .ignoresSafeArea(edges: .top)
-        )
-    }
-
-    private var subtitle: String {
-        var parts: [String] = []
-        if !items.isEmpty { parts.append("\(index + 1) / \(items.count)") }
-        if let item = currentItem {
-            parts.append(Format.dimensions(width: item.width, height: item.height))
-            if let duration = item.media?.durationMs.flatMap(Format.duration) {
-                parts.append(duration)
-            }
-            parts.append(Format.bytes(item.size))
+            .allowsHitTesting(false)
         }
-        if let annotation = detail?.annotation, !annotation.isEmpty {
-            parts.append(annotation.replacingOccurrences(of: "\n", with: " "))
-        }
-        return parts.joined(separator: " · ")
     }
 
     private var bottomBar: some View {
-        HStack(spacing: 26) {
+        HStack(spacing: 12) {
             toolButton(
-                title: "保存",
-                systemImage: exporter.busyItemID == currentItem?.id
-                    ? "arrow.down.circle" : "square.and.arrow.down",
+                title: "保存到相册", systemImage: "square.and.arrow.down",
                 busy: exporter.busyItemID == currentItem?.id
             ) {
                 guard let item = currentItem else { return }
@@ -565,7 +523,7 @@ struct PreviewView: View {
             }
             .disabled(
                 currentItem.map { $0.resourceKind != .image && $0.resourceKind != .video } ?? true)
-            toolButton(title: "分享", systemImage: "square.and.arrow.up") {
+            toolButton(title: "分享原文件", systemImage: "square.and.arrow.up") {
                 guard let item = currentItem else { return }
                 Task {
                     await exporter.share(
@@ -574,13 +532,13 @@ struct PreviewView: View {
                         api: context.api)
                 }
             }
-            toolButton(title: "信息", systemImage: "info.circle") {
+            toolButton(title: "素材信息", systemImage: "info.circle") {
                 showsInfo = true
             }
         }
-        .padding(.vertical, 10)
-        .padding(.horizontal, 22)
-        .glassEffect(.regular, in: Capsule())
+        .padding(.vertical, 4)
+        .padding(.horizontal, 10)
+        .glassEffect()
         .padding(.bottom, currentItem?.resourceKind == .video ? 92 : 18)
     }
 
@@ -588,15 +546,14 @@ struct PreviewView: View {
         title: String, systemImage: String, busy: Bool = false, action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            VStack(spacing: 4) {
+            Group {
                 if busy {
                     ProgressView().controlSize(.small).tint(.white)
                 } else {
-                    Image(systemName: systemImage).font(.system(size: 19, weight: .regular))
+                    Image(systemName: systemImage).font(.title3)
                 }
-                Text(title).font(.caption2)
             }
-            .frame(minWidth: 52, minHeight: 44)
+            .frame(minWidth: 48, minHeight: 44)
             .foregroundStyle(.white)
             .contentShape(Rectangle())
         }
@@ -639,231 +596,5 @@ struct PreviewView: View {
             return (url, context.mediaRevision(for: item))
         }
         ImageStore.shared.prefetchOriginals(requests, sessionToken: context.api.sessionToken)
-    }
-}
-
-// MARK: - 素材信息
-
-struct ItemInfoSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let item: Item?
-    let fallback: SkeletonItem?
-    let context: LibraryContext
-    let error: String?
-    let retry: () -> Void
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    if let fallback {
-                        NetworkImage(
-                            url: context.api.thumbnailURL(id: fallback.id),
-                            sessionToken: context.api.sessionToken,
-                            mediaRevision: context.mediaRevision(for: fallback),
-                            contentMode: .fit, showsErrorDetails: true
-                        )
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 200)
-                        .clipShape(RoundedRectangle(cornerRadius: HawkTheme.cardRadius))
-                    }
-                    if let item {
-                        header(item)
-                        if item.resourceKind == .video, let media = item.media {
-                            mediaSection(media)
-                        }
-                        if !item.tags.isEmpty {
-                            chipsSection(title: "标签", values: item.tags, tint: HawkTheme.accent)
-                        }
-                        if !item.categories.isEmpty {
-                            chipsSection(
-                                title: "分类", values: item.categories, tint: Color(hex: "#8a6bff"))
-                        }
-                        if !item.folders.isEmpty {
-                            chipsSection(
-                                title: "文件夹", values: item.folders.map(ItemKey.displayPath),
-                                tint: HawkTheme.fg1)
-                        }
-                        if !item.palette.isEmpty {
-                            paletteSection(item.palette)
-                        }
-                        if let annotation = item.annotation, !annotation.isEmpty {
-                            textSection(title: "备注", text: annotation)
-                        }
-                        if let urlString = item.url, let url = URL(string: urlString) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                SectionCaption(text: "来源")
-                                Link(urlString, destination: url)
-                                    .font(.footnote)
-                                    .lineLimit(2)
-                            }
-                        }
-                        if !item.paths.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
-                                SectionCaption(text: "位置")
-                                ForEach(item.paths, id: \.self) { path in
-                                    Text(ItemKey.displayPath(path))
-                                        .font(.caption.monospaced())
-                                        .foregroundStyle(HawkTheme.fg1)
-                                        .textSelection(.enabled)
-                                }
-                            }
-                        }
-                    } else if let fallback {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(ItemKey.displayName(item: fallback, detail: nil))
-                                .font(.headline)
-                            Text(
-                                "\(Format.dimensions(width: fallback.width, height: fallback.height)) · \(Format.bytes(fallback.size))"
-                            )
-                            .font(.footnote)
-                                .foregroundStyle(HawkTheme.fg1)
-                            if let duration = fallback.media?.durationMs.flatMap(Format.duration) {
-                                Text("视频时长 \(duration)")
-                                    .font(.footnote)
-                                    .foregroundStyle(HawkTheme.fg1)
-                            }
-                        }
-                        if let error {
-                            ErrorBanner(message: error, retry: retry)
-                        } else {
-                            HStack(spacing: 8) {
-                                ProgressView().controlSize(.small)
-                                Text("正在读取完整信息…")
-                                    .font(.caption)
-                                    .foregroundStyle(HawkTheme.fg1)
-                            }
-                        }
-                    }
-                }
-                .padding(HawkTheme.screenPadding)
-            }
-            .background(HawkTheme.bg0)
-            .navigationTitle("素材信息")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-    }
-
-    private func header(_ item: Item) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(item.displayName)
-                .font(.headline)
-                .foregroundStyle(HawkTheme.fg0)
-                .textSelection(.enabled)
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 88), alignment: .leading)],
-                alignment: .leading, spacing: 6
-            ) {
-                pill(item.resourceKind.displayName)
-                pill(Format.dimensions(width: item.width, height: item.height))
-                pill(Format.bytes(item.size))
-                if item.star > 0 {
-                    pill(String(repeating: "★", count: item.star), color: HawkTheme.star)
-                }
-            }
-            Text(Format.date(milliseconds: item.modificationTime))
-                .font(.caption)
-                .foregroundStyle(HawkTheme.fg1)
-        }
-    }
-
-    private func pill(_ text: String, color: Color = HawkTheme.fg1) -> some View {
-        Text(text)
-            .font(.caption)
-            .foregroundStyle(color)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(HawkTheme.bg2, in: Capsule())
-    }
-
-    private func mediaSection(_ media: MediaInfo) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            SectionCaption(text: "视频信息")
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 128), alignment: .leading)],
-                alignment: .leading, spacing: 6
-            ) {
-                pill("状态 \(media.status.displayName)")
-                if let duration = media.durationMs.flatMap(Format.duration) {
-                    pill("时长 \(duration)")
-                }
-                if let mimeType = media.mimeType, !mimeType.isEmpty {
-                    pill(mimeType)
-                }
-                if let videoCodec = media.videoCodec, !videoCodec.isEmpty {
-                    pill("视频 \(videoCodec)")
-                }
-                if let audioCodec = media.audioCodec, !audioCodec.isEmpty {
-                    pill("音频 \(audioCodec)")
-                }
-                if let hasAudio = media.hasAudio {
-                    pill(hasAudio ? "有音轨" : "无音轨")
-                }
-            }
-        }
-    }
-
-    private func textSection(title: String, text: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            SectionCaption(text: title)
-            Text(text)
-                .font(.subheadline)
-                .foregroundStyle(HawkTheme.fg0)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-        }
-    }
-
-    private func chipsSection(title: String, values: [String], tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            SectionCaption(text: title)
-            FlowChips(values: values, tint: tint)
-        }
-    }
-
-    private func paletteSection(_ palette: [PaletteColor]) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            SectionCaption(text: "调色板")
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 24), spacing: 8)], spacing: 8
-            ) {
-                ForEach(Array(palette.prefix(10).enumerated()), id: \.offset) { _, entry in
-                    Circle()
-                        .fill(Color(hex: entry.color))
-                        .frame(width: 24, height: 24)
-                        .overlay(Circle().stroke(.white.opacity(0.16), lineWidth: 1))
-                }
-            }
-        }
-    }
-}
-
-private struct FlowChips: View {
-    let values: [String]
-    let tint: Color
-
-    var body: some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 88), alignment: .leading)], alignment: .leading,
-            spacing: 6
-        ) {
-            ForEach(values, id: \.self) { value in
-                Text(value)
-                    .font(.caption)
-                    .foregroundStyle(tint)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(tint.opacity(0.12), in: Capsule())
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-            }
-        }
     }
 }

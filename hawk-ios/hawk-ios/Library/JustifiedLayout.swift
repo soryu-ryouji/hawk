@@ -1,7 +1,6 @@
 import CoreGraphics
 
-/// 齐行网格布局，算法与 hawk-app/web/src/domains/library/logic/layout.ts 一致：
-/// 贪心装行，非末行按容器宽反推行高并夹紧到目标高度的 0.5×–1.75×；末行保持目标高度。
+/// 齐行布局只计算缩略图，文件名高度由 SwiftUI 按当前字体决定。
 nonisolated enum GridLayout {
     struct Cell: Identifiable, Hashable, Sendable {
         let index: Int
@@ -17,16 +16,14 @@ nonisolated enum GridLayout {
         let cells: [Cell]
         let startIndex: Int
         let endIndex: Int
-        let height: CGFloat
 
         var indexRange: Range<Int> { startIndex..<endIndex }
     }
 
     static func rows(
-        _ items: [SkeletonItem], width: CGFloat, targetHeight: CGFloat, gap: CGFloat,
-        metaHeight: CGFloat
+        _ items: [SkeletonItem], width: CGFloat, targetHeight: CGFloat, gap: CGFloat
     ) -> [Row] {
-        guard width > 0, !items.isEmpty else { return [] }
+        guard width > 0, targetHeight > 0, !items.isEmpty else { return [] }
         var rows: [Row] = []
         var pending: [(index: Int, item: SkeletonItem, ratio: CGFloat)] = []
         var ratiosSum: CGFloat = 0
@@ -35,17 +32,13 @@ nonisolated enum GridLayout {
             guard !pending.isEmpty else { return }
             let totalGap = CGFloat(pending.count - 1) * gap
             let fitHeight = (width - totalGap) / ratiosSum
-            let ideal =
-                isLast
-                ? targetHeight
-                : min(max(fitHeight, targetHeight * 0.5), targetHeight * 1.75)
-            let height = max(1, min(ideal, fitHeight).rounded(.down))
+            let height = min(fitHeight, isLast ? targetHeight : targetHeight * 1.75)
             let cells = pending.map { entry in
                 Cell(
                     index: entry.index,
                     item: entry.item,
-                    width: max(1, (height * entry.ratio).rounded()),
-                    height: height
+                    width: max(1, height * entry.ratio),
+                    height: max(1, height)
                 )
             }
             rows.append(
@@ -53,8 +46,7 @@ nonisolated enum GridLayout {
                     id: pending[0].item.key,
                     cells: cells,
                     startIndex: pending[0].index,
-                    endIndex: pending[pending.count - 1].index + 1,
-                    height: height + metaHeight
+                    endIndex: pending[pending.count - 1].index + 1
                 )
             )
             pending.removeAll(keepingCapacity: true)
@@ -63,10 +55,16 @@ nonisolated enum GridLayout {
 
         for (index, item) in items.enumerated() {
             let ratio = CGFloat(item.aspectRatio)
-            if !pending.isEmpty,
-                (ratiosSum + ratio) * targetHeight + CGFloat(pending.count) * gap > width
-            {
-                flush(isLast: false)
+            let available = width - CGFloat(pending.count) * gap
+            let withNext = available / (ratiosSum + ratio)
+            if !pending.isEmpty, withNext < targetHeight {
+                // 比较换行前后的行高，避免两张横图只差几个点就各占一行。
+                let withoutNext = (available + gap) / ratiosSum
+                if withNext < targetHeight * 0.5
+                    || withoutNext - targetHeight <= targetHeight - withNext
+                {
+                    flush(isLast: false)
+                }
             }
             pending.append((index, item, ratio))
             ratiosSum += ratio

@@ -54,21 +54,6 @@ final class GridStore {
     var total: Int { displayItems.count }
     var currentSort: SortChoice? { SortChoice.current(query) }
     var hasActiveFilters: Bool { query.hasActiveFilters }
-    var viewTitle: String { view.title }
-
-    var emptyDescription: String? {
-        if hasActiveFilters {
-            return "没有符合筛选条件的素材"
-        }
-        if !query.keywords.isEmpty {
-            return "没有匹配「\(query.keywords.joined(separator: " "))」的素材"
-        }
-        switch view {
-        case .uncategorized: return "所有素材都已分类。"
-        case .untagged: return "所有素材都已有标签。"
-        default: return nil
-        }
-    }
 
     // MARK: - 启动与刷新
 
@@ -319,10 +304,6 @@ final class GridStore {
         }
         details[item.key] = detail
         return detail
-    }
-
-    func star(for item: SkeletonItem) -> Int {
-        detail(for: item)?.star ?? item.star
     }
 
     func item(at index: Int) -> SkeletonItem? {

@@ -9,7 +9,6 @@ nonisolated enum ShareTarget {
     struct Value: Codable, Sendable {
         var urls: [String]
         var accessKey: String
-        /// 展示名：连接名 · 素材库名
         var label: String
     }
 
@@ -18,9 +17,9 @@ nonisolated enum ShareTarget {
         guard !urls.isEmpty, !profile.accessKey.isEmpty else {
             return
         }
-        let label = [profile.displayName, libraryName]
-            .filter { !$0.isEmpty }
-            .joined(separator: " · ")
+        let label =
+            libraryName.isEmpty || libraryName == profile.displayName
+            ? profile.displayName : "\(profile.displayName) · \(libraryName)"
         let value = Value(
             urls: urls,
             accessKey: profile.accessKey,

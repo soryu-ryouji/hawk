@@ -38,7 +38,7 @@ iPhone / iPad 原生客户端（SwiftUI）。设计文档见 [../docs/frontend/i
 - 纯局域网直连：候选地址依次读取 `/api/v1/app/lan/connection-info`，校验 `protocol=3` 后用 AccessKey 直接访问 daemon HTTP API（默认端口 27375）
 - V3 配对载荷：`v=3`、可选 `target_library_id`、`access_key` 与 `lan_endpoints`；AccessKey 存 Keychain
 - 手动填写局域网地址（端口可省略，默认 27375）+ AccessKey；首个候选失败后自动尝试其余地址
-- 扫码、剪贴板导入与手动填写；载荷版本或必填字段不符时明确提示
+- 连接页优先显示已保存的素材库，左滑可编辑或删除。新连接可扫码、从剪贴板导入或手动填写地址与 AccessKey
 - 连接阶段可视化（读取连接信息 → 索引就绪）与取消；失败回连接列表并展示服务端错误
 
 ### 浏览
@@ -46,19 +46,20 @@ iPhone / iPad 原生客户端（SwiftUI）。设计文档见 [../docs/frontend/i
 - iPhone：底部 Tab（素材 / 浏览）：素材页是网格 + 搜索，浏览页是智能分组/文件夹树/分类/标签的推入式列表
 - iPad：`NavigationSplitView`；横屏常驻侧栏，竖屏收起（detail 工具栏的系统按钮可随时拉出）；单栏（Split View / 窄窗口）自动退化为 Tab，两种导航切换保留当前视图
 - 在线首屏不建索引：库信息 + 隐藏集 + 锁集到了就进主界面，`item/list` 首页与 `item/skeleton` 并发，分类/标签与计数后台补齐
-- 齐行网格 + `LazyVStack` 懒渲染；默认行高按实际宽度调整，长文件名单行截断；滚动位置按视图记忆（切走再回来仍在原处）
-- 全屏预览（相册式手势）：横向翻页跟手（首尾页橡皮筋）、图片双击/双指缩放、放大后单指平移（越界回弹）、未放大时下拉关闭；卡片到预览的缩放转场；保存到相册、系统分享、带海报与完整元数据的素材信息
-- 视频按 `resource_kind` 分流：仅当前页创建短期播放会话与 AVKit 系统播放器，邻页只读缩略图海报；切页、关闭和退后台立即暂停并释放会话；卡片显示播放/时长角标，详情显示时长、MIME、编码与音轨信息
+- 齐行网格按窗口宽度选择目标行高，换行时取更接近目标高度的排法，`LazyVStack` 按需渲染。缩略图下只显示单行文件名；点击预览，长按打开操作菜单。各视图独立记忆滚动位置
+- 全屏预览（相册式手势）：横向翻页跟手（首尾页橡皮筋）、图片双击/双指缩放、放大后单指平移（越界回弹）、未放大时下拉关闭；缩略图与预览之间缩放转场。顶部显示文件名和序号，底部三个图标依次为保存到相册、系统分享、素材信息。尺寸、文件大小、备注等在信息面板查看
+- 视频按 `resource_kind` 分流：仅当前页创建短期播放会话与 AVKit 系统播放器，邻页只读缩略图海报；切页、关闭和退后台立即暂停并释放会话；缩略图显示播放/时长角标，详情显示时长、MIME、编码与音轨信息
 - 原文件导出使用 `URLSession.download` 临时文件，不把媒体整读进内存；图片与视频分别走 Photos 对应 API，系统分享直接复用文件 URL
 - 图片请求按凭证隔离内存与磁盘缓存；404、网络及服务端错误自动重试并绕过旧缓存，401/403 直接展示原因；全屏原图与详情图支持手动重新加载
-- 相册分享到素材库（Share Extension）：照片 App → 分享 → hawk → 选分类/标签（均可多选、可不选）→ 按当前连接的地址与 AccessKey 直连 daemon 存入素材库；HEIC 自动转 PNG（无损，JPEG/PNG 原样不重编码），最多 20 张，串行上传带进度；同内容重复跳过，同名不同内容明确报错，凭证失效/网络不通都有提示
-- 搜索（名称/备注）、排序、筛选（评分、短边像素区间、调色板颜色）、下拉刷新；筛选选项使用可换行布局，连接、设置与锁定页适配动态字体、键盘和 44pt 点击区域
+- 相册分享到素材库（Share Extension）：照片 App → 分享 → hawk → 选分类/标签（支持搜索、多选，也可不选）→ 按当前连接的地址与 AccessKey 直连 daemon 存入素材库；HEIC 自动转 PNG（无损，JPEG/PNG 原样不重编码），最多 20 张，串行上传带进度；同内容重复跳过，同名不同内容明确报错，凭证失效/网络不通都有提示
+- 工具栏提供系统搜索（名称/备注）和筛选（评分、短边像素范围、颜色）。短边可手输或选预设值。点「应用」提交，点网格上方的条件可单独移除。排序和设置在「更多」菜单中，支持下拉刷新
+- 设置页可切换素材库、重新连接、调整缩略图大小或断开连接。点素材库名称查看地址、权限和扫描状态
 - 排序偏好按视图（文件夹/分类/标签 scope）存服务端 `.hawk/view.toml`，与桌面端同步；局域网 AccessKey 恒为可读写
 
 ### 锁与实时性
 
 - 锁集 `lock/list` 进 bootstrap；锁定视图展示解锁界面（密码 → 全局票据），票据以 `X-Hawk-Unlock` 头与媒体 URL 的 `?unlock=` 附带；所有 folder/category/tag 共用同一密码，任一位置解锁后票据解锁全部锁，重新锁定任一位置或收到 `locks.changed` 都清空票据；列表、详情、缩略图与原图在 daemon 使用同一请求级票据判定
-- 侧栏对锁定条目显示锁图标，未解锁的锁定文件夹不可展开，解锁后可展开；解锁后可长按「重新锁定」，清空全局票据后已展开的锁定子树不再渲染，再次解锁恢复展开；工具栏也可「重新锁定此视图」
+- 侧栏对锁定条目显示锁图标，未解锁的锁定文件夹不可展开，解锁后可展开；解锁后可长按「重新锁定」，清空全局票据后已展开的锁定子树不再渲染，再次解锁恢复展开；也可在「更多」菜单中选择「重新锁定」
 - SSE `/api/v1/events` 使用 Bearer：`item.*` / `items.*` 更新详情与媒体版本，成员变化刷新骨架与计数，`locks.changed` / `global_filter.changed` / `library.updated` / `task.progress` / `lan.access.changed` 就地应用；断线按退避重连并对齐访问信息、锁、隐藏集、分类与计数；前后台切换自动停/启订阅
 
 ## 未实现 / 后续里程碑
@@ -69,7 +70,7 @@ iPhone / iPad 原生客户端（SwiftUI）。设计文档见 [../docs/frontend/i
 - Foundation Models 自然语言查询、Vision 图像理解（M3）
 - 写回（标签/备注）（M4）
 
-协议回归测试已就位：`hawk-iosTests` 覆盖 V3 局域网配对、Bearer/URL 凭证边界、查询与视频 DTO、播放会话 URL、扫描间隔、连接信息和分享文件 staging。
+`hawk-iosTests` 覆盖齐行网格重排、锁定语义、V3 局域网配对、Bearer/URL 凭证边界、查询与视频 DTO、播放会话 URL、扫描间隔、连接信息和分享文件 staging。
 
 ## 开发与自检
 
@@ -82,7 +83,7 @@ xcrun swift-format lint --strict --recursive hawk-ios
 # 构建（不需要设备与签名）
 xcodebuild -scheme hawk-ios -destination 'generic/platform=iOS Simulator' build
 
-# 协议单测
+# 单元测试
 xcodebuild test -scheme hawk-ios -destination 'platform=iOS Simulator,name=iPhone 17'
 ```
 
@@ -118,7 +119,7 @@ hawk-ios/hawk-ios/
 ├── HawkApp.swift            App 入口
 ├── App/
 │   ├── AppModel.swift       启动状态机、连接编排、前后台切换
-│   ├── AppTheme.swift       深色主题、卡片/间距常量
+│   ├── AppTheme.swift       网格间距、筛选色板与颜色解析
 │   └── Haptics.swift        触感反馈
 ├── Networking/
 │   ├── APIClient.swift      信封解包、Bearer 鉴权、解锁票据头、SSE 会话、错误映射
@@ -146,14 +147,15 @@ hawk-ios/hawk-ios/
     ├── AdaptiveLibraryView.swift  iPhone Tab / iPad 分栏与横竖屏
     ├── BrowseScreen.swift   智能分组/文件夹树/分类/标签
     ├── GridScreen.swift     网格页：工具栏、筛选、锁定态、预览入口
-    ├── ItemGrid.swift       卡片、长按菜单、滚动位置、空态
-    ├── PreviewView.swift    全屏预览、玻璃工具条、素材信息
+    ├── ItemGrid.swift       缩略图、长按菜单、滚动位置、空态
+    ├── PreviewView.swift    全屏预览、工具栏与手势
+    ├── ItemInfoSheet.swift  素材信息、备注与视频参数
     ├── VideoPreview.swift   当前页 AVKit 播放、播放会话生命周期与邻页海报
     ├── ZoomableImage.swift  预览缩放层：UIScrollView 双击/双指缩放、越界回弹
     ├── LockScreen.swift     解锁界面
     ├── FilterSheet.swift / SettingsView.swift / ConnectView.swift / ProfileFormView.swift / QRScannerView.swift
-    └── Components.swift     共享组件（标记、提示条、筛选 chip、计数、锁图标）
+    └── Components.swift     连接与扫描状态、错误提示、操作反馈
 
 hawk-ios/hawk-ios-share/    Share Extension：局域网直连、分类/标签与 multipart 导入
-hawk-ios/hawk-iosTests/     V3 配对与网络契约回归测试
+hawk-ios/hawk-iosTests/     网格布局、锁定语义、V3 配对与网络契约回归测试
 ```

@@ -352,26 +352,13 @@ nonisolated enum LibraryView: Hashable, Sendable, Identifiable {
     var title: String {
         switch self {
         case .all: "全部素材"
-        case .root: "根目录素材"
-        case .uncategorized: "未分类素材"
-        case .untagged: "未标签素材"
+        case .root: "根目录"
+        case .uncategorized: "未分类"
+        case .untagged: "无标签"
         case .trash: "回收站"
         case .folder(let path): ItemKey.fileName(path: path)
         case .category(let name): name
         case .tag(let name): name
-        }
-    }
-
-    /// 视图来源（导航副标题用）：告诉用户「这是哪个维度下的内容」。
-    var kindLabel: String {
-        switch self {
-        case .all, .root: "素材库"
-        case .uncategorized: "智能分组"
-        case .untagged: "智能分组"
-        case .trash: "智能分组"
-        case .folder: "文件夹"
-        case .category: "分类"
-        case .tag: "标签"
         }
     }
 
@@ -480,9 +467,9 @@ nonisolated enum SizeFilter: Sendable, Equatable, Hashable {
     var label: String {
         switch self {
         case .side(let min, let max):
-            if let min, let max { return "短边 \(min)–\(max)p" }
-            if let min { return "短边 ≥ \(min)p" }
-            if let max { return "短边 ≤ \(max)p" }
+            if let min, let max { return "短边 \(min)–\(max) px" }
+            if let min { return "短边 ≥ \(min) px" }
+            if let max { return "短边 ≤ \(max) px" }
             return "尺寸"
         }
     }
@@ -578,7 +565,6 @@ nonisolated enum ItemKey {
         return String(file[file.index(after: dot)...]).lowercased()
     }
 
-    /// 网格卡片标题：优先完整详情（name + ext），否则从路径推。
     static func displayName(item: SkeletonItem, detail: Item?) -> String {
         if let detail { return detail.displayName }
         let base = baseName(path: item.path)

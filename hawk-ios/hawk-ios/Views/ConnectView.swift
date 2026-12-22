@@ -10,17 +10,24 @@ struct ConnectView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    hero
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 4))
+                if let error = app.lastError {
+                    ErrorBanner(message: error)
                 }
 
-                if let error = app.lastError {
-                    Section {
-                        ErrorBanner(message: error)
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets())
+                if !app.connections.profiles.isEmpty {
+                    Section("已保存") {
+                        ForEach(app.connections.profiles) { profile in
+                            profileRow(profile)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button("删除", systemImage: "trash", role: .destructive) {
+                                        app.deleteProfile(profile)
+                                    }
+                                    Button("编辑", systemImage: "pencil") {
+                                        formTarget = ProfileFormTarget(profile: profile)
+                                    }
+                                    .tint(.accentColor)
+                                }
+                        }
                     }
                 }
 
@@ -28,68 +35,28 @@ struct ConnectView: View {
                     Button {
                         showScanner = true
                     } label: {
-                        Label("扫描配对二维码", systemImage: "qrcode.viewfinder")
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                        Label("扫码连接", systemImage: "qrcode.viewfinder")
+                            .labelStyle(.titleAndIcon)
+                            .foregroundStyle(.white)
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+                    .buttonStyle(.glassProminent)
+                    .controlSize(.large)
+                    .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                 }
 
-                Section("其他连接方式") {
-                    Button {
-                        pastePairingCode()
-                    } label: {
-                        Label("从剪贴板导入配对信息", systemImage: "doc.on.clipboard")
-                    }
-
-                    Button {
+                Section {
+                    Button("从剪贴板导入", systemImage: "doc.on.clipboard", action: pastePairingCode)
+                    Button("手动连接", systemImage: "square.and.pencil") {
                         formTarget = ProfileFormTarget(profile: nil)
-                    } label: {
-                        Label("手动填写局域网地址", systemImage: "square.and.pencil")
-                    }
-                }
-
-                Section("已保存的连接") {
-                    if app.connections.profiles.isEmpty {
-                        Text("暂无连接")
-                            .font(.footnote)
-                            .foregroundStyle(HawkTheme.fg1)
-                    } else {
-                        ForEach(app.connections.profiles) { profile in
-                            ProfileRow(
-                                profile: profile,
-                                active: app.connections.activeID == profile.id
-                            ) {
-                                app.connect(profile)
-                            }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button(role: .destructive) {
-                                    app.deleteProfile(profile)
-                                } label: {
-                                    Label("删除", systemImage: "trash")
-                                }
-                                Button {
-                                    formTarget = ProfileFormTarget(profile: profile)
-                                } label: {
-                                    Label("编辑", systemImage: "pencil")
-                                }
-                                .tint(HawkTheme.accent)
-                            }
-                        }
                     }
                 }
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(HawkTheme.bg0)
-            .navigationTitle("连接")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("连接素材库")
             .sheet(item: $formTarget) { target in
-                ProfileFormView(existing: target.profile) { profile in
-                    app.saveAndConnect(profile)
-                }
+                ProfileFormView(existing: target.profile, onSave: app.saveAndConnect)
             }
             .sheet(isPresented: $showScanner) {
                 QRScannerSheet { code in
@@ -111,13 +78,33 @@ struct ConnectView: View {
         }
     }
 
-    private var hero: some View {
-        HStack(spacing: 14) {
-            HawkMark(size: 56)
-            Text("hawk")
-                .font(.title.weight(.bold))
-                .foregroundStyle(HawkTheme.fg0)
+    private func profileRow(_ profile: ConnectionProfile) -> some View {
+        Button {
+            app.connect(profile)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "externaldrive.connected.to.line.below")
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(profile.displayName).font(.body.weight(.medium))
+                    if profile.url != profile.displayName {
+                        Text(profile.url).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                .lineLimit(1)
+                .truncationMode(.middle)
+                Spacer(minLength: 0)
+                if app.connections.activeID == profile.id {
+                    Image(systemName: "clock")
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("上次使用")
+                }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
     }
 
     private func handleScannedCode(_ code: String) {
@@ -141,49 +128,4 @@ struct ConnectView: View {
 private struct ProfileFormTarget: Identifiable {
     let id = UUID()
     let profile: ConnectionProfile?
-}
-
-private struct ProfileRow: View {
-    let profile: ConnectionProfile
-    let active: Bool
-    let connect: () -> Void
-
-    var body: some View {
-        Button(action: connect) {
-            HStack(spacing: 12) {
-                Image(systemName: "wifi")
-                    .font(.body)
-                    .foregroundStyle(HawkTheme.accent)
-                    .frame(width: 34, height: 34)
-                    .background(HawkTheme.bg3, in: RoundedRectangle(cornerRadius: 9))
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(profile.displayName)
-                            .font(.body.weight(.medium))
-                            .foregroundStyle(HawkTheme.fg0)
-                            .lineLimit(1)
-                        if active {
-                            Text("上次使用")
-                                .font(.caption2)
-                                .foregroundStyle(HawkTheme.accent)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(HawkTheme.accent.opacity(0.14), in: Capsule())
-                        }
-                    }
-                    Text("\(profile.kind.title) · \(profile.url)")
-                        .font(.caption)
-                        .foregroundStyle(HawkTheme.fg1)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(HawkTheme.fg1)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
 }

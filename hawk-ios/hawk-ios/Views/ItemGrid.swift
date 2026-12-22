@@ -1,8 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// 网络图片：缩略图/原图都走 ImageStore 缓存与降采样。
-/// 新入库素材的缩略图由后台异步生成：首次 404 时短暂重试，避免网格留下永久占位。
 struct NetworkImage: View {
     let url: URL?
     var sessionToken: String = ""
@@ -24,198 +22,153 @@ struct NetworkImage: View {
     }
 
     var body: some View {
-        ZStack {
-            Rectangle()
-                .fill(HawkTheme.bg2)
-                .overlay {
-                    if let failure {
-                        VStack(spacing: 6) {
-                            Image(systemName: "photo")
-                                .font(.title3)
-                            if showsErrorDetails {
-                                Text("图片加载失败")
-                                    .font(.footnote.weight(.medium))
-                                Text(failure)
-                                    .font(.caption)
-                                    .multilineTextAlignment(.center)
-                                    .lineLimit(3)
-                                Button("重新加载") { retryID += 1 }
-                                    .font(.footnote.weight(.medium))
-                                    .frame(minWidth: 96, minHeight: 44)
-                            }
+        Rectangle()
+            .fill(contentMode == .fill ? Color(.secondarySystemBackground) : .clear)
+            .overlay {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: contentMode)
+                } else if let failure {
+                    VStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("图片加载失败")
+                        if showsErrorDetails {
+                            Text(failure)
+                                .font(.footnote)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(3)
+                            Button("重试") { retryID += 1 }
+                                .buttonStyle(.bordered)
+                                .controlSize(.large)
                         }
-                        .foregroundStyle(HawkTheme.fg1.opacity(0.65))
-                        .padding(8)
-                    } else if image == nil {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(HawkTheme.fg1.opacity(0.6))
                     }
+                    .padding(8)
+                } else if showsErrorDetails {
+                    ProgressView()
                 }
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: contentMode)
             }
-        }
-        .clipped()
-        .task(
-            id: LoadKey(
-                url: url?.absoluteString ?? "", sessionToken: sessionToken,
-                mediaRevision: mediaRevision, maxPixelSize: maxPixelSize, retryID: retryID)
-        ) {
-            image = nil
-            failure = nil
-            guard let url else {
-                failure = "图片地址无效"
-                return
+            .clipped()
+            .task(
+                id: LoadKey(
+                    url: url?.absoluteString ?? "", sessionToken: sessionToken,
+                    mediaRevision: mediaRevision, maxPixelSize: maxPixelSize, retryID: retryID)
+            ) {
+                image = nil
+                failure = nil
+                guard let url else {
+                    failure = "图片地址无效"
+                    return
+                }
+                do {
+                    let loaded = try await ImageStore.shared.loadWithRetry(
+                        for: url, maxPixelSize: maxPixelSize, sessionToken: sessionToken,
+                        mediaRevision: mediaRevision, ignoringCache: retryID > 0)
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeOut(duration: 0.15)) { image = loaded }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    failure =
+                        (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                }
             }
-            do {
-                let loaded = try await ImageStore.shared.loadWithRetry(
-                    for: url, maxPixelSize: maxPixelSize, sessionToken: sessionToken,
-                    mediaRevision: mediaRevision, ignoringCache: retryID > 0)
-                guard !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.15)) { image = loaded }
-            } catch is CancellationError {
-                return
-            } catch {
-                guard !Task.isCancelled else { return }
-                failure =
-                    (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            }
-        }
     }
 }
 
-/// 网格卡片：缩略图 + 名称 + 尺寸；长按出系统菜单，点击进预览。
-struct ItemCard: View {
+private struct ItemCard: View {
     @Environment(PreviewCoordinator.self) private var preview
     let cell: GridLayout.Cell
     let title: String
     let thumbnailURL: URL?
     let sessionToken: String
-    var mediaRevision: Int = 0
+    let mediaRevision: Int
     let starCount: Int
-    let metaHeight: CGFloat
-    /// 预览打开期间隐藏缩略图：回位落进空格子（相册行为），否则图片会叠在同一个缩略图上
-    var thumbHidden: Bool = false
-    var onOpen: (CGRect?) -> Void = { _ in }
-    var onSave: () -> Void = {}
-    var onShare: () -> Void = {}
-    var onInfo: () -> Void = {}
-    var onCopyName: () -> Void = {}
+    let onOpen: (CGRect?) -> Void
+    let onSave: () -> Void
+    let onShare: () -> Void
+    let onInfo: () -> Void
+    let onCopyName: () -> Void
 
     private var thumbnail: some View {
-        // 用透明度隐藏而不是把 NetworkImage 移出层级：否则回场时视图重建会重新走一遍
-        // 「占位 → 加载 → 显示」，落位瞬间会闪一下
         NetworkImage(
             url: thumbnailURL, sessionToken: sessionToken, mediaRevision: mediaRevision
         )
-        .opacity(thumbHidden ? 0 : 1)
         .frame(width: cell.width, height: cell.height)
         .overlay(alignment: .topTrailing) {
-            if !thumbHidden, starCount > 0 {
+            if starCount > 0 {
                 Label("\(starCount)", systemImage: "star.fill")
-                    .labelStyle(.titleAndIcon)
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(HawkTheme.star)
+                    .foregroundStyle(.yellow)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 3)
-                    .background(.black.opacity(0.45), in: Capsule())
-                    .padding(5)
-                    .accessibilityLabel("\(starCount) 星")
-            }
-        }
-        .overlay(alignment: .bottomLeading) {
-            if !thumbHidden, cell.item.resourceKind == .video {
-                Image(systemName: "play.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 28, height: 28)
-                    .background(.black.opacity(0.5), in: Circle())
-                    .padding(5)
-                    .accessibilityLabel("视频")
+                    .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 4))
+                    .padding(4)
             }
         }
         .overlay(alignment: .bottomTrailing) {
-            if !thumbHidden, let duration = cell.item.media?.durationMs.flatMap(Format.duration) {
-                Text(duration)
-                    .font(.caption2.monospacedDigit().weight(.medium))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 3)
-                    .background(.black.opacity(0.55), in: Capsule())
-                    .padding(5)
-                    .accessibilityLabel("时长 \(duration)")
+            if cell.item.resourceKind == .video {
+                HStack(spacing: 4) {
+                    Image(systemName: "play.fill").imageScale(.small)
+                    if let duration = cell.item.media?.durationMs.flatMap(Format.duration) {
+                        Text(duration).monospacedDigit()
+                    }
+                }
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 3)
+                .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 4))
+                .padding(4)
             }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: HawkTheme.thumbnailRadius))
+        // 保留已加载的图片，回场时只恢复可见性。转场矩形不包含文件名。
+        .opacity(preview.hidesSource && preview.activeKey == cell.item.key ? 0 : 1)
+        .onGeometryChange(for: CGRect.self) {
+            $0.frame(in: .global)
+        } action: { frame in
+            preview.reportCellFrame(frame, key: cell.item.key)
         }
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            Button {
-                // hero 的落点是缩略图区域（卡片上半部），不是含标题区的整卡
-                let card = proxy.frame(in: .global)
-                onOpen(CGRect(x: card.minX, y: card.minY, width: cell.width, height: cell.height))
-            } label: {
-                cardBody
-            }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(accessibilityTitle)
-            .accessibilityHint("打开预览")
-            .contextMenu {
-                Button("打开预览", systemImage: "arrow.up.left.and.arrow.down.right") {
-                    onOpen(nil)
-                }
-                Button("保存到相册", systemImage: "square.and.arrow.down", action: onSave)
-                Button("分享原文件", systemImage: "square.and.arrow.up", action: onShare)
-                Button("素材信息", systemImage: "info.circle", action: onInfo)
-                Divider()
-                Button("复制名称", systemImage: "doc.on.doc", action: onCopyName)
-            } preview: {
-                NetworkImage(
-                    url: thumbnailURL, sessionToken: sessionToken, mediaRevision: mediaRevision
-                )
-                .frame(width: min(cell.width * 1.6, 320), height: min(cell.height * 1.6, 320))
-            }
-        }
-        .frame(width: cell.width, height: cell.height + metaHeight)
-        .onGeometryChange(for: CGRect.self) {
-            $0.frame(in: .global)
-        } action: { frame in
-            preview.reportCellFrame(
-                CGRect(x: frame.minX, y: frame.minY, width: cell.width, height: cell.height),
-                key: cell.item.key)
-        }
-    }
-
-    private var cardBody: some View {
-        VStack(spacing: 0) {
-            thumbnail
-
-            VStack(alignment: .leading, spacing: 2) {
+        Button {
+            onOpen(preview.cellFrames[cell.item.key])
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                thumbnail
                 Text(title)
                     .font(.caption)
-                    .foregroundStyle(HawkTheme.fg0)
+                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text(Format.dimensions(width: cell.item.width, height: cell.item.height))
-                    .font(.caption2)
-                    .foregroundStyle(HawkTheme.fg1)
-                    .lineLimit(1)
+                    .padding(.horizontal, 2)
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .frame(width: cell.width, height: metaHeight, alignment: .topLeading)
-            .background(HawkTheme.bg2)
+            .frame(width: cell.width, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        .frame(width: cell.width, height: cell.height + metaHeight)
-        .background(HawkTheme.bg2)
-        .clipShape(RoundedRectangle(cornerRadius: HawkTheme.cardRadius, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: HawkTheme.cardRadius, style: .continuous))
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityTitle)
+        .accessibilityHint("打开预览")
+        .contextMenu {
+            Button("预览", systemImage: "eye") { onOpen(nil) }
+            Button("保存到相册", systemImage: "square.and.arrow.down", action: onSave)
+            Button("分享原文件", systemImage: "square.and.arrow.up", action: onShare)
+            Button("素材信息", systemImage: "info.circle", action: onInfo)
+            Divider()
+            Button("复制名称", systemImage: "doc.on.doc", action: onCopyName)
+        } preview: {
+            NetworkImage(
+                url: thumbnailURL, sessionToken: sessionToken, mediaRevision: mediaRevision,
+                contentMode: .fit
+            )
+            .frame(width: min(cell.width * 1.6, 320), height: min(cell.height * 1.6, 320))
+        }
     }
 
     private var accessibilityTitle: String {
@@ -226,7 +179,8 @@ struct ItemCard: View {
                 parts.append("时长 \(duration)")
             }
         }
-        parts.append("\(cell.item.width) × \(cell.item.height)")
+        if starCount > 0 { parts.append("\(starCount) 星") }
+        parts.append(Format.dimensions(width: cell.item.width, height: cell.item.height))
         return parts.joined(separator: "，")
     }
 }
@@ -236,60 +190,31 @@ struct ItemGridView: View {
     let context: LibraryContext
     let store: GridStore
     let targetHeight: CGFloat
-    /// 打开预览：带上格子当前的全屏矩形（hero 转场起点）
-    var onOpen: (Int, CGRect?) -> Void
-    var onInfo: (Int) -> Void
-    var onSave: (SkeletonItem) -> Void
-    var onShare: (SkeletonItem, String) -> Void
-    var onCopyName: (String) -> Void
+    let onOpen: (Int, CGRect?) -> Void
+    let onInfo: (Int) -> Void
+    let onSave: (SkeletonItem) -> Void
+    let onShare: (SkeletonItem, String) -> Void
+    let onCopyName: (String) -> Void
 
-    @ScaledMetric(relativeTo: .caption) private var metaHeight: CGFloat = 46
     @State private var rows: [GridLayout.Row] = []
 
     private struct LayoutKey: Hashable {
         let version: Int
-        let width: Int
-        let target: Int
-        let meta: Int
+        let width: CGFloat
+        let target: CGFloat
     }
 
     var body: some View {
         GeometryReader { proxy in
-            let contentWidth = max(1, proxy.size.width - HawkTheme.screenPadding * 2)
+            let width = max(1, proxy.size.width - HawkTheme.gridInset * 2)
             ScrollViewReader { scroller in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: HawkTheme.gridGap) {
+                    LazyVStack(alignment: .leading, spacing: 12) {
                         ForEach(rows) { row in
                             HStack(alignment: .top, spacing: HawkTheme.gridGap) {
                                 ForEach(row.cells) { cell in
-                                    let detail = store.detail(for: cell.item)
-                                    ItemCard(
-                                        cell: cell,
-                                        title: ItemKey.displayName(item: cell.item, detail: detail),
-                                        thumbnailURL: context.api.thumbnailURL(id: cell.item.id),
-                                        sessionToken: context.api.sessionToken,
-                                        mediaRevision: context.mediaRevision(for: cell.item),
-                                        starCount: store.star(for: cell.item),
-                                        metaHeight: metaHeight,
-                                        thumbHidden: preview.hidesSource
-                                            && preview.activeKey == cell.item.key,
-                                        onOpen: { frame in onOpen(cell.index, frame) },
-                                        onSave: { onSave(cell.item) },
-                                        onShare: {
-                                            onShare(
-                                                cell.item,
-                                                ItemKey.displayName(item: cell.item, detail: detail)
-                                            )
-                                        },
-                                        onInfo: { onInfo(cell.index) },
-                                        onCopyName: {
-                                            onCopyName(
-                                                ItemKey.displayName(item: cell.item, detail: detail)
-                                            )
-                                        }
-                                    )
+                                    card(for: cell)
                                 }
-                                Spacer(minLength: 0)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .task(id: store.skeletonVersion) {
@@ -298,10 +223,11 @@ struct ItemGridView: View {
                             .id(row.id)
                         }
                     }
-                    .padding(HawkTheme.screenPadding)
                     .scrollTargetLayout()
+                    .padding(HawkTheme.gridInset)
                 }
                 .scrollIndicators(.hidden)
+                .scrollDismissesKeyboard(.interactively)
                 .contentMargins(.bottom, 16, for: .scrollContent)
                 .scrollPosition(
                     id: Binding(
@@ -309,70 +235,66 @@ struct ItemGridView: View {
                         set: { store.updateScrollAnchor($0) }
                     ), anchor: .top
                 )
-                .refreshable {
-                    await context.refreshAll()
-                }
+                .refreshable { await context.refreshAll() }
                 .onChange(of: preview.scrollRequest) { _, key in
                     guard let key,
                         let row = rows.first(where: { $0.cells.contains { $0.item.key == key } })
                     else { return }
-                    // 滚到屏幕中间（预览遮罩还在，用户看不到滚动过程）
                     scroller.scrollTo(row.id, anchor: .center)
                     preview.clearScrollRequest()
                 }
                 .task(
-                    id: LayoutKey(
-                        version: store.layoutVersion, width: Int(contentWidth),
-                        target: Int(targetHeight), meta: Int(metaHeight))
+                    id: LayoutKey(version: store.layoutVersion, width: width, target: targetHeight)
                 ) {
-                    let items = store.displayItems
-                    let width = contentWidth
-                    let target = targetHeight
-                    let meta = metaHeight
                     rows = GridLayout.rows(
-                        items, width: width, targetHeight: target, gap: HawkTheme.gridGap,
-                        metaHeight: meta)
-                }
-                .overlay(alignment: .top) {
-                    if store.loading, !store.displayItems.isEmpty {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(HawkTheme.fg1)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(.ultraThinMaterial, in: Capsule())
-                            .padding(.top, 8)
-                    }
+                        store.displayItems, width: width, targetHeight: targetHeight,
+                        gap: HawkTheme.gridGap)
                 }
                 .overlay {
-                    if store.displayItems.isEmpty, !store.loading, !store.firstPageLoading,
-                        store.lockedTarget == nil
-                    {
-                        emptyState
+                    if store.displayItems.isEmpty, store.error == nil {
+                        if store.loading || store.firstPageLoading {
+                            ProgressView()
+                        } else {
+                            emptyState
+                        }
                     }
                 }
             }
         }
-        .background(HawkTheme.bg0)
     }
 
+    private func card(for cell: GridLayout.Cell) -> some View {
+        let detail = store.detail(for: cell.item)
+        let title = ItemKey.displayName(item: cell.item, detail: detail)
+        return ItemCard(
+            cell: cell, title: title,
+            thumbnailURL: context.api.thumbnailURL(id: cell.item.id),
+            sessionToken: context.api.sessionToken,
+            mediaRevision: context.mediaRevision(for: cell.item),
+            starCount: detail?.star ?? cell.item.star,
+            onOpen: { frame in onOpen(cell.index, frame) },
+            onSave: { onSave(cell.item) },
+            onShare: { onShare(cell.item, title) },
+            onInfo: { onInfo(cell.index) },
+            onCopyName: { onCopyName(title) }
+        )
+    }
+
+    @ViewBuilder
     private var emptyState: some View {
-        ContentUnavailableView {
-            Label(
-                store.view == .trash ? "回收站为空" : "没有素材",
-                systemImage: store.view == .trash ? "trash" : "photo.on.rectangle.angled")
-        } description: {
-            if let description = store.emptyDescription {
-                Text(description)
-            }
-        } actions: {
-            if store.hasActiveFilters || !store.query.keywords.isEmpty {
-                Button("清除筛选与搜索") {
-                    store.searchText = ""
+        if store.hasActiveFilters || !store.query.keywords.isEmpty {
+            ContentUnavailableView {
+                Label("没有匹配的素材", systemImage: "magnifyingglass")
+            } actions: {
+                Button("清除条件") {
                     store.clearFilters(keepingSearch: false)
                     store.submitSearch()
                 }
             }
+        } else if store.view == .trash {
+            ContentUnavailableView("回收站为空", systemImage: "trash")
+        } else {
+            ContentUnavailableView("没有素材", systemImage: "photo.on.rectangle")
         }
     }
 }

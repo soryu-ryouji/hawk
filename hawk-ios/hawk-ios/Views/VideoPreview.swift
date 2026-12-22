@@ -38,9 +38,11 @@ final class VideoPlaybackController {
             self.player = player
             player.play()
             isLoading = false
-            statusObservation = playerItem.observe(\.status, options: [.new]) { [weak self] item, _ in
+            statusObservation = playerItem.observe(\.status, options: [.new]) {
+                [weak self] item, _ in
                 guard item.status == .failed else { return }
-                let message = item.error?.localizedDescription
+                let message =
+                    item.error?.localizedDescription
                     ?? "此视频无法播放，可能是格式或编码不受支持"
                 Task { @MainActor [weak self] in
                     self?.reportFailure(message, requestID: requestID)
@@ -66,7 +68,7 @@ final class VideoPlaybackController {
         statusObservation?.invalidate()
         statusObservation = nil
         player?.pause()
-        player?.replaceCurrentItem(nil)
+        player?.replaceCurrentItem(with: nil)
         player = nil
         itemKey = nil
         isLoading = false

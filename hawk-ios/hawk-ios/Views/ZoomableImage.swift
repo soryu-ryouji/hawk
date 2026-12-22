@@ -108,29 +108,30 @@ final class ZoomableScrollView: UIScrollView, UIScrollViewDelegate {
         // 不再接收触摸，双指捏合也一起失效。单独停用 pan，单指拖动交给外层轮播/下拉关闭。
         panGestureRecognizer.isEnabled = false
 
-        imageView.backgroundColor = UIColor(HawkTheme.bg2)
+        imageView.backgroundColor = .secondarySystemBackground
         imageView.contentMode = .scaleAspectFit
         addSubview(imageView)
 
-        spinner.color = UIColor(HawkTheme.fg1)
+        spinner.color = .secondaryLabel
         spinner.hidesWhenStopped = true
         addSubview(spinner)
 
         failureIcon.image = UIImage(systemName: "photo")
-        failureIcon.tintColor = UIColor(HawkTheme.fg1).withAlphaComponent(0.5)
+        failureIcon.tintColor = .tertiaryLabel
         failureIcon.contentMode = .scaleAspectFit
         failureIcon.isHidden = true
         addSubview(failureIcon)
 
         failureLabel.font = .preferredFont(forTextStyle: .footnote)
-        failureLabel.textColor = UIColor(HawkTheme.fg1)
+        failureLabel.textColor = .secondaryLabel
+        failureLabel.adjustsFontForContentSizeCategory = true
         failureLabel.textAlignment = .center
         failureLabel.numberOfLines = 0
         failureLabel.isHidden = true
         addSubview(failureLabel)
 
         retryButton.setTitle("重新加载", for: .normal)
-        retryButton.setTitleColor(UIColor(HawkTheme.accent), for: .normal)
+        retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
         retryButton.titleLabel?.font = .preferredFont(forTextStyle: .body)
         retryButton.addTarget(self, action: #selector(handleRetry), for: .touchUpInside)
         retryButton.isHidden = true

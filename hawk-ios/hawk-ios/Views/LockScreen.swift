@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// 锁定视图的内容区占位：输入密码原地解锁，成功后重查当前视图。
-/// 非模态——侧栏与工具栏照常可用，点别处即可离开（与桌面端一致）。
 struct LockScreen: View {
     let context: LibraryContext
     let target: LockTarget
+    let view: LibraryView
     var onUnlocked: () -> Void
 
     @State private var password = ""
@@ -15,34 +14,28 @@ struct LockScreen: View {
     var body: some View {
         GeometryReader { proxy in
             ScrollView {
-                VStack(spacing: 14) {
+                VStack(spacing: 16) {
                     Image(systemName: "lock.fill")
-                        .font(.system(size: 42, weight: .regular))
-                        .foregroundStyle(HawkTheme.fg1)
-                        .padding(.bottom, 2)
+                        .font(.largeTitle)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text(
+                        target == view.lockTarget
+                            ? "\(target.dimension.title)已锁定" : "“\(target.displayName)”已锁定"
+                    )
+                    .font(.title3.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
 
-                    VStack(spacing: 6) {
-                        Text("此\(target.dimension.title)已锁定")
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(HawkTheme.fg0)
-                        Text(target.displayName)
-                            .font(.subheadline)
-                            .foregroundStyle(HawkTheme.fg1)
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    VStack(spacing: 10) {
+                    VStack(spacing: 12) {
                         SecureField("密码", text: $password)
                             .textFieldStyle(.plain)
-                            .foregroundStyle(HawkTheme.fg0)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 11)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(HawkTheme.bg2, in: RoundedRectangle(cornerRadius: 10))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10)
-                                    .stroke(HawkTheme.border, lineWidth: 1)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .frame(minHeight: 48)
+                            .background(
+                                Color(.secondarySystemBackground),
+                                in: RoundedRectangle(cornerRadius: 14)
                             )
                             .submitLabel(.go)
                             .focused($focused)
@@ -51,7 +44,7 @@ struct LockScreen: View {
                         if let error {
                             Text(error)
                                 .font(.footnote)
-                                .foregroundStyle(HawkTheme.danger)
+                                .foregroundStyle(.red)
                                 .multilineTextAlignment(.center)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .transition(.opacity)
@@ -67,9 +60,11 @@ struct LockScreen: View {
                                     Text("解锁")
                                 }
                             }
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .accessibilityLabel("解锁")
+                        .buttonStyle(.glassProminent)
+                        .controlSize(.large)
                         .disabled(password.isEmpty || busy)
                     }
                     .frame(maxWidth: .infinity)

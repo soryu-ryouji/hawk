@@ -8,7 +8,6 @@ import SwiftUI
             RootView()
                 .environment(app)
                 .preferredColorScheme(.dark)
-                .tint(HawkTheme.accent)
         }
     }
 }

@@ -31,8 +31,8 @@ nonisolated final class UnlockTicketStoreTests: XCTestCase {
         let media = try XCTUnwrap(api.thumbnailURL(id: "item-1"))
         let mediaQuery = URLComponents(url: media, resolvingAgainstBaseURL: false)?.queryItems
         XCTAssertEqual(mediaQuery?.first(where: { $0.name == "unlock" })?.value, "global-token")
-        let event = try XCTUnwrap(api.eventRequest())
-        let eventQuery = URLComponents(url: event.url, resolvingAgainstBaseURL: false)?.queryItems
+        let eventURL = try XCTUnwrap(api.eventRequest()?.url)
+        let eventQuery = URLComponents(url: eventURL, resolvingAgainstBaseURL: false)?.queryItems
         XCTAssertEqual(eventQuery?.first(where: { $0.name == "unlock" })?.value, "global-token")
 
         store.clear()

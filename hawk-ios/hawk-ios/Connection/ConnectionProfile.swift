@@ -3,12 +3,6 @@ import Foundation
 nonisolated enum ConnectionKind: String, Codable, Sendable {
     case lan
 
-    var title: String {
-        switch self {
-        case .lan: "局域网"
-        }
-    }
-
     var defaultScheme: String {
         switch self {
         case .lan: "http"

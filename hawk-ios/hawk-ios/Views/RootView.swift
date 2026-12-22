@@ -8,7 +8,7 @@ struct RootView: View {
     var body: some View {
         ZStack {
             content
-            // 预览在根层：网格、导航栏、Tab 栏都留在下面，下拉时遮罩淡出即可露出（相册行为）
+                .accessibilityHidden(preview.session != nil)
             if let session = preview.session {
                 PreviewView(session: session)
                     .environment(preview)
@@ -30,7 +30,7 @@ struct RootView: View {
         Group {
             switch app.phase {
             case .launching:
-                LaunchScreen()
+                ProgressView()
             case .connect:
                 ConnectView()
             case .connecting:
@@ -46,42 +46,17 @@ struct RootView: View {
     }
 }
 
-private struct LaunchScreen: View {
-    var body: some View {
-        VStack(spacing: 18) {
-            HawkMark(size: 88)
-            Text("hawk")
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(HawkTheme.fg0)
-            ProgressView()
-                .tint(HawkTheme.fg1)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .hawkScreenBackground()
-    }
-}
-
 private struct ConnectingScreen: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        VStack(spacing: 22) {
-            HawkMark(size: 76)
-            Text(app.connectStatus ?? "正在连接…")
-                .font(.headline)
-                .foregroundStyle(HawkTheme.fg0)
+        VStack(spacing: 20) {
+            ProgressView(app.connectStatus ?? "正在连接…")
                 .multilineTextAlignment(.center)
-            ProgressView()
-                .tint(HawkTheme.accent)
-            Button("取消") {
-                app.disconnect()
-            }
-            .font(.subheadline)
-            .foregroundStyle(HawkTheme.fg1)
-            .padding(.top, 4)
+            Button("取消", action: app.disconnect)
+                .buttonStyle(.bordered)
+                .controlSize(.large)
         }
-        .padding(28)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .hawkScreenBackground()
+        .padding()
     }
 }

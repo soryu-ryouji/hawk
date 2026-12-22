@@ -24,35 +24,38 @@ struct ProfileFormView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("局域网地址") {
-                    TextField("192.168.1.5（端口可省略）", text: $url)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("显示名称（可选）", text: $name)
+                Section {
+                    LabeledContent("地址") {
+                        TextField("192.168.1.5", text: $url)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+                    LabeledContent("AccessKey") {
+                        SecureField("hk_…", text: $accessKey)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+                    LabeledContent("名称") {
+                        TextField("选填", text: $name)
+                    }
                 }
-
-                Section("访问凭证") {
-                    SecureField("AccessKey（hk_…）", text: $accessKey)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
+                .multilineTextAlignment(.trailing)
 
                 if let error {
                     Section {
                         Text(error)
-                            .font(.system(size: 12))
-                            .foregroundStyle(HawkTheme.danger)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(HawkTheme.bg0)
-            .navigationTitle(existing == nil ? "添加局域网连接" : "编辑连接")
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle(existing == nil ? "手动连接" : "编辑连接")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button(role: .cancel) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存并连接", action: save)

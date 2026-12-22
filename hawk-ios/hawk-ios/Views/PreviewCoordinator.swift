@@ -2,12 +2,7 @@ import CoreGraphics
 import Observation
 import SwiftUI
 
-/// 预览的呈现协调器：预览作为根层 overlay 而不是 fullScreenCover。
-///
-/// 为什么不用 fullScreenCover：它把呈现方（网格）移出视图层级，透明背景只会露出黑底，
-/// 无法实现相册那种「下拉时遮罩淡出、露出背后的真实网格」。提到根层后网格一直在下面，
-/// hero 转场（源格子 ↔ 全屏）由预览自己按源格子矩形驱动，等价于 Apple 相册的
-/// 自定义容器转场 + 交互式驱动：抓源视图、呈现方保持可见、手势直接改转场进度。
+/// 预览挂在根层 overlay，保留底下的网格以便下拉时显示和定位当前缩略图。
 @MainActor
 @Observable
 final class PreviewCoordinator {

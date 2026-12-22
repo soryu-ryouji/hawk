@@ -2,6 +2,7 @@ import SwiftUI
 
 struct FilterSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let store: GridStore
 
     @State private var star: Int?
@@ -9,10 +10,6 @@ struct FilterSheet: View {
     @State private var maxSide: String
     @State private var color: String?
     @State private var sizeError: String?
-
-    private static let tiers = [480, 720, 1080, 1440, 2160, 4320]
-    @ScaledMetric(relativeTo: .subheadline) private var optionColumnWidth: CGFloat = 76
-    @ScaledMetric(relativeTo: .footnote) private var tierColumnWidth: CGFloat = 64
 
     init(store: GridStore) {
         self.store = store
@@ -30,120 +27,109 @@ struct FilterSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: optionColumnWidth), spacing: 8)],
-                        spacing: 8
-                    ) {
-                        StarChip(label: "全部", selected: star == nil) { star = nil }
-                        StarChip(label: "未评分", selected: star == 0) { star = 0 }
-                        ForEach(1...5, id: \.self) { value in
-                            StarChip(label: "\(value) 星", selected: star == value) {
-                                star = value
-                            }
-                        }
+                Picker("评分", selection: $star) {
+                    Text("不限").tag(nil as Int?)
+                    Text("未评分").tag(0)
+                    ForEach(1...5, id: \.self) { value in
+                        Text("\(value) 星").tag(value)
                     }
-                    .padding(.vertical, 2)
-                } header: {
-                    Text("评分")
                 }
 
-                Section("尺寸（短边像素）") {
-                    HStack(spacing: 10) {
-                        SizeField(placeholder: "最小", text: $minSide)
-                        Text("–").foregroundStyle(HawkTheme.fg1)
-                        SizeField(placeholder: "最大", text: $maxSide)
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("下限").font(.footnote).foregroundStyle(HawkTheme.fg1)
-                        tierRow { minSide = String($0) }
-                        Text("上限").font(.footnote).foregroundStyle(HawkTheme.fg1)
-                        tierRow { maxSide = String($0) }
-                    }
-                    .padding(.vertical, 2)
+                Section("短边（像素）") {
+                    sizeField("最小", text: $minSide)
+                    sizeField("最大", text: $maxSide)
                     if let sizeError {
-                        Text(sizeError).font(.footnote).foregroundStyle(HawkTheme.danger)
+                        Text(sizeError).font(.footnote).foregroundStyle(.red)
                     }
                 }
 
                 Section("颜色") {
                     LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 52), spacing: 14)], spacing: 14
+                        columns: Array(
+                            repeating: GridItem(.flexible(minimum: 44), spacing: 4), count: 5),
+                        spacing: 6
                     ) {
-                        ForEach(HawkTheme.filterColors, id: \.self) { hex in
-                            Button {
-                                color = color == hex ? nil : hex
-                            } label: {
-                                Circle()
-                                    .fill(Color(hex: hex))
-                                    .frame(width: 38, height: 38)
-                                    .overlay(
-                                        Circle().stroke(
-                                            color == hex ? HawkTheme.accent : .white.opacity(0.16),
-                                            lineWidth: color == hex ? 3 : 1)
-                                    )
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("颜色 \(hex)")
+                        ForEach(HawkTheme.filterColors, id: \.hex) { swatch in
+                            colorButton(hex: swatch.hex, name: swatch.name)
                         }
                     }
                     .padding(.vertical, 4)
-                    if color != nil {
-                        Button("清除颜色筛选") { color = nil }
-                            .font(.footnote)
-                            .foregroundStyle(HawkTheme.danger)
-                    }
-                }
-
-                Section {
-                    Button("重置全部筛选") {
-                        star = nil
-                        minSide = ""
-                        maxSide = ""
-                        color = nil
-                        sizeError = nil
-                    }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(HawkTheme.bg0)
+            .listSectionSpacing(.compact)
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("筛选")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button(role: .cancel) { dismiss() }
+                }
+                if star != nil || !minSide.isEmpty || !maxSide.isEmpty || color != nil {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("重置") {
+                            star = nil
+                            minSide = ""
+                            maxSide = ""
+                            color = nil
+                            sizeError = nil
+                        }
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("应用", action: apply).fontWeight(.semibold)
+                    Button("应用", role: .confirm, action: apply)
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(
+            dynamicTypeSize.isAccessibilitySize ? [.large] : [.height(530), .large]
+        )
+        .presentationBackground(Color(.systemGroupedBackground))
         .presentationDragIndicator(.visible)
     }
 
-    private func tierRow(fill: @escaping (Int) -> Void) -> some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: tierColumnWidth), spacing: 6)],
-            spacing: 6
-        ) {
-            ForEach(Self.tiers, id: \.self) { value in
-                Button {
-                    fill(value)
-                } label: {
-                    Text(verbatim: "\(value)p")
-                        .font(.footnote)
-                        .foregroundStyle(HawkTheme.fg0)
-                        .padding(.horizontal, 4)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(HawkTheme.bg3, in: Capsule())
-                        .contentShape(Capsule())
+    private func sizeField(_ title: String, text: Binding<String>) -> some View {
+        HStack(spacing: 8) {
+            Text(title)
+            TextField("不限", text: text)
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+                .accessibilityLabel("\(title)短边，像素")
+                .onChange(of: text.wrappedValue) { sizeError = nil }
+            Menu {
+                Button("不限") { text.wrappedValue = "" }
+                ForEach([480, 720, 1080, 1440, 2160, 4320], id: \.self) { value in
+                    Button(String(value)) { text.wrappedValue = String(value) }
                 }
-                .buttonStyle(.plain)
+            } label: {
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.subheadline)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .accessibilityLabel("选择\(title)短边")
         }
+    }
+
+    private func colorButton(hex: String, name: String) -> some View {
+        let selected = color == hex
+        return Button {
+            color = selected ? nil : hex
+        } label: {
+            Circle()
+                .fill(Color(hex: hex))
+                .overlay(Circle().strokeBorder(.white.opacity(0.22), lineWidth: 1))
+                .frame(width: 34, height: 34)
+                .frame(width: 44, height: 44)
+                .overlay {
+                    if selected {
+                        Circle().strokeBorder(.primary, lineWidth: 2)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func apply() {
@@ -165,54 +151,9 @@ struct FilterSheet: View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         guard let value = Int(trimmed), value > 0, value <= 99_999 else {
-            sizeError = "尺寸需要填写 1–99999 的整数像素"
+            sizeError = "请输入 1–99999 之间的整数"
             return nil
         }
         return value
-    }
-}
-
-private struct StarChip: View {
-    let label: String
-    let selected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(label)
-                .font(.subheadline.weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? HawkTheme.accent : HawkTheme.fg1)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 8)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(
-                    selected ? HawkTheme.accent.opacity(0.15) : HawkTheme.bg3, in: Capsule()
-                )
-                .overlay(
-                    Capsule().stroke(
-                        selected ? HawkTheme.accent.opacity(0.6) : .clear, lineWidth: 1)
-                )
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-private struct SizeField: View {
-    let placeholder: String
-    @Binding var text: String
-
-    var body: some View {
-        TextField(placeholder, text: $text)
-            .keyboardType(.numberPad)
-            .textFieldStyle(.plain)
-            .foregroundStyle(HawkTheme.fg0)
-            .multilineTextAlignment(.center)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background(HawkTheme.bg2, in: RoundedRectangle(cornerRadius: 9))
-            .overlay(
-                RoundedRectangle(cornerRadius: 9).stroke(HawkTheme.border, lineWidth: 1)
-            )
     }
 }

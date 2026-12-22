@@ -12,16 +12,8 @@ struct QRScannerSheet: View {
             ZStack {
                 Color.black.ignoresSafeArea()
                 if let error {
-                    VStack(spacing: 14) {
-                        Image(systemName: "camera.fill")
-                            .font(.system(size: 34))
-                            .foregroundStyle(HawkTheme.fg1)
-                        Text(error)
-                            .font(.system(size: 13))
-                            .foregroundStyle(HawkTheme.fg0)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 32)
-                    }
+                    ContentUnavailableView(
+                        "相机不可用", systemImage: "camera", description: Text(error))
                 } else {
                     QRScannerView(
                         onCode: { code in
@@ -34,11 +26,11 @@ struct QRScannerSheet: View {
                     scannerOverlay
                 }
             }
-            .navigationTitle("扫描配对二维码")
+            .navigationTitle("扫码连接")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                    Button(role: .close) { dismiss() }
                 }
             }
         }

@@ -8,8 +8,6 @@ struct GridScreen: View {
     @State private var store: GridStore
     @Environment(PreviewCoordinator.self) private var preview
     @State private var showFilter = false
-    @State private var showSearch = false
-    @FocusState private var searchFocused: Bool
     @State private var showSettings = false
     @State private var exporter = MediaExporter()
     @State private var availableWidth: CGFloat = 0
@@ -34,17 +32,9 @@ struct GridScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let label = context.scanningLabel {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(label)
-                        .font(.caption)
-                        .foregroundStyle(HawkTheme.fg1)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, HawkTheme.screenPadding)
-                .padding(.vertical, 6)
-                .background(HawkTheme.bg1)
+            if context.liveState == .reconnecting || context.scanningLabel != nil {
+                LibraryStatus(context: context)
+                    .padding(.vertical, 6)
             }
 
             if store.hasActiveFilters {
@@ -52,15 +42,12 @@ struct GridScreen: View {
             }
 
             if let error = store.error {
-                ErrorBanner(message: error) {
-                    store.load()
-                }
-                .padding(.horizontal, HawkTheme.screenPadding)
-                .padding(.top, 8)
+                ErrorBanner(message: error, retry: store.load)
+                    .padding(.horizontal)
             }
 
             if let target = store.lockedTarget {
-                LockScreen(context: context, target: target) {
+                LockScreen(context: context, target: target, view: store.view) {
                     store.load()
                 }
             } else {
@@ -78,31 +65,22 @@ struct GridScreen: View {
                 )
             }
         }
-        .background(HawkTheme.bg0)
         .onGeometryChange(for: CGFloat.self) {
             $0.size.width
         } action: { width in
             availableWidth = width
         }
-        .navigationTitle(store.viewTitle)
+        .navigationTitle(store.view.title)
         .navigationBarTitleDisplayMode(isRoot ? .large : .inline)
-        // 搜索用得少：默认不占位，点右上角放大镜才展开自绘搜索行（系统 searchable 会常驻一行）
-        .safeAreaInset(edge: .top) {
-            if showSearch {
-                searchBar
-            }
-        }
+        .searchable(
+            text: Binding(get: { store.searchText }, set: store.setSearchText),
+            placement: .toolbar, prompt: "名称或备注"
+        )
+        .searchToolbarBehavior(.minimize)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .onSubmit(of: .search) { store.submitSearch() }
         .toolbar { toolbar }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    showSearch = true
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                }
-                .accessibilityLabel("搜索")
-            }
-        }
         .sheet(isPresented: $showFilter) {
             FilterSheet(store: store)
         }
@@ -148,75 +126,32 @@ struct GridScreen: View {
         }
     }
 
-    private var searchBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(HawkTheme.fg1)
-            TextField(
-                "搜索名称与备注",
-                text: Binding(
-                    get: { store.searchText },
-                    set: { store.setSearchText($0) })
-            )
-            .focused($searchFocused)
-            .submitLabel(.search)
-            .onSubmit { store.submitSearch() }
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            Button("取消") {
-                store.setSearchText(store.query.keywords.joined(separator: " "))
-                searchFocused = false
-                showSearch = false
-            }
-            .font(.callout)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: Capsule())
-        .padding(.horizontal, HawkTheme.screenPadding)
-        .padding(.bottom, 6)
-        .onAppear { searchFocused = true }
-    }
-
-    // MARK: - 工具栏
-
-    @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
-            Menu {
-                Section("排序") {
-                    ForEach(SortChoice.all) { choice in
-                        Button {
-                            store.setSort(choice)
-                        } label: {
-                            if store.currentSort == choice {
-                                Label(choice.label, systemImage: "checkmark")
-                            } else {
-                                Text(choice.label)
-                            }
-                        }
-                    }
-                }
-                Section {
-                    Button("筛选…", systemImage: "line.3.horizontal.decrease") {
-                        showFilter = true
-                    }
-                    if store.hasActiveFilters {
-                        Button("清除筛选", systemImage: "xmark.circle", role: .destructive) {
-                            store.clearFilters()
-                        }
-                    }
-                }
-            } label: {
-                Image(
-                    systemName: store.hasActiveFilters
-                        ? "line.3.horizontal.decrease.circle.fill"
-                        : "line.3.horizontal.decrease.circle"
-                )
-            }
-            .accessibilityLabel("排序与筛选")
+            Button(
+                "筛选",
+                systemImage: store.hasActiveFilters
+                    ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease"
+            ) { showFilter = true }
 
             Menu {
+                Menu("排序", systemImage: "arrow.up.arrow.down") {
+                    Picker(
+                        "排序",
+                        selection: Binding(
+                            get: { store.currentSort },
+                            set: { if let choice = $0 { store.setSort(choice) } }
+                        )
+                    ) {
+                        ForEach(SortChoice.all) { choice in
+                            Text(choice.label).tag(Optional(choice))
+                        }
+                    }
+                    .pickerStyle(.inline)
+                }
+                if store.hasActiveFilters {
+                    Button("清除筛选", systemImage: "xmark.circle") { store.clearFilters() }
+                }
                 Button("刷新", systemImage: "arrow.clockwise") {
                     Task { await context.refreshAll() }
                 }
@@ -225,10 +160,8 @@ struct GridScreen: View {
                         store.navigateUp()
                     }
                 }
-                if let target = context.lockTarget(for: store.view),
-                    context.isUnlocked(store.view)
-                {
-                    Button("重新锁定此\(target.dimension.title)", systemImage: "lock") {
+                if context.isUnlocked(store.view) {
+                    Button("重新锁定", systemImage: "lock") {
                         context.relock()
                     }
                 }
@@ -237,7 +170,7 @@ struct GridScreen: View {
                     showSettings = true
                 }
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Image(systemName: "ellipsis")
             }
             .accessibilityLabel("更多")
         }
@@ -263,35 +196,49 @@ private struct ActiveFilterBar: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 8) {
+            HStack(spacing: 16) {
                 if let star = store.query.star {
-                    FilterChip(label: star == 0 ? "未评分" : "\(star) 星") {
+                    filter(star == 0 ? "未评分" : "\(star) 星") {
                         store.applyFilters(
                             star: nil, color: store.query.color, size: store.query.size)
                     }
                 }
                 if let size = store.query.size {
-                    FilterChip(label: size.label) {
+                    filter(size.label) {
                         store.applyFilters(
                             star: store.query.star, color: store.query.color, size: nil)
                     }
                 }
                 if let color = store.query.color {
-                    FilterChip(label: color, tint: Color(hex: color), showsDot: true) {
+                    let name = HawkTheme.filterColors.first { $0.hex == color }?.name ?? color
+                    filter(name, color: Color(hex: color)) {
                         store.applyFilters(
                             star: store.query.star, color: nil, size: store.query.size)
                     }
                 }
-                Button("清除全部") {
-                    store.clearFilters()
-                }
-                .font(.footnote)
-                .foregroundStyle(HawkTheme.fg1)
             }
-            .padding(.horizontal, HawkTheme.screenPadding)
+            .padding(.horizontal)
         }
         .scrollIndicators(.hidden)
-        .padding(.vertical, 8)
-        .background(HawkTheme.bg1)
+    }
+
+    private func filter(_ name: String, color: Color? = nil, clear: @escaping () -> Void)
+        -> some View
+    {
+        Button(action: clear) {
+            HStack(spacing: 5) {
+                if let color {
+                    Circle().fill(color).frame(width: 14, height: 14)
+                        .overlay(Circle().stroke(.secondary, lineWidth: 0.5))
+                }
+                Text(name)
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            }
+            .font(.subheadline)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("清除\(name)筛选")
     }
 }
