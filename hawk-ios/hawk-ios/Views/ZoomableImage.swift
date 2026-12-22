@@ -3,9 +3,7 @@ import UIKit
 
 /// 预览页里的缩放层：UIScrollView + UIImageView，双击/双指缩放与越界回弹都交给系统。
 ///
-/// 外层轮播与下拉关闭仍是 SwiftUI 手势，两层不能同时抢单指拖动：
-/// 1x 时停用 UIScrollView 的 pan（不能整个 `isScrollEnabled = false`，那样捏合也收不到触摸），
-/// 单指手势落到外层；放大后重新启用 pan，单指变为图片平移，外层通过 `GestureMask.none` 让出。
+/// 1x 时外层接收单指拖动，放大后由 UIScrollView 平移图片。
 struct ZoomableImage: UIViewRepresentable {
     let url: URL?
     let sessionToken: String

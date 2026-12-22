@@ -25,7 +25,7 @@ struct PreviewView: View {
 
     @State private var dragMode: DragMode = .idle
     @State private var pageDrag: CGFloat = 0
-    @State private var dismissTranslation: CGFloat = 0
+    @State private var dismissDrag: DragGesture.Value?
     @State private var pageAnimating = false
     @State private var viewport: CGRect = .zero
     @State private var isClosing = false
@@ -39,7 +39,7 @@ struct PreviewView: View {
         let key: String
     }
 
-    /// 轮播翻页阈值（视口宽度比例）；下拉关闭阈值：位移到这条线即判定关闭（scrim 同时刚好完全透明）
+    /// 下拉到关闭阈值时，背景完全透明。
     private static let dismissDistance: CGFloat = 160
     private static let pageDistanceRatio: CGFloat = 0.18
     /// 甩动翻页阈值（预测位移占视口宽度的比例）：位移不够时靠速度也能翻，接近相册
@@ -59,9 +59,8 @@ struct PreviewView: View {
         return ItemKey.displayName(item: item, detail: detail)
     }
 
-    /// 下拉进度（0…1）：按关闭阈值归一，手感和「拖到底 = 背景全透明」对齐
     private var dismissProgress: CGFloat {
-        min(1, max(0, dismissTranslation / Self.dismissDistance))
+        min(1, (dismissDrag?.translation.height ?? 0) / Self.dismissDistance)
     }
 
     private var scrimOpacity: Double { Double(present) * (1 - Double(dismissProgress)) }
@@ -70,6 +69,15 @@ struct PreviewView: View {
     private var chromeOpacity: Double { Double(present) * Double(max(0, 1 - dismissProgress * 2)) }
 
     private var contentScale: CGFloat { 1 - 0.4 * dismissProgress }
+
+    private func dismissOffset(in size: CGSize) -> CGSize {
+        guard let drag = dismissDrag else { return .zero }
+        // 缩放围绕视口中心，补偿按下点与中心的距离，让手指始终压在原来的像素上。
+        let shrink = 1 - contentScale
+        return CGSize(
+            width: drag.translation.width + (drag.startLocation.x - size.width / 2) * shrink,
+            height: drag.translation.height + (drag.startLocation.y - size.height / 2) * shrink)
+    }
 
     /// 相邻页之间的固定间距（只拉开页与页的步距，不改变图片尺寸，翻页时不会忽大忽小）
     private static let pageGap: CGFloat = 14
@@ -80,6 +88,9 @@ struct PreviewView: View {
         GeometryReader { proxy in
             let size = proxy.size
             let hero = heroTransform(size: size, origin: proxy.frame(in: .global).origin)
+            let offset = dismissOffset(in: size)
+            let drag = dragGesture(size: size)
+            let isImage = currentItem?.resourceKind == .image
             ZStack {
                 // 背后的网格是真实视图（预览在根层 overlay，不是 modal）：scrim 渐隐即可露出
                 Color.black
@@ -96,8 +107,8 @@ struct PreviewView: View {
                             cornerRadius: contentCornerRadius, style: .continuous)
                     )
                     .offset(
-                        x: hero.offset.width,
-                        y: hero.offset.height + dismissTranslation
+                        x: hero.offset.width + offset.width,
+                        y: hero.offset.height + offset.height
                     )
 
                 if showsChrome {
@@ -117,8 +128,9 @@ struct PreviewView: View {
                 }
             }
             .contentShape(Rectangle())
-            // 放大时整体让出单指手势：平移与缩放交给当前页的 UIScrollView
-            .gesture(dragGesture(size: size), including: isImageZoomed || isClosing ? .none : .all)
+            // 图片不能等 UIScrollView 的手势失败才开始跟手；视频仍优先响应播放器控件。
+            .simultaneousGesture(drag, isEnabled: isImage && !isImageZoomed && !isClosing)
+            .gesture(drag, isEnabled: !isImage && !isClosing)
         }
         .onAppear {
             coordinator.setActiveKey(store.item(at: index)?.key)
@@ -217,7 +229,7 @@ struct PreviewView: View {
     }
 
     /// 回场动画结束后再清空 session，避免缩略图闪烁。
-    private func close(releaseSpeed: CGFloat = 0) {
+    private func close() {
         guard !isClosing, !pageAnimating else { return }
         isClosing = true
         videoPlayback.stop()
@@ -243,14 +255,9 @@ struct PreviewView: View {
                 isClosing = false
                 return
             }
-            let velocity = max(
-                -2.5, min(2.5, (releaseSpeed - dismissTranslation) / Self.dismissDistance))
-            withAnimation(
-                .interpolatingSpring(
-                    mass: 1, stiffness: 260, damping: 26, initialVelocity: velocity)
-            ) {
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.9)) {
                 present = 0
-                dismissTranslation = 0
+                dismissDrag = nil
             } completion: {
                 guard coordinator.session?.id == sessionID else { return }
                 coordinator.close()
@@ -304,7 +311,7 @@ struct PreviewView: View {
                         // 放大后清掉外层半截手势，避免页面/下拉停在半路
                         if value {
                             pageDrag = 0
-                            dismissTranslation = 0
+                            dismissDrag = nil
                             dragMode = .idle
                         }
                     },
@@ -355,7 +362,7 @@ struct PreviewView: View {
                 }
                 switch dragMode {
                 case .page: updatePageDrag(value.translation.width, size: size)
-                case .dismiss: dismissTranslation = max(0, value.translation.height)
+                case .dismiss: dismissDrag = value.translation.height > 0 ? value : nil
                 case .idle: break
                 }
             }
@@ -402,12 +409,12 @@ struct PreviewView: View {
     }
 
     private func endDismiss(_ value: DragGesture.Value) {
-        let predicted = value.predictedEndTranslation.height
-        if dismissTranslation > Self.dismissDistance || predicted > 280 {
-            // 背景此刻已几乎透明：hero 收向源格子，等于相册里松手回位
+        if value.translation.height >= Self.dismissDistance
+            || value.predictedEndTranslation.height > 280
+        {
             close()
         } else {
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) { dismissTranslation = 0 }
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) { dismissDrag = nil }
         }
     }
 
