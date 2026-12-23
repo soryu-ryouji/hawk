@@ -32,38 +32,19 @@ struct GridScreen: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if context.liveState == .reconnecting || context.scanningLabel != nil {
-                LibraryStatus(context: context)
-                    .padding(.vertical, 6)
-            }
-
-            if store.hasActiveFilters {
-                ActiveFilterBar(store: store)
-            }
-
-            if let error = store.error {
-                ErrorBanner(message: error, retry: store.load)
-                    .padding(.horizontal)
-            }
-
-            if let target = store.lockedTarget {
-                LockScreen(context: context, target: target, view: store.view) {
-                    store.load()
-                }
+        Group {
+            if store.lockedTarget == nil {
+                content
+                    .searchable(
+                        text: Binding(get: { store.searchText }, set: store.setSearchText),
+                        placement: .toolbar, prompt: "名称或备注"
+                    )
+                    .searchToolbarBehavior(.minimize)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .onSubmit(of: .search) { store.submitSearch() }
             } else {
-                ItemGridView(
-                    context: context,
-                    store: store,
-                    targetHeight: targetHeight,
-                    onOpen: { openPreview($0, sourceFrame: $1) },
-                    onInfo: { openPreview($0, showsInfo: true, sourceFrame: nil) },
-                    onSave: { item in Task { await exporter.save(item, api: context.api) } },
-                    onShare: { item, name in
-                        Task { await exporter.share(item, name: name, api: context.api) }
-                    },
-                    onCopyName: copyName
-                )
+                content
             }
         }
         .onGeometryChange(for: CGFloat.self) {
@@ -73,14 +54,6 @@ struct GridScreen: View {
         }
         .navigationTitle(store.view.title)
         .navigationBarTitleDisplayMode(isRoot ? .large : .inline)
-        .searchable(
-            text: Binding(get: { store.searchText }, set: store.setSearchText),
-            placement: .toolbar, prompt: "名称或备注"
-        )
-        .searchToolbarBehavior(.minimize)
-        .textInputAutocapitalization(.never)
-        .autocorrectionDisabled()
-        .onSubmit(of: .search) { store.submitSearch() }
         .toolbar { toolbar }
         .sheet(isPresented: $showImport) {
             PhotoImportSheet(context: context, view: store.view)
@@ -130,16 +103,55 @@ struct GridScreen: View {
         }
     }
 
+    private var content: some View {
+        VStack(spacing: 0) {
+            if context.liveState == .reconnecting || context.scanningLabel != nil {
+                LibraryStatus(context: context)
+                    .padding(.vertical, 6)
+            }
+
+            if store.hasActiveFilters {
+                ActiveFilterBar(store: store)
+            }
+
+            if let error = store.error {
+                ErrorBanner(message: error, retry: store.load)
+                    .padding(.horizontal)
+            }
+
+            if let target = store.lockedTarget {
+                LockScreen(context: context, target: target, view: store.view) {
+                    store.load()
+                }
+            } else {
+                ItemGridView(
+                    context: context,
+                    store: store,
+                    targetHeight: targetHeight,
+                    onOpen: { openPreview($0, sourceFrame: $1) },
+                    onInfo: { openPreview($0, showsInfo: true, sourceFrame: nil) },
+                    onSave: { item in Task { await exporter.save(item, api: context.api) } },
+                    onShare: { item, name in
+                        Task { await exporter.share(item, name: name, api: context.api) }
+                    },
+                    onCopyName: copyName
+                )
+            }
+        }
+    }
+
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
-            if store.lockedTarget == nil, context.allowsImport(into: store.view) {
-                Button("从相册导入", systemImage: "plus") { showImport = true }
+            if store.lockedTarget == nil {
+                if context.allowsImport(into: store.view) {
+                    Button("从相册导入", systemImage: "plus") { showImport = true }
+                }
+                Button(
+                    "筛选",
+                    systemImage: store.hasActiveFilters
+                        ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease"
+                ) { showFilter = true }
             }
-            Button(
-                "筛选",
-                systemImage: store.hasActiveFilters
-                    ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease"
-            ) { showFilter = true }
 
             Menu {
                 Menu("排序", systemImage: "arrow.up.arrow.down") {

@@ -12,72 +12,70 @@ struct LockScreen: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        GeometryReader { proxy in
-            ScrollView {
-                VStack(spacing: 16) {
-                    Image(systemName: "lock.fill")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    Text(
-                        target == view.lockTarget
-                            ? "\(target.dimension.title)已锁定" : "“\(target.displayName)”已锁定"
+        // 不包 ScrollView / GeometryReader，也不在出现时自动拉起键盘：
+        // 推入与键盘同时发生会让转场和输入都卡顿，由用户点击输入框时再正常聚焦。
+        VStack(spacing: 16) {
+            Image(systemName: "lock.fill")
+                .font(.largeTitle)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(
+                target == view.lockTarget
+                    ? "\(target.dimension.title)已锁定" : "“\(target.displayName)”已锁定"
+            )
+            .font(.title3.weight(.semibold))
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+
+            VStack(spacing: 12) {
+                SecureField("密码", text: $password)
+                    .textFieldStyle(.plain)
+                    .textContentType(.oneTimeCode)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .frame(minHeight: 48)
+                    .background(
+                        Color(.secondarySystemBackground),
+                        in: RoundedRectangle(cornerRadius: 14)
                     )
-                    .font(.title3.weight(.semibold))
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .submitLabel(.go)
+                    .focused($focused)
+                    .onSubmit { Task { await unlock() } }
 
-                    VStack(spacing: 12) {
-                        SecureField("密码", text: $password)
-                            .textFieldStyle(.plain)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
-                            .frame(minHeight: 48)
-                            .background(
-                                Color(.secondarySystemBackground),
-                                in: RoundedRectangle(cornerRadius: 14)
-                            )
-                            .submitLabel(.go)
-                            .focused($focused)
-                            .onSubmit { Task { await unlock() } }
+                if let error {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .transition(.opacity)
+                }
 
-                        if let error {
-                            Text(error)
-                                .font(.footnote)
-                                .foregroundStyle(.red)
-                                .multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .transition(.opacity)
+                Button {
+                    Task { await unlock() }
+                } label: {
+                    Group {
+                        if busy {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("解锁")
                         }
-
-                        Button {
-                            Task { await unlock() }
-                        } label: {
-                            Group {
-                                if busy {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Text("解锁")
-                                }
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                        .accessibilityLabel("解锁")
-                        .buttonStyle(.glassProminent)
-                        .controlSize(.large)
-                        .disabled(password.isEmpty || busy)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 6)
                 }
-                .padding(28)
-                .frame(maxWidth: 420)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: proxy.size.height)
+                .accessibilityLabel("解锁")
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(password.isEmpty || busy)
             }
-            .scrollDismissesKeyboard(.interactively)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 6)
         }
-        .onAppear { focused = true }
+        .padding(28)
+        .frame(maxWidth: 420)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task { await debugAutoUnlock() }
         .animation(.easeOut(duration: 0.15), value: error)
     }

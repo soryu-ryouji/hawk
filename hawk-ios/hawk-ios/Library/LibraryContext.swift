@@ -224,7 +224,7 @@ final class LibraryContext {
                 dimension: target.dimension.rawValue, name: target.name, password: password)
         )
         tickets.replace(response.unlockToken)
-        structureRevision += 1
+        // 当前页由 LockScreen 的 onUnlocked 立即重查；其他页由定时刷新的 taxonomyTask 推进版本。
         scheduleTaxonomyRefresh()
     }
 

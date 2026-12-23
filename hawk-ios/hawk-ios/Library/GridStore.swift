@@ -38,6 +38,10 @@ final class GridStore {
         self.context = context
         self.view = view
         self.scrollAnchor = context.scrollAnchors[view.id]
+        // 锁定态在首帧就确定，避免先渲染网格/空态再切换成解锁界面（也避免推入过程中依赖 .task 才切换）。
+        if let locked = context.lockTarget(for: view), !context.isUnlocked(view) {
+            self.lockedTarget = locked
+        }
         applySortPreference()
     }
 
