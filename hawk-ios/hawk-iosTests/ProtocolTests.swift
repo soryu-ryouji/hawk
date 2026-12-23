@@ -39,9 +39,8 @@ nonisolated final class PairingPayloadTests: XCTestCase {
     func testOmittedPortUsesDefaultPeerPort() throws {
         let profile = ConnectionProfile(kind: .lan, url: "192.168.1.8")
         XCTAssertEqual(try profile.baseURL().absoluteString, "http://192.168.1.8:27375")
-        XCTAssertEqual(
-            try ConnectionProfile(kind: .lan, url: "http://192.168.1.8:28000").baseURL().absoluteString,
-            "http://192.168.1.8:28000")
+        let explicit = ConnectionProfile(kind: .lan, url: "http://192.168.1.8:28000")
+        XCTAssertEqual(try explicit.baseURL().absoluteString, "http://192.168.1.8:28000")
     }
 
     func testRejectsMissingAccessKeyAndEndpoints() {

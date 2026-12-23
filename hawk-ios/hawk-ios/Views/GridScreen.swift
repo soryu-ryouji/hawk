@@ -7,6 +7,7 @@ struct GridScreen: View {
 
     @State private var store: GridStore
     @Environment(PreviewCoordinator.self) private var preview
+    @State private var showImport = false
     @State private var showFilter = false
     @State private var showSettings = false
     @State private var exporter = MediaExporter()
@@ -81,6 +82,9 @@ struct GridScreen: View {
         .autocorrectionDisabled()
         .onSubmit(of: .search) { store.submitSearch() }
         .toolbar { toolbar }
+        .sheet(isPresented: $showImport) {
+            PhotoImportSheet(context: context, view: store.view)
+        }
         .sheet(isPresented: $showFilter) {
             FilterSheet(store: store)
         }
@@ -128,6 +132,9 @@ struct GridScreen: View {
 
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .topBarTrailing) {
+            if store.lockedTarget == nil, context.allowsImport(into: store.view) {
+                Button("从相册导入", systemImage: "plus") { showImport = true }
+            }
             Button(
                 "筛选",
                 systemImage: store.hasActiveFilters

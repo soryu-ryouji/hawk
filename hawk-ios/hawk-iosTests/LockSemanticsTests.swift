@@ -44,7 +44,7 @@ nonisolated final class UnlockTicketStoreTests: XCTestCase {
 
 nonisolated final class LibraryContextLockTests: XCTestCase {
     @MainActor
-    private func makeContext() throws -> (LibraryContext, UnlockTicketStore) {
+    private func makeContext(role: String = "admin") throws -> (LibraryContext, UnlockTicketStore) {
         let tickets = UnlockTicketStore()
         let baseURL = try XCTUnwrap(URL(string: "http://127.0.0.1:32123"))
         let api = APIClient(
@@ -54,7 +54,7 @@ nonisolated final class LibraryContextLockTests: XCTestCase {
         let profile = ConnectionProfile(
             kind: .lan, url: baseURL.absoluteString, accessKey: "access-key")
         let info = AppInfo(
-            version: "1.0.0", platform: nil, execPath: nil, role: "admin", channel: "stable",
+            version: "1.0.0", platform: nil, execPath: nil, role: role, channel: "stable",
             hasLibrary: true, lan: nil)
         let context = LibraryContext(
             api: api,
@@ -88,6 +88,32 @@ nonisolated final class LibraryContextLockTests: XCTestCase {
         XCTAssertFalse(context.isUnlocked(.category("other")))
         XCTAssertFalse(context.isUnlocked(.tag("other")))
         XCTAssertFalse(context.isUnlocked(.all))
+    }
+
+    @MainActor
+    func testImportPermissionIsSeparateFromEditing() async throws {
+        let (viewer, _) = try makeContext(role: "viewer")
+        XCTAssertFalse(viewer.allowsImport(into: .all))
+        let (importer, _) = try makeContext(role: "importer")
+        XCTAssertTrue(importer.allowsImport(into: .all))
+        XCTAssertFalse(importer.canWrite)
+        let (editor, _) = try makeContext(role: "editor")
+        XCTAssertTrue(editor.allowsImport(into: .root))
+    }
+
+    @MainActor
+    func testImportRespectsLockedAncestorsAndTrash() async throws {
+        let (context, tickets) = try makeContext()
+        XCTAssertTrue(context.allowsImport(into: .all))
+        XCTAssertFalse(context.allowsImport(into: .trash))
+        XCTAssertFalse(context.allowsImport(into: .folder("private/child")))
+        XCTAssertFalse(context.allowsImport(into: .category("secret")))
+        XCTAssertFalse(context.allowsImport(into: .tag("hidden")))
+        tickets.replace("global-token")
+        XCTAssertTrue(context.allowsImport(into: .folder("private/child")))
+        XCTAssertFalse(context.allowsImport(into: .trash))
+        context.relock()
+        XCTAssertFalse(context.allowsImport(into: .folder("private/child")))
     }
 
     @MainActor

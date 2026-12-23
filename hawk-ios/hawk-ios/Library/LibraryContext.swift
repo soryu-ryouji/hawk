@@ -65,6 +65,8 @@ final class LibraryContext {
         info.role == "editor" || info.role == "admin"
     }
 
+    var canImport: Bool { canWrite || info.role == "importer" }
+
     var accessLabel: String {
         switch info.role {
         case "admin": return "完全访问"
@@ -229,6 +231,11 @@ final class LibraryContext {
     /// 任一位置重新锁定都会清空全局票据，所有锁一起回到锁定状态。
     func relock() {
         tickets.clear()
+        structureRevision += 1
+        scheduleTaxonomyRefresh()
+    }
+
+    func itemsChanged() {
         structureRevision += 1
         scheduleTaxonomyRefresh()
     }
@@ -400,22 +407,13 @@ final class LibraryContext {
 
     private func handle(_ event: ServerEvent) {
         switch event.name {
-        case "item.updated":
+        case "item.updated", "items.updated":
+            // 改名、移动和批量元数据变更都可能影响当前视图的成员与排序。
             applyItemUpdates(event.data)
-            // 改名/移动/标签等都可能改变当前视图的成员与排序，单条操作重查骨架。
-            structureRevision += 1
-            scheduleTaxonomyRefresh()
-        case "items.updated":
-            // 标签/分类删除等批量元数据变更也只发批量事件；GridStore 统一防抖重查。
-            applyItemUpdates(event.data)
-            structureRevision += 1
-            scheduleTaxonomyRefresh()
-        case "item.added", "items.added", "item.removed", "item.trashed", "item.restored":
-            structureRevision += 1
-            scheduleTaxonomyRefresh()
-        case "folder.changed":
-            structureRevision += 1
-            scheduleTaxonomyRefresh()
+            itemsChanged()
+        case "item.added", "items.added", "item.removed", "item.trashed", "item.restored",
+            "folder.changed":
+            itemsChanged()
         case "locks.changed":
             if let snapshot = decode(LockSnapshot.self, from: event.data) {
                 tickets.clear()

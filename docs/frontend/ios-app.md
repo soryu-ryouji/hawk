@@ -23,7 +23,7 @@ iPhone / iPad 原生客户端使用 SwiftUI 与 Swift 6。本文记录当前协�
 | UI | SwiftUI；预览缩放使用 UIKit `UIScrollView` 桥接 |
 | 并发 | Swift 6，`SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`，网络类型显式 `nonisolated` / `Sendable` |
 | 工程 | `hawk-ios.xcodeproj`、共享 scheme、同步文件夹；新增 Swift 文件无需逐个登记 |
-| 测试 | `hawk-iosTests` XCTest target，覆盖配对与网络契约 |
+| 测试 | `hawk-iosTests` XCTest target，覆盖网格布局、配对、锁、网络契约与相册导入 |
 | 原生依赖 | 无第三方原生依赖；纯 `URLSession` HTTP 客户端，AVKit / AVPlayer 播放视频，GRDB 仅在实现离线索引时引入 |
 | 格式化 | `xcrun swift-format`，配置为 `hawk-ios/.swift-format` |
 
@@ -70,7 +70,7 @@ iPhone / iPad 原生客户端使用 SwiftUI 与 Swift 6。本文记录当前协�
 - JSON REST、缩略图、原图下载和 SSE 全部使用 `Authorization: Bearer <access_key>`。
 - AccessKey 不进入媒体或 SSE URL。
 - 401 不做全局自动重认证：凭证失效与解锁密码错误必须保留各自的服务端错误语义。
-- 全库只持有一张全局解锁票据，任一锁解锁后所有文件夹、分类和标签一起解锁，重新锁定或收到 `locks.changed` 则清空整张票据。`X-Hawk-Unlock` 用于 JSON 请求；媒体与 SSE 只通过 `?unlock=` 传解锁票据。
+- 全库只持有一张全局解锁票据，任一锁解锁后所有文件夹、分类和标签一起解锁，重新锁定或收到 `locks.changed` 则清空整张票据。JSON 请求和主 App 图片上传用 `X-Hawk-Unlock`；媒体与 SSE URL 通过 `?unlock=` 传解锁票据。
 - 原生视频先以 Bearer 调 `item/playback` 获取短期、单素材播放 URL，再交给 AVPlayer。播放 URL 严格校验同源和 `/api/v1/item/file`，关闭预览时注销会话；AccessKey 不进入 URL，也不使用未公开的 AVURLAsset 请求头选项。
 
 ## 首屏与浏览状态
@@ -127,37 +127,45 @@ iPhone / iPad 原生客户端使用 SwiftUI 与 Swift 6。本文记录当前协�
 
 每个条目还有媒体版本：对应 `item.updated` 到达后，网格和预览会重新加载相同 URL。媒体版本同时进入内存/in-flight cache key，非零版本绕过旧 URLSession 磁盘缓存，因此强制重建后不会继续显示旧图。404、408、429、网络与 5xx 错误最多自动尝试三次，第二次起绕过 URLCache；401/403 与解码错误不盲目重试。手动重试从第一次请求起绕过缓存；每个凭证使用独立的 `URLSession + URLCache` 磁盘目录，内存 key 也带凭证散列命名空间，旧凭证的在途响应不会污染新连接。
 
-## 分享扩展
+## 相册导入
 
-Share Extension 与主 App 通过 App Group `group.com.soryu-ryouji.hawk` 共享 `shareTarget.v3`：候选地址、AccessKey 和展示名。
+### 主 App
 
-- 扩展按候选地址与 AccessKey 直连 daemon HTTP API，不依赖主 App 常驻。
-- 连接时先请求 `library/info` 确认目标可用，再读取分类/标签。保存页显示缩略图和目标库，分类与标签各自进入可搜索的多选列表。
-- 上传：`POST /api/v1/item/upload`，multipart 中重复 `categories` / `tags`，`skip_existing=true`，目标为库根。
-- 同内容已存在：响应 `skipped=true`，计为跳过。
-- 同名不同内容：daemon 返回 `FILE_EXISTS`，明确失败，不能静默算作重复成功。
-- 最多 20 张，逐张读取与串行上传；JPEG/PNG/GIF/WebP 原样上传，HEIC/HEIF 转 PNG。
-- 关闭扩展时清理临时文件后调用 `completeRequest`。
-- 局域网 AccessKey 恒为 editor（可读写）；目标端删除设备后凭证立即失效。
+- 在网格右上角点「＋」打开系统 `PHPickerViewController`，只选图片，保留选择顺序和当前格式。不申请相册读取权限，导出到相册仍单独走 `.addOnly`。
+- `importer`、`editor`、`admin` 可导入。回收站和未解锁的视图不显示入口，目标列表排除未解锁的文件夹子树、分类和标签。
+- 从文件夹进入时默认存到该目录，其他视图默认根目录。从分类或标签进入时预选该项。确认页可搜索并更换文件夹、多选分类和标签。
+- 每次上传前重新检查权限和锁，取当前会话的地址、AccessKey 与解锁票据。只要有图片保存成功，关闭面板时就主动刷新网格、分类和计数，不依赖 SSE 到达。
+
+### 分享扩展
+
+从「照片 → 分享 → hawk」进入。主 App 通过 App Group `group.com.soryu-ryouji.hawk` 的 `shareTarget.v3` 共享候选地址、AccessKey 和展示名，不共享解锁票据。扩展逐个尝试地址，用 `library/info` 确认目标后读取分类和标签，始终保存到库根目录，不依赖主 App 常驻。
+
+### 共享处理
+
+两个 target 共用 `hawk-ios/PhotoImport/`：
+
+- 每批最多 20 张。逐张从 `NSItemProvider` 复制到独立临时目录，生成缩略图后显示确认页。JPEG/PNG/GIF/WebP 不重编码。HEIC/HEIF 按方向转成 PNG，主 App 保留分辨率，扩展为控制内存将转码长边限制在 4096 像素。
+- `POST /api/v1/item/upload` 每次上传一个文件。multipart 分块写入磁盘，非根目录传 `folder_path`，分类与标签分别重复 `categories` / `tags` 字段。`skip_existing=true`，仅响应 `skipped=true` 计入重复跳过，`FILE_EXISTS` 等错误保留服务端提示。
+- 按顺序显示保存进度。上传出错时保留已保存和跳过的数量，重试从第一张未确认的图片继续。请求结束清理 multipart 文件，图片随批次完成或关闭释放。
 
 ## 本地检查
 
 在 `hawk-ios/` 执行：
 
 ```bash
-xcrun swift-format format --in-place --recursive hawk-ios
-xcrun swift-format lint --strict --recursive hawk-ios
+xcrun swift-format format --in-place --recursive hawk-ios PhotoImport hawk-ios-share hawk-iosTests
+xcrun swift-format lint --strict --recursive hawk-ios PhotoImport hawk-ios-share hawk-iosTests
 xcodebuild -scheme hawk-ios -destination 'generic/platform=iOS Simulator' build
 xcodebuild test -scheme hawk-ios -destination 'platform=iOS Simulator,name=iPhone 17'
 ```
 
-涉及连接/网络时还需真机冒烟：局域网扫码与手填、候选地址回退、分享扩展、锁定视图、删除设备撤销访问、后台恢复各跑通一次。模拟器不能替代本地网络权限与后台恢复验证。
+涉及连接/网络时还需真机冒烟：局域网扫码与手填、候选地址回退、主 App 多图导入与重试、分享扩展、锁定视图、删除设备撤销访问、后台恢复各跑通一次。模拟器不能替代本地网络权限与后台恢复验证。
 
 ## 后续路线
 
 | 阶段 | 内容 | 状态 |
 | -- | -- | -- |
-| M0/M1 | 工程、V3 局域网连接、浏览、筛选、图片/视频预览、锁、SSE、原文件保存、分享导入、协议测试 | 已完成核心链路；真机网络与播放矩阵持续验收 |
+| M0/M1 | 工程、V3 局域网连接、浏览、筛选、图片/视频预览、锁、SSE、原文件保存、相册与分享导入、协议测试 | 已完成核心链路；真机网络与播放矩阵持续验收 |
 | M2 | GRDB 本地索引、首屏快照、离线浏览、App Intents / Spotlight | 未开始；SSE 已提前落地 |
 | M3 | Foundation Models 自然语言查询、Vision / 图片理解 | 未开始；只生成结构化查询，不直接拼 URL |
 | M4 | 按明确安全边界评估标签/备注写回 | 未开始 |

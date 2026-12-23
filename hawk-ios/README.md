@@ -12,7 +12,7 @@ iPhone / iPad 原生客户端（SwiftUI）。设计文档见 [../docs/frontend/i
 | 项 | 值 |
 | -- | -- |
 | 工程 / target / scheme | `hawk-ios.xcodeproj` / `hawk-ios` + `hawk-ios-share` / 同名 scheme（已共享，进仓库） |
-| 源码目录 | `hawk-ios/hawk-ios/`（主 App）与 `hawk-ios/hawk-ios-share/`（Share Extension），均为 `PBXFileSystemSynchronizedRootGroup`：新增/重命名文件直接改磁盘，不用改 `project.pbxproj` |
+| 源码目录 | `hawk-ios/`（主 App）、`hawk-ios-share/`（分享扩展）、`PhotoImport/`（两端共享），均为 Xcode 同步文件夹 |
 | App Group | `group.com.soryu-ryouji.hawk`（主 App 写当前库的地址与 AccessKey，分享扩展只读并直连 daemon HTTP API）；需付费开发者账号 |
 | 部署目标 | iOS 26.0 / iPadOS 26.0（Foundation Models 文本能力 26.0，图片理解 27.0，按 `#available` 分支） |
 | 设备 | iPhone + iPad 单 target（`TARGETED_DEVICE_FAMILY = "1,2"`） |
@@ -26,7 +26,7 @@ iPhone / iPad 原生客户端（SwiftUI）。设计文档见 [../docs/frontend/i
 
 - `NSLocalNetworkUsageDescription`：局域网直连素材库
 - `NSCameraUsageDescription`：扫描配对二维码
-- `NSPhotoLibraryAddUsageDescription`：保存图片和视频到相册（仅添加，不读取相册）
+- `NSPhotoLibraryAddUsageDescription`：保存图片和视频到相册（仅添加）。导入用系统照片选择器，只读取用户选中的图片，不申请相册读取权限
 - `UIUserInterfaceStyle = Dark`：与桌面/web 深色主题一致
 
 忽略规则在本目录的 `.gitignore`（与 `hawk-daemon/`、`hawk-app/` 的惯例一致，子项目自管）；仓库根 `.gitignore` 只放跨项目条目。
@@ -51,10 +51,16 @@ iPhone / iPad 原生客户端（SwiftUI）。设计文档见 [../docs/frontend/i
 - 视频按 `resource_kind` 分流：仅当前页创建短期播放会话与 AVKit 系统播放器，邻页只读缩略图海报；切页、关闭和退后台立即暂停并释放会话；缩略图显示播放/时长角标，详情显示时长、MIME、编码与音轨信息
 - 原文件导出使用 `URLSession.download` 临时文件，不把媒体整读进内存；图片与视频分别走 Photos 对应 API，系统分享直接复用文件 URL
 - 图片请求按凭证隔离内存与磁盘缓存；404、网络及服务端错误自动重试并绕过旧缓存，401/403 直接展示原因；全屏原图与详情图支持手动重新加载
-- 相册分享到素材库（Share Extension）：照片 App → 分享 → hawk → 选分类/标签（支持搜索、多选，也可不选）→ 按当前连接的地址与 AccessKey 直连 daemon 存入素材库；HEIC 自动转 PNG（无损，JPEG/PNG 原样不重编码），最多 20 张，串行上传带进度；同内容重复跳过，同名不同内容明确报错，凭证失效/网络不通都有提示
 - 工具栏提供系统搜索（名称/备注）和筛选（评分、短边像素范围、颜色）。短边可手输或选预设值。点「应用」提交，点网格上方的条件可单独移除。排序和设置在「更多」菜单中，支持下拉刷新
 - 设置页可切换素材库、重新连接、调整缩略图大小或断开连接。点素材库名称查看地址、权限和扫描状态
 - 排序偏好按视图（文件夹/分类/标签 scope）存服务端 `.hawk/view.toml`，与桌面端同步；局域网 AccessKey 恒为可读写
+
+### 从相册导入
+
+- 在素材网格右上角点「＋」，选择最多 20 张图片，核对缩略图、文件夹、分类和标签后点「保存」。从文件夹、分类或标签页进入时会预选当前项，其他页面默认保存到根目录。文件夹可搜索，分类和标签可搜索、多选。
+- 只读连接、回收站和未解锁的视图不显示入口。保存后返回网格会自动刷新。
+- 也可以在系统「照片」中点「分享 → hawk」，选分类和标签，保存到当前库根目录。
+- 两个入口都逐张上传，显示进度和重复跳过数，失败后点「重试」从失败项继续。JPEG、PNG、GIF、WebP 不重编码，HEIC/HEIF 转 PNG；主 App 保留分辨率，分享扩展转码时将长边限制为 4096 像素。
 
 ### 锁与实时性
 
@@ -70,15 +76,15 @@ iPhone / iPad 原生客户端（SwiftUI）。设计文档见 [../docs/frontend/i
 - Foundation Models 自然语言查询、Vision 图像理解（M3）
 - 写回（标签/备注）（M4）
 
-`hawk-iosTests` 覆盖齐行网格重排、锁定语义、V3 局域网配对、Bearer/URL 凭证边界、查询与视频 DTO、播放会话 URL、扫描间隔、连接信息和分享文件 staging。
+`hawk-iosTests` 覆盖网格布局、锁定语义、V3 配对、网络与播放契约、分享文件暂存，以及相册导入的目标选择、转码、multipart、去重和失败重试。
 
 ## 开发与自检
 
 ```bash
 # 在 hawk-ios/ 目录执行
 # 格式化（提交前本地跑；配置在 .swift-format）
-xcrun swift-format format --in-place --recursive hawk-ios
-xcrun swift-format lint --strict --recursive hawk-ios
+xcrun swift-format format --in-place --recursive hawk-ios PhotoImport hawk-ios-share hawk-iosTests
+xcrun swift-format lint --strict --recursive hawk-ios PhotoImport hawk-ios-share hawk-iosTests
 
 # 构建（不需要设备与签名）
 xcodebuild -scheme hawk-ios -destination 'generic/platform=iOS Simulator' build
@@ -105,10 +111,11 @@ SIMCTL_CHILD_HAWK_IOS_DEBUG_PROFILE='{"id":"11111111-1111-1111-1111-111111111111
 
 均在 `#if DEBUG` 内，Release 构建不含这些路径。真机冒烟仍需覆盖：
 
-1. 局域网：扫码或手填 `http://<IP>:27375` + AccessKey，浏览缩略图、原图与 SSE；验证错误 AccessKey、daemon 未启动与多候选地址回退
-2. 相册保存与分享：主 App 流式下载并保存原图/视频，分享复用文件 URL；Share Extension 验证局域网导入、同内容跳过与同名冲突报错
-3. 锁定视图：输入密码解锁、错误密码保留服务端提示、退出重进需重新解锁
-4. 凭证与前台：目标端删除设备后凭证失效并回到连接页；切后台再回来，列表、锁集和隐藏集刷新且不白屏
+1. 局域网：扫码和手填 `http://<IP>:27375` + AccessKey 各一次，浏览缩略图、原图与 SSE；验证错误 AccessKey、daemon 未启动与多候选地址回退
+2. 相册导入：在文件夹内点「＋」多选 JPEG / HEIC，指定分类、标签并保存，检查分辨率、目标位置和网格刷新；再次导入检查重复跳过，断网后重试检查已成功项不重传
+3. 相册保存与分享：主 App 流式下载并保存原图/视频，分享复用文件 URL；从「照片」分享给 hawk，检查导入根目录和重复跳过
+4. 锁定视图：输入密码解锁、错误密码保留服务端提示、退出重进需重新解锁
+5. 凭证与前台：目标端删除设备后凭证失效并回到连接页；切后台再回来，列表、锁集和隐藏集刷新且不白屏
 
 `ATS` 保持默认（不加 `NSAllowsArbitraryLoads`）。局域网请填 IP 字面量（如 `192.168.1.5:27375`）；若将来用 `.local` 主机名或 mDNS 发现，需要另行补 `NSAppTransportSecurity` / `NSBonjourServices`。
 
@@ -135,6 +142,7 @@ hawk-ios/hawk-ios/
 │   └── PairingPayload.swift
 ├── Library/
 │   ├── LibraryContext.swift 会话级共享状态：库信息/分类树/计数/锁/隐藏集/排序偏好/SSE
+│   ├── PhotoImport.swift    导入默认目标、权限与解锁票据
 │   ├── GridStore.swift      单个网格页的视图、查询、骨架与分页详情
 │   └── JustifiedLayout.swift 齐行布局纯函数
 ├── Support/
@@ -147,6 +155,7 @@ hawk-ios/hawk-ios/
     ├── AdaptiveLibraryView.swift  iPhone Tab / iPad 分栏与横竖屏
     ├── BrowseScreen.swift   智能分组/文件夹树/分类/标签
     ├── GridScreen.swift     网格页：工具栏、筛选、锁定态、预览入口
+    ├── PhotoImportSheet.swift 系统照片选择器与导入确认页
     ├── ItemGrid.swift       缩略图、长按菜单、滚动位置、空态
     ├── PreviewView.swift    全屏预览、工具栏与手势
     ├── ItemInfoSheet.swift  素材信息、备注与视频参数
@@ -156,6 +165,7 @@ hawk-ios/hawk-ios/
     ├── FilterSheet.swift / SettingsView.swift / ConnectView.swift / ProfileFormView.swift / QRScannerView.swift
     └── Components.swift     连接与扫描状态、错误提示、操作反馈
 
-hawk-ios/hawk-ios-share/    Share Extension：局域网直连、分类/标签与 multipart 导入
-hawk-ios/hawk-iosTests/     网格布局、锁定语义、V3 配对与网络契约回归测试
+hawk-ios/PhotoImport/       两端共享：图片准备、导入表单、批量上传与重试
+hawk-ios/hawk-ios-share/    Share Extension：读取分享图片和当前库连接
+hawk-ios/hawk-iosTests/     网格、锁、配对、网络契约与相册导入测试
 ```
