@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-// 局域网预览：直接使用原图。
+// 预览调度：当前页才请求原图，相邻页只用 1024 缩略图；切页/关闭确定取消在途请求。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { DOMWrapper, mount } from '@vue/test-utils';
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils';
+import { nextTick } from 'vue';
 
 const apiMocks = vi.hoisted(() => ({
   fileUrl: vi.fn((id: string, path: string) => `original-${id}-${path}`),
@@ -23,6 +24,71 @@ import { useLibraryStore } from '@/domains/library';
 import { usePreviewStore } from '@/domains/preview';
 import { itemKey } from '@/domains/library';
 import type { Item, SkeletonItem } from '@/shared/types';
+
+interface PendingImageRequest {
+  url: string;
+  signal?: AbortSignal;
+  settled: boolean;
+  resolve(status?: number): void;
+}
+
+const blobUrls = new WeakMap<Blob, string>();
+const createObjectURL = vi.fn((blob: Blob) => blobUrls.get(blob) ?? 'blob:unknown');
+const revokeObjectURL = vi.fn();
+const originalCreateObjectURL = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+const originalRevokeObjectURL = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
+let requests: PendingImageRequest[] = [];
+
+function imageResponse(url: string, status: number): Response {
+  const blob = new Blob(['image'], { type: 'image/webp' });
+  blobUrls.set(blob, `blob:${url}`);
+  return { ok: status >= 200 && status < 300, status, blob: async () => blob } as Response;
+}
+
+function installFetch() {
+  requests = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      return new Promise<Response>((resolve, reject) => {
+        const request: PendingImageRequest = {
+          url,
+          signal: init?.signal ?? undefined,
+          settled: false,
+          resolve: (status = 200) => {
+            if (request.settled) return;
+            request.settled = true;
+            resolve(imageResponse(url, status));
+          },
+        };
+        init?.signal?.addEventListener('abort', () => {
+          request.settled = true;
+          reject(new DOMException('Aborted', 'AbortError'));
+        });
+        requests.push(request);
+      });
+    }),
+  );
+}
+
+function requestsFor(url: string) {
+  return requests.filter((request) => request.url === url);
+}
+
+async function resolvePendingImages(status = 200) {
+  for (const request of [...requests]) {
+    if (!request.settled) request.resolve(status);
+  }
+  await flushPromises();
+  await nextTick();
+}
+
+async function drainMicrotasks() {
+  for (let i = 0; i < 12; i++) {
+    await Promise.resolve();
+  }
+}
 
 function fixture(id: string): Item {
   return {
@@ -87,14 +153,25 @@ beforeEach(() => {
   setActivePinia(createPinia());
   apiMocks.fileUrl.mockClear();
   apiMocks.thumbnailUrl.mockClear();
+  createObjectURL.mockClear();
+  revokeObjectURL.mockClear();
+  Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: createObjectURL });
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: revokeObjectURL });
+  installFetch();
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   document.body.innerHTML = '';
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  if (originalCreateObjectURL) Object.defineProperty(URL, 'createObjectURL', originalCreateObjectURL);
+  else delete (URL as unknown as Record<string, unknown>).createObjectURL;
+  if (originalRevokeObjectURL) Object.defineProperty(URL, 'revokeObjectURL', originalRevokeObjectURL);
+  else delete (URL as unknown as Record<string, unknown>).revokeObjectURL;
 });
 
 describe('局域网预览', () => {
@@ -119,22 +196,234 @@ describe('局域网预览', () => {
     wrapper.unmount();
   });
 
-  it('切换缩放复用原图，加载完毕后撤去状态提示', async () => {
+  it('当前页铺 1024 缩略图底图，原图就绪后覆盖；底图加载不把原图状态误标就绪', async () => {
     const { wrapper, current } = mountPreview();
 
+    // 当前页也加载 1024 底图；原图只给当前页；相邻页原图不请求。
+    expect(apiMocks.fileUrl).toHaveBeenCalledTimes(1);
     expect(apiMocks.fileUrl).toHaveBeenCalledWith(current.id, current.path);
-    const trackImages = [...document.body.querySelectorAll<HTMLImageElement>('.track-img')];
-    expect(trackImages).toHaveLength(3);
-    expect(trackImages.every((img) => img.getAttribute('src')?.startsWith('original-'))).toBe(true);
-    const overlay = new DOMWrapper(document.body);
-    await overlay.get('.track-img:nth-child(2)').trigger('load');
+    expect(apiMocks.thumbnailUrl).toHaveBeenCalledWith('a', 1024);
+    expect(apiMocks.thumbnailUrl).toHaveBeenCalledWith('b', 1024);
+    expect(apiMocks.thumbnailUrl).toHaveBeenCalledWith('c', 1024);
+    expect(requestsFor('original-a-a.jpg')).toHaveLength(0);
+    expect(requestsFor('original-c-c.jpg')).toHaveLength(0);
+    expect(document.body.querySelector('.load-status')?.textContent).toContain('正在加载原图');
+    expect(document.body.querySelector('.track-original')).not.toBeNull();
+    expect(document.body.querySelector('.track-img.covered')).toBeNull();
+
+    // 只完成 1024 底图、原图仍在途：底图可见，底图的 load 不得清掉“正在加载原图”。
+    for (const request of requests.filter((entry) => entry.url.startsWith('thumb-'))) request.resolve();
+    await flushPromises();
+    await nextTick();
+    const layerImgs = [...document.body.querySelectorAll<HTMLImageElement>('.track-img')];
+    expect(layerImgs).toHaveLength(3);
+    expect(layerImgs.map((img) => img.getAttribute('src'))).toEqual(['blob:thumb-a-1024', 'blob:thumb-b-1024', 'blob:thumb-c-1024']);
+    expect(document.body.querySelector('.track-original')?.getAttribute('src')).toBeNull();
+    layerImgs[1].dispatchEvent(new Event('load'));
+    await nextTick();
+    expect(document.body.querySelector('.load-status')?.textContent).toContain('正在加载原图');
+    expect(document.body.querySelector('.track-img.covered')).toBeNull();
+
+    // 原图就绪并解码后覆盖底图：底图标记 covered，状态提示撤去。
+    requestsFor('original-b-b.jpg')[0].resolve();
+    await flushPromises();
+    await nextTick();
+    const originalImg = document.body.querySelector<HTMLImageElement>('.track-original');
+    expect(originalImg?.getAttribute('src')).toBe('blob:original-b-b.jpg');
+    originalImg!.dispatchEvent(new Event('load'));
+    await nextTick();
     expect(document.body.querySelector('.load-status')).toBeNull();
+    expect(layerImgs[1].classList.contains('covered')).toBe(true);
+    expect(originalImg!.classList.contains('image')).toBe(false);
+
+    // 缩放复用同一原图元素；transform 同时落在当前原图与当前底图（视觉一致），邻页不参与。
+    const overlay = new DOMWrapper(document.body);
     await overlay.get('.overlay').trigger('wheel', { deltaY: 150 });
     await overlay.get('.overlay').trigger('wheel', { deltaY: -100 });
-    expect(overlay.get('.image').element).toBe(trackImages[1]);
+    const zoomed = document.body.querySelector<HTMLImageElement>('.track-original')!;
+    expect(zoomed).toBe(originalImg);
+    const scale = Number(zoomed.style.transform.match(/scale\(([\d.]+)\)/)?.[1]);
+    expect(scale).toBeGreaterThan(1);
+    expect(zoomed.classList.contains('image')).toBe(true);
+    expect(layerImgs[1].style.transform).toBe(zoomed.style.transform);
+    expect(layerImgs[0].style.transform).toBe('');
+    expect(layerImgs[2].style.transform).toBe('');
+
     await overlay.get('.gesture').trigger('dblclick');
-    expect(overlay.find('.image').exists()).toBe(false);
+    expect(document.body.querySelector('.track-original.image')).toBeNull();
+    expect(Number(zoomed.style.transform.match(/scale\(([\d.]+)\)/)?.[1])).toBe(1);
     wrapper.unmount();
+  });
+
+  it('原图加载失败时保留 1024 底图并显示失败提示，底图事件不覆盖失败态', async () => {
+    const { wrapper } = mountPreview();
+    for (const request of requests.filter((entry) => entry.url.startsWith('thumb-'))) request.resolve();
+    await flushPromises();
+    await nextTick();
+    const base = document.body.querySelector<HTMLImageElement>('.track-img:nth-child(2)')!;
+    expect(base.getAttribute('src')).toBe('blob:thumb-b-1024');
+    base.dispatchEvent(new Event('load'));
+    await nextTick();
+
+    requestsFor('original-b-b.jpg')[0].resolve(404);
+    await flushPromises();
+    await nextTick();
+    expect(document.body.querySelector('.load-status')?.textContent).toContain('原图加载失败');
+    expect(document.body.querySelector('.track-original')?.getAttribute('src')).toBeNull();
+    expect(base.classList.contains('covered')).toBe(false);
+    expect(requestsFor('original-b-b.jpg')).toHaveLength(1);
+
+    // 原图失败后底图的解码事件不得把状态误标就绪。
+    base.dispatchEvent(new Event('load'));
+    await nextTick();
+    expect(document.body.querySelector('.load-status')?.textContent).toContain('原图加载失败');
+    expect(base.classList.contains('covered')).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('切页时取消上一页在途原图与离屏缩略图，已有邻页缩略图不重复请求', async () => {
+    const items = [fixture('a'), fixture('b'), fixture('c'), fixture('d')];
+    const { wrapper } = mountPreview(items);
+    const preview = usePreviewStore();
+
+    const originalB = requestsFor('original-b-b.jpg');
+    const thumbA = requestsFor('thumb-a-1024');
+    const thumbB = requestsFor('thumb-b-1024');
+    const thumbC = requestsFor('thumb-c-1024');
+    expect(originalB).toHaveLength(1);
+    expect(originalB[0].signal?.aborted).toBe(false);
+    expect(thumbA).toHaveLength(1);
+    expect(thumbB).toHaveLength(1);
+    expect(thumbC).toHaveLength(1);
+    expect(requestsFor('original-a-a.jpg')).toHaveLength(0);
+    expect(requestsFor('original-c-c.jpg')).toHaveLength(0);
+    expect(requestsFor('thumb-d-1024')).toHaveLength(0);
+
+    preview.openPreview(itemKey(items[2].id, items[2].path));
+    await wrapper.setProps({ item: items[2] });
+    await flushPromises();
+    await nextTick();
+
+    // 上一页原图被取消；a 移出邻页后缩略图取消；b/c 的底图槽位仍在，不取消也不重新请求。
+    expect(originalB[0].signal?.aborted).toBe(true);
+    expect(thumbA[0].signal?.aborted).toBe(true);
+    expect(thumbB[0].signal?.aborted).toBe(false);
+    expect(thumbC[0].signal?.aborted).toBe(false);
+    expect(requestsFor('thumb-b-1024')).toHaveLength(1);
+    expect(requestsFor('thumb-c-1024')).toHaveLength(1);
+    expect(apiMocks.fileUrl).toHaveBeenCalledWith('c', 'c.jpg');
+    expect(apiMocks.fileUrl).not.toHaveBeenCalledWith('a', 'a.jpg');
+    const originalC = requestsFor('original-c-c.jpg');
+    expect(originalC).toHaveLength(1);
+    expect(originalC[0].signal?.aborted).toBe(false);
+    expect(requestsFor('thumb-d-1024')).toHaveLength(1);
+    // 主动取消只是静默结束，状态仍是加载中而不是失败。
+    expect(document.body.querySelector('.load-status')?.textContent).toContain('正在加载原图');
+
+    await resolvePendingImages();
+    document.body.querySelector<HTMLImageElement>('.track-original')?.dispatchEvent(new Event('load'));
+    await nextTick();
+    expect(document.body.querySelector('.load-status')).toBeNull();
+    expect(requestsFor('original-b-b.jpg')).toHaveLength(1);
+    expect(requestsFor('thumb-a-1024')).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it('切页时复用已加载的 1024 底图，立即铺底而不等待新原图', async () => {
+    const items = [fixture('a'), fixture('b'), fixture('c'), fixture('d')];
+    const { wrapper } = mountPreview(items);
+    const preview = usePreviewStore();
+    await resolvePendingImages();
+    document.body.querySelector<HTMLImageElement>('.track-original')?.dispatchEvent(new Event('load'));
+    await nextTick();
+    expect(document.body.querySelector('.load-status')).toBeNull();
+    expect(document.body.querySelector('.track-img:nth-child(2)')?.classList.contains('covered')).toBe(true);
+
+    preview.openPreview(itemKey(items[2].id, items[2].path));
+    await wrapper.setProps({ item: items[2] });
+    await flushPromises();
+    await nextTick();
+    const layerImgs = [...document.body.querySelectorAll<HTMLImageElement>('.track-img')];
+    // 新的当前页 c 直接显示已有 1024 底图，原图仍在加载；底图尚未被覆盖。
+    expect(layerImgs[1].getAttribute('src')).toBe('blob:thumb-c-1024');
+    expect(layerImgs[1].classList.contains('covered')).toBe(false);
+    expect(document.body.querySelector('.load-status')?.textContent).toContain('正在加载原图');
+    // 邻页 b 复用其已加载的底图（此前是当前页底图），不重新请求缩略图。
+    expect(layerImgs[0].getAttribute('src')).toBe('blob:thumb-b-1024');
+    expect(requestsFor('thumb-b-1024')).toHaveLength(1);
+    expect(requestsFor('thumb-c-1024')).toHaveLength(1);
+    expect(requestsFor('thumb-d-1024')).toHaveLength(1);
+    expect(requestsFor('original-c-c.jpg')).toHaveLength(1);
+    expect(requestsFor('original-b-b.jpg')).toHaveLength(1);
+    expect(apiMocks.fileUrl).toHaveBeenCalledTimes(2);
+
+    await resolvePendingImages();
+    document.body.querySelector<HTMLImageElement>('.track-original')?.dispatchEvent(new Event('load'));
+    await nextTick();
+    expect(layerImgs[1].classList.contains('covered')).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('旧原图组件滞后派发的 load/error 按其发出时 key 归属，不会污染新 current 的状态', async () => {
+    const items = [fixture('a'), fixture('b'), fixture('c')];
+    const { wrapper } = mountPreview(items);
+    const preview = usePreviewStore();
+    await resolvePendingImages();
+    const oldOriginal = document.body.querySelector<HTMLImageElement>('.track-original')!;
+    oldOriginal.dispatchEvent(new Event('load'));
+    await nextTick();
+    expect(document.body.querySelector('.load-status')).toBeNull();
+
+    preview.openPreview(itemKey(items[2].id, items[2].path));
+    await wrapper.setProps({ item: items[2] });
+    await flushPromises();
+    await nextTick();
+    const newOriginal = document.body.querySelector<HTMLImageElement>('.track-original')!;
+    expect(newOriginal).not.toBe(oldOriginal);
+    expect(oldOriginal.isConnected).toBe(false);
+    expect(document.body.querySelector('.load-status')?.textContent).toContain('正在加载原图');
+
+    // 旧组件已卸载，但滞后的原图事件仍可能派发；其 stateKey 是旧 key，不能命中新 current。
+    oldOriginal.dispatchEvent(new Event('error'));
+    await nextTick();
+    expect(document.body.querySelector('.load-status')?.textContent).toContain('正在加载原图');
+    expect(document.body.querySelector('.track-img:nth-child(2)')?.classList.contains('covered')).toBe(false);
+    oldOriginal.dispatchEvent(new Event('load'));
+    await nextTick();
+    expect(document.body.querySelector('.load-status')?.textContent).toContain('正在加载原图');
+    expect(document.body.querySelector('.track-img:nth-child(2)')?.classList.contains('covered')).toBe(false);
+
+    await resolvePendingImages();
+    newOriginal.dispatchEvent(new Event('load'));
+    await nextTick();
+    expect(document.body.querySelector('.load-status')).toBeNull();
+    expect(document.body.querySelector('.track-img:nth-child(2)')?.classList.contains('covered')).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('关闭预览时取消在途原图，不报错也不重试', async () => {
+    vi.useFakeTimers();
+    const { wrapper } = mountPreview();
+    const originalB = requestsFor('original-b-b.jpg');
+    const thumbA = requestsFor('thumb-a-1024');
+    const thumbB = requestsFor('thumb-b-1024');
+    const thumbC = requestsFor('thumb-c-1024');
+    expect(originalB).toHaveLength(1);
+    expect(originalB[0].signal?.aborted).toBe(false);
+
+    wrapper.unmount();
+    expect(originalB[0].signal?.aborted).toBe(true);
+    expect(thumbA[0].signal?.aborted).toBe(true);
+    expect(thumbB[0].signal?.aborted).toBe(true);
+    expect(thumbC[0].signal?.aborted).toBe(true);
+    await drainMicrotasks();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await drainMicrotasks();
+    expect(requestsFor('original-b-b.jpg')).toHaveLength(1);
+    expect(requestsFor('thumb-a-1024')).toHaveLength(1);
+    expect(requestsFor('thumb-b-1024')).toHaveLength(1);
+    expect(requestsFor('thumb-c-1024')).toHaveLength(1);
+    expect(revokeObjectURL).not.toHaveBeenCalled();
   });
 
   it('仅当前视频创建原生播放器，邻页只加载海报，切页与关闭释放媒体', async () => {
@@ -151,8 +440,9 @@ describe('局域网预览', () => {
     expect(document.body.querySelector('.gesture')).toBeNull();
     expect(apiMocks.fileUrl).toHaveBeenCalledTimes(1);
     expect(apiMocks.fileUrl).toHaveBeenCalledWith('b', 'b.mp4');
+    await resolvePendingImages();
     const posters = [...document.body.querySelectorAll<HTMLImageElement>('img.track-img')];
-    expect(posters.map((img) => img.getAttribute('src'))).toEqual(['thumb-a-1024', 'thumb-c-1024']);
+    expect(posters.map((img) => img.getAttribute('src'))).toEqual(['blob:thumb-a-1024', 'blob:thumb-c-1024']);
 
     await videos[0].dispatchEvent(new Event('loadedmetadata'));
     await wrapper.vm.$nextTick();

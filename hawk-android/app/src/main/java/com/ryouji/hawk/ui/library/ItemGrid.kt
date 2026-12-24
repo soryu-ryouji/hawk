@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -35,7 +34,6 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -45,28 +43,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
-import coil3.network.NetworkHeaders
-import coil3.network.httpHeaders
-import coil3.request.ImageRequest
-import coil3.request.crossfade
 import com.ryouji.hawk.data.library.LibraryStore
 import com.ryouji.hawk.data.library.LibraryUiState
 import com.ryouji.hawk.data.library.displayTitle
 import com.ryouji.hawk.data.model.Item
 import com.ryouji.hawk.data.model.LibraryView
 import com.ryouji.hawk.data.model.ResourceKind
+import com.ryouji.hawk.data.net.ApiClient
+import com.ryouji.hawk.data.net.supportsThumbnail
+import com.ryouji.hawk.data.net.thumbnailSpec
 import com.ryouji.hawk.ui.connect.ErrorBanner
 import com.ryouji.hawk.ui.theme.HawkColors
 import com.ryouji.hawk.util.Format
 import com.ryouji.hawk.util.GridLayout
-import kotlinx.coroutines.delay
+import com.ryouji.hawk.util.ThumbnailSize
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -112,8 +108,7 @@ fun ItemGrid(
                             ItemCard(
                                 cell = cell,
                                 detail = state.details[cell.item.key],
-                                thumbnailUrl = store.api.thumbnailUrl(cell.item.id),
-                                accessKey = store.api.accessKey,
+                                api = store.api,
                                 onClick = { onOpen(cell.index) },
                             )
                         }
@@ -160,11 +155,19 @@ fun ItemGrid(
 private fun ItemCard(
     cell: GridLayout.Cell,
     detail: Item?,
-    thumbnailUrl: String?,
-    accessKey: String,
+    api: ApiClient,
     onClick: () -> Unit,
 ) {
     val title = displayTitle(cell.item, detail)
+    val density = LocalDensity.current.density
+    // 按卡片实际显示像素（dp × density）在 512/1024 间选档；非图片/视频不发缩略图请求。
+    val thumbnail = remember(api, cell, density) {
+        if (cell.item.supportsThumbnail()) {
+            api.thumbnailSpec(cell.item, ThumbnailSize.forCard(cell.width, cell.height, density))
+        } else {
+            null
+        }
+    }
     Column(
         modifier = Modifier
             .width(cell.width.dp)
@@ -174,9 +177,9 @@ private fun ItemCard(
             .clickable(onClick = onClick),
     ) {
         Box(modifier = Modifier.width(cell.width.dp).height(cell.height.dp)) {
-            ThumbnailImage(
-                url = thumbnailUrl,
-                accessKey = accessKey,
+            RemoteImage(
+                api = api,
+                spec = thumbnail,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
             )
@@ -243,71 +246,6 @@ private fun ItemCard(
                 color = HawkColors.Fg1,
                 fontSize = 11.sp,
                 maxLines = 1,
-            )
-        }
-    }
-}
-
-/**
- * 远程图片：新入库素材的缩略图由后台异步生成，首次 404 时短暂重试，
- * 避免网格留下永久占位（与 iOS 一致）。
- */
-@Composable
-fun ThumbnailImage(
-    url: String?,
-    accessKey: String = "",
-    modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop,
-    maxPixelSize: Int? = null,
-    backgroundColor: Color = HawkColors.Bg2,
-) {
-    val context = LocalContext.current
-    var attempt by remember(url) { mutableIntStateOf(0) }
-    var failed by remember(url) { mutableStateOf(false) }
-
-    LaunchedEffect(failed, attempt) {
-        if (failed && attempt < 3) {
-            delay(1_500)
-            failed = false
-            attempt += 1
-        }
-    }
-
-    val requestUrl = remember(url, attempt) {
-        when {
-            url == null -> null
-            attempt == 0 -> url
-            else -> "$url&retry=$attempt"
-        }
-    }
-    val request = remember(requestUrl, maxPixelSize) {
-        ImageRequest.Builder(context)
-            .data(requestUrl)
-            .apply {
-                if (accessKey.isNotEmpty()) {
-                    httpHeaders(NetworkHeaders.Builder().add("Authorization", "Bearer $accessKey").build())
-                }
-            }
-            .crossfade(true)
-            .apply { if (maxPixelSize != null) size(maxPixelSize, maxPixelSize) }
-            .build()
-    }
-
-    Box(modifier = modifier.background(backgroundColor)) {
-        AsyncImage(
-            model = request,
-            contentDescription = null,
-            contentScale = contentScale,
-            modifier = Modifier.fillMaxSize(),
-            onError = { failed = true },
-            onSuccess = { failed = false },
-        )
-        if (failed) {
-            Icon(
-                Icons.Outlined.BrokenImage,
-                contentDescription = null,
-                tint = HawkColors.Fg1.copy(alpha = 0.5f),
-                modifier = Modifier.align(Alignment.Center).size(18.dp),
             )
         }
     }

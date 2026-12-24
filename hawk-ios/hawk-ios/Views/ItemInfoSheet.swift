@@ -44,7 +44,7 @@ struct ItemInfoSheet: View {
         let rating = item?.star ?? source.star
         return VStack(spacing: 6) {
             NetworkImage(
-                url: context.api.thumbnailURL(id: source.id),
+                url: context.api.thumbnailURL(id: source.id, size: .large),
                 sessionToken: context.api.sessionToken,
                 mediaRevision: context.mediaRevision(for: source),
                 contentMode: .fit, showsErrorDetails: true

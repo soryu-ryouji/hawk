@@ -5,6 +5,7 @@ import com.ryouji.hawk.data.model.ApiErrorPayload
 import com.ryouji.hawk.data.model.HawkJson
 import com.ryouji.hawk.data.model.PlaybackRequest
 import com.ryouji.hawk.data.model.PlaybackSessionResponse
+import com.ryouji.hawk.util.ThumbnailSize
 import java.io.IOException
 import java.io.OutputStream
 import java.net.ConnectException
@@ -65,7 +66,16 @@ class ApiClient(
     suspend inline fun <reified Body, reified T> post(path: String, body: Body): T =
         post(path, HawkJson.encodeToString(serializer<Body>(), body), serializer<T>())
 
-    fun thumbnailUrl(id: String): String = mediaUrl("/api/v1/item/thumbnail", id)
+    /** 缩略图地址：仅支持 daemon 提供的 512/1024 两档，凭证只走 Authorization 头。 */
+    fun thumbnailUrl(id: String, size: Int = ThumbnailSize.LARGE): String {
+        require(size == ThumbnailSize.SMALL || size == ThumbnailSize.LARGE) {
+            "缩略图尺寸仅支持 ${ThumbnailSize.SMALL}/${ThumbnailSize.LARGE}"
+        }
+        return buildUrl(
+            "/api/v1/item/thumbnail",
+            listOf("id" to id, "size" to size.toString()),
+        ).toString()
+    }
 
     fun fileUrl(id: String, path: String? = null): String = buildUrl(
         "/api/v1/item/file",
@@ -184,9 +194,6 @@ class ApiClient(
         query.forEach { (name, value) -> builder.addQueryParameter(name, value) }
         return builder.build()
     }
-
-    private fun mediaUrl(path: String, id: String): String =
-        buildUrl(path, listOf("id" to id)).toString()
 
     private fun parseError(text: String): ApiErrorPayload? = runCatching {
         json.decodeFromString(ErrorEnvelope.serializer(), text).error

@@ -118,7 +118,8 @@ handler 校验参数 → 真实文件操作（写盘/rename，先 SuppressPath �
 ### 缩略图/调色板
 
 ```text
-入库/读取未命中 → derive 队列
+入库/维护 → 后台 derive 队列 ─┐
+读取未命中 → 前台 derive 队列 ─┴→ worker 始终先取前台，后台等待任务可提升
   → worker 解码一次 → 生成 512/1024 WebP + median-cut 调色板 + 宽高
   → writeMu 内写回 SQLite/索引 → item.updated
 ```

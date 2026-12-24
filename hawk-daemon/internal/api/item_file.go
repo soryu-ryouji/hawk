@@ -11,6 +11,13 @@ import (
 	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/library"
 )
 
+const (
+	// 媒体内容按 hash 寻址且不可变，但只允许凭证持有者的私有缓存复用。
+	privateMediaCacheControl = "private, max-age=31536000, immutable"
+	// 同一浏览器缓存可能保存多个连接/会话/解锁票据的响应，按认证与解锁请求头区分缓存键。
+	mediaCacheVary = "Authorization, Cookie, X-Hawk-Unlock"
+)
+
 func (s *Server) handleItemThumbnail(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
@@ -35,7 +42,7 @@ func (s *Server) handleItemThumbnail(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	serveFile(w, r, path, "image/webp", true)
+	serveFile(w, r, path, "image/webp")
 }
 
 func (s *Server) handleItemFile(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +79,7 @@ func (s *Server) handleItemFile(w http.ResponseWriter, r *http.Request) {
 	if contentType == "" {
 		contentType = "application/octet-stream"
 	}
-	serveFile(w, r, abs, contentType, true)
+	serveFile(w, r, abs, contentType)
 }
 
 func (s *Server) handleCreatePlayback(w http.ResponseWriter, r *http.Request) {
@@ -147,7 +154,7 @@ func (s *Server) handleRefreshThumbnail(w http.ResponseWriter, r *http.Request) 
 	writeSuccess(w)
 }
 
-func serveFile(w http.ResponseWriter, r *http.Request, path, contentType string, immutable bool) {
+func serveFile(w http.ResponseWriter, r *http.Request, path, contentType string) {
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
 		http.NotFound(w, r)
@@ -159,9 +166,8 @@ func serveFile(w http.ResponseWriter, r *http.Request, path, contentType string,
 		return
 	}
 	defer f.Close()
-	if immutable {
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	}
+	w.Header().Set("Cache-Control", privateMediaCacheControl)
+	w.Header().Set("Vary", mediaCacheVary)
 	if contentType != "" {
 		w.Header().Set("Content-Type", contentType)
 	}

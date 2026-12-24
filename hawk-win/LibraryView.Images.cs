@@ -72,6 +72,7 @@ public partial class LibraryView
         {
             var rotated = await Task.Run(() => Images.Rotate(bytes!, asset.Path, angle), session.Token);
             var updated = await session.Api.Replace(asset.Key, rotated, session.Token);
+            session.Images.Clear();
             follow = new(updated.Id, updated.Path);
             return "已保存图片";
         }));

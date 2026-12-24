@@ -36,7 +36,7 @@ try {
   console.log('✓ Shift 收缩选区、跨卡片框选、空白点击和 Esc 清空');
 
   await cards.first().dblclick();
-  const image = await page.locator('.track-img').nth(1).elementHandle();
+  const image = await page.locator('.track-original').elementHandle();
   await page.mouse.move(720, 440);
   await page.mouse.wheel(0, -120);
   await page.locator('.pager .reset').waitFor();
@@ -77,6 +77,54 @@ try {
   await page.locator('.titlebar [title="显示检查器"]').click();
   await page.locator('.inspector').waitFor();
   console.log('✓ 拖拽和双击栏宽、窄窗保护、缩略图与检查器偏好恢复');
+
+  // ---- 缩略图预热/离屏取消：IntersectionObserver 以 .grid-scroll 为 root，200px rootMargin 才有效 ----
+  const prewarm = await page
+    .waitForFunction(
+      () => {
+        const rootEl = document.querySelector('.grid-scroll');
+        if (!rootEl) return false;
+        const root = rootEl.getBoundingClientRect();
+        const metrics = [...document.querySelectorAll('.card')].map((card) => {
+          const rect = card.getBoundingClientRect();
+          return { top: rect.top, bottom: rect.bottom, loaded: !!card.querySelector('img')?.getAttribute('src') };
+        });
+        const near = metrics.filter((m) => m.top >= root.bottom - 1 && m.top <= root.bottom + 200);
+        const far = metrics.filter((m) => m.top > root.bottom + 200);
+        return near.length > 0 && near.every((m) => m.loaded) && far.length > 0 && far.every((m) => !m.loaded);
+      },
+      null,
+      { timeout: 20_000 },
+    )
+    .catch(() => null);
+  assert.ok(prewarm, '滚动容器 rootMargin 200px 预热区内应加载缩略图，更远的 overscan 卡片不应加载');
+
+  await grid.evaluate((el) => {
+    el.scrollTop = 700;
+  });
+  const cancelled = await page
+    .waitForFunction(
+      () => {
+        const rootEl = document.querySelector('.grid-scroll');
+        if (!rootEl) return false;
+        const root = rootEl.getBoundingClientRect();
+        const metrics = [...document.querySelectorAll('.card')].map((card) => {
+          const rect = card.getBoundingClientRect();
+          return { top: rect.top, bottom: rect.bottom, loaded: !!card.querySelector('img')?.getAttribute('src') };
+        });
+        const farAbove = metrics.filter((m) => m.bottom < root.top - 200);
+        const visible = metrics.filter((m) => m.bottom > root.top && m.top < root.bottom);
+        return farAbove.length > 0 && farAbove.every((m) => !m.loaded) && visible.length > 0 && visible.every((m) => m.loaded);
+      },
+      null,
+      { timeout: 20_000 },
+    )
+    .catch(() => null);
+  assert.ok(cancelled, '滚动后离屏超过预热余量的 overscan 卡片应释放缩略图，视口内卡片应加载');
+  await grid.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  console.log('✓ 缩略图按滚动容器 200px 预热，离屏 overscan 卡片取消/释放');
 
   await page.keyboard.press('Control+f');
   await page.keyboard.insertText('春日');

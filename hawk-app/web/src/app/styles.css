@@ -277,7 +277,8 @@ body.mobile .overlay .pager {
 
 /* 移动端预览图片占满全屏（桌面保留 90vw/90vh 边距观感） */
 body.mobile .overlay .image,
-body.mobile .overlay .track-img {
+body.mobile .overlay .track-img,
+body.mobile .overlay .track-original {
   max-width: 100vw;
   max-height: 100vh;
   padding: 0;

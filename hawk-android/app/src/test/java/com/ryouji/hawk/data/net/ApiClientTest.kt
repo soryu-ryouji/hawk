@@ -9,10 +9,35 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class ApiClientTest {
+    @Test
+    fun `thumbnail url defaults to 1024 and carries requested size`() {
+        val api = ApiClient("http://127.0.0.1:27375/".toHttpUrl(), "secret")
+
+        assertEquals(
+            "http://127.0.0.1:27375/api/v1/item/thumbnail?id=hash-1&size=1024",
+            api.thumbnailUrl("hash-1"),
+        )
+        assertEquals(
+            "http://127.0.0.1:27375/api/v1/item/thumbnail?id=hash-1&size=512",
+            api.thumbnailUrl("hash-1", 512),
+        )
+        assertFalse(api.thumbnailUrl("hash-1", 512).contains("secret"))
+    }
+
+    @Test
+    fun `thumbnail url rejects unsupported sizes`() {
+        val api = ApiClient("http://127.0.0.1:27375/".toHttpUrl(), "secret")
+
+        listOf(0, 256, 2048).forEach { size ->
+            assertThrows(IllegalArgumentException::class.java) { api.thumbnailUrl("hash-1", size) }
+        }
+    }
+
     @Test
     fun `playback session resolves api relative url and ticket`() = withApi(
         handler = { exchange ->

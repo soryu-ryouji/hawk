@@ -96,16 +96,20 @@ func TestItemFilePathRangeHEADAndLocationLock(t *testing.T) {
 	openURL := fileURL("open/one.mp4")
 	statusCode, header, body := fileRequest(t, http.MethodGet, openURL, token, nil, nil)
 	if statusCode != http.StatusOK || !bytes.Equal(body, data) || header.Get("Content-Type") != "video/mp4" ||
-		header.Get("Accept-Ranges") != "bytes" || header.Get("Cache-Control") != "public, max-age=31536000, immutable" {
+		header.Get("Accept-Ranges") != "bytes" || header.Get("Cache-Control") != privateMediaCacheControl ||
+		header.Get("Vary") != mediaCacheVary {
 		t.Fatalf("GET status=%d header=%v body=%q", statusCode, header, body)
 	}
 	statusCode, header, body = fileRequest(t, http.MethodHead, openURL, token, nil, nil)
-	if statusCode != http.StatusOK || len(body) != 0 || header.Get("Content-Length") != strconv.Itoa(len(data)) || header.Get("Content-Type") != "video/mp4" {
+	if statusCode != http.StatusOK || len(body) != 0 || header.Get("Content-Length") != strconv.Itoa(len(data)) ||
+		header.Get("Content-Type") != "video/mp4" || header.Get("Cache-Control") != privateMediaCacheControl ||
+		header.Get("Vary") != mediaCacheVary {
 		t.Fatalf("HEAD status=%d header=%v body=%q", statusCode, header, body)
 	}
 	statusCode, header, body = fileRequest(t, http.MethodGet, openURL, token, map[string]string{"Range": "bytes=2-5"}, nil)
 	if statusCode != http.StatusPartialContent || !bytes.Equal(body, data[2:6]) ||
-		header.Get("Content-Range") != "bytes 2-5/"+strconv.Itoa(len(data)) || header.Get("Cache-Control") != "public, max-age=31536000, immutable" {
+		header.Get("Content-Range") != "bytes 2-5/"+strconv.Itoa(len(data)) ||
+		header.Get("Cache-Control") != privateMediaCacheControl || header.Get("Vary") != mediaCacheVary {
 		t.Fatalf("Range status=%d header=%v body=%q", statusCode, header, body)
 	}
 	statusCode, header, _ = fileRequest(t, http.MethodGet, openURL, token, map[string]string{"Range": "bytes=9999-"}, nil)
@@ -125,9 +129,11 @@ func TestItemFilePathRangeHEADAndLocationLock(t *testing.T) {
 	if outcome != library.UnlockGranted {
 		t.Fatal("unlock failed")
 	}
-	statusCode, _, body = fileRequest(t, http.MethodGet, lockedURL, token, map[string]string{"X-Hawk-Unlock": unlock}, nil)
-	if statusCode != http.StatusOK || !bytes.Equal(body, data) {
-		t.Fatalf("unlocked path status=%d body=%q", statusCode, body)
+	statusCode, header, body = fileRequest(t, http.MethodGet, lockedURL, token, map[string]string{"X-Hawk-Unlock": unlock}, nil)
+	if statusCode != http.StatusOK || !bytes.Equal(body, data) ||
+		header.Get("Cache-Control") != privateMediaCacheControl ||
+		header.Get("Vary") != "Authorization, Cookie, X-Hawk-Unlock" {
+		t.Fatalf("unlocked path status=%d header=%v body=%q", statusCode, header, body)
 	}
 	for _, tc := range []struct {
 		name, target, token string
@@ -185,7 +191,8 @@ func TestPlaybackBearerCookieBindingDeleteAndRevocation(t *testing.T) {
 	ticket := relative.Query().Get("playback")
 	playbackURL := peer.URL + "/api/v1/" + rawURL
 	statusCode, header, body := fileRequest(t, http.MethodGet, playbackURL, "", nil, nil)
-	if statusCode != http.StatusOK || !bytes.Equal(body, data) {
+	if statusCode != http.StatusOK || !bytes.Equal(body, data) ||
+		header.Get("Cache-Control") != privateMediaCacheControl || header.Get("Vary") != mediaCacheVary {
 		t.Fatalf("playback GET status=%d body=%q", statusCode, body)
 	}
 	tampered := *relative
@@ -197,9 +204,9 @@ func TestPlaybackBearerCookieBindingDeleteAndRevocation(t *testing.T) {
 		t.Fatalf("tampered path status=%d header=%v", statusCode, header)
 	}
 	directURL := peer.URL + "/api/v1/item/file?id=" + url.QueryEscape(id) + "&path=" + url.QueryEscape("videos/a.mp4")
-	statusCode, _, _ = fileRequest(t, http.MethodGet, directURL, key.Secret, nil, nil)
-	if statusCode != http.StatusOK {
-		t.Fatalf("Bearer file status=%d", statusCode)
+	statusCode, header, _ = fileRequest(t, http.MethodGet, directURL, key.Secret, nil, nil)
+	if statusCode != http.StatusOK || header.Get("Cache-Control") != privateMediaCacheControl || header.Get("Vary") != mediaCacheVary {
+		t.Fatalf("Bearer file status=%d header=%v", statusCode, header)
 	}
 
 	web := httptest.NewServer(NewServer(local.Lib, local.Auth, ModeWeb, "").Handler())
@@ -207,9 +214,9 @@ func TestPlaybackBearerCookieBindingDeleteAndRevocation(t *testing.T) {
 	session := local.Auth.CreateWebSession(key)
 	cookie := &http.Cookie{Name: sessionCookieName, Value: session}
 	webDirectURL := web.URL + "/api/v1/item/file?id=" + url.QueryEscape(id) + "&path=" + url.QueryEscape("videos/a.mp4")
-	statusCode, _, _ = fileRequest(t, http.MethodGet, webDirectURL, "", nil, cookie)
-	if statusCode != http.StatusOK {
-		t.Fatalf("Cookie file status=%d", statusCode)
+	statusCode, header, _ = fileRequest(t, http.MethodGet, webDirectURL, "", nil, cookie)
+	if statusCode != http.StatusOK || header.Get("Cache-Control") != privateMediaCacheControl || header.Get("Vary") != mediaCacheVary {
+		t.Fatalf("Cookie file status=%d header=%v", statusCode, header)
 	}
 	statusCode, _, _ = fileRequest(t, http.MethodGet, web.URL+"/api/v1/"+rawURL, "", nil, nil)
 	if statusCode != http.StatusUnauthorized {

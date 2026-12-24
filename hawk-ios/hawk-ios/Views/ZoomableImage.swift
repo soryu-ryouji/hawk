@@ -2,6 +2,9 @@ import SwiftUI
 import UIKit
 
 /// 预览页里的缩放层：UIScrollView + UIImageView，双击/双指缩放与越界回弹都交给系统。
+/// 只由当前页承载原图；相邻页与加载/失败兜底由 PreviewView 下层的 1024 缩略图提供，
+/// 所以加载中或失败时图片层背景保持透明以透出缩略图；原图成功后改用既有暗底铺满 fitted 区域，
+/// 避免含透明像素的原图透出底层缩略图形成重影。
 ///
 /// 1x 时外层接收单指拖动，放大后由 UIScrollView 平移图片。
 struct ZoomableImage: UIViewRepresentable {
@@ -106,7 +109,7 @@ final class ZoomableScrollView: UIScrollView, UIScrollViewDelegate {
         // 不再接收触摸，双指捏合也一起失效。单独停用 pan，单指拖动交给外层轮播/下拉关闭。
         panGestureRecognizer.isEnabled = false
 
-        imageView.backgroundColor = .secondarySystemBackground
+        imageView.backgroundColor = .clear
         imageView.contentMode = .scaleAspectFit
         addSubview(imageView)
 
@@ -237,6 +240,8 @@ final class ZoomableScrollView: UIScrollView, UIScrollViewDelegate {
         let requestID = UUID()
         loadID = requestID
         imageView.image = nil
+        // 加载中/失败时保持透明，让下层 1024 缩略图继续可见。
+        imageView.backgroundColor = .clear
         showFailure(nil)
         guard let url else {
             spinner.stopAnimating()
@@ -253,6 +258,8 @@ final class ZoomableScrollView: UIScrollView, UIScrollViewDelegate {
                     mediaRevision: revision, ignoringCache: ignoringCache)
                 guard !Task.isCancelled, let self, self.loadID == requestID else { return }
                 self.spinner.stopAnimating()
+                // 原图成功后才铺不透明底色；fitted 区域内遮住底层缩略图，透明 PNG/WebP 显示正常暗底。
+                self.imageView.backgroundColor = UIColor(HawkTheme.bg2)
                 self.imageView.image = image
             } catch is CancellationError {
                 return
@@ -267,6 +274,10 @@ final class ZoomableScrollView: UIScrollView, UIScrollViewDelegate {
     }
 
     private func showFailure(_ message: String?) {
+        if message != nil {
+            // 失败时撤掉暗底，继续透出下层缩略图。
+            imageView.backgroundColor = .clear
+        }
         failureIcon.isHidden = message == nil
         failureLabel.isHidden = message == nil
         failureLabel.text = message

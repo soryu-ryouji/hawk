@@ -127,19 +127,31 @@ func TestFailedVideoIsTerminalUntilManualRefresh(t *testing.T) {
 		t.Fatalf("media = %+v", item.Media)
 	}
 	lib.runDerivedMaintenance()
-	if got := len(lib.videoDeriveCh); got != 0 {
+	if got := derivePending(lib.videoQueue); got != 0 {
 		t.Fatalf("maintenance requeued failed video: %d", got)
 	}
 	if _, ok := lib.ThumbnailFile(hash, 512); ok {
 		t.Fatal("failed derivation produced a thumbnail")
 	}
-	if got := len(lib.videoDeriveCh); got != 0 {
+	if got := derivePending(lib.videoQueue); got != 0 {
 		t.Fatalf("thumbnail miss caused retry loop: %d", got)
 	}
 	lib.RefreshThumbnail(hash)
-	if got := len(lib.videoDeriveCh); got != 1 {
+	if got := derivePending(lib.videoQueue); got != 1 {
 		t.Fatalf("manual refresh queue length = %d", got)
 	}
+	// HTTP 请求可以提升已排队的强制刷新，但不会新增失败重试。
+	if _, ok := lib.ThumbnailFile(hash, 512); ok {
+		t.Fatal("failed derivation produced a thumbnail")
+	}
+	if got := derivePending(lib.videoQueue); got != 1 {
+		t.Fatalf("promotion changed pending count = %d", got)
+	}
+	foreground, background := queuedDeriveJobs(lib.videoQueue)
+	if len(foreground) != 1 || len(background) != 0 {
+		t.Fatalf("promoted foreground=%v background=%v", foreground, background)
+	}
+	assertDeriveJob(t, foreground[0], hash, true, deriveForeground)
 }
 
 func TestUnavailableMediaToolsWaitWithoutMutatingOrRetrying(t *testing.T) {
@@ -154,7 +166,7 @@ func TestUnavailableMediaToolsWaitWithoutMutatingOrRetrying(t *testing.T) {
 	}
 	lib.runDerivedMaintenance()
 	lib.RefreshThumbnail(hash)
-	if got := len(lib.videoDeriveCh); got != 0 {
+	if got := derivePending(lib.videoQueue); got != 0 {
 		t.Fatalf("unavailable tools queued %d jobs", got)
 	}
 
@@ -163,7 +175,7 @@ func TestUnavailableMediaToolsWaitWithoutMutatingOrRetrying(t *testing.T) {
 	fake.probeErr = nil
 	fake.mu.Unlock()
 	lib.runDerivedMaintenance()
-	if got := len(lib.videoDeriveCh); got != 1 {
+	if got := derivePending(lib.videoQueue); got != 1 {
 		t.Fatalf("available tools did not requeue pending video: %d", got)
 	}
 }
@@ -172,15 +184,15 @@ func TestVideoAndImageQueuesAreSeparate(t *testing.T) {
 	lib := openTestLibrary(t)
 	lib.Media = &fakeMediaProcessor{available: true}
 	videoHash := addVideoForTest(t, lib, "video.webm")
-	lib.enqueueDerive(videoHash, false)
-	if len(lib.videoDeriveCh) != 1 || len(lib.deriveCh) != 0 {
-		t.Fatalf("video queues: image=%d video=%d", len(lib.deriveCh), len(lib.videoDeriveCh))
+	lib.enqueueDerive(videoHash, false, deriveBackground)
+	if derivePending(lib.videoQueue) != 1 || derivePending(lib.imageQueue) != 0 {
+		t.Fatalf("video queues: image=%d video=%d", derivePending(lib.imageQueue), derivePending(lib.videoQueue))
 	}
 	imageHash := "fedcba9876543210"
 	lib.Index.GetOrAddWithLocation(imageHash, "image.png", 1, 1)
-	lib.enqueueDerive(imageHash, false)
-	if len(lib.videoDeriveCh) != 1 || len(lib.deriveCh) != 1 {
-		t.Fatalf("image queues: image=%d video=%d", len(lib.deriveCh), len(lib.videoDeriveCh))
+	lib.enqueueDerive(imageHash, false, deriveBackground)
+	if derivePending(lib.videoQueue) != 1 || derivePending(lib.imageQueue) != 1 {
+		t.Fatalf("image queues: image=%d video=%d", derivePending(lib.imageQueue), derivePending(lib.videoQueue))
 	}
 }
 
@@ -212,16 +224,16 @@ func TestUnsupportedThumbnailKindsStayNotFoundWithoutQueue(t *testing.T) {
 			t.Fatal(err)
 		}
 		lib.Index.GetOrAddWithLocation(hash, rel, 11, 1)
-		lib.enqueueDerive(hash, false)
+		lib.enqueueDerive(hash, false, deriveBackground)
 		if _, ok := lib.ThumbnailFile(hash, 512); ok {
 			t.Fatalf("%s unexpectedly has thumbnail", rel)
 		}
 	}
-	if len(lib.deriveCh) != 0 || len(lib.videoDeriveCh) != 0 {
-		t.Fatalf("unsupported resources queued: image=%d video=%d", len(lib.deriveCh), len(lib.videoDeriveCh))
+	if derivePending(lib.imageQueue) != 0 || derivePending(lib.videoQueue) != 0 {
+		t.Fatalf("unsupported resources queued: image=%d video=%d", derivePending(lib.imageQueue), derivePending(lib.videoQueue))
 	}
 	lib.runDerivedMaintenance()
-	if len(lib.deriveCh) != 0 || len(lib.videoDeriveCh) != 0 {
+	if derivePending(lib.imageQueue) != 0 || derivePending(lib.videoQueue) != 0 {
 		t.Fatal("maintenance queued unsupported resources")
 	}
 }

@@ -124,8 +124,11 @@ func TestLockedItemMediaAndDetailHTTP(t *testing.T) {
 			if header.Get("Content-Type") != "image/webp" {
 				t.Fatalf("thumbnail Content-Type = %q", header.Get("Content-Type"))
 			}
-			if header.Get("Cache-Control") != "public, max-age=31536000, immutable" {
+			if header.Get("Cache-Control") != "private, max-age=31536000, immutable" {
 				t.Fatalf("thumbnail Cache-Control = %q", header.Get("Cache-Control"))
+			}
+			if header.Get("Vary") != "Authorization, Cookie, X-Hawk-Unlock" {
+				t.Fatalf("thumbnail Vary = %q", header.Get("Vary"))
 			}
 			break
 		}
@@ -148,8 +151,11 @@ func TestLockedItemMediaAndDetailHTTP(t *testing.T) {
 	if header.Get("Content-Type") != "image/png" {
 		t.Fatalf("file Content-Type = %q", header.Get("Content-Type"))
 	}
-	if header.Get("Cache-Control") != "public, max-age=31536000, immutable" {
+	if header.Get("Cache-Control") != "private, max-age=31536000, immutable" {
 		t.Fatalf("file Cache-Control = %q", header.Get("Cache-Control"))
+	}
+	if header.Get("Vary") != "Authorization, Cookie, X-Hawk-Unlock" {
+		t.Fatalf("file Vary = %q", header.Get("Vary"))
 	}
 
 	status, envelope, _ = getWithUnlock(t, httpServer.URL, detailPath, token, ticket)

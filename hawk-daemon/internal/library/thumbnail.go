@@ -24,11 +24,6 @@ const thumbnailQuality = 80
 
 var thumbnailSizes = []int{512, 1024}
 
-type deriveJob struct {
-	Hash  string
-	Force bool
-}
-
 func (l *Library) startDeriveWorkers() {
 	workers := l.scanWorkers()
 	if workers > 8 {
@@ -39,51 +34,34 @@ func (l *Library) startDeriveWorkers() {
 		go func() {
 			defer l.deriveWG.Done()
 			for {
-				select {
-				case <-l.deriveStop:
+				job, ok := l.imageQueue.dequeue()
+				if !ok {
 					return
-				case job := <-l.deriveCh:
-					l.deriveActive.Add(1)
-					l.PublishTaskProgress("thumbnail", "", 0, 0)
-					l.runDerive(job)
-					l.deriveActive.Add(-1)
-					l.inflightMu.Lock()
-					delete(l.inflight, job.Hash)
-					l.inflightMu.Unlock()
-					l.PublishTaskProgress("thumbnail", "", 0, 0)
 				}
+				l.PublishTaskProgress("thumbnail", "", 0, 0)
+				l.runDerive(job)
+				l.imageQueue.finish(job.Hash)
+				l.PublishTaskProgress("thumbnail", "", 0, 0)
 			}
 		}()
 	}
 	l.startVideoDeriveWorker()
 }
 
-func (l *Library) enqueueDerive(hash string, force bool) {
+func (l *Library) enqueueDerive(hash string, force bool, priority derivePriority) {
 	abs, ok := l.Index.MainSourceAbs(hash, l.Paths)
 	if !ok {
 		return
 	}
 	if ResourceKindForPath(abs) == ResourceVideo {
-		l.enqueueVideoDerive(hash, force)
+		l.enqueueVideoDerive(hash, force, priority)
 		return
 	}
 	if !isImageExtension(ExtOf(abs)) {
 		return
 	}
-	l.inflightMu.Lock()
-	if _, exists := l.inflight[hash]; exists && !force {
-		l.inflightMu.Unlock()
-		return
-	}
-	l.inflight[hash] = struct{}{}
-	l.inflightMu.Unlock()
-	select {
-	case l.deriveCh <- deriveJob{Hash: hash, Force: force}:
+	if l.imageQueue.enqueue(hash, force, priority) {
 		l.PublishTaskProgress("thumbnail", "", 0, 0)
-	default:
-		l.inflightMu.Lock()
-		delete(l.inflight, hash)
-		l.inflightMu.Unlock()
 	}
 }
 
@@ -170,7 +148,7 @@ func (l *Library) thumbnailPath(hash string, size int) string {
 	return filepath.Join(l.Paths.ThumbnailsDir, strconv.Itoa(size), hash+".webp")
 }
 
-// ThumbnailFile 返回已缓存的缩略图路径；未命中时后台入队生成。
+// ThumbnailFile 返回已缓存的缩略图路径；未命中时进入前台队列生成。
 func (l *Library) ThumbnailFile(hash string, size int) (string, bool) {
 	abs, ok := l.Index.MainSourceAbs(hash, l.Paths)
 	if !ok || (ResourceKindForPath(abs) != ResourceVideo && !isImageExtension(ExtOf(abs))) {
@@ -180,13 +158,13 @@ func (l *Library) ThumbnailFile(hash string, size int) (string, bool) {
 	if info, err := os.Stat(path); err == nil && info.Size() > 0 {
 		return path, true
 	}
-	l.enqueueDerive(hash, false)
+	l.enqueueDerive(hash, false, deriveForeground)
 	return "", false
 }
 
-// RefreshThumbnail 强制重建缩略图并补齐调色板/宽高。
+// RefreshThumbnail 以后台优先级强制重建缩略图并补齐调色板/宽高。
 func (l *Library) RefreshThumbnail(hash string) {
-	l.enqueueDerive(hash, true)
+	l.enqueueDerive(hash, true, deriveBackground)
 }
 
 func (l *Library) generateThumbnails(img image.Image, hash string, force bool) error {
@@ -244,7 +222,7 @@ func (l *Library) runDerivedMaintenance() {
 			if ResourceKindForPath(abs) == ResourceVideo {
 				if item.Media == nil || item.Media.Status == MediaPending ||
 					(item.Media.Status == MediaReady && (item.Width == 0 || !item.PaletteSet || !l.thumbnailsComplete(hash))) {
-					l.enqueueVideoDerive(hash, false)
+					l.enqueueVideoDerive(hash, false, deriveBackground)
 				}
 				continue
 			}
@@ -253,15 +231,17 @@ func (l *Library) runDerivedMaintenance() {
 			}
 		}
 		if item.Width == 0 || !item.PaletteSet {
-			l.enqueueDerive(hash, false)
+			l.enqueueDerive(hash, false, deriveBackground)
 		}
 	}
 }
 
 // ThumbnailStats 返回缩略图队列快照。
 func (l *Library) ThumbnailStats() ThumbnailStats {
-	pending := len(l.deriveCh) + len(l.videoDeriveCh)
-	active := int(l.deriveActive.Load() + l.videoDeriveActive.Load())
+	imagePending, imageActive := l.imageQueue.stats()
+	videoPending, videoActive := l.videoQueue.stats()
+	pending := imagePending + videoPending
+	active := imageActive + videoActive
 	return ThumbnailStats{Pending: pending, Active: active}
 }
 

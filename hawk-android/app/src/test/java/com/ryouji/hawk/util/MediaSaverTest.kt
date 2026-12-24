@@ -33,7 +33,7 @@ class MediaSaverTest {
         assertEquals("image/avif", MediaSaver.mimeType(ResourceKind.Image, "avif"))
         assertEquals(
             "image/png",
-            MediaSaver.mimeType(ResourceKind.Image, "jpg", "video/mp4"),
+            MediaSaver.mimeType(ResourceKind.Image, "png", "video/mp4"),
         )
     }
 

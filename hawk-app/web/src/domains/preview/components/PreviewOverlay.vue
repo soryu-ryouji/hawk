@@ -14,6 +14,8 @@ import { isRotatableImage } from '@/shared/lib/imageEdit';
 import { saveItemToDisk } from '@/shared/lib/saveItem';
 import { showInFileManagerLabel, hasShell, shell } from '@/shared/lib/platform';
 import { useConnectionLabel } from '@/shared/connection';
+import { ORIGINAL_LOAD_OPTIONS, PREVIEW_THUMBNAIL_LOAD_OPTIONS } from '@/shared/lib/imageLoader';
+import RemoteImage from '@/shared/ui/RemoteImage.vue';
 import type { Item } from '@/shared/types';
 import VideoPreview from './VideoPreview.vue';
 
@@ -27,7 +29,7 @@ const { narrow, touch } = useLayout();
 const { isLan } = useConnectionLabel();
 const PREVIEW_FOOTER_HEIGHT = 56;
 
-// 始终按目标 key 显示原文件，避免慢网络下旧详情与新序号错位。
+// 始终按目标 key 取图（当前页 1024 底图 + 原图、邻页 1024 缩略图），避免慢网络下旧详情与新序号错位。
 const loading = ref(true);
 const failed = ref(false);
 const current = computed(() => preview.previewId ?? '');
@@ -48,6 +50,24 @@ function slotName(key: string, index: number): string {
 }
 
 const currentKind = computed(() => (current.value ? slotKind(current.value, 1) : undefined));
+// 每个图片/视频槽位都铺 1024 缩略图底图（相邻页即最终图，当前页作为原图就绪前的底图）。
+// 仅当前图片页额外请求原图，由绝对定位的原图层覆盖在底图上。
+const thumbUrls = computed(() => {
+  const urls = new Map<string, string>();
+  for (const key of slots.value) {
+    if (key) urls.set(key, api.thumbnailUrl(splitKey(key).id, 1024));
+  }
+  return urls;
+});
+const currentImageUrl = computed(() => {
+  const key = current.value;
+  return key && currentKind.value === 'image' ? api.fileUrl(splitKey(key).id, splitKey(key).path) : null;
+});
+const currentOriginalReady = computed(() => currentKind.value === 'image' && !loading.value && !failed.value);
+
+function slotThumbUrl(key: string): string {
+  return thumbUrls.value.get(key) ?? '';
+}
 
 // 右上角关闭 ×：仅「触屏且窄屏」（手机）隐藏——下拉关闭替代；触屏宽屏（iPad 横屏/触屏笔记本）
 // 鼠标没有下拉手势，且 touch 判定含 maxTouchPoints>0，混合设备不能没有关闭按钮。
@@ -65,16 +85,16 @@ const indexText = computed(() => {
   return i >= 0 ? `${i + 1} / ${store.total}` : '';
 });
 
-function onLoad(e: Event) {
-  if ((e.target as HTMLImageElement).dataset.key !== current.value) return;
-  loading.value = false;
-  failed.value = e.type === 'error';
+function onSlotState(key: string | number | null | undefined, state: 'loading' | 'ready' | 'error') {
+  if (typeof key !== 'string' || key !== current.value) return;
+  loading.value = state === 'loading';
+  failed.value = state === 'error';
 }
 
-function onVideoState(key: string, state: 'ready' | 'error') {
-  if (key !== current.value) return;
-  loading.value = false;
-  failed.value = state === 'error';
+// RemoteImage 的 state 事件携带发出时的 stateKey；不要用回调时的 current 归属，
+// 否则旧原图组件滞后派发的 ready/error 会落到刚切换的新 current 上。
+function onRemoteState(state: 'loading' | 'ready' | 'error', key: string | number | null) {
+  onSlotState(key, state);
 }
 
 function toggleMaximized() {
@@ -166,12 +186,6 @@ const {
   onGestureClick,
 } = gestures;
 
-// 复用轨道内的同一张图，缩放前后基准尺寸和图像中心一致。
-const activeImage = ref<HTMLImageElement>();
-function trackImage(el: unknown) {
-  if (el instanceof HTMLImageElement) activeImage.value = el;
-}
-
 const imageStyle = computed(() => ({
   transform: `translate(${tx.value}px, ${ty.value}px) scale(${scale.value})`,
 }));
@@ -200,18 +214,6 @@ watch(current, () => {
   failed.value = false;
   loading.value = true;
 });
-watch(
-  current,
-  () => {
-    if (currentKind.value !== 'image') return;
-    const img = activeImage.value;
-    if (img?.complete) {
-      failed.value = img.naturalWidth === 0;
-      loading.value = false;
-    }
-  },
-  { flush: 'post' },
-);
 
 /** 平移模式图像显示区域命中测试：媒体区扣除底部导航，图片在其中按 CSS contain 基准显示。 */
 function pointInImage(px: number, py: number): boolean {
@@ -266,25 +268,39 @@ function pointInImage(px: number, py: number): boolean {
               :id="splitKey(key).id"
               :path="splitKey(key).path"
               :name="slotName(key, i)"
-              @state="onVideoState(key, $event)"
+              @state="onSlotState(key, $event)"
             />
-            <img v-else-if="key && slotKind(key, i) === 'video'" class="track-img" :src="api.thumbnailUrl(splitKey(key).id, 1024)" alt="" draggable="false" />
-            <img
-              v-else-if="key && slotKind(key, i) === 'image'"
-              :ref="i === 1 ? trackImage : undefined"
+            <RemoteImage
+              v-else-if="key && (slotKind(key, i) === 'video' || slotKind(key, i) === 'image')"
               class="track-img"
-              :class="{ image: i === 1 && scale > 1 }"
-              :data-key="key"
-              :src="api.fileUrl(splitKey(key).id, splitKey(key).path)"
-              :alt="i === 1 ? (item?.name ?? '') : ''"
+              :class="{ covered: i === 1 && currentOriginalReady }"
+              :src="slotThumbUrl(key)"
+              alt=""
               :style="i === 1 ? imageStyle : undefined"
+              :image-options="PREVIEW_THUMBNAIL_LOAD_OPTIONS"
               draggable="false"
-              @load="onLoad"
-              @error="onLoad"
             />
             <div v-else-if="key" class="track-img track-slot unsupported">{{ i === 1 ? '暂不支持预览此类型' : '' }}</div>
             <div v-else class="track-img track-slot" />
           </template>
+          <!--
+            当前页原图：绝对定位在中间槽位（left: 100vw），叠在 1024 底图之上；不参与 flex 三槽布局。
+            原图就绪前底图可见；就绪后底图隐藏（避免透明图透出底图）。底图不绑定 state，
+            当前页 loading/error 只由原图层的事件驱动。原图与底图共用同一 imageStyle，缩放/平移逐帧对齐。
+          -->
+          <RemoteImage
+            v-if="currentImageUrl"
+            :key="current"
+            class="track-original"
+            :class="{ image: scale > 1 }"
+            :src="currentImageUrl"
+            :alt="item?.name ?? ''"
+            :style="imageStyle"
+            :image-options="ORIGINAL_LOAD_OPTIONS"
+            :state-key="current"
+            draggable="false"
+            @state="onRemoteState"
+          />
         </div>
       </div>
       <div v-if="(loading || failed) && (currentKind === 'image' || currentKind === 'video')" class="load-status" role="status">
@@ -357,6 +373,7 @@ function pointInImage(px: number, py: number): boolean {
 }
 
 .track-row {
+  position: relative;
   display: flex;
   align-items: center;
   height: 100%;
@@ -374,6 +391,27 @@ function pointInImage(px: number, py: number): boolean {
   user-select: none;
   pointer-events: none; /* 手势统一落在轨道上 */
   touch-action: none;
+}
+
+/* 当前页原图：叠在中间槽位 1024 底图之上，不占 flex 槽位；与底图同一盒模型/变换基准。 */
+.track-original {
+  position: absolute;
+  top: 0;
+  left: 100vw;
+  width: 100vw;
+  height: 100%;
+  object-fit: contain;
+  padding: 5vh 5vw;
+  box-sizing: border-box;
+  user-select: none;
+  pointer-events: none;
+  touch-action: none;
+  z-index: 1;
+}
+
+/* 原图就绪后隐藏当前页底图（仍保留订阅与尺寸，切为邻页时可立即复用）。 */
+.covered {
+  opacity: 0;
 }
 
 .track-video {

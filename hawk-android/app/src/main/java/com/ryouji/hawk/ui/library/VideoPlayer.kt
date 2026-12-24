@@ -43,7 +43,9 @@ import androidx.media3.ui.PlayerView
 import com.ryouji.hawk.data.model.SkeletonItem
 import com.ryouji.hawk.data.net.ApiClient
 import com.ryouji.hawk.data.net.PlaybackSession
+import com.ryouji.hawk.data.net.thumbnailSpec
 import com.ryouji.hawk.ui.theme.HawkColors
+import com.ryouji.hawk.util.ThumbnailSize
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 
@@ -199,12 +201,12 @@ private fun SessionVideoPlayer(
 
 @Composable
 private fun VideoPoster(item: SkeletonItem, api: ApiClient) {
-    ThumbnailImage(
-        url = api.thumbnailUrl(item.id),
-        accessKey = api.accessKey,
+    val thumbnail = remember(api, item) { api.thumbnailSpec(item, ThumbnailSize.LARGE) }
+    RemoteImage(
+        api = api,
+        spec = thumbnail,
         modifier = Modifier.fillMaxSize(),
         contentScale = ContentScale.Fit,
-        maxPixelSize = 4096,
         backgroundColor = Color.Black,
     )
 }

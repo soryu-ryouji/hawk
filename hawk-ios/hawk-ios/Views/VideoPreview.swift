@@ -135,7 +135,7 @@ struct ActiveVideoPreview: View {
     var body: some View {
         ZStack {
             VideoPosterPreview(
-                thumbnailURL: api.thumbnailURL(id: item.id),
+                thumbnailURL: api.thumbnailURL(id: item.id, size: .large),
                 sessionToken: api.sessionToken, mediaRevision: mediaRevision,
                 showsPlaySymbol: controller.player == nil && !controller.isLoading
             )

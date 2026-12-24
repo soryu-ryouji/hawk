@@ -4,34 +4,47 @@ using SkiaSharp;
 
 namespace Hawk.Win.Core;
 
-internal sealed class Images(HawkApi api)
+internal sealed class Images(
+    HawkApi api,
+    int concurrency = ImageQueue.DefaultCapacity,
+    long cacheBytes = ImageCache.DefaultMaxBytes,
+    int cacheEntries = ImageCache.DefaultMaxEntries,
+    long cacheEntryBytes = ImageCache.DefaultMaxEntryBytes)
 {
-    private readonly SemaphoreSlim slots = new(6);
-    private readonly Dictionary<string, BitmapSource> thumbnails = [];
-    private readonly Queue<string> order = new();
+    private readonly ImageQueue queue = new(concurrency);
+    private readonly ImageCache cache = new(cacheBytes, cacheEntries, cacheEntryBytes);
 
-    // 缓存及队列只在 UI 线程访问，网络请求和解码不占用 UI 线程。
+    // 队列和缓存内部自行同步；网络请求和解码不占用 UI 线程。
     public async Task<BitmapSource> Load(string id, bool original, CancellationToken token)
     {
-        if (!original && thumbnails.TryGetValue(id, out var cached)) return cached;
-        await slots.WaitAsync(token);
-        try
+        var cacheVersion = cache.Version;
+        if (cache.TryGet(id, original, out var cached)) return cached;
+        token.ThrowIfCancellationRequested();
+
+        for (var attempt = 0; ; attempt++)
         {
-            if (!original && thumbnails.TryGetValue(id, out cached)) return cached;
-            var bytes = await api.ImageBytes(id, original, token);
-            var image = await Task.Run(() => Decode(bytes), token);
-            token.ThrowIfCancellationRequested();
-            if (!original && thumbnails.TryAdd(id, image))
+            byte[]? bytes;
+            using (await queue.EnterAsync(original, token).ConfigureAwait(false))
             {
-                order.Enqueue(id);
-                if (order.Count > 96) thumbnails.Remove(order.Dequeue());
+                if (cache.TryGet(id, original, out cached)) return cached;
+                token.ThrowIfCancellationRequested();
+                bytes = await api.TryImageBytes(id, original, token).ConfigureAwait(false);
             }
-            return image;
+            if (bytes != null)
+            {
+                var data = bytes;
+                var image = await Task.Run(() => Decode(data), token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                cache.Set(id, original, image, cacheVersion);
+                return image;
+            }
+            if (attempt >= HawkApi.ThumbnailRetries) throw HawkApi.ThumbnailMissing();
+            // 缩略图尚未生成时退避不占下载槽；重试时重新排队，原图和新缩略图可以先执行。
+            await Task.Delay(HawkApi.ThumbnailRetryDelay(attempt), token).ConfigureAwait(false);
         }
-        finally { slots.Release(); }
     }
 
-    public void Clear() { thumbnails.Clear(); order.Clear(); }
+    public void Clear() => cache.Clear();
 
     public static bool Editable(string path) => Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".webp";
 

@@ -18,6 +18,8 @@ import {
   trashSelected,
 } from '../../actions';
 import { formatSize } from '@/shared/lib/format';
+import { THUMBNAIL_LOAD_OPTIONS } from '@/shared/lib/imageLoader';
+import RemoteImage from '@/shared/ui/RemoteImage.vue';
 import { itemKey, selectionTotalSize, commonFoldersOf, commonStarOf } from '../../logic/viewLogic';
 import StarRating from './StarRating.vue';
 import { CategoryPickerDialog, FolderTreePicker, TagEditor } from '@/domains/taxonomy';
@@ -81,13 +83,18 @@ function applyStarToAll(value: number) {
 <template>
   <div class="multi">
     <div class="stack">
-      <img
+      <RemoteImage
         v-for="(selected, i) in thumbnails"
         :key="itemKey(selected.id, selected.path)"
         :src="api.thumbnailUrl(selected.id)"
         :style="{ zIndex: 3 - i, transform: `translateX(${i * 18}px) rotate(${(i - 1) * 5}deg)` }"
+        :image-options="THUMBNAIL_LOAD_OPTIONS"
         alt=""
-      />
+      >
+        <template #error>
+          <span class="stack-failed" role="img" :aria-label="`${selected.name} 预览加载失败`">无预览</span>
+        </template>
+      </RemoteImage>
     </div>
 
     <p class="multi-title">
@@ -218,6 +225,12 @@ function applyStarToAll(value: number) {
   border: 2px solid var(--bg-2);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
   object-fit: cover;
+}
+
+.stack-failed {
+  padding: 4px 8px;
+  color: var(--fg-1);
+  font-size: 12px;
 }
 
 .multi-title {

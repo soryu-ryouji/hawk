@@ -8,6 +8,10 @@ struct NetworkImage: View {
     var maxPixelSize: Int = 1024
     var contentMode: ContentMode = .fill
     var showsErrorDetails = false
+    /// 预览页用下层缩略图 + 上层原图叠加时，加载状态统一交给原图层，避免两层占位重叠。
+    var showsStatus = true
+    /// 预览页的缩略图下层只做兜底，不铺底色，避免整页出现灰底。
+    var background: Color?
 
     @State private var image: UIImage?
     @State private var failure: String?
@@ -23,30 +27,35 @@ struct NetworkImage: View {
 
     var body: some View {
         Rectangle()
-            .fill(contentMode == .fill ? Color(.secondarySystemBackground) : .clear)
+            .fill(
+                background
+                    ?? (contentMode == .fill ? Color(.secondarySystemBackground) : .clear)
+            )
             .overlay {
                 if let image {
                     Image(uiImage: image)
                         .resizable()
                         .aspectRatio(contentMode: contentMode)
                 } else if let failure {
-                    VStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle")
-                            .font(.title3)
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel("图片加载失败")
-                        if showsErrorDetails {
-                            Text(failure)
-                                .font(.footnote)
-                                .multilineTextAlignment(.center)
-                                .lineLimit(3)
-                            Button("重试") { retryID += 1 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.large)
+                    if showsStatus {
+                        VStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle")
+                                .font(.title3)
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel("图片加载失败")
+                            if showsErrorDetails {
+                                Text(failure)
+                                    .font(.footnote)
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(3)
+                                Button("重试") { retryID += 1 }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.large)
+                            }
                         }
+                        .padding(8)
                     }
-                    .padding(8)
-                } else if showsErrorDetails {
+                } else if showsStatus, showsErrorDetails {
                     ProgressView()
                 }
             }
@@ -84,6 +93,8 @@ private struct ItemCard: View {
     let cell: GridLayout.Cell
     let title: String
     let thumbnailURL: URL?
+    /// 与 thumbnailURL 的 512/1024 档位一致，参与 ImageStore 缓存隔离与降采样。
+    let thumbnailPixelSize: Int
     let sessionToken: String
     let mediaRevision: Int
     let starCount: Int
@@ -95,7 +106,8 @@ private struct ItemCard: View {
 
     private var thumbnail: some View {
         NetworkImage(
-            url: thumbnailURL, sessionToken: sessionToken, mediaRevision: mediaRevision
+            url: thumbnailURL, sessionToken: sessionToken, mediaRevision: mediaRevision,
+            maxPixelSize: thumbnailPixelSize
         )
         .frame(width: cell.width, height: cell.height)
         .overlay(alignment: .topTrailing) {
@@ -165,7 +177,7 @@ private struct ItemCard: View {
         } preview: {
             NetworkImage(
                 url: thumbnailURL, sessionToken: sessionToken, mediaRevision: mediaRevision,
-                contentMode: .fit
+                maxPixelSize: thumbnailPixelSize, contentMode: .fit
             )
             .frame(width: min(cell.width * 1.6, 320), height: min(cell.height * 1.6, 320))
         }
@@ -187,6 +199,7 @@ private struct ItemCard: View {
 
 struct ItemGridView: View {
     @Environment(PreviewCoordinator.self) private var preview
+    @Environment(\.displayScale) private var displayScale
     let context: LibraryContext
     let store: GridStore
     let targetHeight: CGFloat
@@ -266,9 +279,12 @@ struct ItemGridView: View {
     private func card(for cell: GridLayout.Cell) -> some View {
         let detail = store.detail(for: cell.item)
         let title = ItemKey.displayName(item: cell.item, detail: detail)
+        let thumbnailSize = ThumbnailSize.forGrid(
+            cardWidth: cell.width, cardHeight: cell.height, scale: displayScale)
         return ItemCard(
             cell: cell, title: title,
-            thumbnailURL: context.api.thumbnailURL(id: cell.item.id),
+            thumbnailURL: context.api.thumbnailURL(id: cell.item.id, size: thumbnailSize),
+            thumbnailPixelSize: thumbnailSize.rawValue,
             sessionToken: context.api.sessionToken,
             mediaRevision: context.mediaRevision(for: cell.item),
             starCount: detail?.star ?? cell.item.star,

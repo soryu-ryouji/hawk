@@ -313,15 +313,16 @@ try {
   // ---- 预览浮层：空格展开原图、滚轮缩放、双击复位、预览内 ←→ 切换 ----
   await evaljs(`[...document.querySelectorAll('.card')].find((c) => c.querySelector('.name')?.textContent?.startsWith('big.'))?.click()`);
   await evaljs(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))`);
-  // carousel 结构（scale=1）：track-row 三段为 前|当前|后；必须等到中间当前图本身，失败占位 div 不算就绪
-  const curImg = `.overlay .track-row > img:nth-child(2)`;
+  // carousel 结构（scale=1）：track-row 三个 flex 槽位为 前|当前|后（均为 1024 缩略图底图）；
+  // 当前页原图是叠加在中间槽位上的绝对定位图层，原图就绪前由底图铺底。
+  const curImg = `.overlay .track-original`;
   const overlayReady = await waitFor(async () => evaljs(`!!document.querySelector('${curImg}')`), 5_000);
   check('空格展开预览浮层', overlayReady, true);
-  check('预览使用原图端点', await evaljs(`document.querySelector('${curImg}').src.includes('/api/v1/item/file')`), true);
   const naturalWidth = await waitFor(async () => {
-    const w = await evaljs(`document.querySelector('${curImg}').naturalWidth`);
+    const w = await evaljs(`document.querySelector('${curImg}')?.naturalWidth || 0`);
     return w > 0 ? w : null;
   }, 10_000);
+  // 图片经 fetch + ObjectURL 加载（img.src 是 blob:），1600px 解码宽度即证明拿到的是原图而非 1024 缩略图。
   check('预览加载原图（1600px，非 1024 缩略图）', naturalWidth, 1600);
 
   await evaljs(`document.querySelector('.overlay').dispatchEvent(new WheelEvent('wheel', { deltaY: -240, clientX: 720, clientY: 450, bubbles: true, cancelable: true }))`);

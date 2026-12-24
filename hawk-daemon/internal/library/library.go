@@ -104,19 +104,11 @@ type Library struct {
 	scanStopped   bool
 	scanPending   *scanOptions
 
-	deriveCh     chan deriveJob
-	deriveStop   chan struct{}
+	imageQueue   *deriveQueue
+	videoQueue   *deriveQueue
 	deriveWG     sync.WaitGroup
-	inflight     map[string]struct{}
-	inflightMu   sync.Mutex
-	deriveActive atomic.Int32
-
-	videoDeriveCh     chan deriveJob
-	videoInflight     map[string]struct{}
-	videoInflightMu   sync.Mutex
-	videoDeriveActive atomic.Int32
-	deriveCtx         context.Context
-	deriveCancel      context.CancelFunc
+	deriveCtx    context.Context
+	deriveCancel context.CancelFunc
 
 	taskMu          sync.Mutex
 	lastTaskPublish time.Time
@@ -125,9 +117,10 @@ type Library struct {
 	folderNotifyTimer   *time.Timer
 	folderNotifyPending bool
 
-	watcher *watcher
-	stopCh  chan struct{}
-	stopWG  sync.WaitGroup
+	watcher   *watcher
+	stopCh    chan struct{}
+	stopWG    sync.WaitGroup
+	closeOnce sync.Once
 
 	suppressMu       sync.Mutex
 	suppressedPaths  map[string]time.Time
@@ -210,11 +203,8 @@ func OpenLibrary(root, cacheParent string) (*Library, error) {
 		Filter:           NewGlobalFilter(paths),
 		Locks:            NewLocks(paths),
 		Startup:          NewStartupState(),
-		deriveCh:         make(chan deriveJob, 4096),
-		deriveStop:       make(chan struct{}),
-		inflight:         map[string]struct{}{},
-		videoDeriveCh:    make(chan deriveJob, 4096),
-		videoInflight:    map[string]struct{}{},
+		imageQueue:       newDeriveQueue(deriveQueueCapacity),
+		videoQueue:       newDeriveQueue(deriveQueueCapacity),
 		deriveCtx:        deriveCtx,
 		deriveCancel:     deriveCancel,
 		stopCh:           make(chan struct{}),
@@ -224,22 +214,25 @@ func OpenLibrary(root, cacheParent string) (*Library, error) {
 	return lib, nil
 }
 
-// Close 停止 watcher 与 worker。
+// Close 停止 watcher 与 worker，可重复调用。
 func (l *Library) Close() {
-	close(l.stopCh)
-	l.stopFolderChanged()
-	l.scanRequestMu.Lock()
-	l.scanStopped = true
-	l.scanRequestMu.Unlock()
-	close(l.deriveStop)
-	l.deriveCancel()
-	l.deriveWG.Wait()
-	l.stopWG.Wait()
-	if l.watcher != nil {
-		l.watcher.Close()
-	}
-	l.stopFolderChanged()
-	_ = l.DB.Close()
+	l.closeOnce.Do(func() {
+		close(l.stopCh)
+		l.stopFolderChanged()
+		l.scanRequestMu.Lock()
+		l.scanStopped = true
+		l.scanRequestMu.Unlock()
+		l.deriveCancel()
+		l.imageQueue.close()
+		l.videoQueue.close()
+		l.deriveWG.Wait()
+		l.stopWG.Wait()
+		if l.watcher != nil {
+			l.watcher.Close()
+		}
+		l.stopFolderChanged()
+		_ = l.DB.Close()
+	})
 }
 
 // Start 启动 worker、文件监听与后台扫描；就绪在注水完成后立即置位。

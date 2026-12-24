@@ -175,21 +175,32 @@ internal sealed class HawkApi : IDisposable
     public Task<ImportResult> Upload(MultipartFormDataContent form, CancellationToken token) =>
         Send<ImportResult>(new HttpRequestMessage(HttpMethod.Post, "item/upload") { Content = form }, token);
 
-    public async Task<byte[]> ImageBytes(string id, bool original, CancellationToken token)
+    internal const int ThumbnailRetries = 8;
+    internal static TimeSpan ThumbnailRetryDelay(int attempt) => TimeSpan.FromMilliseconds(150 * (attempt + 1));
+    internal static HttpRequestException ThumbnailMissing() =>
+        new("缩略图尚未生成。", null, HttpStatusCode.NotFound);
+
+    // 单次读取图片：仅缩略图的 404（daemon 尚未生成 WebP）返回 null，由调用方决定退避重试。
+    internal async Task<byte[]?> TryImageBytes(string id, bool original, CancellationToken token)
     {
         var escaped = Uri.EscapeDataString(id);
         var path = original ? $"item/file?id={escaped}" : $"item/thumbnail?id={escaped}&size=512";
-        // 首次扫描时 daemon 排队生成 WebP，尚未就绪返回 404。
-        for (int i = 0; ; i++)
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        using var response = await SendRequest(request, token).ConfigureAwait(false);
+        if (!original && response.StatusCode == HttpStatusCode.NotFound) return null;
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false);
+    }
+
+    public async Task<byte[]> ImageBytes(string id, bool original, CancellationToken token)
+    {
+        // 首次扫描时 daemon 排队生成 WebP，尚未就绪返回 404。主动取消由 token 抛出，不进入下一轮。
+        for (var attempt = 0; ; attempt++)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, path);
-            using var response = await SendRequest(request, token).ConfigureAwait(false);
-            if (original || response.StatusCode != HttpStatusCode.NotFound || i >= 8)
-            {
-                response.EnsureSuccessStatusCode();
-                return await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false);
-            }
-            await Task.Delay(150 * (i + 1), token).ConfigureAwait(false);
+            var bytes = await TryImageBytes(id, original, token).ConfigureAwait(false);
+            if (bytes != null) return bytes;
+            if (attempt >= ThumbnailRetries) throw ThumbnailMissing();
+            await Task.Delay(ThumbnailRetryDelay(attempt), token).ConfigureAwait(false);
         }
     }
 

@@ -54,7 +54,7 @@ try {
 
   await page.locator('.card').first().tap();
   await page.waitForFunction(() => {
-    const img = document.querySelector('.overlay .image') || document.querySelectorAll('.overlay .track-img')[1];
+    const img = document.querySelector('.overlay .track-original');
     if (!img?.naturalWidth) return false;
     const box = img.getBoundingClientRect();
     return box.left >= -1 && box.right <= innerWidth + 1;

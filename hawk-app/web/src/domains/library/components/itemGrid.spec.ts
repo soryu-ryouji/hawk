@@ -20,6 +20,16 @@ import type { Item } from '@/shared/types';
 
 beforeEach(() => {
   setActivePinia(createPinia());
+  // 缩略图经共享加载器 fetch；此用例只验证网格行为，图片请求挂起并在卸载时取消。
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+        }),
+    ),
+  );
   vi.stubGlobal(
     'ResizeObserver',
     class {

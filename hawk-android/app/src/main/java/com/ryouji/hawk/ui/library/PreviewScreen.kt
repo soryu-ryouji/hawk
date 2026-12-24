@@ -80,10 +80,14 @@ import com.ryouji.hawk.data.model.MediaStatus
 import com.ryouji.hawk.data.model.ResourceKind
 import com.ryouji.hawk.data.model.SkeletonItem
 import com.ryouji.hawk.data.net.ApiClient
+import com.ryouji.hawk.data.net.ImageSpec
+import com.ryouji.hawk.data.net.originalSpec
+import com.ryouji.hawk.data.net.thumbnailSpec
 import com.ryouji.hawk.ui.theme.HawkColors
 import com.ryouji.hawk.ui.theme.fromHex
 import com.ryouji.hawk.util.Format
 import com.ryouji.hawk.util.MediaSaver
+import com.ryouji.hawk.util.ThumbnailSize
 import kotlin.math.abs
 import kotlin.math.max
 import kotlinx.coroutines.launch
@@ -293,11 +297,15 @@ private fun PreviewPage(
     onScaleChanged: (Float) -> Unit,
     onClose: () -> Unit,
 ) {
+    // 相邻页只加载 1024 缩略图；仅当前页额外加载原图。
+    val thumbnail = remember(api, item) { api.thumbnailSpec(item, ThumbnailSize.LARGE) }
+    val original = remember(api, item) { api.originalSpec(item) }
     when (item.resourceKind) {
         ResourceKind.Image -> ImagePreviewPage(
             item = item,
-            fileUrl = api.fileUrl(item.id, item.path),
-            accessKey = api.accessKey,
+            api = api,
+            thumbnail = thumbnail,
+            original = original,
             isCurrent = isCurrent,
             onScaleChanged = onScaleChanged,
             onClose = onClose,
@@ -310,12 +318,11 @@ private fun PreviewPage(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            ThumbnailImage(
-                url = api.thumbnailUrl(item.id),
-                accessKey = api.accessKey,
+            RemoteImage(
+                api = api,
+                spec = thumbnail,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Fit,
-                maxPixelSize = 4096,
                 backgroundColor = Color.Black,
             )
         }
@@ -333,8 +340,9 @@ private fun PreviewPage(
 @Composable
 private fun ImagePreviewPage(
     item: SkeletonItem,
-    fileUrl: String,
-    accessKey: String,
+    api: ApiClient,
+    thumbnail: ImageSpec,
+    original: ImageSpec,
     isCurrent: Boolean,
     onScaleChanged: (Float) -> Unit,
     onClose: () -> Unit,
@@ -342,6 +350,10 @@ private fun ImagePreviewPage(
     var scale by remember(item.key) { mutableFloatStateOf(1f) }
     var offset by remember(item.key) { mutableStateOf(Offset.Zero) }
     var dragY by remember(item.key) { mutableFloatStateOf(0f) }
+    // 原图载入成功后隐藏缩略图底图，避免透明 PNG/WebP 透出底图重影；
+    // 以当前页/原图缓存键为 remember key，切页、回页或版本变化都会恢复为「先显示缩略图」。
+    var originalLoaded by remember(item.key, original.cacheKey, isCurrent) { mutableStateOf(false) }
+    val layers = remember(isCurrent, originalLoaded) { PreviewImageLayers(isCurrent, originalLoaded) }
 
     LaunchedEffect(scale, isCurrent) {
         if (isCurrent) onScaleChanged(scale)
@@ -412,14 +424,30 @@ private fun ImagePreviewPage(
                     }
                     .alpha(dim),
             ) {
-                ThumbnailImage(
-                    url = fileUrl,
-                    accessKey = accessKey,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Fit,
-                    maxPixelSize = 4096,
-                    backgroundColor = Color.Black,
-                )
+                // 当前页先显示 1024 缩略图，原图加载成功后替换底图；离开当前页时原图节点离场，
+                // Coil 随组合取消旧原图请求，邻页只保留缩略图。原图失败时底图继续保留。
+                if (layers.showThumbnail) {
+                    RemoteImage(
+                        api = api,
+                        spec = thumbnail,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Fit,
+                        backgroundColor = Color.Black,
+                    )
+                }
+                if (layers.showOriginal) {
+                    RemoteImage(
+                        api = api,
+                        spec = original,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Fit,
+                        backgroundColor = Color.Transparent,
+                        showErrorIcon = false,
+                        // 原图不走淡入：成功后同步隐藏缩略图底图，避免透明图/淡入帧透出旧图。
+                        crossfade = false,
+                        onSuccess = { originalLoaded = true },
+                    )
+                }
             }
         }
     }

@@ -17,47 +17,40 @@ func (l *Library) startVideoDeriveWorker() {
 		go func() {
 			defer l.deriveWG.Done()
 			for {
-				select {
-				case <-l.deriveStop:
+				job, ok := l.videoQueue.dequeue()
+				if !ok {
 					return
-				case job := <-l.videoDeriveCh:
-					l.videoDeriveActive.Add(1)
-					l.PublishTaskProgress("thumbnail", "", 0, 0)
-					l.runVideoDerive(job)
-					l.videoDeriveActive.Add(-1)
-					l.videoInflightMu.Lock()
-					delete(l.videoInflight, job.Hash)
-					l.videoInflightMu.Unlock()
-					l.PublishTaskProgress("thumbnail", "", 0, 0)
 				}
+				l.PublishTaskProgress("thumbnail", "", 0, 0)
+				l.runVideoDerive(job)
+				l.videoQueue.finish(job.Hash)
+				l.PublishTaskProgress("thumbnail", "", 0, 0)
 			}
 		}()
 	}
 }
 
-func (l *Library) enqueueVideoDerive(hash string, force bool) {
+func (l *Library) enqueueVideoDerive(hash string, force bool, priority derivePriority) {
 	if !l.Media.Available() {
+		if priority == deriveForeground {
+			l.videoQueue.promote(hash)
+		}
 		return
 	}
 	item, ok := l.Index.ItemSnapshot(hash)
-	if !ok || (!force && item.Media != nil && item.Media.Status == MediaFailed) {
+	if !ok {
 		return
 	}
-	l.videoInflightMu.Lock()
-	// 同一 hash 只能有一个任务写海报临时文件；并发后的强制刷新也必须去重。
-	if _, exists := l.videoInflight[hash]; exists {
-		l.videoInflightMu.Unlock()
+	if !force && item.Media != nil && item.Media.Status == MediaFailed {
+		// 失败视频不因普通请求重试；但已排队的强制刷新仍可被 HTTP 请求提升。
+		if priority == deriveForeground {
+			l.videoQueue.promote(hash)
+		}
 		return
 	}
-	l.videoInflight[hash] = struct{}{}
-	l.videoInflightMu.Unlock()
-	select {
-	case l.videoDeriveCh <- deriveJob{Hash: hash, Force: force}:
+	// 同一 hash 只能有一个任务写海报临时文件；队列负责去重、升级与跟进。
+	if l.videoQueue.enqueue(hash, force, priority) {
 		l.PublishTaskProgress("thumbnail", "", 0, 0)
-	default:
-		l.videoInflightMu.Lock()
-		delete(l.videoInflight, hash)
-		l.videoInflightMu.Unlock()
 	}
 }
 

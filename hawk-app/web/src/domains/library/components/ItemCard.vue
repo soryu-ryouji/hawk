@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { useDevicePixelRatio } from '@vueuse/core';
 import { api } from '@/shared/api/endpoints';
+import { useImageSource } from '@/shared/composables/useImageSource';
+import { useInViewport } from '@/shared/composables/useInViewport';
+import { THUMBNAIL_LOAD_OPTIONS } from '@/shared/lib/imageLoader';
+import { thumbnailSizeFor } from '@/shared/lib/thumbnailSize';
 import { startItemsDrag } from '@/shared/lib/dnd';
 import { useLibraryStore } from '../store';
 import { itemKey } from '../logic/viewLogic';
@@ -9,7 +14,11 @@ import { CARD_META_H } from '../logic/layout';
 import type { Item } from '@/shared/types';
 import VideoBadges from './VideoBadges.vue';
 
-const props = withDefaults(defineProps<{ item: Item; selected: boolean; width?: number; height?: number }>(), { width: 0, height: 0 });
+const props = withDefaults(defineProps<{ item: Item; selected: boolean; width?: number; height?: number; viewportRoot?: HTMLElement | null }>(), {
+  width: 0,
+  height: 0,
+  viewportRoot: null,
+});
 const emit = defineEmits<{
   select: [item: Item, e: MouseEvent];
   open: [item: Item];
@@ -17,23 +26,51 @@ const emit = defineEmits<{
 }>();
 
 const store = useLibraryStore();
-const thumbFailed = ref(false);
+const { pixelRatio } = useDevicePixelRatio();
+const canThumbnail = computed(() => props.item.resource_kind === 'image' || props.item.resource_kind === 'video');
+// 网格按卡片实际显示像素（CSS px × DPR）在 512/1024 两档间选择；其余类型没有缩略图，直接显示扩展名占位。
+const thumbUrl = computed(() => (canThumbnail.value ? api.thumbnailUrl(props.item.id, thumbnailSizeFor(props.width, props.height, pixelRatio.value)) : null));
+// 只在卡片接近网格滚动容器视口（含 200px 预热区）时取图；root 必须是 .grid-scroll，
+// 否则 rootMargin 无法扩展内部滚动容器的 scrollport。离屏（但仍在 overscan 挂载）取消并释放 ObjectURL。
+const cardEl = ref<HTMLElement | null>(null);
+const inViewport = useInViewport(cardEl, { root: () => props.viewportRoot, rootMargin: '200px 0px' });
+const {
+  src: thumbSrc,
+  failed: thumbFailed,
+  retry: retryThumb,
+} = useImageSource(thumbUrl, {
+  ...THUMBNAIL_LOAD_OPTIONS,
+  enabled: inViewport,
+});
+// ObjectURL 取回成功但浏览器解码失败（损坏文件等）时也退回占位，不留破图。
+const decodeFailed = ref(false);
 
-// 缩略图就绪后后端补发 item.updated：item 引用变化时重建 <img> 重试（此前可能 404 占位）
+// 缩略图就绪后后端补发 item.updated：只有 404（重试耗尽）或解码失败时才立即重试。
+// 仍在加载中的普通元数据更新不取消/重启在途下载；已成功显示的图也不重新请求（沿用既有行为：
+// 成功图的 src 不变、不因 item.updated 强制重新拉取）。
 watch(
   () => props.item,
   () => {
-    thumbFailed.value = false;
+    if (!thumbFailed.value && !decodeFailed.value) return;
+    decodeFailed.value = false;
+    retryThumb();
   },
 );
+watch([thumbUrl, inViewport], () => {
+  decodeFailed.value = false;
+});
+
+// 只接受当前 ObjectURL 的解码失败；切换图片/尺寸后旧 <img> 滞后派发的 error 不覆盖新图。
+function onThumbError(e: Event) {
+  if (thumbSrc.value && (e.target as HTMLImageElement).getAttribute('src') === thumbSrc.value) {
+    decodeFailed.value = true;
+  }
+}
 
 const cardStyle = computed(() => ({
   width: props.width ? props.width + 'px' : undefined,
   '--meta-h': CARD_META_H + 'px',
 }));
-
-// 网格固定 512 档：控制缓存与解码开销；检查器/预览仍可用 1024
-const thumbSrc = computed(() => api.thumbnailUrl(props.item.id, 512));
 
 /**
  * 拖到侧栏（文件夹/分类/标签）的拖拽源。Eagle 语义：拖未选中的项 → 改为单选它；
@@ -61,6 +98,7 @@ function onClick(e: MouseEvent) {
 
 <template>
   <div
+    ref="cardEl"
     class="card"
     :class="{ selected }"
     :style="cardStyle"
@@ -75,8 +113,8 @@ function onClick(e: MouseEvent) {
     @dragstart="onDragStart"
   >
     <div class="thumb" :style="height ? { height: height + 'px' } : { aspectRatio: '1' }">
-      <img v-if="!thumbFailed" :src="thumbSrc" :alt="item.name" loading="lazy" decoding="async" draggable="false" @error="thumbFailed = true" />
-      <div v-else class="placeholder">{{ item.ext || '?' }}</div>
+      <img v-if="thumbSrc && !decodeFailed" :src="thumbSrc" :alt="item.name" decoding="async" draggable="false" @error="onThumbError" />
+      <div v-else-if="!canThumbnail || thumbFailed || decodeFailed" class="placeholder">{{ item.ext || '?' }}</div>
       <VideoBadges v-if="item.resource_kind === 'video'" :duration="item.media?.duration_ms" />
       <span v-if="Number(item.star) > 0" class="star">★{{ item.star }}</span>
     </div>

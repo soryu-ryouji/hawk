@@ -108,7 +108,7 @@ func (l *Library) RunScan(opts scanOptions) error {
 		if len(pendingAdded) > 0 {
 			l.Bus.Publish(EventItemsAdded, map[string]any{"ids": pendingAdded})
 			for _, id := range pendingAdded {
-				l.enqueueDerive(id, false)
+				l.enqueueDerive(id, false, deriveBackground)
 			}
 		}
 		updated := make([]ItemDTO, 0, len(ids))

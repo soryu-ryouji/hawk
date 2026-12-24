@@ -7,6 +7,8 @@ import { usePreviewStore } from '@/domains/preview';
 import { useLibraryStore } from '../../store';
 import { addCategoryToSelected, deleteLocation, updateItem } from '../../actions';
 import { useLayout } from '@/shared/composables/useLayout';
+import { THUMBNAIL_LOAD_OPTIONS } from '@/shared/lib/imageLoader';
+import RemoteImage from '@/shared/ui/RemoteImage.vue';
 import { displayPath, itemKey } from '../../logic/viewLogic';
 import StarRating from './StarRating.vue';
 import ItemMetaFields from './ItemMetaFields.vue';
@@ -201,7 +203,11 @@ function finishField(e: KeyboardEvent, reset?: 'name' | 'annotation' | 'url') {
       @click="preview.openPreview(itemKey(item.id, item.path))"
     >
       <span class="ext-badge">{{ item.ext.toUpperCase() }}</span>
-      <img :src="previewUrl" :alt="item.name" draggable="false" decoding="async" />
+      <RemoteImage :src="previewUrl || null" :alt="item.name" draggable="false" decoding="async" :image-options="THUMBNAIL_LOAD_OPTIONS">
+        <template #error>
+          <span class="preview-failed" role="img" :aria-label="`${item.name} 预览加载失败`">预览加载失败</span>
+        </template>
+      </RemoteImage>
     </button>
 
     <div v-if="item.palette?.length" class="palette">
@@ -364,6 +370,13 @@ function finishField(e: KeyboardEvent, reset?: 'name' | 'annotation' | 'url') {
   max-width: 100%;
   max-height: 256px;
   object-fit: contain;
+}
+
+.preview-failed {
+  padding: 12px;
+  color: var(--fg-1);
+  font-size: 12px;
+  text-align: center;
 }
 
 .ext-badge {

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 nonisolated struct APIError: LocalizedError, Sendable, Equatable {
@@ -23,6 +24,18 @@ nonisolated struct SessionCredentials: Sendable {
     }
 
     func current() -> String { token }
+}
+
+/// 服务端固定生成的缩略图边长；不提供任意尺寸，避免缩略图缓存被切成碎片。
+nonisolated enum ThumbnailSize: Int, Sendable, Hashable {
+    case small = 512
+    case large = 1024
+
+    /// 网格按卡片实际显示像素（点 × 屏幕 scale）选档：长边不超过 512 px 用 512，否则用 1024。
+    static func forGrid(cardWidth: CGFloat, cardHeight: CGFloat, scale: CGFloat) -> ThumbnailSize {
+        let pixels = max(cardWidth, cardHeight) * max(scale, 1)
+        return pixels > CGFloat(small.rawValue) ? .large : .small
+    }
 }
 
 nonisolated final class APIClient: @unchecked Sendable {
@@ -105,19 +118,25 @@ nonisolated final class APIClient: @unchecked Sendable {
     // MARK: - Media
 
     /// 缩略图 / 原文件地址：加载时附 Bearer，解锁票据只表达锁可见范围。
-    func mediaURL(path: String, id: String, itemPath: String? = nil) -> URL? {
+    func mediaURL(
+        path: String, id: String, itemPath: String? = nil, extraQuery: [URLQueryItem] = []
+    ) -> URL? {
         var query = [URLQueryItem(name: "id", value: id)]
         if let itemPath {
             query.append(URLQueryItem(name: "path", value: itemPath))
         }
+        query.append(contentsOf: extraQuery)
         if let unlock = tickets.headerValue() {
             query.append(URLQueryItem(name: "unlock", value: unlock))
         }
         return makeURL(path: path, query: query)
     }
 
-    func thumbnailURL(id: String) -> URL? {
-        mediaURL(path: "/api/v1/item/thumbnail", id: id)
+    /// 网格卡片按显示像素选 512/1024；预览统一使用 1024 缩略图，缺省即 1024。
+    func thumbnailURL(id: String, size: ThumbnailSize = .large) -> URL? {
+        mediaURL(
+            path: "/api/v1/item/thumbnail", id: id,
+            extraQuery: [URLQueryItem(name: "size", value: String(size.rawValue))])
     }
 
     func fileURL(id: String, path: String) -> URL? {

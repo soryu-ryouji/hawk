@@ -134,7 +134,6 @@ struct PreviewView: View {
         }
         .onAppear {
             coordinator.setActiveKey(store.item(at: index)?.key)
-            prefetchNeighbours(index)
             withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { present = 1 }
         }
         .onChange(of: index) { _, _ in
@@ -143,7 +142,6 @@ struct PreviewView: View {
             let key = store.item(at: index)?.key
             coordinator.setActiveKey(key)
             if let key { coordinator.requestCenterScroll(key) }
-            prefetchNeighbours(index)
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { videoPlayback.stop() }
@@ -277,8 +275,8 @@ struct PreviewView: View {
 
     // MARK: - 轮播
 
-    /// 三段式画面：上一张 / 当前 / 下一张。每页都是独立的缩放视图，
-    /// 只有当前页会把缩放状态回传给外层（用于让出手势）。
+    /// 三段式画面：上一张 / 当前 / 下一张。仅当前页创建缩放视图并回传缩放状态，
+    /// 相邻页只铺 1024 缩略图。
     private func carousel(size: CGSize) -> some View {
         let slots = [index - 1, index, index + 1].filter(items.indices.contains)
         return ZStack(alignment: .leading) {
@@ -296,27 +294,44 @@ struct PreviewView: View {
     private func pageView(at slot: Int, size: CGSize) -> some View {
         let item = items[slot]
         let isCurrent = slot == index
+        let fitted = ZoomableImage.fittedSize(for: item.aspectRatio, in: size)
         return Group {
             switch item.resourceKind {
             case .image:
-                ZoomableImage(
-                    url: context.api.fileURL(id: item.id, path: item.path),
-                    sessionToken: context.api.sessionToken,
-                    mediaRevision: context.mediaRevision(for: item),
-                    aspectRatio: item.aspectRatio,
-                    zoomController: isCurrent ? zoom : nil,
-                    onZoomChanged: { value in
-                        guard isCurrent else { return }
-                        zoomed = value
-                        // 放大后清掉外层半截手势，避免页面/下拉停在半路
-                        if value {
-                            pageDrag = 0
-                            dismissDrag = nil
-                            dragMode = .idle
-                        }
-                    },
-                    onSingleTap: toggleChrome
-                )
+                ZStack {
+                    // 与旧版缩放层一致的占位底色，hero 转场缩放的是同一块图片区域。
+                    Rectangle()
+                        .fill(HawkTheme.bg2)
+                        .frame(width: fitted.width, height: fitted.height)
+                    // 相邻页只用 1024 缩略图；当前页再叠一层原图，原图未到或失败时仍有缩略图兜底。
+                    NetworkImage(
+                        url: context.api.thumbnailURL(id: item.id, size: .large),
+                        sessionToken: context.api.sessionToken,
+                        mediaRevision: context.mediaRevision(for: item),
+                        contentMode: .fit, showsStatus: false, background: .clear
+                    )
+                    .allowsHitTesting(false)
+                    if isCurrent {
+                        ZoomableImage(
+                            url: context.api.fileURL(id: item.id, path: item.path),
+                            sessionToken: context.api.sessionToken,
+                            mediaRevision: context.mediaRevision(for: item),
+                            aspectRatio: item.aspectRatio,
+                            zoomController: zoom,
+                            onZoomChanged: { value in
+                                guard isCurrent else { return }
+                                zoomed = value
+                                // 放大后清掉外层半截手势，避免页面/下拉停在半路
+                                if value {
+                                    pageDrag = 0
+                                    dismissDrag = nil
+                                    dragMode = .idle
+                                }
+                            },
+                            onSingleTap: toggleChrome
+                        )
+                    }
+                }
             case .video:
                 if isCurrent {
                     ActiveVideoPreview(
@@ -325,14 +340,14 @@ struct PreviewView: View {
                         isActive: scenePhase == .active && !isClosing, controller: videoPlayback)
                 } else {
                     VideoPosterPreview(
-                        thumbnailURL: context.api.thumbnailURL(id: item.id),
+                        thumbnailURL: context.api.thumbnailURL(id: item.id, size: .large),
                         sessionToken: context.api.sessionToken,
                         mediaRevision: context.mediaRevision(for: item))
                 }
             default:
                 ZStack {
                     NetworkImage(
-                        url: context.api.thumbnailURL(id: item.id),
+                        url: context.api.thumbnailURL(id: item.id, size: .large),
                         sessionToken: context.api.sessionToken,
                         mediaRevision: context.mediaRevision(for: item), contentMode: .fit)
                     VStack(spacing: 8) {
@@ -456,7 +471,6 @@ struct PreviewView: View {
             index = target
             pageDrag = 0
             pageAnimating = false
-            prefetchNeighbours(target)
         }
     }
 
@@ -593,15 +607,5 @@ struct PreviewView: View {
                 (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
     }
-
-    private func prefetchNeighbours(_ value: Int) {
-        let requests = [value - 1, value + 1].compactMap { store.item(at: $0) }.compactMap {
-            item -> (url: URL, mediaRevision: Int)? in
-            guard item.resourceKind == .image,
-                let url = context.api.fileURL(id: item.id, path: item.path)
-            else { return nil }
-            return (url, context.mediaRevision(for: item))
-        }
-        ImageStore.shared.prefetchOriginals(requests, sessionToken: context.api.sessionToken)
-    }
 }
+

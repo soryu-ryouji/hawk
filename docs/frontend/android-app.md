@@ -35,7 +35,7 @@ Android 手机 / 平板原生客户端。约束来源：[architecture.md](../arc
 | 工程 | `hawk-android/`，Gradle Kotlin DSL | 版本集中在 `gradle/libs.versions.toml` |
 | 网络 | OkHttp 5 + kotlinx.serialization | 信封解包、Bearer、`snake_case` 字段显式映射 |
 | 视频 | Media3 / ExoPlayer + PlayerView | 播放会话 URL，当前页激活，系统支持的原文件渐进式播放 |
-| 图片 | Coil 3（OkHttp fetcher） | 缩略图按视图尺寸解码；原图预览限 4096px；内存 + 512MB 磁盘缓存 |
+| 图片 | Coil 3（OkHttp fetcher + CacheControlCacheStrategy） | 缩略图按视图尺寸解码；原图预览限 4096px；内存 + 512MB 磁盘缓存，遵循 HTTP 缓存语义 |
 | 二维码 | CameraX + ZXing core | 不依赖 Google Play Services，模拟器/无 GMS 设备可用 |
 | 凭证 | 应用私有 SharedPreferences | 见「鉴权与配对」的取舍说明 |
 | 不做 | WebView 壳、KMP/Flutter、Jetpack Navigation | 与目标冲突或无收益 |
@@ -81,9 +81,9 @@ Android 手机 / 平板原生客户端。约束来源：[architecture.md](../arc
   - 横屏：常驻 300dp 侧栏 + 内容区，符合 Apple 分栏心智
   - 竖屏：侧栏收起为 300dp 抽屉，通过顶栏菜单展开；不再把平板竖屏强行塞成窄双栏
   - 侧栏：智能条目与计数、文件夹树（可展开）、分类、标签、连接信息入口
-- **网格**：`LazyColumn` 按行懒渲染，行内 `Row` 固定宽高（dp），算法与 web `layout.ts` 一致；星标叠在缩略图右上
+- **网格**：`LazyColumn` 按行懒渲染，行内 `Row` 固定宽高（dp），算法与 web `layout.ts` 一致；按卡片实际像素和 DPR 选择 512/1024 缩略图，非图片/视频不发缩略图请求，星标叠在缩略图右上
 - **顶栏操作**：排序与筛选合并为一个菜单（排序列表、筛选…、清除筛选），更多菜单含刷新、返回上层、连接信息、切换素材库、断开连接，减少顶栏图标数量
-- **预览**：`HorizontalPager` 左右切换；`transformable(canPan = scale > 1)` 处理双指缩放与放大后拖动，`detectTapGestures` 处理双击缩放，未放大时垂直下拉关闭；顶部渐变浮层放关闭/保存/信息；横竖屏都全屏沉浸
+- **预览**：`HorizontalPager` 左右切换；相邻页只加载 1024 缩略图，当前页先铺缩略图再请求原图，原图成功后隐藏底图，切页由 Compose/Coil 取消旧原图；`transformable(canPan = scale > 1)` 处理双指缩放与放大后拖动，`detectTapGestures` 处理双击缩放，未放大时垂直下拉关闭；顶部渐变浮层放关闭/保存/信息；横竖屏都全屏沉浸
 - **筛选**：底部弹层，评分、短边区间（含 480p–4320p 档位）、调色板颜色；一次性应用；平板/横屏内容居中限制 560dp
 - **连接信息**：Apple `Form` 风格分组卡片——当前连接、连接操作、外观、关于；底部弹层在平板上居中限制 560dp；缩略图尺寸 120–280dp，默认 160dp
 - 返回键：预览由 `BackHandler` 关闭；抽屉/弹层由 Material 组件处理；主界面返回退出
@@ -92,7 +92,8 @@ Android 手机 / 平板原生客户端。约束来源：[architecture.md](../arc
 
 - 保存到相册：图片使用 `MediaStore.Images` / `Pictures/hawk`，视频使用 `MediaStore.Video` / `Movies/hawk`；API 29+ 无需权限，API 26–28 申请 `WRITE_EXTERNAL_STORAGE`。OkHttp 响应体直接写 MediaStore output stream，不整读 ByteArray，未知视频 MIME 不伪装成 MP4。
 - 视频预览复用 HorizontalPager，按 `resource_kind` 选择 Media3 播放器；仅当前页创建/激活播放器，邻页只显示 Coil 海报，切页、关闭、退后台暂停或释放。播放 URL 严格校验同源、路径与 playback 票据。
-- 缩略图重试：新入库素材缩略图可能 404，首次失败后 1.5s 重试最多 3 次（与 iOS 一致）
+- 图片缓存：Coil 官方 `CacheControlCacheStrategy` 遵循成功响应私有长期缓存和失败响应 `no-store`，不再用 `retry=N` 绕开缓存。内存缓存为应用堆的 25%，磁盘 LRU 上限 512MB；磁盘键以 SHA-256 隔离连接、凭证、URL、缩略图档位和稳定的 `resourceKind/size`，缩略图按实际视图约束降采样，内存键额外包含视图像素与缩放方式，AccessKey 只走 Authorization 头，不进入 URL 或明文缓存键。相同磁盘键的在途请求合并，图片 OkHttp 单主机并发上限为 4。
+- 图片重试：新入库素材的缩略图可能 404，暂时性失败间隔 1.5s 重试最多 3 次，等待期间不持有请求；原图 404、401/403、解码错误与主动取消不自动重试，取消也不显示失败图标。
 - 调试预置连接：Debug 构建读取 `/sdcard/Android/data/com.ryouji.hawk/files/hawk_profile.json`（`BuildConfig.DEBUG` 限定，Release 不含），用于模拟器/自动化冒烟
 
 ## 实现进度

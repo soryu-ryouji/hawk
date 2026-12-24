@@ -6,6 +6,8 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { api } from '@/shared/api/endpoints';
 import { usePreviewStore } from '@/domains/preview';
+import { ORIGINAL_LOAD_OPTIONS } from '@/shared/lib/imageLoader';
+import RemoteImage from '@/shared/ui/RemoteImage.vue';
 import type { Item } from '@/shared/types';
 
 const props = defineProps<{ item: Item }>();
@@ -86,7 +88,17 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown));
 <template>
   <Teleport to="body">
     <div class="overlay" @click.self="requestClose">
-      <img class="image" :src="imageUrl" :alt="item.name" :style="imageStyle" draggable="false" />
+      <RemoteImage class="image" :src="imageUrl" :alt="item.name" :style="imageStyle" draggable="false" :image-options="ORIGINAL_LOAD_OPTIONS">
+        <template #placeholder>
+          <div class="load-hint" role="status">正在加载原图…</div>
+        </template>
+        <template #error="{ retry }">
+          <div class="load-error" role="alert">
+            <span>原图加载失败</span>
+            <button type="button" class="retry-btn" @click="retry">重试</button>
+          </div>
+        </template>
+      </RemoteImage>
 
       <!-- 底部中间工具条:旋转 + 保存/退出(Eagle 式,同预览翻页器的位置) -->
       <div class="bar">
@@ -152,6 +164,35 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown));
   object-fit: contain;
   transform-origin: center;
   user-select: none;
+}
+
+.load-hint {
+  color: var(--fg-1);
+  font-size: 14px;
+}
+
+.load-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: var(--fg-0);
+  font-size: 14px;
+}
+
+.retry-btn {
+  padding: 6px 16px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  color: var(--fg-0);
+  font-size: 13px;
+}
+
+@media (hover: hover) {
+  .retry-btn:hover {
+    background: var(--bg-3);
+  }
 }
 
 .bar {

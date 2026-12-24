@@ -58,11 +58,11 @@ func (l *Library) UpsertFile(abs, knownHash string, forceHash bool) (*UpsertResu
 		if hasDTO {
 			l.Bus.Publish(EventItemAdded, dto)
 		}
-		l.enqueueDerive(id, false)
+		l.enqueueDerive(id, false, deriveBackground)
 	} else if changed {
 		l.publishChanged(id)
 		if item != nil && item.Width == 0 {
-			l.enqueueDerive(id, false)
+			l.enqueueDerive(id, false, deriveBackground)
 		}
 	}
 	return &UpsertResult{Hash: id, Created: created, Changed: changed, DTO: dto}, nil
@@ -464,7 +464,7 @@ func (l *Library) RefreshCache(scope RefreshScope) (dispatched, removed int, err
 		if ResourceKindForPath(abs) != ResourceVideo && !isImageExtension(ExtOf(abs)) {
 			continue
 		}
-		l.enqueueDerive(hash, true)
+		l.enqueueDerive(hash, true, deriveBackground)
 		dispatched++
 	}
 	return dispatched, removed, nil

@@ -913,8 +913,8 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 
 图片缩略图和视频海报统一为固定 512/1024 两档 WebP 缓存（等比缩入边长内，不放大）。图片由单次解码生成；视频由独立并行队列执行 FFprobe 和 FFmpeg 抽帧，再复用相同 WebP、宽高与调色板逻辑。视频海报缓存帧最长边为 1024，与预览档相同，避免重复编码大尺寸中间帧，原视频不被修改。
 
-- **命中请求尺寸** → 200，返回对应 `image/webp`，带 `Cache-Control: public, max-age=31536000, immutable`
-- **支持的素材未命中** → 后台入队生成全部缺失档并返回 404；完成后经 `item.updated` 通知客户端重建 `<img>` 重试
+- **命中请求尺寸** → 200，返回对应 `image/webp`，带 `Cache-Control: private, max-age=31536000, immutable` 和 `Vary: Authorization, Cookie, X-Hawk-Unlock`
+- **支持的素材未命中** → 进入前台高优先级队列生成全部缺失档并返回 404；已排队的后台任务会被提升，完成后经 `item.updated` 通知客户端重建 `<img>` 重试
 - **不支持的类型** → 模型、文档、其他文件及当前不可解码扩展稳定返回 404，不入队、不发布更新事件；视频探测失败也避免无意义重试
 - **错误不缓存**：403、404 等错误响应带 `Cache-Control: no-store`，避免缩略图生成完成后仍读到旧失败响应
 - **不回源原图**：缩略图端点只返回 WebP，避免低带宽下按卡片下载整份原图，也避免 immutable 缓存永久钉住原图回退响应
@@ -926,7 +926,7 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 返回原始素材文件二进制。`path` 可选，缺省为主位置；指定时必须属于该内容。文件选择和锁判定使用同一位置，无法识别 MIME 时为 `application/octet-stream`，常见视频使用固定映射，避免操作系统差异。文件已缺失或位置不存在时返回 404。
 
 - 支持 HEAD 和 Range：完整响应为 200，合法分段为 206，非法范围为 416；响应含 `Accept-Ranges: bytes`，分段含 `Content-Range`。
-- 成功响应与缩略图同理带 `Cache-Control: immutable`；403、404、416 等错误响应带 `Cache-Control: no-store`。
+- 成功响应与缩略图同理带私有 `Cache-Control: immutable` 和 `Vary: Authorization, Cookie, X-Hawk-Unlock`，长期缓存只在当前客户端及对应凭证变体内复用；403、404、416 等错误响应带 `Cache-Control: no-store`。
 - Bearer、Web Session Cookie 和下文的 playback 会话均可授权；锁票据使用 `?unlock=`。长期 AccessKey 不允许放在 URL 中。
 
 ### playback

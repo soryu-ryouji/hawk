@@ -301,6 +301,7 @@ function onMenu(item: Item, e: MouseEvent) {
             :selected="highlighted.has(cell.id)"
             :width="cell.width"
             :height="cell.height"
+            :viewport-root="gridRef"
             @select="onSelect"
             @pointerdown="onCardPointerDown"
             @open="(item) => preview.openPreview(itemKey(item.id, item.path))"
