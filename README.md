@@ -13,6 +13,10 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="license"></a>
 </p>
 
+> 坏消息: github action 因为欠费问题被停用了，没办法自动发版了
+>
+> 好消息: 项目构建简单，可以本地构建最新版
+
 - 非侵入式资源管理：资源以文件夹的形式进行管理，非侵入式
 - 自由开放：开放的 REST API，方便生态接入
 - 免费
