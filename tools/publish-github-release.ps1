@@ -103,7 +103,8 @@ if ($Channel -eq 'nightly') {
     $tag = "v$Version"
     # tag 可能已由 Gitea push mirror 同步到 GitHub：指向当前提交即可复用，指向其他提交才报错。
     $existingRef = Invoke-GitHubRequest -Uri "$api/git/ref/tags/$([uri]::EscapeDataString($tag))" -AllowedStatus @(200, 404)
-    if ($existingRef.StatusCode -eq 200) {
+    $tagExisted = $existingRef.StatusCode -eq 200
+    if ($tagExisted) {
         $ref = $existingRef.Content | ConvertFrom-Json
         $refSha = $ref.object.sha
         if ($ref.object.type -eq 'tag') {
@@ -144,7 +145,7 @@ Write-Host "已创建 Release $($release.tag_name)：$($release.html_url)"
 $uploadBase = $release.upload_url -replace '\{\?name,label\}$', ''
 try {
     foreach ($assetName in $assetNames) {
-        $uploadUri = "$uploadBase?name=$([uri]::EscapeDataString($assetName))"
+        $uploadUri = "${uploadBase}?name=$([uri]::EscapeDataString($assetName))"
         $response = Invoke-WebRequest -Method Post -Uri $uploadUri -Headers $headers -ContentType 'application/octet-stream' -InFile $assetFiles[$assetName] -SkipHttpErrorCheck
         if ($response.StatusCode -notin @(200, 201)) {
             throw "上传资产 $assetName 失败：HTTP $($response.StatusCode) $($response.Content)"
@@ -152,13 +153,22 @@ try {
         Write-Host "已上传 $assetName"
     }
 } catch {
-    # 正式版上传中断时删掉刚创建的 Release（保留 tag），下次推 main 会因 Release 不存在重新按 stable 发布。
+    # 正式版上传中断时清理刚创建的 Release；tag 若是本次新建也一并删除（原有 tag 如 push mirror 同步的保留），
+    # 下次推 main 会因 Release 不存在且不残留错位 tag 而重新按 stable 发布。
     if ($Channel -eq 'stable') {
         try {
             Invoke-GitHubRequest -Method Delete -Uri "$api/releases/$($release.id)" -AllowedStatus @(204, 404) | Out-Null
-            Write-Host "上传失败，已删除未完成的 Release $($release.id)（tag $tag 保留）"
+            Write-Host "上传失败，已删除未完成的 Release $($release.id)"
         } catch {
             Write-Host "清理未完成的 Release 失败：$($_.Exception.Message)"
+        }
+        if (-not $tagExisted) {
+            try {
+                Invoke-GitHubRequest -Method Delete -Uri "$api/git/ref/tags/$([uri]::EscapeDataString($tag))" -AllowedStatus @(204, 404, 422) | Out-Null
+                Write-Host "已删除随 Release 新建的 tag $tag"
+            } catch {
+                Write-Host "清理 tag $tag 失败：$($_.Exception.Message)"
+            }
         }
     }
     throw
