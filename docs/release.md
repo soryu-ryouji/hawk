@@ -12,7 +12,8 @@
 | `workflow_dispatch`，`publish=nightly` | 删除并重建 GitHub 滚动 `nightly` 预发布（body 注入 `hawk-nightly-sha`） |
 | `workflow_dispatch`，`publish=stable` | 按 `hawk-app/package.json` 版本创建 `v<version>` 正式 Release；同名 Release 已存在则失败 |
 | push `main` | 自动发版：`hawk-app/package.json` 版本在 GitHub 尚无 Release 时创建 `v<version>` 正式版；已有同版本 Release 时重建滚动 `nightly` 预发布 |
-| push `v*` tag | 校验 tag 与 `hawk-app/package.json` 一致后创建正式 Release |
+
+发布成功后会把 `nightly` 或 `v<version>` tag 同步回 Gitea（`tools/sync-gitea-tag.ps1`）。Gitea push mirror 以 `--mirror` 同步到 GitHub，会删除 GitHub 上 Gitea 不存在的 ref；只存在于 GitHub 的 release tag 会在下一次推送到 Gitea 时被删除，导致 Release 退回草稿、从 Releases 页面消失。
 
 每次运行构建并发布以下资产（发布时附各自的 `.sha256` 边车）：
 

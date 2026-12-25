@@ -6,9 +6,10 @@
 # - workflow_dispatch publish=stable：按 hawk-app/package.json 版本创建 v<version> 正式 Release。
 # - push main：自动发版——当前 package.json 版本在 GitHub 尚无 Release 时发 v<version> 正式版，
 #   已有同版本 Release 时滚动重建 nightly 预发布。
-# - push v* tag：校验 tag 与 package.json 一致后创建正式 Release。
+# 发布成功后会把对应 tag 同步回 Gitea：push mirror 以 --mirror 同步，Gitea 不存在的 tag 会在下次推送时
+# 被从 GitHub 删除，导致 Release 退回草稿。
 # GitHub 令牌：Gitea 仓库 Secret GH_TOKEN（或 runner 宿主环境变量 GH_TOKEN），需要 Contents 读写权限；
-# publish=none 不需要令牌。
+# 同步 Gitea tag 使用 Actions 自动令牌 GITEA_TOKEN（由 job permissions 控制）。publish=none 不需要令牌。
 name: build-windows
 
 on:
@@ -21,10 +22,10 @@ on:
         default: none
   push:
     branches: [main]
-    tags: ["v*"]
 
+# 自动令牌 GITEA_TOKEN 需要写权限才能把发布 tag 同步回 Gitea。
 permissions:
-  contents: read
+  contents: write
 
 # 构建与发布不能并发：同版本重复发布资产会冲突，nightly 轮转也会互相覆盖。
 concurrency:
@@ -51,40 +52,31 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $version = (Get-Content -Raw 'hawk-app/package.json' | ConvertFrom-Json).version
           $channel = 'none'
-          $tag = ''
           if ($env:EVENT -eq 'push') {
-            if ($env:REF -like 'refs/tags/*') {
-              $channel = 'stable'
-              $tag = $env:REF -replace '^refs/tags/', ''
-              if ($tag -ne "v$version") {
-                throw "tag $tag 与 hawk-app/package.json 的 version=$version 不一致"
-              }
-            } elseif ($env:REF -eq 'refs/heads/main') {
-              # 自动发版：当前版本在 GitHub 还没有 Release → 发正式版；已发过 → 滚动更新 nightly。
-              $token = $env:RELEASE_TOKEN
-              if (-not $token) { $token = $env:GH_TOKEN }
-              if (-not $token) { throw '自动发版需要 Gitea Secret GH_TOKEN 或 runner 环境变量 GH_TOKEN（需 Contents 读写权限）' }
-              $headers = @{
-                Authorization          = "Bearer $token"
-                Accept                 = 'application/vnd.github+json'
-                'User-Agent'           = 'hawk-gitea-actions'
-                'X-GitHub-Api-Version' = '2022-11-28'
-              }
-              $releaseUri = "https://api.github.com/repos/soryu-ryouji/hawk/releases/tags/$([uri]::EscapeDataString("v$version"))"
-              $channel = $null
-              for ($attempt = 1; $attempt -le 3; $attempt++) {
-                try {
-                  $resp = Invoke-WebRequest -Method Get -Uri $releaseUri -Headers $headers -SkipHttpErrorCheck -TimeoutSec 30
-                } catch {
-                  if ($attempt -eq 3) { throw "查询 GitHub Release 失败：$($_.Exception.Message)" }
-                  Start-Sleep -Seconds 5
-                  continue
-                }
-                if ($resp.StatusCode -eq 404) { $channel = 'stable'; break }
-                if ($resp.StatusCode -eq 200) { $channel = 'nightly'; break }
-                if ($attempt -eq 3) { throw "查询 GitHub Release 失败：HTTP $($resp.StatusCode) $($resp.Content)" }
+            # 自动发版：当前版本在 GitHub 还没有 Release → 发正式版；已发过 → 滚动更新 nightly。
+            $token = $env:RELEASE_TOKEN
+            if (-not $token) { $token = $env:GH_TOKEN }
+            if (-not $token) { throw '自动发版需要 Gitea Secret GH_TOKEN 或 runner 环境变量 GH_TOKEN（需 Contents 读写权限）' }
+            $headers = @{
+              Authorization          = "Bearer $token"
+              Accept                 = 'application/vnd.github+json'
+              'User-Agent'           = 'hawk-gitea-actions'
+              'X-GitHub-Api-Version' = '2022-11-28'
+            }
+            $releaseUri = "https://api.github.com/repos/soryu-ryouji/hawk/releases/tags/$([uri]::EscapeDataString("v$version"))"
+            $channel = $null
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              try {
+                $resp = Invoke-WebRequest -Method Get -Uri $releaseUri -Headers $headers -SkipHttpErrorCheck -TimeoutSec 30
+              } catch {
+                if ($attempt -eq 3) { throw "查询 GitHub Release 失败：$($_.Exception.Message)" }
                 Start-Sleep -Seconds 5
+                continue
               }
+              if ($resp.StatusCode -eq 404) { $channel = 'stable'; break }
+              if ($resp.StatusCode -eq 200) { $channel = 'nightly'; break }
+              if ($attempt -eq 3) { throw "查询 GitHub Release 失败：HTTP $($resp.StatusCode) $($resp.Content)" }
+              Start-Sleep -Seconds 5
             }
           } elseif ($env:INPUT) {
             if ($env:INPUT -notin @('none', 'nightly', 'stable')) { throw "未知 publish 输入: $($env:INPUT)" }
@@ -217,3 +209,16 @@ jobs:
           }
           & ./tools/publish-github-release.ps1 -Channel $env:HAWK_CHANNEL -Version $env:HAWK_VERSION -Sha $env:HAWK_COMMIT -AssetsDir $env:HAWK_OUT -Token $env:RELEASE_TOKEN
           if ($LASTEXITCODE -ne 0) { throw "GitHub Release 发布失败（exit $LASTEXITCODE）" }
+
+      - name: Sync release tag to Gitea
+        shell: pwsh
+        env:
+          GITEA_TOKEN: ${{ secrets.GITEA_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:HAWK_CHANNEL -eq 'none') {
+            Write-Host 'publish=none：跳过 Gitea tag 同步'
+            exit 0
+          }
+          $tag = if ($env:HAWK_CHANNEL -eq 'nightly') { 'nightly' } else { "v$($env:HAWK_VERSION)" }
+          & ./tools/sync-gitea-tag.ps1 -Tag $tag -Sha $env:HAWK_COMMIT -Token $env:GITEA_TOKEN
