@@ -347,15 +347,8 @@ func (l *Library) TouchStartupProgress(phase string, processed, total int) {
 	l.Startup.SetProgress(phase, processed, total)
 }
 
-// publishChanged 发布 item.updated（锁可见时）。
+// publishChanged 发布 item.updated；SSE 按连接票据过滤，不能公开完整 DTO 时降级为失效信号。
 func (l *Library) publishChanged(hash string) {
-	paths, categories, tags, ok := l.Index.LockProjection(hash)
-	if !ok {
-		return
-	}
-	if !l.Locks.ZeroGuard().ItemVisible(paths, categories, tags) {
-		return
-	}
 	if dto, ok := l.Index.GetDTO(hash); ok {
 		l.Bus.Publish(EventItemUpdated, dto)
 	}

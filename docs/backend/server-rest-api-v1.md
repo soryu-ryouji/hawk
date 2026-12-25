@@ -1099,6 +1099,7 @@ Server-Sent Events 订阅素材库变更，前端据此增量刷新界面。浏�
 | `item.added`      | Item 对象 | 新文件入库（单条路径：监听/API 增量） |
 | `items.added`     | `{ "ids": ["..."] }` | 扫描导入的批量合并事件（300ms 窗口/2000 条上限合成一条）；客户端按「有新增」信号重载列表即可 |
 | `item.updated`    | Item 对象 | 元数据、文件位置或调色板变更(缩略图生成完成也补发一次,前端据此重建 404 占位) |
+| `item.invalidated` | `{ "id": "..." }` | 完整更新/恢复负载不能向当前连接公开时的降级信号；客户端使该素材详情缓存失效并重查当前列表 |
 | `items.updated`   | `{ "items": [Item...] }` | `item.updated` 的批量变体（调色板批量回写、`batch_update`、分类/标签重命名与删除的级联迁移），攒满 1000 条发一帧，客户端逐个就地替换缓存 |
 | `item.trashed`    | `{ "id": "..." }` | 最后一个库内位置移入回收站 |
 | `item.restored`   | Item 对象 | 首个回收站位置回归库内 |
@@ -1110,13 +1111,13 @@ Server-Sent Events 订阅素材库变更，前端据此增量刷新界面。浏�
 | `lan.access.changed` | `{ "changed": true }` | 局域网访问密钥创建/删除 |
 | `task.progress`   | `{ "task": "thumbnail", "pending": 236, "active": 4 }` | 后台任务积压变化(缩略图/调色板队列与索引管道;服务端 500ms 节流,积压倒零后补发一帧清零帧) |
 
-`item.added`、`item.updated`、`item.restored` 和 `items.updated` 的完整 Item 负载按每条 SSE 连接携带的解锁票据过滤；批量更新只保留可见项，混合公开/锁内位置的 DTO 保守跳过，避免 `paths` 泄露锁内位置。仅含 id 的新增/删除结构信号不携带路径或元数据。事件名与负载即持久契约；后端以常量集中定义（`internal/library/events.go`），客户端不许凭代码反推。
+`item.added`、`item.updated`、`item.restored` 和 `items.updated` 的完整 Item 负载按每条 SSE 连接携带的解锁票据过滤；批量更新只保留可见项，混合公开/锁内位置的 DTO 保守跳过，避免 `paths` 泄露锁内位置。`item.updated` / `item.restored` 不可公开时降级为仅含 id 的 `item.invalidated`，让其他客户端也能清除移入锁内的旧位置；锁内新增不产生失效信号。仅含 id 的结构信号不携带路径或元数据。事件名与负载即持久契约；后端以常量集中定义（`internal/library/events.go`），客户端不许凭代码反推。
 
 ### 负载契约
 
 **Item 对象**:与 `item/list` 响应中的 Item 结构完全相同(见「Item 对象」节)。`item.updated` / `item.added` / `item.restored` / `items.updated` 带完整对象,客户端可就地替换缓存;`trashView` 由服务端按「是否只剩回收站位置」投影(回收站视图的 `paths` 为原库内路径)。
 
-**id 负载**(`item.trashed` / `item.removed`):
+**id 负载**(`item.trashed` / `item.removed` / `item.invalidated`):
 
 ```json
 { "id": "9b1f2c..." }

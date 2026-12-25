@@ -120,6 +120,7 @@ iPhone / iPad 原生客户端使用 SwiftUI 与 Swift 6。本文记录当前协�
 | `item.updated` | 更新详情与媒体版本；单条变更可能改变路径、成员或排序，因此重查骨架并安排分类/计数刷新 |
 | `items.updated` | 批量更新详情与媒体版本；标签/分类删除等通用批量变更也走此事件，因此推进结构版本，由 GridStore 防抖重查并刷新分类/计数 |
 | `item.added` / `items.added` / `item.removed` / `item.trashed` / `item.restored` | 推进结构版本并刷新分类与计数 |
+| `item.invalidated` | 完整更新不能公开时的安全降级；推进结构版本并刷新分类与计数 |
 | `folder.changed` / `locks.changed` / `global_filter.changed` | 应用快照或重查分类，并推进结构版本 |
 | `library.updated` | 更新库信息 |
 | `task.progress` | 更新后台任务提示 |

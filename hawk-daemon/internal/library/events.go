@@ -12,6 +12,7 @@ const (
 	EventItemAdded          = "item.added"
 	EventItemsAdded         = "items.added"
 	EventItemUpdated        = "item.updated"
+	EventItemInvalidated    = "item.invalidated"
 	EventItemsUpdated       = "items.updated"
 	EventItemTrashed        = "item.trashed"
 	EventItemRestored       = "item.restored"

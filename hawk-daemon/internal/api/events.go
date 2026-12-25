@@ -24,6 +24,11 @@ func eventDTOVisible(guard library.LockGuard, dto library.ItemDTO) bool {
 	return true
 }
 
+func invalidatedEvent(id string) library.Event {
+	data, _ := json.Marshal(map[string]string{"id": id})
+	return library.Event{Name: library.EventItemInvalidated, Data: data}
+}
+
 // filterEvent 按当前 SSE 连接的票据过滤完整素材负载；仅 id 的结构信号不含锁内元数据。
 func (s *Server) filterEvent(r *http.Request, event library.Event) (library.Event, bool) {
 	guard := s.lockGuard(r)
@@ -33,7 +38,14 @@ func (s *Server) filterEvent(r *http.Request, event library.Event) (library.Even
 		if json.Unmarshal(event.Data, &dto) != nil {
 			return event, false
 		}
-		return event, eventDTOVisible(guard, dto)
+		if eventDTOVisible(guard, dto) {
+			return event, true
+		}
+		if event.Name == library.EventItemAdded {
+			return event, false
+		}
+		// 位置移入锁内后，其他未解锁客户端仍需清除旧位置；只发 id，不泄露新路径与元数据。
+		return invalidatedEvent(dto.ID), true
 	case library.EventItemsUpdated:
 		var payload struct {
 			Items []library.ItemDTO `json:"items"`

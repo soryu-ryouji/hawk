@@ -412,7 +412,7 @@ final class LibraryContext {
             applyItemUpdates(event.data)
             itemsChanged()
         case "item.added", "items.added", "item.removed", "item.trashed", "item.restored",
-            "folder.changed":
+            "item.invalidated", "folder.changed":
             itemsChanged()
         case "locks.changed":
             if let snapshot = decode(LockSnapshot.self, from: event.data) {

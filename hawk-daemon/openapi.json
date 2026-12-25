@@ -3758,6 +3758,10 @@
           "item.added": {
             "$ref": "#/components/schemas/ItemDto"
           },
+          "item.invalidated": {
+            "$ref": "#/components/schemas/ItemIdPayload",
+            "description": "item.updated/item.restored 的完整负载不能向当前连接公开时的降级信号；只含 id，客户端应使该素材详情缓存失效并重查当前列表"
+          },
           "item.removed": {
             "$ref": "#/components/schemas/ItemIdPayload"
           },
@@ -3798,6 +3802,7 @@
           "item.added",
           "items.added",
           "item.updated",
+          "item.invalidated",
           "items.updated",
           "item.trashed",
           "item.restored",

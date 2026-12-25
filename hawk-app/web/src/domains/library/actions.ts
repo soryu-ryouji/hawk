@@ -234,7 +234,7 @@ async function batchUpdate(ids: string[], patch: Parameters<typeof api.itemBatch
   }
   try {
     const res = await api.itemBatchUpdate(ids, patch);
-    // 移入锁定文件夹时，未解锁的客户端收不到 item.updated。与 SSE 共用防抖重载，按可见位置清理旧卡片和选区。
+    // 其他客户端由 SSE item.invalidated 对齐；发起端再按响应补一次，SSE 暂断时也能清理旧卡片和选区。
     if (patch.folder_path !== undefined && res.updated > 0) {
       store.requestSkeletonReload();
     }

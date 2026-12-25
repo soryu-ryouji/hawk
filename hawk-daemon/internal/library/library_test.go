@@ -1,6 +1,7 @@
 package library
 
 import (
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/png"
@@ -146,6 +147,44 @@ func TestMoveAndMetadataMigration(t *testing.T) {
 	dto, ok := lib.Index.GetDTO(item.ID)
 	if !ok || dto.Path != "moved.png" || len(dto.Tags) != 1 || dto.Star != 3 {
 		t.Fatalf("move result = %+v, %v", dto, ok)
+	}
+}
+
+func TestMovePublishesUpdateForLockedDestination(t *testing.T) {
+	lib := openTestLibrary(t)
+	root := lib.Paths.Root
+	oldAbs := filepath.Join(root, "a.png")
+	writePNG(t, oldAbs, color.RGBA{G: 255, A: 255})
+	if _, err := lib.UpsertFile(oldAbs, "", false); err != nil {
+		t.Fatal(err)
+	}
+	if outcome := lib.Locks.Set(LockFolder, "private", "pw", nil); outcome != ManageOK {
+		t.Fatal(outcome)
+	}
+	if err := os.Mkdir(filepath.Join(root, "private"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	subscriber, events := lib.Bus.Subscribe()
+	defer lib.Bus.Unsubscribe(subscriber)
+	newAbs := filepath.Join(root, "private", "a.png")
+	if err := os.Rename(oldAbs, newAbs); err != nil {
+		t.Fatal(err)
+	}
+	lib.MovePath(oldAbs, newAbs)
+	deadline := time.After(time.Second)
+	for {
+		select {
+		case event := <-events:
+			if event.Name != EventItemUpdated {
+				continue
+			}
+			var dto ItemDTO
+			if json.Unmarshal(event.Data, &dto) == nil && dto.Path == "private/a.png" {
+				return
+			}
+		case <-deadline:
+			t.Fatal("锁内移动未发布更新，其他客户端无法失效旧位置")
+		}
 	}
 }
 

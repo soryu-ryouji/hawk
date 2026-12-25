@@ -69,6 +69,8 @@ export const useLibraryStore = defineStore('library', () => {
   const windowLoading = ref(false);
   /** 骨架版本：换视图/骨架重载时自增，过期窗口响应据此丢弃 */
   let skeletonVersion = 0;
+  /** 收到不含详情的失效事件后，在下一次成功骨架重载时清除对应详情缓存。 */
+  const invalidatedDetailIds = new Set<string>();
   const selection = shallowRef<string[]>([]);
   // Shift 连选时起点固定，焦点跟随最后一次操作，即使向前选中或详情尚未加载。
   let rangeAnchor: string | undefined;
@@ -399,6 +401,7 @@ export const useLibraryStore = defineStore('library', () => {
 
   async function resetList() {
     const version = beginSkeletonRequest();
+    invalidatedDetailIds.clear();
     clearSelection();
     loading.value = true;
     // 主动切视图/查询：立即撤掉上一视图的卡片、锁占位和滚动总高，远程等待期间不展示旧成员。
@@ -511,6 +514,7 @@ export const useLibraryStore = defineStore('library', () => {
 
   async function reloadSkeletonOnce() {
     const version = beginSkeletonRequest();
+    const invalidated = new Set(invalidatedDetailIds);
     try {
       const res = await api.itemSkeleton(listParams());
       if (version !== skeletonVersion) {
@@ -522,7 +526,10 @@ export const useLibraryStore = defineStore('library', () => {
       const keys = skeletonByKey.value;
       if (selection.value.some((key) => !keys.has(key))) selection.value = selection.value.filter((key) => keys.has(key));
       for (const key of details.value.keys()) {
-        if (!keys.has(key)) details.value.delete(key);
+        if (!keys.has(key) || invalidated.has(splitKey(key).id)) details.value.delete(key);
+      }
+      for (const id of invalidated) {
+        invalidatedDetailIds.delete(id);
       }
     } catch (e) {
       if (version !== skeletonVersion) {
@@ -665,6 +672,7 @@ export const useLibraryStore = defineStore('library', () => {
   // ---- SSE ----
   // 事件与副作用的对应关系（不无条件全刷，后台事件爆发期不制造请求风暴）：
   // - item.updated / items.updated：详情/骨架就地更新；位置集变化同时刷新文件夹树与侧栏计数
+  // - item.invalidated：完整详情不可公开的降级信号；按 id 失效详情并重查骨架与计数
   // - item.added / items.added / restored / trashed / removed：成员与计数以服务端查询为准 → 防抖重载骨架 + 刷分类计数
   //   （items.added 为扫描导入的批量合并事件，避免逐条事件风暴）；计数/文件夹树刷新经 TaxonomyHooks 转发 taxonomy store
   // - folder.changed：只刷文件夹树（目录结构变化的唯一信号）
@@ -679,6 +687,14 @@ export const useLibraryStore = defineStore('library', () => {
         for (const item of payload as Item[]) {
           applyUpdatedItem(item, false);
         }
+        break;
+      }
+      case 'item.invalidated': {
+        const id = (payload as { id: string }).id;
+        invalidatedDetailIds.add(id);
+        debouncedSkeletonReload(() => void reloadSkeleton());
+        taxonomyHooks?.refreshTaxonomy();
+        taxonomyHooks?.refreshFolders();
         break;
       }
       case 'items.added':

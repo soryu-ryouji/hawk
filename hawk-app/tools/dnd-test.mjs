@@ -193,9 +193,14 @@ try {
   const list = await listFolder();
   check(`drop 后 sub 文件夹内 item 数 = ${list.data.total}（期望 2）`, list.data.total === 2);
 
-  // 锁住已移入两张图片的 sub，再把最后一张拖进去。此时服务端不会推送这次移动的 item.updated。
+  // 锁住已移入两张图片的 sub，再把最后一张拖进去。未解锁客户端收不到完整 item.updated，只收到 id 失效通知。
   await server.lockFolder('sub', 'smoke');
   await page.waitForFunction(() => document.querySelectorAll('.card').length === 1);
+  // 另一个独立登录会话没有发起端的 HTTP 响应，只能依赖 SSE 失效通知清理旧卡片。
+  const observer = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await server.login(observer);
+  await observer.locator('.card').waitFor();
+  check('旁观客户端初始显示源位置卡片', (await observer.locator('.card').count()) === 1);
   const filename = await cards.locator('.name').textContent();
   await Promise.all([
     page.waitForResponse((r) => r.url().endsWith('/api/v1/item/batch_update')),
@@ -207,6 +212,8 @@ try {
   );
   await page.getByText('暂无素材', { exact: true }).waitFor({ timeout: 5000 });
   check('未解锁时网格不再显示原卡片', (await cards.count()) === 0);
+  await observer.getByText('暂无素材', { exact: true }).waitFor({ timeout: 5000 });
+  check('旁观客户端经 SSE 失效通知移除原卡片', (await observer.locator('.card').count()) === 0);
 
   check('页面无致命错误（资源 404 如 favicon/索引中缩略图属预期）', consoleErrors.every((e) => e.includes('404')));
   if (consoleErrors.length) console.log('console errors:', consoleErrors.slice(0, 5));

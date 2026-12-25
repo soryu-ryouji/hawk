@@ -174,6 +174,30 @@ describe('SSE hooks 转发', () => {
     await vi.advanceTimersByTimeAsync(200);
     expect(mocks.itemSkeleton).not.toHaveBeenCalled();
   });
+
+  it('item.invalidated 重查骨架并清除该素材旧详情，不影响其他素材', async () => {
+    const store = useLibraryStore();
+    const movedKey = itemKey('a', 'source/a.png');
+    const otherLocationKey = itemKey('a', 'other/a.png');
+    const keptKey = itemKey('b', 'source/b.png');
+    store.skeleton = [skel('a', 'source/a.png'), skel('a', 'other/a.png'), skel('b', 'source/b.png')];
+    store.details = new Map([
+      [movedKey, detail('a', 'source/a.png')],
+      [otherLocationKey, detail('a', 'other/a.png')],
+      [keptKey, detail('b', 'source/b.png')],
+    ]);
+    store.selection = [movedKey, otherLocationKey, keptKey];
+    mocks.itemSkeleton.mockResolvedValueOnce({ items: [skel('a', 'other/a.png'), skel('b', 'source/b.png')], total_size: 200 });
+
+    store.applyEvent('item.invalidated', { id: 'a' });
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(store.skeleton.map((item) => item.path)).toEqual(['other/a.png', 'source/b.png']);
+    expect([...store.details.keys()]).toEqual([keptKey]);
+    expect(store.selection).toEqual([otherLocationKey, keptKey]);
+    expect(hooks.refreshTaxonomy).toHaveBeenCalledTimes(1);
+    expect(hooks.refreshFolders).toHaveBeenCalledTimes(1);
+  });
 });
 
 // ---- applyUpdatedItem 编排（详情合并 / 位置重拉 / 重载判定） ----

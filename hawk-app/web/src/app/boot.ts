@@ -87,6 +87,7 @@ export function useBoot() {
         onAdded: (item) => store.applyEvent('item.added', item),
         onItemsAdded: () => store.applyEvent('items.added', null),
         onUpdated: (item) => store.applyEvent('item.updated', item),
+        onInvalidated: (id) => store.applyEvent('item.invalidated', { id }),
         onItemsUpdated: (items) => store.applyEvent('items.updated', items),
         onTrashed: (id) => store.applyEvent('item.trashed', { id }),
         onRestored: (item) => store.applyEvent('item.restored', item),

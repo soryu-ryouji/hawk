@@ -2274,6 +2274,8 @@ export interface components {
             /** @description 全局列表隐藏集变更（含级联跟随与外部同步重载），负载为完整快照 */
             "global_filter.changed": components["schemas"]["GlobalFilterSnapshot"];
             "item.added": components["schemas"]["ItemDto"];
+            /** @description item.updated/item.restored 的完整负载不能向当前连接公开时的降级信号；只含 id，客户端应使该素材详情缓存失效并重查当前列表 */
+            "item.invalidated": components["schemas"]["ItemIdPayload"];
             "item.removed": components["schemas"]["ItemIdPayload"];
             "item.restored": components["schemas"]["ItemDto"];
             "item.trashed": components["schemas"]["ItemIdPayload"];
