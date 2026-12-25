@@ -17,11 +17,6 @@
 - 自由开放：开放的 REST API，方便生态接入
 - 免费
 
-> [!Warning]
-> GitHub Actions 因欠费停用，自动发版改由本地 Gitea Actions 的 Windows 构建流水线承担（`publish=none` 可只构建不发版，见 [发布流程](docs/release.md)）
->
-> 也可以本地运行 `tools/build.ps1` 构建最新版
-
 ## 截图
 
 ![screenshot](./.assets/screenshot_windows_01.png)
