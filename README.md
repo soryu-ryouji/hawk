@@ -18,9 +18,9 @@
 - 免费
 
 > [!Warning]
-> 坏消息: github action 因为欠费问题被停用了，没办法自动发版了
+> GitHub Actions 因欠费停用，自动发版改由本地 Gitea Actions 的 Windows 构建流水线承担（`publish=none` 可只构建不发版，见 [发布流程](docs/release.md)）
 >
-> 好消息: 项目构建简单，可以本地构建最新版
+> 也可以本地运行 `tools/build.ps1` 构建最新版
 
 ## 截图
 

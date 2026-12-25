@@ -1,0 +1,186 @@
+# Windows 构建与发布：在本地 Gitea Actions 的 host runner（windows-host）上构建 hawk-app 与
+# 浏览器插件，并按通道发布到 GitHub Releases。流水线只覆盖 Windows 桌面端与 Chrome / Firefox 插件。
+# - workflow_dispatch publish=none：只构建，不访问 GitHub；产物留在 runner 宿主
+#   ~/.gitea/workspace/ryouji/hawk/out/。
+# - workflow_dispatch publish=nightly：删除并重建 GitHub 滚动 nightly 预发布。
+# - workflow_dispatch publish=stable：按 hawk-app/package.json 版本创建 v<version> 正式 Release。
+# - push v* tag：校验 tag 与 package.json 一致后创建正式 Release。
+# GitHub 令牌：Gitea 仓库 Secret GH_TOKEN（或 runner 宿主环境变量 GH_TOKEN），需要 Contents 读写权限；
+# publish=none 不需要令牌。
+name: build-windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "发布通道：none=只构建，nightly=滚动预发布，stable=正式版"
+        type: choice
+        options: [none, nightly, stable]
+        default: none
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+# 构建与发布不能并发：同版本重复发布资产会冲突，nightly 轮转也会互相覆盖。
+concurrency:
+  group: build-windows
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-host
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve build channel
+        shell: pwsh
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          INPUT: ${{ github.event.inputs.publish }}
+          SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $channel = 'none'
+          if ($env:EVENT -eq 'push') {
+            $channel = 'stable'
+            $tag = $env:REF -replace '^refs/tags/', ''
+          } elseif ($env:INPUT) {
+            if ($env:INPUT -notin @('none', 'nightly', 'stable')) { throw "未知 publish 输入: $($env:INPUT)" }
+            $channel = $env:INPUT
+          }
+          $version = (Get-Content -Raw 'hawk-app/package.json' | ConvertFrom-Json).version
+          if ($env:EVENT -eq 'push' -and $tag -ne "v$version") {
+            throw "tag $tag 与 hawk-app/package.json 的 version=$version 不一致"
+          }
+          $sha = $env:SHA.ToLowerInvariant()
+          if ($sha.Length -lt 7) { throw "无效的提交 sha: $sha" }
+          @(
+            "HAWK_CHANNEL=$channel"
+            "HAWK_VERSION=$version"
+            "HAWK_COMMIT=$sha"
+            "HAWK_SHA7=$($sha.Substring(0, 7))"
+          ) | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          Write-Host "channel=$channel version=$version sha=$sha"
+
+      - name: Prepare FFmpeg
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # host runner 每次 job 都是全新检出；FFmpeg 放宿主持久缓存，后续构建只复制不重下。
+          $cacheRoot = Join-Path $env:USERPROFILE '.gitea\workspace\ryouji\hawk\cache\ffmpeg-9.1'
+          $mediaDir = Join-Path $cacheRoot 'ffmpeg-9.1-essentials_build'
+          $binDir = Join-Path $mediaDir 'bin'
+          $cached = (Test-Path (Join-Path $binDir 'ffmpeg.exe')) -and (Test-Path (Join-Path $binDir 'ffprobe.exe')) -and (Test-Path (Join-Path $mediaDir 'LICENSE'))
+          if (-not $cached) {
+            Write-Host 'FFmpeg 缓存缺失，下载并校验...'
+            & ./tools/fetch-ffmpeg.ps1
+            New-Item -ItemType Directory -Force -Path $cacheRoot | Out-Null
+            Copy-Item -Recurse -Force (Join-Path $env:GITHUB_WORKSPACE 'tools\.tmp\ffmpeg-9.1\*') $cacheRoot
+          }
+          Add-Content -Path $env:GITHUB_ENV -Value "HAWK_MEDIA_TOOLS_DIR=$binDir" -Encoding utf8
+          Write-Host "HAWK_MEDIA_TOOLS_DIR=$binDir"
+
+      - name: Build hawk-app (Windows)
+        shell: pwsh
+        env:
+          HAWK_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # 与 tools/build-app.ps1 保持一致：默认走 npmmirror，避免 Electron / 打包工具链直连 GitHub 下载
+          if (-not $env:ELECTRON_MIRROR) { $env:ELECTRON_MIRROR = 'https://npmmirror.com/mirrors/electron/' }
+          if (-not $env:ELECTRON_BUILDER_BINARIES_MIRROR) { $env:ELECTRON_BUILDER_BINARIES_MIRROR = 'https://npmmirror.com/mirrors/electron-builder-binaries/' }
+          Push-Location hawk-app
+          try {
+            npm install
+            if ($LASTEXITCODE -ne 0) { throw "npm install 失败（exit $LASTEXITCODE）" }
+            npm run build
+            if ($LASTEXITCODE -ne 0) { throw "hawk-app 类型检查/Web 构建失败（exit $LASTEXITCODE）" }
+            node scripts/build-electron.mjs
+            if ($LASTEXITCODE -ne 0) { throw "hawk-app 主进程构建失败（exit $LASTEXITCODE）" }
+            node scripts/build-server.mjs
+            if ($LASTEXITCODE -ne 0) { throw "hawk-daemon 构建失败（exit $LASTEXITCODE）" }
+            $packArgs = @('--publish', 'never')
+            if ($env:HAWK_CHANNEL -eq 'nightly') {
+              # 元数据不冒充稳定版；nightly 新旧判定走 Release body 的 hawk-nightly-sha，不比 semver。
+              $packArgs += "--config.extraMetadata.version=0.0.0-nightly.$($env:HAWK_SHA7)"
+            }
+            node scripts/pack.mjs @packArgs
+            if ($LASTEXITCODE -ne 0) { throw "electron-builder 打包失败（exit $LASTEXITCODE）" }
+          } finally {
+            Pop-Location
+          }
+          # 回归守卫：daemon 必须真进了 zip，防止打包静默产出无 daemon 的安装包。
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zipPath = Join-Path $env:GITHUB_WORKSPACE 'hawk-app\dist\hawk-windows-x64.zip'
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+          try {
+            $hasDaemon = $zip.Entries.FullName -contains 'resources/hawk-daemon/hawk-daemon.exe'
+          } finally {
+            $zip.Dispose()
+          }
+          if (-not $hasDaemon) { throw 'Windows 产物缺少 resources/hawk-daemon/hawk-daemon.exe' }
+          Write-Host "已产出 $zipPath"
+
+      - name: Build browser extension
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Push-Location hawk-browser-extension
+          try {
+            npm install
+            if ($LASTEXITCODE -ne 0) { throw "npm install 失败（exit $LASTEXITCODE）" }
+            npx tsc --noEmit
+            if ($LASTEXITCODE -ne 0) { throw "插件 TypeScript 检查失败（exit $LASTEXITCODE）" }
+            # wxt zip 会先执行对应浏览器构建：产出 Chrome MV3 与 Firefox MV2（firefox 还会带 sources.zip，不收集）。
+            npm run zip
+            if ($LASTEXITCODE -ne 0) { throw "Chrome 插件构建失败（exit $LASTEXITCODE）" }
+            npm run zip:firefox
+            if ($LASTEXITCODE -ne 0) { throw "Firefox 插件构建失败（exit $LASTEXITCODE）" }
+          } finally {
+            Pop-Location
+          }
+
+      - name: Collect artifacts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outDir = Join-Path $env:USERPROFILE '.gitea\workspace\ryouji\hawk\out'
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $extensionOutput = Join-Path $env:GITHUB_WORKSPACE 'hawk-browser-extension\.output'
+          $chromeZip = Get-ChildItem -LiteralPath $extensionOutput -Filter '*-chrome.zip' | Select-Object -First 1
+          $firefoxZip = Get-ChildItem -LiteralPath $extensionOutput -Filter '*-firefox.zip' | Select-Object -First 1
+          if (-not $chromeZip) { throw '未找到 Chrome 插件 zip' }
+          if (-not $firefoxZip) { throw '未找到 Firefox 插件 zip' }
+          $artifacts = @(
+            @{ Source = (Join-Path $env:GITHUB_WORKSPACE 'hawk-app\dist\hawk-windows-x64.zip'); Name = 'hawk-windows-x64.zip' }
+            @{ Source = $chromeZip.FullName; Name = 'hawk-extension-chrome.zip' }
+            @{ Source = $firefoxZip.FullName; Name = 'hawk-extension-firefox.zip' }
+          )
+          foreach ($artifact in $artifacts) {
+            if (-not (Test-Path -LiteralPath $artifact.Source -PathType Leaf)) { throw "缺少构建产物: $($artifact.Source)" }
+            $dest = Join-Path $outDir $artifact.Name
+            Copy-Item -LiteralPath $artifact.Source -Destination $dest -Force
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $dest).Hash.ToLowerInvariant()
+            Set-Content -LiteralPath "$dest.sha256" -Value $hash -NoNewline -Encoding ascii
+            Write-Host ("{0}  {1} bytes  sha256={2}" -f $artifact.Name, (Get-Item -LiteralPath $dest).Length, $hash)
+          }
+          Add-Content -Path $env:GITHUB_ENV -Value "HAWK_OUT=$outDir" -Encoding utf8
+          Write-Host "构建产物目录: $outDir"
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          RELEASE_TOKEN: ${{ secrets.GH_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:HAWK_CHANNEL -eq 'none') {
+            Write-Host "publish=none：产物已输出到 $env:HAWK_OUT，跳过 GitHub Release"
+            exit 0
+          }
+          & ./tools/publish-github-release.ps1 -Channel $env:HAWK_CHANNEL -Version $env:HAWK_VERSION -Sha $env:HAWK_COMMIT -AssetsDir $env:HAWK_OUT -Token $env:RELEASE_TOKEN
+          if ($LASTEXITCODE -ne 0) { throw "GitHub Release 发布失败（exit $LASTEXITCODE）" }

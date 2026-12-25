@@ -1,14 +1,40 @@
 # CI 与发布流程
 
-> **GitHub Actions 已停用**：仓库主托管转向 Gitea，原工作流文件移存 [.github/workflows-disabled/](../.github/workflows-disabled/) 仅作参考，不再随 push / tag 自动运行。发布改为本地执行 `tools/build-app.sh` / `npm run pack`。以下内容为停用前的 CI 流程，保留备查。
+客户端内置自动更新（见 [hawk-app 设计 → 应用自动更新](frontend/hawk-app.md)），stable 与 nightly 共用 GitHub Releases 更新通道。
+
+## 本地 Gitea Actions（当前）
+
+当前 Windows 构建与发布由 [`.gitea/workflows/build-windows.yml`](../.gitea/workflows/build-windows.yml) 在本地 Gitea 的 host runner（标签 `windows-host`）上执行。源码托管在本地 Gitea，并通过 push mirror 自动同步到 `https://github.com/soryu-ryouji/hawk.git`。
+
+| 触发 | 行为 |
+| ---- | ---- |
+| `workflow_dispatch`，`publish=none`（默认） | 只构建，不访问 GitHub；产物输出到 runner 宿主 `~/.gitea/workspace/ryouji/hawk/out/` |
+| `workflow_dispatch`，`publish=nightly` | 删除并重建 GitHub 滚动 `nightly` 预发布（body 注入 `hawk-nightly-sha`） |
+| `workflow_dispatch`，`publish=stable` | 按 `hawk-app/package.json` 版本创建 `v<version>` 正式 Release；同名 Release 已存在则失败 |
+| push `v*` tag | 校验 tag 与 `hawk-app/package.json` 一致后创建正式 Release |
+
+每次运行构建并发布以下资产（发布时附各自的 `.sha256` 边车）：
+
+- `hawk-windows-x64.zip`：Electron 桌面端（`hawk-app`，内嵌 daemon 与 FFmpeg）
+- `hawk-extension-chrome.zip`：Chrome 插件（MV3）
+- `hawk-extension-firefox.zip`：Firefox 插件（MV2）
+
+令牌与缓存：
+
+- **GitHub 令牌**：在 Gitea 仓库 `Settings → Actions → Secrets` 添加 `GH_TOKEN`（fine-grained PAT 需 Contents 读写权限，经典 PAT / OAuth token 需 `repo` scope）；也可在 runner 宿主环境变量设置 `GH_TOKEN`。`publish=none` 不需要令牌。
+- **FFmpeg**：首次构建经 `tools/fetch-ffmpeg.ps1` 下载校验并缓存到宿主 `~/.gitea/workspace/ryouji/hawk/cache/ffmpeg-9.1`，后续复用；npm / electron / Go 依赖使用宿主机用户级缓存。
+- **并发**：runner 容量为 1，工作流用 `concurrency` 串行化构建与发布，避免资产冲突与 nightly 互相覆盖。
+- **限制**：当前只构建 Windows 桌面端与浏览器插件，不构建 Linux / macOS 与 `hawk-win` 原生包；对应平台仍可用下文的手动构建方式产出。
+
+## 历史：GitHub Actions（已停用）
+
+> **GitHub Actions 已停用**：仓库主托管转向 Gitea，原工作流文件移存 [.github/workflows-disabled/](../.github/workflows-disabled/) 仅作参考，不再随 push / tag 自动运行。以下内容为停用前的 CI 流程，保留备查。
 
 hawk 将日常质量检查与桌面发布拆成两条流水线：
 
 - [ci.yml](../.github/workflows-disabled/ci.yml)：push main、PR 与手动检查，按变更范围运行门禁，不创建安装包 Release。
 - [release.yml](../.github/workflows-disabled/release.yml)：手动构建/发布，或由 `v*` tag 触发正式版；包含完整门禁、三平台构建与统一 `publish`。
 - [docs.yml](../.github/workflows-disabled/docs.yml)：文档、文档检查脚本及其工作流变更时检查相对链接。
-
-客户端内置自动更新（见 [hawk-app 设计 → 应用自动更新](frontend/hawk-app.md)），stable 与 nightly 仍共用现有更新通道。
 
 ## 日常 CI
 
