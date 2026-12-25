@@ -11,6 +11,7 @@
 | `workflow_dispatch`，`publish=none`（默认） | 只构建，不访问 GitHub；产物输出到 runner 宿主 `~/.gitea/workspace/ryouji/hawk/out/` |
 | `workflow_dispatch`，`publish=nightly` | 删除并重建 GitHub 滚动 `nightly` 预发布（body 注入 `hawk-nightly-sha`） |
 | `workflow_dispatch`，`publish=stable` | 按 `hawk-app/package.json` 版本创建 `v<version>` 正式 Release；同名 Release 已存在则失败 |
+| push `main` | 自动发版：`hawk-app/package.json` 版本在 GitHub 尚无 Release 时创建 `v<version>` 正式版；已有同版本 Release 时重建滚动 `nightly` 预发布 |
 | push `v*` tag | 校验 tag 与 `hawk-app/package.json` 一致后创建正式 Release |
 
 每次运行构建并发布以下资产（发布时附各自的 `.sha256` 边车）：

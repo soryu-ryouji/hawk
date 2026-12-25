@@ -142,12 +142,25 @@ $release = $created.Content | ConvertFrom-Json
 Write-Host "已创建 Release $($release.tag_name)：$($release.html_url)"
 
 $uploadBase = $release.upload_url -replace '\{\?name,label\}$', ''
-foreach ($assetName in $assetNames) {
-    $uploadUri = "$uploadBase?name=$([uri]::EscapeDataString($assetName))"
-    $response = Invoke-WebRequest -Method Post -Uri $uploadUri -Headers $headers -ContentType 'application/octet-stream' -InFile $assetFiles[$assetName] -SkipHttpErrorCheck
-    if ($response.StatusCode -notin @(200, 201)) {
-        throw "上传资产 $assetName 失败：HTTP $($response.StatusCode) $($response.Content)"
+try {
+    foreach ($assetName in $assetNames) {
+        $uploadUri = "$uploadBase?name=$([uri]::EscapeDataString($assetName))"
+        $response = Invoke-WebRequest -Method Post -Uri $uploadUri -Headers $headers -ContentType 'application/octet-stream' -InFile $assetFiles[$assetName] -SkipHttpErrorCheck
+        if ($response.StatusCode -notin @(200, 201)) {
+            throw "上传资产 $assetName 失败：HTTP $($response.StatusCode) $($response.Content)"
+        }
+        Write-Host "已上传 $assetName"
     }
-    Write-Host "已上传 $assetName"
+} catch {
+    # 正式版上传中断时删掉刚创建的 Release（保留 tag），下次推 main 会因 Release 不存在重新按 stable 发布。
+    if ($Channel -eq 'stable') {
+        try {
+            Invoke-GitHubRequest -Method Delete -Uri "$api/releases/$($release.id)" -AllowedStatus @(204, 404) | Out-Null
+            Write-Host "上传失败，已删除未完成的 Release $($release.id)（tag $tag 保留）"
+        } catch {
+            Write-Host "清理未完成的 Release 失败：$($_.Exception.Message)"
+        }
+    }
+    throw
 }
 Write-Host "GitHub Release 发布完成（$Channel）：$($release.html_url)"
