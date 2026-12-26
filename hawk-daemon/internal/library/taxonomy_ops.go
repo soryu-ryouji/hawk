@@ -211,15 +211,11 @@ func (l *Library) publishItemsUpdated(items []*Item) {
 }
 
 // CategoryList 返回注册表 ∪ item 赋值的分类计数。
-func (l *Library) CategoryList() []TaxonInfo {
-	return TaxonomyCounts(l.Categories.Snapshot(), l.Index.CategoryCounts())
+func (l *Library) CategoryList(guard LockGuard) []TaxonInfo {
+	return TaxonomyCounts(l.Categories.Snapshot(), l.Index.taxonomyCounts(guard, true))
 }
 
 // TagList 返回注册表 ∪ item 赋值的标签计数。
-func (l *Library) TagList() []TaxonInfo {
-	counts := map[string]int{}
-	for _, info := range l.Index.TagsWithCounts() {
-		counts[info.Name] = info.Count
-	}
-	return TaxonomyCounts(l.Tags.Snapshot(), counts)
+func (l *Library) TagList(guard LockGuard) []TaxonInfo {
+	return TaxonomyCounts(l.Tags.Snapshot(), l.Index.taxonomyCounts(guard, false))
 }

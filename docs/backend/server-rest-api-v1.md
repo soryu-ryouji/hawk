@@ -447,7 +447,9 @@ folder 即素材库中的真实目录。对 folder 的操作会直接操作文�
 
 `GET /api/v1/folder/list`
 
-返回完整文件夹树。节点字段：`path`（相对库根目录）、`name`、`children`、`modification_time`。
+返回当前可见的文件夹树。节点字段包括 `path`（相对库根目录）、`name`、`children`、`modification_time` 和 `count`。计数按可见的库内文件位置汇总，包含子目录，不含回收站。未解锁的文件夹保留入口，`children` 为空数组，计数和修改时间均为 0。创建和更新接口返回的节点遵循同一规则。
+
+在上锁目录中新建子目录、重命名或删除受锁保护的目录树、恢复上锁目录树以及移动到上锁父目录前需先解锁，否则返回 `403 LOCKED`。目录树保护包含其内部的锁。此限制不影响将可见素材移入锁定文件夹。
 
 ### create
 
@@ -468,6 +470,7 @@ folder 即素材库中的真实目录。对 folder 的操作会直接操作文�
   "data": {
     "path": "posters/2024",
     "name": "2024",
+    "count": 0,
     "children": [],
     "modification_time": 1592409993367
   }
@@ -721,7 +724,7 @@ palette 项：`{ "color": "#344441", "percentage": 3.1 }`——color 为 # 前�
 
 `GET /api/v1/item/count`
 
-返回库内 item 总数（不含回收站）。
+按内容哈希去重，统计至少有一个可见库内位置的素材。回收站位置不计入。
 
 #### 响应
 
@@ -814,7 +817,7 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 | 参数        | 类型     | 必填 | 说明                                               |
 | ----------- | -------- | ---- | -------------------------------------------------- |
 | id          | string   | 是   | item id                                            |
-| path        | string   | 否   | 指定操作的文件位置（同内容多路径时），缺省为主路径 |
+| path        | string   | 否   | 指定操作的文件位置，缺省为首个可见库内位置 |
 | name        | string   | 否   | 重命名文件（同步修改真实文件名）                   |
 | tags        | string[] | 否   | 标签（整体替换）                                   |
 | categories  | string[] | 否   | 分类（整体替换，自动登记注册表）               |
@@ -828,7 +831,9 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 
 #### 响应
 
-更新后的 Item 对象。
+更新后的 Item 对象。指定未解锁的源位置，或所有库内源位置都不可见时返回 `403 LOCKED`。
+
+`item/update`、`item/add` 和 `item/upload`（包括 `skip_existing`）返回素材时优先使用可见副本，路径列表不包含其他上锁位置。主动移入上锁目录或按哈希命名写入新内容后，如果没有可见副本，只回显本次写入位置。
 
 追加操作在素材库写锁内读取最新值、合并并保存。空白备注和已有的相同完整段落不会重复追加。同一字段同时请求替换和追加会在文件操作前返回 `400 INVALID_PARAM`。
 
@@ -886,14 +891,14 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 
 `POST /api/v1/item/delete`
 
-移入回收站：文件移入 `.hawk/trash/`（保留目录结构），元数据保留。不带 `path` 为卡片级删除：回收该 item 的**全部**库内位置（同内容多路径 item 只回收一个位置会便卡片残留在网格）；带 `path` 为单位置删除。
+文件移入 `.hawk/trash/`，保留目录结构与元数据。指定 `path` 只回收该位置，省略时回收全部可见库内位置。指定位置已上锁或全部库内位置均不可见时返回 `403 LOCKED`。
 
 #### 请求
 
 | 参数 | 类型   | 必填 | 说明                                         |
 | ---- | ------ | ---- | -------------------------------------------- |
 | id   | string | 是   | item id                                      |
-| path | string | 否   | 指定文件位置（同内容多路径时），缺省为主路径 |
+| path | string | 否   | 指定文件位置，缺省为全部可见库内位置 |
 
 #### 响应
 
@@ -905,14 +910,14 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 
 `POST /api/v1/item/restore`
 
-从回收站恢复：文件移回元数据 `paths` 记录的原路径。不带 `path` 恢复全部回收站位置（与 delete 对称）；原路径已被占用的位置跳过留在回收站，全部冲突才返回 `FILE_EXISTS`。
+文件移回原路径。省略 `path` 恢复全部可见回收站位置。按真实回收站路径判锁，指定位置已上锁或全部回收站位置均不可见时返回 `403 LOCKED`。原路径已被占用的位置留在回收站，全部冲突才返回 `FILE_EXISTS`。
 
 #### 请求
 
 | 参数 | 类型   | 必填 | 说明                                         |
 | ---- | ------ | ---- | -------------------------------------------- |
 | id   | string | 是   | item id                                      |
-| path | string | 否   | 指定文件位置（同内容多路径时），缺省为主路径 |
+| path | string | 否   | 指定文件位置，缺省为全部可见回收站位置 |
 
 #### 响应
 
@@ -1018,12 +1023,12 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 
 | 方法 | 端点 | 说明 |
 | ---- | ---- | ---- |
-| GET  | `/api/v1/category/list` | `[{ name, count }]`（注册表 ∪ 全部 item 赋值并集），count 为库内（不含回收站）item 数 |
+| GET  | `/api/v1/category/list` | `[{ name, count }]`（注册表 ∪ 全部 item 赋值并集），count 为可见库内位置数，不含回收站 |
 | POST | `/api/v1/category/create` | `{ "name": "海报" }`；已存在返回 `CATEGORY_EXISTS` |
 | POST | `/api/v1/category/update` | `{ "name", "new_name" }` 重命名；目标已存在时合并 |
 | POST | `/api/v1/category/delete` | `{ "name" }`，全部 item 的相关赋值清除 |
 
-`category/list` 响应与 `tag/list` 同构（`{ name, count }` 数组）。
+分类和标签列表均返回 `{ name, count }` 数组。名称取注册表与素材赋值的并集，可能包含计数为零的名称。重命名、合并的任一端或删除目标尚未解锁时，返回 `403 LOCKED`。
 
 ## tag
 
@@ -1031,7 +1036,7 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 
 | 方法 | 端点 | 说明 |
 | ---- | ---- | ---- |
-| GET  | `/api/v1/tag/list` | `[{ "name", "count" }]`，count 为库内（不含回收站）item 数 |
+| GET  | `/api/v1/tag/list` | `[{ "name", "count" }]`，count 为可见库内位置数，不含回收站 |
 | POST | `/api/v1/tag/create` | `{ "name" }` |
 | POST | `/api/v1/tag/update` | `{ "name", "new_name" }`，重命名，全部 item 跟随；目标已存在时合并 |
 | POST | `/api/v1/tag/delete` | `{ "name" }`，全部 item 的该标签清除 |
@@ -1048,7 +1053,7 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 
 | 方法 | 端点 | 说明 |
 | ---- | ---- | ---- |
-| GET | `/api/v1/view/preferences` | 全部条目：`{ "folder:photos": { "order_by", "order" }, ... }` |
+| GET | `/api/v1/view/preferences` | 省略未解锁文件夹的后代路径。`{ "folder:photos": { "order_by", "order" }, ... }` |
 | PUT | `/api/v1/view/preference` | `{ "scope", "order_by", "order" }`，覆盖写；非法 scope/排序值返回 `INVALID_PARAM` |
 | DELETE | `/api/v1/view/preference?scope=<scope>` | 删除条目，回到继承/默认 |
 
@@ -1056,11 +1061,11 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 
 全局列表隐藏项（`.hawk/global_filter.toml`，参与同步）：被标记的文件夹/分类/标签，其下素材由客户端在「全部素材/根目录/未分类/未标签」等全局视图查询时附带 `exclude_*` 参数排除（OR 语义：命中任一隐藏维度即剔除）；维度自身视图与回收站不排除。文件夹条目为库内相对路径，子树整体隐藏。桌面和 Web 的关键词查询、AI、插件和 MCP 搜索不附带这些浏览排除项。隐藏项仍可被搜索，密码锁定继续由服务端独立校验。
 
-级联跟随与排序偏好同款：文件夹移动/重命名（含移入回收站，恢复时回归）自动迁移，删除/清空回收站自动清除；分类/标签重命名跟随（目标已隐藏时合并）、删除清除。变更广播 `global_filter.changed`（含外部同步写入的重载），负载为完整快照。
+级联跟随与排序偏好同款：文件夹移动/重命名（含移入回收站，恢复时回归）自动迁移，删除/清空回收站自动清除；分类/标签重命名跟随（目标已隐藏时合并）、删除清除。变更广播 `global_filter.changed`（含外部同步写入的重载），按连接票据省略未解锁目录的后代路径。
 
 | 方法 | 端点 | 说明 |
 | ---- | ---- | ---- |
-| GET | `/api/v1/global_filter/list` | 全部隐藏项：`{ "folders": [...], "categories": [...], "tags": [...] }` |
+| GET | `/api/v1/global_filter/list` | 省略未解锁文件夹的后代路径。`{ "folders": [...], "categories": [...], "tags": [...] }` |
 | PUT | `/api/v1/global_filter` | `{ "kind": "folder" \| "category" \| "tag", "name", "hidden" }`，幂等；路径/名称非法返回 `INVALID_PARAM` |
 
 ## lock
@@ -1079,7 +1084,7 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 
 | 方法 | 端点 | 说明 |
 | ---- | ---- | ---- |
-| GET | `/api/v1/lock/list` | 全部锁（仅名称，不含密码哈希）：`{ "folders": [...], "categories": [...], "tags": [...] }` |
+| GET | `/api/v1/lock/list` | `{ "folders": [...], "categories": [...], "tags": [...], "unlocked": false }`。仅有效的请求票据使 `unlocked` 为真，未解锁时省略父锁内的子锁路径 |
 | POST | `/api/v1/lock/set` | `{ "dimension": "folder" \| "category" \| "tag", "name", "password", "old_password"? }`；新增锁需当前全局密码，已锁条目改密必须带正确 `old_password`（否则 `403 OLD_PASSWORD_REQUIRED`）。admin 限定 |
 | POST | `/api/v1/lock/remove` | `{ "dimension", "name", "password" }`，解除锁需密码。admin 限定 |
 | POST | `/api/v1/lock/unlock` | `{ "dimension", "name", "password" }` → `{ "unlock_token": "..." }`；任何有效 token（含局域网 AccessKey）可解锁；一张票据解锁全部锁。锁不存在 `404 LOCK_NOT_FOUND`、密码错误 `401` |
@@ -1096,7 +1101,7 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 
 `POST /api/v1/trash/clear`
 
-彻底删除回收站中的全部文件，并清理对应的元数据与缩略图。不可恢复。
+彻底删除回收站中的全部文件，并清理对应的元数据与缩略图。不可恢复。若有未解锁的素材或受保护的目录（包括空目录），返回 `403 LOCKED`，整批取消。
 
 #### 响应
 
@@ -1118,18 +1123,18 @@ Server-Sent Events 订阅素材库变更，前端据此增量刷新界面。浏�
 | `items.added`     | `{ "ids": ["..."] }` | 扫描导入的批量合并事件（300ms 窗口/2000 条上限合成一条）；客户端按「有新增」信号重载列表即可 |
 | `item.updated`    | Item 对象 | 元数据、文件位置或调色板变更(缩略图生成完成也补发一次,前端据此重建 404 占位) |
 | `item.invalidated` | `{ "id": "..." }` | 完整更新/恢复负载不能向当前连接公开时的降级信号；客户端使该素材详情缓存失效并重查当前列表 |
-| `items.updated`   | `{ "items": [Item...] }` | `item.updated` 的批量变体（调色板批量回写、`batch_update`、分类/标签重命名与删除的级联迁移），攒满 1000 条发一帧，客户端逐个就地替换缓存 |
+| `items.updated`   | `{ "items": [Item...], "invalidated_ids"?: [...] }` | `item.updated` 的批量变体（调色板批量回写、`batch_update`、分类/标签重命名与删除的级联迁移），攒满 1000 条发一帧，客户端逐个就地替换缓存 |
 | `item.trashed`    | `{ "id": "..." }` | 最后一个库内位置移入回收站 |
 | `item.restored`   | Item 对象 | 首个回收站位置回归库内 |
 | `item.removed`    | `{ "id": "..." }` | 彻底删除(无剩余位置) |
 | `folder.changed`  | `{ "reason": "external" }` | 目录结构可能变化,客户端应重拉 `folder/list`;reason 恒为 `external`,客户端必须忽略取值(结构为将来预留) |
 | `library.updated` | LibraryInfo 对象 | 库显示名变更（`PATCH library/info`）；负载为完整库信息，客户端就地替换 |
-| `global_filter.changed` | `{ "folders": [...], "categories": [...], "tags": [...] }` | 全局列表隐藏集变更（标记/取消、级联跟随、外部同步重载）；负载为完整快照，客户端就地替换并重查列表 |
-| `locks.changed` | `{ "folders": [...], "categories": [...], "tags": [...] }` | 锁集变更（设锁/解除/改密、级联跟随、外部同步重载）；负载为名称快照，客户端重拉锁标记并重查列表 |
+| `global_filter.changed` | `{ "folders": [...], "categories": [...], "tags": [...] }` | 全局列表隐藏集变更（标记/取消、级联跟随、外部同步重载）；负载按连接票据过滤目录后代，客户端就地替换并重查列表 |
+| `locks.changed` | `{ "folders": [...], "categories": [...], "tags": [...] }` | 锁集变更（设锁/解除/改密、级联跟随、外部同步重载）；负载仅含公开入口名称，省略嵌套锁和 `unlocked`。客户端丢弃旧票据并重查，重连时通过 `lock/list` 校验当前票据 |
 | `lan.access.changed` | `{ "changed": true }` | 局域网访问密钥创建/删除 |
 | `task.progress`   | `{ "task": "thumbnail", "pending": 236, "active": 4, "active_resources": [...] }` | 后台任务积压变化(缩略图/调色板队列与索引管道;按任务以 500ms leading+trailing 合并,最后一次状态与清零帧必定补发) |
 
-`item.added`、`item.updated`、`item.restored` 和 `items.updated` 的完整 Item 负载按每条 SSE 连接携带的解锁票据过滤；批量更新只保留可见项，混合公开/锁内位置的 DTO 保守跳过，避免 `paths` 泄露锁内位置。`item.updated` / `item.restored` 不可公开时降级为仅含 id 的 `item.invalidated`，让其他客户端也能清除移入锁内的旧位置；锁内新增不产生失效信号。仅含 id 的结构信号不携带路径或元数据。事件名与负载即持久契约；后端以常量集中定义（`internal/library/events.go`），客户端不许凭代码反推。
+`item.added`、`item.updated`、`item.restored` 和 `items.updated` 的完整 Item 负载按每条 SSE 连接携带的解锁票据过滤；批量更新只在 `items` 中保留可见项。不能公开完整详情的项（包括混合公开和锁内位置的副本）以 `invalidated_ids` 列出，即使整批不可见也能撤回旧卡片。`item.updated` / `item.restored` 不可公开时降级为仅含 id 的 `item.invalidated`，让其他客户端也能清除移入锁内的旧位置；锁内新增不产生失效信号。仅含 id 的结构信号不携带路径或元数据。事件名与负载即持久契约；后端以常量集中定义（`internal/library/events.go`），客户端不许凭代码反推。
 
 ### 负载契约
 

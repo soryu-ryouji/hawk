@@ -138,6 +138,11 @@ func (s *Server) importItem(w http.ResponseWriter, r *http.Request, opts importO
 	}
 	if opts.SkipExisting && existed {
 		dto, _ := s.Lib.Index.GetDTO(hash)
+		dto, ok := s.projectWriteLocations(s.lockGuard(r), dto, "")
+		if !ok {
+			writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
+			return
+		}
 		writeOK(w, itemAddResponse{Item: dto, AlreadyExisted: true, Skipped: true})
 		return
 	}
@@ -157,7 +162,7 @@ func (s *Server) importItem(w http.ResponseWriter, r *http.Request, opts importO
 	}
 	dto := result.DTO
 	if opts.Tags != nil || opts.Categories != nil || opts.Annotation != nil || opts.Website != nil {
-		dto, _, err = s.Lib.ApplyMetadata(hash, func(item *library.Item) {
+		updated, changed, err := s.Lib.ApplyMetadata(hash, func(item *library.Item) {
 			if opts.Tags != nil {
 				item.Tags = library.NormalizeNameList(opts.Tags)
 			}
@@ -175,6 +180,18 @@ func (s *Server) importItem(w http.ResponseWriter, r *http.Request, opts importO
 			writeError(w, http.StatusInternalServerError, CodeInternal, err.Error())
 			return
 		}
+		if changed {
+			dto = updated
+		}
+	}
+	written := rel
+	if result.Created {
+		written = result.DTO.Path
+	}
+	dto, ok := s.projectWriteLocations(s.lockGuard(r), dto, written)
+	if !ok {
+		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
+		return
 	}
 	writeOK(w, itemAddResponse{Item: dto, AlreadyExisted: existed})
 }

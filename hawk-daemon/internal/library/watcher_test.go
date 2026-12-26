@@ -56,7 +56,7 @@ func TestStartServesCachedItemsBeforeWalkingDirectories(t *testing.T) {
 		lib.scanMu.Lock()
 		defer lib.scanMu.Unlock()
 		lib.Start()
-		if !lib.Startup.IsReady() || lib.Index.Count() != 1 || !lib.Index.Contains(saved.Hash) {
+		if !lib.Startup.IsReady() || lib.Index.Count(LockGuard{}) != 1 || !lib.Index.Contains(saved.Hash) {
 			t.Fatal("未能直接浏览 SQLite 中的已有素材")
 		}
 		if lib.watcher == nil || !lib.watcher.isDirectory(lib.Paths.Root) || lib.watcher.isDirectory(dir) {
@@ -168,7 +168,7 @@ func TestDeletePathRemovesDirectoryTree(t *testing.T) {
 	if _, ok := lib.Index.HashByLocation("album/a.png"); ok {
 		t.Fatal("目录移出素材库后仍保留旧位置")
 	}
-	if got := lib.Index.Count(); got != 1 {
+	if got := lib.Index.Count(LockGuard{}); got != 1 {
 		t.Fatalf("目录删除后应有 1 个条目，实际 %d", got)
 	}
 	if _, ok := lib.Index.HashByLocation("album2/b.png"); !ok {
@@ -278,7 +278,7 @@ func TestWatcherDirectoryMovedOutRemovesLocations(t *testing.T) {
 	}
 	waitForCondition(t, 6*time.Second, func() bool {
 		_, ok := lib.Index.HashByLocation("album/a.png")
-		return !ok && lib.Index.Count() == 0
+		return !ok && lib.Index.Count(LockGuard{}) == 0
 	})
 }
 

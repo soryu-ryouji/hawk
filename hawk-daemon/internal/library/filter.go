@@ -163,6 +163,8 @@ func (g *GlobalFilter) delete(list *[]string, name string) bool {
 }
 
 func (g *GlobalFilter) Reload() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	data, err := os.ReadFile(g.file)
 	if err != nil {
 		return false
@@ -174,8 +176,6 @@ func (g *GlobalFilter) Reload() bool {
 	folders := normalizeList(toStringSlice(doc["folders"]))
 	categories := normalizeList(toStringSlice(doc["categories"]))
 	tags := normalizeList(toStringSlice(doc["tags"]))
-	g.mu.Lock()
-	defer g.mu.Unlock()
 	changed := !equalStrings(g.folders, folders) || !equalStrings(g.categories, categories) || !equalStrings(g.tags, tags)
 	if changed {
 		g.folders, g.categories, g.tags = folders, categories, tags

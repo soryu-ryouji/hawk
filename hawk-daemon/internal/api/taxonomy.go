@@ -2,13 +2,14 @@ package api
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/library"
 )
 
 func (s *Server) handleCategoryList(w http.ResponseWriter, r *http.Request) {
-	writeOK(w, s.Lib.CategoryList())
+	writeOK(w, s.Lib.CategoryList(s.lockGuard(r)))
 }
 
 func (s *Server) handleCategoryCreate(w http.ResponseWriter, r *http.Request) {
@@ -39,6 +40,11 @@ func (s *Server) handleCategoryUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
 		return
 	}
+	guard := s.lockGuard(r)
+	if guard.CategoryLocked(strings.TrimSpace(body.Name)) || guard.CategoryLocked(strings.TrimSpace(body.NewName)) {
+		writeError(w, http.StatusForbidden, CodeLocked, "请先解锁分类")
+		return
+	}
 	if err := s.Lib.RenameCategory(body.Name, body.NewName); err != nil {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
 		return
@@ -54,7 +60,12 @@ func (s *Server) handleCategoryDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
 		return
 	}
-	if err := s.Lib.DeleteCategory(body.Name); err != nil {
+	name := strings.TrimSpace(body.Name)
+	if s.lockGuard(r).CategoryLocked(name) {
+		writeError(w, http.StatusForbidden, CodeLocked, "请先解锁分类")
+		return
+	}
+	if err := s.Lib.DeleteCategory(name); err != nil {
 		writeError(w, http.StatusInternalServerError, CodeInternal, err.Error())
 		return
 	}
@@ -62,7 +73,7 @@ func (s *Server) handleCategoryDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleTagList(w http.ResponseWriter, r *http.Request) {
-	writeOK(w, s.Lib.TagList())
+	writeOK(w, s.Lib.TagList(s.lockGuard(r)))
 }
 
 func (s *Server) handleTagCreate(w http.ResponseWriter, r *http.Request) {
@@ -89,6 +100,11 @@ func (s *Server) handleTagUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
 		return
 	}
+	guard := s.lockGuard(r)
+	if guard.TagLocked(strings.TrimSpace(body.Name)) || guard.TagLocked(strings.TrimSpace(body.NewName)) {
+		writeError(w, http.StatusForbidden, CodeLocked, "请先解锁标签")
+		return
+	}
 	if err := s.Lib.RenameTag(body.Name, body.NewName); err != nil {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
 		return
@@ -104,7 +120,12 @@ func (s *Server) handleTagDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
 		return
 	}
-	if err := s.Lib.DeleteTag(body.Name); err != nil {
+	name := strings.TrimSpace(body.Name)
+	if s.lockGuard(r).TagLocked(name) {
+		writeError(w, http.StatusForbidden, CodeLocked, "请先解锁标签")
+		return
+	}
+	if err := s.Lib.DeleteTag(name); err != nil {
 		writeError(w, http.StatusInternalServerError, CodeInternal, err.Error())
 		return
 	}
@@ -112,7 +133,14 @@ func (s *Server) handleTagDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleViewPreferences(w http.ResponseWriter, r *http.Request) {
-	writeOK(w, s.Lib.Prefs.Snapshot())
+	prefs := s.Lib.Prefs.Snapshot()
+	guard := s.lockGuard(r)
+	for scope := range prefs {
+		if folder, ok := strings.CutPrefix(scope, "folder:"); ok && guard.HasLockedAncestor(folder) {
+			delete(prefs, scope)
+		}
+	}
+	writeOK(w, prefs)
 }
 
 func (s *Server) handleViewPreferencePut(w http.ResponseWriter, r *http.Request) {
@@ -150,7 +178,9 @@ func (s *Server) handleViewPreferenceDelete(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleGlobalFilterList(w http.ResponseWriter, r *http.Request) {
-	writeOK(w, s.Lib.Filter.Snapshot())
+	snapshot := s.Lib.Filter.Snapshot()
+	snapshot.Folders = slices.DeleteFunc(snapshot.Folders, s.lockGuard(r).HasLockedAncestor)
+	writeOK(w, snapshot)
 }
 
 func (s *Server) handleGlobalFilterPut(w http.ResponseWriter, r *http.Request) {

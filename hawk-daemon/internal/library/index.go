@@ -302,12 +302,12 @@ func (idx *Index) ItemLocations(hash string, wantTrash *bool) []LocationSnapshot
 	return out
 }
 
-func (idx *Index) Count() int {
+func (idx *Index) Count(guard LockGuard) int {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
 	total := 0
 	for _, item := range idx.byHash {
-		if item.hasLibraryLocations() {
+		if guard.hasVisibleLocation(item, false) {
 			total++
 		}
 	}
@@ -408,34 +408,35 @@ func (idx *Index) AllCategories() []string {
 	return out
 }
 
-func (idx *Index) TagsWithCounts() []TaxonInfo {
+// taxonomyCounts 保留注册表以外的赋值名称，计数仅包含当前可见的库内位置。
+func (idx *Index) taxonomyCounts(guard LockGuard, category bool) map[string]int {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
 	counts := map[string]int{}
-	names := map[string]struct{}{}
 	for _, item := range idx.byHash {
+		names := item.Tags
+		if category {
+			names = item.Categories
+		}
+		if len(names) == 0 {
+			continue
+		}
 		n := 0
-		for _, loc := range item.Locations {
-			if !IsInTrash(loc.Path) {
-				n++
+		if guard.taxonomyVisible(item.Categories, item.Tags) {
+			for _, loc := range item.Locations {
+				if !IsInTrash(loc.Path) && !guard.HasLockedAncestor(loc.Path) {
+					n++
+				}
 			}
 		}
-		for _, tag := range item.Tags {
-			names[tag] = struct{}{}
-			if n > 0 {
-				counts[tag] += n
-			}
+		for _, name := range names {
+			counts[name] += n
 		}
 	}
-	out := make([]TaxonInfo, 0, len(names))
-	for name := range names {
-		out = append(out, TaxonInfo{Name: name, Count: counts[name]})
-	}
-	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
-	return out
+	return counts
 }
 
-func (idx *Index) CommonTaxonomy(hashes []string) ([]string, []string) {
+func (idx *Index) CommonTaxonomy(hashes []string, guard LockGuard) ([]string, []string, bool) {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
 	var tags, categories []string
@@ -444,6 +445,9 @@ func (idx *Index) CommonTaxonomy(hashes []string) ([]string, []string) {
 		item, ok := idx.byHash[hash]
 		if !ok {
 			continue
+		}
+		if !guard.IsEmpty() && !guard.hasVisibleLocation(item, true) {
+			return nil, nil, false
 		}
 		if !initialized {
 			tags = append([]string{}, item.Tags...)
@@ -456,47 +460,26 @@ func (idx *Index) CommonTaxonomy(hashes []string) ([]string, []string) {
 	}
 	sort.Slice(tags, func(i, j int) bool { return strings.ToLower(tags[i]) < strings.ToLower(tags[j]) })
 	sort.Slice(categories, func(i, j int) bool { return strings.ToLower(categories[i]) < strings.ToLower(categories[j]) })
-	return tags, categories
+	return tags, categories, true
 }
 
-func (idx *Index) FolderCounts() map[string]int {
+// DirectFolderCounts 只统计直接所属目录，在构造树时再自底向上汇总，避免逐文件累加所有祖先。
+func (idx *Index) DirectFolderCounts(guard LockGuard) map[string]int {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
 	counts := map[string]int{}
 	for _, item := range idx.byHash {
+		if !guard.taxonomyVisible(item.Categories, item.Tags) {
+			continue
+		}
 		for _, loc := range item.Locations {
 			if IsInTrash(loc.Path) {
 				continue
 			}
 			dir := DirOf(loc.Path)
-			for {
+			if !guard.FolderViewLocked(dir) {
 				counts[dir]++
-				if dir == "" {
-					break
-				}
-				dir = DirOf(dir)
 			}
-		}
-	}
-	return counts
-}
-
-func (idx *Index) CategoryCounts() map[string]int {
-	idx.mu.RLock()
-	defer idx.mu.RUnlock()
-	counts := map[string]int{}
-	for _, item := range idx.byHash {
-		n := 0
-		for _, loc := range item.Locations {
-			if !IsInTrash(loc.Path) {
-				n++
-			}
-		}
-		if n == 0 {
-			continue
-		}
-		for _, category := range item.Categories {
-			counts[category] += n
 		}
 	}
 	return counts

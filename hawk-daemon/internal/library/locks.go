@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -84,6 +86,30 @@ func (g LockGuard) FolderViewLocked(folder string) bool {
 	}
 }
 
+// FolderWriteLocked 检查写入路径及其祖先，移动或删除整棵子树时还要保护所有子目录锁。
+func (g LockGuard) FolderWriteLocked(folder string, subtree bool) bool {
+	folder = folderWritePath(folder)
+	for locked := range g.folders {
+		locked = folderWritePath(locked)
+		if folder == locked || strings.HasPrefix(folder, locked+"/") || (subtree && strings.HasPrefix(locked, folder+"/")) {
+			return true
+		}
+	}
+	return false
+}
+
+// Windows 普通目录路径不区分大小写，且段尾的空格、点可能被文件系统忽略。
+func folderWritePath(path string) string {
+	if runtime.GOOS != "windows" {
+		return path
+	}
+	parts := strings.Split(path, "/")
+	for i, part := range parts {
+		parts[i] = strings.TrimRight(part, " .")
+	}
+	return strings.ToLower(strings.Join(parts, "/"))
+}
+
 func (g LockGuard) CategoryLocked(name string) bool {
 	_, ok := g.categories[name]
 	return ok
@@ -95,7 +121,7 @@ func (g LockGuard) TagLocked(name string) bool {
 }
 
 func (g LockGuard) EntryVisible(locPath string, categories, tags []string) bool {
-	return g.locationFree(locPath) && g.taxonomyVisible(categories, tags)
+	return !g.HasLockedAncestor(locPath) && g.taxonomyVisible(categories, tags)
 }
 
 func (g LockGuard) ItemVisible(locPaths []string, categories, tags []string) bool {
@@ -106,28 +132,28 @@ func (g LockGuard) ItemVisible(locPaths []string, categories, tags []string) boo
 		return false
 	}
 	for _, path := range locPaths {
-		if g.locationFree(path) {
+		if !g.HasLockedAncestor(path) {
 			return true
 		}
 	}
 	return false
 }
 
-func (g LockGuard) locationFree(locPath string) bool {
-	if len(g.folders) == 0 {
-		return true
+func (g LockGuard) hasVisibleLocation(item *Item, includeTrash bool) bool {
+	if !g.taxonomyVisible(item.Categories, item.Tags) {
+		return false
 	}
-	cur := DirOf(locPath)
-	for {
-		if _, ok := g.folders[cur]; ok {
-			return false
+	for _, loc := range item.Locations {
+		if (includeTrash || !IsInTrash(loc.Path)) && !g.HasLockedAncestor(loc.Path) {
+			return true
 		}
-		if i := strings.LastIndexByte(cur, '/'); i >= 0 {
-			cur = cur[:i]
-			continue
-		}
-		return true
 	}
+	return false
+}
+
+// HasLockedAncestor 只检查上级目录，保留上锁目录自身的入口。
+func (g LockGuard) HasLockedAncestor(path string) bool {
+	return len(g.folders) > 0 && g.FolderViewLocked(DirOf(path))
 }
 
 func (g LockGuard) taxonomyVisible(categories, tags []string) bool {
@@ -192,18 +218,30 @@ func NewLocks(paths *Paths) *Locks {
 	return lock
 }
 
+// Snapshot 供 locks.changed 广播。锁集变更使旧票据失效，所有订阅者都只接收公开入口。
 func (l *Locks) Snapshot() LocksSnapshot {
+	snapshot, _ := l.SnapshotFor(nil)
+	return snapshot
+}
+
+// SnapshotFor 在同一读锁内校验全局票据和生成锁名称快照。空锁集本身不代表已解锁。
+func (l *Locks) SnapshotFor(tickets []string) (LocksSnapshot, bool) {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
+	unlocked := l.validTicketLocked(tickets)
 	out := LocksSnapshot{
 		Folders:    namesOf(l.folders),
 		Categories: namesOf(l.categories),
 		Tags:       namesOf(l.tags),
 	}
+	if !unlocked && len(out.Folders) > 1 {
+		guard := LockGuard{folders: guardNames(l.folders)}
+		out.Folders = slices.DeleteFunc(out.Folders, guard.HasLockedAncestor)
+	}
 	SortEntries(out.Folders)
 	SortEntries(out.Categories)
 	SortEntries(out.Tags)
-	return out
+	return out, unlocked
 }
 
 func (l *Locks) Contains(dim LockDim, name string) bool {
@@ -218,25 +256,33 @@ func (l *Locks) Contains(dim LockDim, name string) bool {
 	return false
 }
 
+func (l *Locks) validTicketLocked(tickets []string) bool {
+	for _, ticket := range tickets {
+		if _, ok := l.tickets[ticket]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 func (l *Locks) Guard(tickets []string) LockGuard {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	for _, ticket := range tickets {
-		if _, ok := l.tickets[ticket]; ok {
-			return LockGuard{}
-		}
+	if l.validTicketLocked(tickets) {
+		return LockGuard{}
 	}
-	guard := LockGuard{folders: map[string]struct{}{}, categories: map[string]struct{}{}, tags: map[string]struct{}{}}
-	fillGuard(guard.folders, l.folders)
-	fillGuard(guard.categories, l.categories)
-	fillGuard(guard.tags, l.tags)
-	return guard
+	return LockGuard{folders: guardNames(l.folders), categories: guardNames(l.categories), tags: guardNames(l.tags)}
 }
 
-func fillGuard(dest map[string]struct{}, entries []lockEntry) {
-	for _, entry := range entries {
-		dest[entry.Name] = struct{}{}
+func guardNames(entries []lockEntry) map[string]struct{} {
+	if len(entries) == 0 {
+		return nil
 	}
+	names := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		names[entry.Name] = struct{}{}
+	}
+	return names
 }
 
 func (l *Locks) ZeroGuard() LockGuard { return l.Guard(nil) }

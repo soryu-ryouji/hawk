@@ -105,7 +105,7 @@ func TestScanUpsertAndDelete(t *testing.T) {
 	if err := lib.RunScan(scanOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if got := lib.Index.Count(); got != 2 {
+	if got := lib.Index.Count(LockGuard{}); got != 2 {
 		t.Fatalf("count = %d", got)
 	}
 	result := lib.Index.Query(ItemQuery{})
@@ -119,7 +119,7 @@ func TestScanUpsertAndDelete(t *testing.T) {
 	if err := lib.RunScan(scanOptions{ForceWalk: true}); err != nil {
 		t.Fatal(err)
 	}
-	if got := lib.Index.Count(); got != 1 {
+	if got := lib.Index.Count(LockGuard{}); got != 1 {
 		t.Fatalf("after delete count = %d", got)
 	}
 }

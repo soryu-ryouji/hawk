@@ -3,21 +3,22 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 
 	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/library"
 )
 
 func eventDTOVisible(guard library.LockGuard, dto library.ItemDTO) bool {
-	paths := dto.Paths
-	if len(paths) == 0 {
-		paths = []string{dto.Path}
-	}
-	if !guard.ItemVisible(paths, dto.Categories, dto.Tags) {
+	if !guard.EntryVisible(dto.Path, dto.Categories, dto.Tags) {
 		return false
 	}
 	// DTO 会携带全部位置；混合公开/锁内位置时保守跳过，不能只放行后把锁内路径一起广播。
-	for _, path := range paths {
-		if !guard.EntryVisible(path, nil, nil) {
+	prefix := ""
+	if library.IsInTrash(dto.Path) {
+		prefix = library.TrashPrefix
+	}
+	for _, path := range dto.Paths {
+		if guard.HasLockedAncestor(prefix + path) {
 			return false
 		}
 	}
@@ -40,10 +41,25 @@ func (s *Server) visibleTaskResources(guard library.LockGuard, resources []libra
 	return visible
 }
 
-// filterEvent 按当前 SSE 连接的票据过滤完整素材负载；仅 id 的结构信号不含锁内元数据。
+// filterEvent 按当前 SSE 连接的票据过滤素材和隐藏项。locks.changed 发布时已统一裁剪。
 func (s *Server) filterEvent(r *http.Request, event library.Event) (library.Event, bool) {
 	guard := s.lockGuard(r)
 	switch event.Name {
+	case library.EventGlobalFilterChange:
+		if guard.IsEmpty() {
+			return event, true
+		}
+		var snapshot library.GlobalFilterSnapshot
+		if json.Unmarshal(event.Data, &snapshot) != nil {
+			return event, false
+		}
+		snapshot.Folders = slices.DeleteFunc(snapshot.Folders, guard.HasLockedAncestor)
+		data, err := json.Marshal(snapshot)
+		if err != nil {
+			return event, false
+		}
+		event.Data = data
+		return event, true
 	case library.EventItemAdded, library.EventItemUpdated, library.EventItemRestored:
 		var dto library.ItemDTO
 		if json.Unmarshal(event.Data, &dto) != nil {
@@ -58,20 +74,27 @@ func (s *Server) filterEvent(r *http.Request, event library.Event) (library.Even
 		// 位置移入锁内后，其他未解锁客户端仍需清除旧位置；只发 id，不泄露新路径与元数据。
 		return invalidatedEvent(dto.ID), true
 	case library.EventItemsUpdated:
+		if guard.IsEmpty() {
+			return event, true
+		}
 		var payload struct {
-			Items []library.ItemDTO `json:"items"`
+			Items          []library.ItemDTO `json:"items"`
+			InvalidatedIDs []string          `json:"invalidated_ids,omitempty"`
 		}
 		if json.Unmarshal(event.Data, &payload) != nil {
 			return event, false
 		}
-		visible := make([]library.ItemDTO, 0, len(payload.Items))
+		visible := payload.Items[:0]
 		for _, dto := range payload.Items {
 			if eventDTOVisible(guard, dto) {
 				visible = append(visible, dto)
+			} else {
+				// 批量加锁定标签或分类后，旧卡片也必须从其他客户端撤下。
+				payload.InvalidatedIDs = append(payload.InvalidatedIDs, dto.ID)
 			}
 		}
-		if len(visible) == 0 {
-			return event, false
+		if len(payload.InvalidatedIDs) == 0 {
+			return event, true
 		}
 		payload.Items = visible
 		data, err := json.Marshal(payload)

@@ -108,11 +108,12 @@ func (v *ViewPreferences) DeletePrefix(dir string) bool {
 }
 
 func (v *ViewPreferences) Reload() {
+	// 监听可能由本进程的连续写入触发，读盘到替换期间不能插入更新。
+	v.mu.Lock()
+	defer v.mu.Unlock()
 	data, err := os.ReadFile(v.file)
 	if err != nil {
-		v.mu.Lock()
 		v.entries = map[string]ViewSort{}
-		v.mu.Unlock()
 		return
 	}
 	var doc map[string]map[string]any
@@ -133,9 +134,7 @@ func (v *ViewPreferences) Reload() {
 		}
 		entries[scope] = sortValue
 	}
-	v.mu.Lock()
 	v.entries = entries
-	v.mu.Unlock()
 }
 
 func (v *ViewPreferences) saveLocked() {

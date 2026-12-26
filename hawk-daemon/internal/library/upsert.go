@@ -1,6 +1,7 @@
 package library
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -331,21 +332,28 @@ func itemsEqual(a, b *Item) bool {
 	return true
 }
 
+var ErrTrashLocked = errors.New("回收站含有锁定的素材或文件夹，请先解锁再清空")
+
 // ClearTrash 清空回收站索引；物理删除由 API 在本调用之后执行。
-func (l *Library) ClearTrash() error {
+func (l *Library) ClearTrash(tickets []string) error {
 	l.writeMu.Lock()
 	defer l.writeMu.Unlock()
+	// 先验证整批再删除，避免清掉用户在列表中看不到的素材或空目录。
+	guard := l.Locks.Guard(tickets)
+	trashDir := strings.TrimSuffix(TrashPrefix, "/")
+	if guard.FolderWriteLocked(trashDir, true) {
+		return ErrTrashLocked
+	}
 	hashes := make([]string, 0)
 	for _, item := range l.Index.SnapshotItems() {
-		hasTrash := false
 		for _, loc := range item.Locations {
 			if IsInTrash(loc.Path) {
-				hasTrash = true
+				if !guard.EntryVisible(loc.Path, item.Categories, item.Tags) {
+					return ErrTrashLocked
+				}
+				hashes = append(hashes, item.ID)
 				break
 			}
-		}
-		if hasTrash {
-			hashes = append(hashes, item.ID)
 		}
 	}
 	for _, hash := range hashes {
@@ -361,9 +369,11 @@ func (l *Library) ClearTrash() error {
 			l.publishChanged(hash)
 		}
 	}
-	l.Prefs.DeletePrefix(strings.TrimSuffix(TrashPrefix, "/"))
-	l.Filter.DeleteFolderPrefix(strings.TrimSuffix(TrashPrefix, "/"))
-	l.Locks.DeleteFolderPrefix(strings.TrimSuffix(TrashPrefix, "/"))
+	l.Prefs.DeletePrefix(trashDir)
+	l.Filter.DeleteFolderPrefix(trashDir)
+	if l.Locks.DeleteFolderPrefix(trashDir) {
+		l.Bus.Publish(LocksChangedEvent, l.Locks.Snapshot())
+	}
 	return nil
 }
 

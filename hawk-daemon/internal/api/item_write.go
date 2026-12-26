@@ -11,6 +11,58 @@ import (
 	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/library"
 )
 
+// writablePaths 只按当前视图的实际位置检查锁。回收站可用展示路径定位，判锁仍需原始前缀。
+func (s *Server) writablePaths(w http.ResponseWriter, r *http.Request, id string, requested *string, trash bool) []string {
+	paths, categories, tags, _ := s.Lib.Index.LockProjection(id)
+	guard := s.lockGuard(r)
+	visible := paths[:0]
+	locked := false
+	for _, path := range paths {
+		if library.IsInTrash(path) != trash || (requested != nil && path != *requested && library.TrashToLibraryPath(path) != *requested) {
+			continue
+		}
+		if !guard.EntryVisible(path, categories, tags) {
+			locked = true
+			continue
+		}
+		visible = append(visible, path)
+	}
+	if len(visible) == 0 {
+		if locked {
+			writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
+		} else {
+			writeError(w, http.StatusBadRequest, CodeItemNotFound, "item 不存在或不在当前视图")
+		}
+	}
+	return visible
+}
+
+// 写接口拿到的是内容的默认位置，可能在锁内。优先返回公开副本及其对应的文件信息。
+// 最后一个公开位置移入锁内时，只能回显本次写入的目标。
+func (s *Server) projectWriteLocations(guard library.LockGuard, dto library.ItemDTO, written string) (library.ItemDTO, bool) {
+	filterItemLocations(guard, &dto)
+	if !guard.HasLockedAncestor(dto.Path) {
+		return dto, true
+	}
+	if len(dto.Paths) > 0 {
+		written = dto.Paths[0]
+	} else if written == "" {
+		return library.ItemDTO{}, false
+	} else {
+		dto.Paths = []string{written}
+		dto.Folders = []string{library.DirOf(written)}
+	}
+	if dto.Path == written {
+		return dto, true
+	}
+	selected, ok := s.Lib.Index.GetDTOAt(dto.ID, &written)
+	if !ok || selected.Path != written {
+		return library.ItemDTO{}, false
+	}
+	selected.Paths, selected.Folders = dto.Paths, dto.Folders
+	return selected, true
+}
+
 func (s *Server) handleItemUpdate(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ID               string   `json:"id"`
@@ -38,32 +90,29 @@ func (s *Server) handleItemUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "同一字段不能同时覆盖和追加")
 		return
 	}
-	loc, ok := s.Lib.Index.FindLocation(body.ID, body.Path, boolPtr(false))
-	if !ok {
-		writeError(w, http.StatusBadRequest, CodeItemNotFound, "item 不存在")
-		return
-	}
-	if !s.itemVisible(r, body.ID) {
-		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
+	paths := s.writablePaths(w, r, body.ID, body.Path, false)
+	if len(paths) == 0 {
 		return
 	}
 	if body.Star != nil && (*body.Star < 0 || *body.Star > 5) {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "评分须为 0–5")
 		return
 	}
+	var written string
 	if body.Name != nil || body.FolderPath != nil {
-		targetRel, err := s.renamedRel(loc.LibraryPath, body.Name, body.FolderPath)
+		source := paths[0]
+		targetRel, err := s.renamedRel(source, body.Name, body.FolderPath)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
 			return
 		}
-		if targetRel != loc.LibraryPath {
+		if targetRel != source {
 			targetAbs, _ := s.Lib.Paths.ToAbsolute(targetRel)
 			if _, err := os.Stat(targetAbs); err == nil {
 				writeError(w, http.StatusBadRequest, CodeFileExists, "目标文件已存在")
 				return
 			}
-			oldAbs, _ := s.Lib.Paths.ToAbsolute(loc.LibraryPath)
+			oldAbs, _ := s.Lib.Paths.ToAbsolute(source)
 			s.Lib.SuppressPath(oldAbs, 2*time.Second)
 			s.Lib.SuppressPath(targetAbs, 2*time.Second)
 			if err := os.Rename(oldAbs, targetAbs); err != nil {
@@ -71,6 +120,7 @@ func (s *Server) handleItemUpdate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.Lib.MovePath(oldAbs, targetAbs)
+			written = targetRel
 		}
 	}
 	if body.AddTags != nil || body.AddCategories != nil || body.AppendAnnotation != nil || body.Tags != nil || body.Categories != nil || body.Star != nil || body.Annotation != nil || body.URL != nil {
@@ -113,6 +163,11 @@ func (s *Server) handleItemUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	dto, _ := s.Lib.Index.GetDTO(body.ID)
+	dto, ok := s.projectWriteLocations(s.lockGuard(r), dto, written)
+	if !ok {
+		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
+		return
+	}
 	writeOK(w, dto)
 }
 
@@ -248,25 +303,13 @@ func (s *Server) handleItemDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "缺少 id")
 		return
 	}
-	if !s.itemVisible(r, body.ID) {
-		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
+	paths := s.writablePaths(w, r, body.ID, body.Path, false)
+	if len(paths) == 0 {
 		return
 	}
-	var locations []library.LocationSnapshot
-	if body.Path != nil {
-		if loc, ok := s.Lib.Index.FindLocation(body.ID, body.Path, boolPtr(false)); ok {
-			locations = []library.LocationSnapshot{loc}
-		}
-	} else {
-		locations = s.Lib.Index.ItemLocations(body.ID, boolPtr(false))
-	}
-	if len(locations) == 0 {
-		writeError(w, http.StatusBadRequest, CodeItemNotFound, "item 不存在或已在回收站")
-		return
-	}
-	for _, loc := range locations {
-		abs, _ := s.Lib.Paths.ToAbsolute(loc.Path)
-		trashAbs := s.Lib.FindFreeTrashPath(loc.LibraryPath, false)
+	for _, path := range paths {
+		abs, _ := s.Lib.Paths.ToAbsolute(path)
+		trashAbs := s.Lib.FindFreeTrashPath(path, false)
 		library.EnsureParentDir(trashAbs)
 		s.Lib.SuppressPath(abs, 2*time.Second)
 		s.Lib.SuppressPath(trashAbs, 2*time.Second)
@@ -288,23 +331,15 @@ func (s *Server) handleItemRestore(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
 		return
 	}
-	var locations []library.LocationSnapshot
-	if body.Path != nil {
-		if loc, ok := s.Lib.Index.FindLocation(body.ID, body.Path, boolPtr(true)); ok {
-			locations = []library.LocationSnapshot{loc}
-		}
-	} else {
-		locations = s.Lib.Index.ItemLocations(body.ID, boolPtr(true))
-	}
-	if len(locations) == 0 {
-		writeError(w, http.StatusBadRequest, CodeItemNotFound, "item 不存在或不在回收站")
+	paths := s.writablePaths(w, r, body.ID, body.Path, true)
+	if len(paths) == 0 {
 		return
 	}
 	restored := 0
 	conflict := 0
-	for _, loc := range locations {
-		abs, _ := s.Lib.Paths.ToAbsolute(loc.Path)
-		targetAbs, _ := s.Lib.Paths.ToAbsolute(loc.LibraryPath)
+	for _, path := range paths {
+		abs, _ := s.Lib.Paths.ToAbsolute(path)
+		targetAbs, _ := s.Lib.Paths.ToAbsolute(library.TrashToLibraryPath(path))
 		if _, err := os.Stat(targetAbs); err == nil {
 			conflict++
 			continue

@@ -42,7 +42,11 @@ func (s *Server) itemVisible(r *http.Request, hash string) bool {
 }
 
 func (s *Server) handleLockList(w http.ResponseWriter, r *http.Request) {
-	writeOK(w, s.Lib.Locks.Snapshot())
+	snapshot, unlocked := s.Lib.Locks.SnapshotFor(s.unlockTickets(r))
+	writeOK(w, struct {
+		library.LocksSnapshot
+		Unlocked bool `json:"unlocked"`
+	}{snapshot, unlocked})
 }
 
 func (s *Server) handleLockSet(w http.ResponseWriter, r *http.Request) {

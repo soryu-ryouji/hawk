@@ -54,10 +54,19 @@ func TestFilterEventUsesConnectionUnlockTicket(t *testing.T) {
 		t.Fatal("batch with public item was dropped")
 	}
 	var payload struct {
-		Items []library.ItemDTO `json:"items"`
+		Items          []library.ItemDTO `json:"items"`
+		InvalidatedIDs []string          `json:"invalidated_ids"`
 	}
 	if err := json.Unmarshal(filtered.Data, &payload); err != nil || len(payload.Items) != 1 || payload.Items[0].ID != "public" {
 		t.Fatalf("filtered batch = %+v, %v", payload.Items, err)
+	}
+	if len(payload.InvalidatedIDs) != 1 || payload.InvalidatedIDs[0] != "locked" {
+		t.Fatalf("missing invalidations: %s", filtered.Data)
+	}
+	hiddenBatch := library.Event{Name: library.EventItemsUpdated, Data: marshal(map[string]any{"items": []library.ItemDTO{categoryLocked}})}
+	filtered, ok = server.filterEvent(lockedRequest, hiddenBatch)
+	if !ok || string(filtered.Data) != `{"items":[],"invalidated_ids":["category"]}` {
+		t.Fatalf("fully hidden batch must invalidate old rows without metadata: %s", filtered.Data)
 	}
 
 	outcome, ticket := lib.Locks.Unlock(library.LockFolder, "private", "pw")

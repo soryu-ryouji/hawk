@@ -310,7 +310,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 分类列表 = 注册表 ∪ 全部 item 赋值并集；count 为库内（不含回收站）item 数 */
+        /** 分类名称取注册表与全部素材赋值的并集，count 为当前可见的库内文件位置数，不含回收站 */
         get: operations["category_list"];
         put?: never;
         post?: never;
@@ -399,7 +399,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 完整文件夹树（目录结构缓存 + 实时计数合并；count 含祖先目录） */
+        /** 当前可见的文件夹树，计数含后代。未解锁的文件夹仅返回入口 */
         get: operations["folder_list"];
         put?: never;
         post?: never;
@@ -467,7 +467,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 全部隐藏项（文件夹为库内相对路径，子树整体隐藏） */
+        /** 全局隐藏项，省略未解锁文件夹的后代路径 */
         get: operations["global_filter_list"];
         put?: never;
         post?: never;
@@ -486,7 +486,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 仅本机管理员可从本机绝对路径导入，保留源文件修改时间。带原始文件名的导入进入锁定目录仍需解锁；已存在且不可见的内容也需解锁。重名同内容刷新时间，重名不同内容加序号另存。 */
+        /**
+         * 仅本机管理员可从本机绝对路径导入，保留源文件修改时间。带原始文件名的导入进入锁定目录仍需解锁；已存在且不可见的内容也需解锁。重名同内容刷新时间，重名不同内容加序号另存。
+         * @description 同内容有多个位置时，响应优先展示可见副本并过滤其他锁内路径。主动移入或匿名新写到锁定目录后若无可见副本，仅回显本次写入位置。
+         */
         post: operations["item_add"];
         delete?: never;
         options?: never;
@@ -540,7 +543,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 库内 item 总数（不含回收站） */
+        /** 拥有可见库内位置的素材总数，按内容哈希去重，不含回收站 */
         get: operations["item_count"];
         put?: never;
         post?: never;
@@ -559,7 +562,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 移入回收站（保留目录结构，冲突加 ` (n)` 后缀）；不带 path 为卡片级操作（回收全部库内位置） */
+        /** 移入回收站，保留目录结构，冲突加序号。省略 path 时回收全部可见库内位置 */
         post: operations["item_delete"];
         delete?: never;
         options?: never;
@@ -713,7 +716,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 从回收站恢复（按原路径放回；同名冲突的位置跳过留在回收站，全部冲突才报 FILE_EXISTS） */
+        /** 按原路径恢复，省略 path 时恢复全部可见回收站位置。跳过同名冲突位置，全部冲突时返回 FILE_EXISTS */
         post: operations["item_restore"];
         delete?: never;
         options?: never;
@@ -768,7 +771,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 元数据修改：改名/移动做真实文件操作后经流水线同步；tags/categories/star/annotation/url 直接写元数据 */
+        /**
+         * 更新元数据，改名或移动时同步操作实际文件，省略 path 时使用首个可见库内位置
+         * @description 同内容有多个位置时，响应优先展示可见副本并过滤其他锁内路径。主动移入或匿名新写到锁定目录后若无可见副本，仅回显本次写入位置。
+         */
         post: operations["item_update"];
         delete?: never;
         options?: never;
@@ -785,7 +791,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 上传二进制文件及元数据。Web、远程桌面、iOS 分享扩展和插件使用此接口，重名与去重规则同 item/add。锁定目录只接受无原始文件名的全新 Blob，由内容哈希命名；已存在且不可见的内容（含回收站独存）仍需解锁。 */
+        /**
+         * 上传二进制文件及元数据。Web、远程桌面、iOS 分享扩展和插件使用此接口，重名与去重规则同 item/add。锁定目录只接受无原始文件名的全新 Blob，由内容哈希命名；已存在且不可见的内容（含回收站独存）仍需解锁。
+         * @description 同内容有多个位置时，响应优先展示可见副本并过滤其他锁内路径。主动移入或匿名新写到锁定目录后若无可见副本，仅回显本次写入位置。
+         */
         post: operations["item_upload"];
         delete?: never;
         options?: never;
@@ -937,7 +946,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 全部锁（仅名称，不含密码哈希；folders 为库内相对路径） */
+        /** 当前请求的全局解锁状态及锁入口，folders 为库内相对路径，省略未解锁文件夹的后代路径 */
         get: operations["lock_list"];
         put?: never;
         post?: never;
@@ -1039,7 +1048,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 标签列表 = 注册表 ∪ 赋值并集；count 为库内（不含回收站）item 数 */
+        /** 标签名称取注册表与全部素材赋值的并集，count 为当前可见的库内文件位置数，不含回收站 */
         get: operations["tag_list"];
         put?: never;
         post?: never;
@@ -1108,7 +1117,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 全部视图偏好（scope → 排序） */
+        /** 视图偏好（scope → 排序），省略未解锁文件夹的后代路径 */
         get: operations["preferences"];
         put?: never;
         post?: never;
@@ -1572,8 +1581,10 @@ export interface components {
         };
         /** @description 统一成功信封；data 为空时省略该字段 */
         Envelope_LocksSnapshot: {
-            /** @description 锁快照（API 响应/事件负载：仅名称，不含密码哈希） */
+            /** @description 当前可见的锁入口和本次请求的解锁状态，不含密码哈希。 */
             data?: {
+                /** @description 本次请求携带了有效的全局解锁票据。无锁且无票据也返回 false。 */
+                unlocked: boolean;
                 categories: string[];
                 folders: string[];
                 tags: string[];
@@ -1671,6 +1682,7 @@ export interface components {
             name: string;
             parent_path?: string | null;
         };
+        /** @description count 按可见的库内文件位置计，含后代，不含回收站。未解锁的文件夹只保留入口，children 为空数组，count 和 modification_time 均为 0。 */
         FolderNode: {
             /** @description 子目录（自引用；no_recursion 生成 $ref 切断内联递归） */
             children: components["schemas"]["FolderNode"][];
@@ -1955,6 +1967,8 @@ export interface components {
             total_size: number;
         };
         ItemsUpdatedPayload: {
+            /** @description 本次更新中不能向当前连接公开完整详情的素材 ID。客户端合并失效旧详情并重新查询可见列表。 */
+            invalidated_ids?: string[];
             items: components["schemas"]["ItemDto"][];
         };
         ItemUpdateRequest: {
@@ -2196,7 +2210,7 @@ export interface components {
             /** @description 首次设锁时确定全局密码；新增锁时填写当前全局密码；修改已锁条目时填写新的全局密码 */
             password: string;
         };
-        /** @description 锁快照（API 响应/事件负载：仅名称，不含密码哈希） */
+        /** @description 锁变更事件仅包含锁入口名称，省略上锁文件夹内的子锁。收到事件后重新验证。 */
         LocksSnapshot: {
             categories: string[];
             folders: string[];
@@ -2301,7 +2315,7 @@ export interface components {
          */
         SseEvents: {
             "folder.changed": components["schemas"]["FolderChangedPayload"];
-            /** @description 全局列表隐藏集变更（含级联跟随与外部同步重载），负载为完整快照 */
+            /** @description 全局列表隐藏集变更，按连接票据省略未解锁文件夹的后代路径 */
             "global_filter.changed": components["schemas"]["GlobalFilterSnapshot"];
             "item.added": components["schemas"]["ItemDto"];
             /** @description item.updated/item.restored 的完整负载不能向当前连接公开时的降级信号；只含 id，客户端应使该素材详情缓存失效并重查当前列表 */
@@ -2318,7 +2332,7 @@ export interface components {
             "lan.access.changed": components["schemas"]["LanAccessChangedPayload"];
             /** @description 改库显示名广播，负载为完整 LibraryInfo（含新显示名） */
             "library.updated": components["schemas"]["LibraryInfo"];
-            /** @description 锁集变更（设锁/解除/改密、级联跟随、外部同步重载），负载为名称快照 */
+            /** @description 锁集变更，公开快照只含可见入口名称，不含嵌套锁或请求票据状态 */
             "locks.changed": components["schemas"]["LocksSnapshot"];
             "task.progress": components["schemas"]["TaskProgress"];
         };
@@ -2919,6 +2933,13 @@ export interface operations {
                     "application/json": components["schemas"]["SuccessOnly"];
                 };
             };
+            /** @description 分类已锁定（LOCKED） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     category_list: {
@@ -2962,6 +2983,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SuccessOnly"];
                 };
+            };
+            /** @description 原分类或目标分类已锁定（LOCKED） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -3007,6 +3035,13 @@ export interface operations {
                     "application/json": components["schemas"]["Envelope_FolderNode"];
                 };
             };
+            /** @description 父目录已锁定（LOCKED） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     folder_delete: {
@@ -3030,6 +3065,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SuccessOnly"];
                 };
+            };
+            /** @description 源目录树受锁保护（LOCKED） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -3075,6 +3117,13 @@ export interface operations {
                     "application/json": components["schemas"]["SuccessOnly"];
                 };
             };
+            /** @description 回收站源目录树或目标父目录受锁保护（LOCKED） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     folder_update: {
@@ -3098,6 +3147,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Envelope_FolderNode"];
                 };
+            };
+            /** @description 源目录树或目标父目录受锁保护（LOCKED） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -3166,6 +3222,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Envelope_ItemAddResponse"];
                 };
+            };
+            /** @description 目标文件夹或已有内容不可见（LOCKED） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -3265,6 +3328,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SuccessOnly"];
                 };
+            };
+            /** @description 指定源位置或所有库内源位置已锁定（LOCKED） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -3666,6 +3736,13 @@ export interface operations {
                     "application/json": components["schemas"]["SuccessOnly"];
                 };
             };
+            /** @description 指定源位置或所有回收站源位置已锁定（LOCKED） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     item_skeleton: {
@@ -3767,6 +3844,13 @@ export interface operations {
                     "application/json": components["schemas"]["Envelope_ItemDto"];
                 };
             };
+            /** @description 指定源位置或所有库内源位置已锁定（LOCKED） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     item_upload: {
@@ -3790,6 +3874,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Envelope_ItemAddResponse"];
                 };
+            };
+            /** @description 目标文件夹或已有内容不可见（LOCKED），匿名新内容按哈希命名写入的情形除外 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -4128,6 +4219,13 @@ export interface operations {
                     "application/json": components["schemas"]["SuccessOnly"];
                 };
             };
+            /** @description 标签已锁定（LOCKED） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     tag_list: {
@@ -4172,6 +4270,13 @@ export interface operations {
                     "application/json": components["schemas"]["SuccessOnly"];
                 };
             };
+            /** @description 原标签或目标标签已锁定（LOCKED） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     trash_clear: {
@@ -4191,6 +4296,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SuccessOnly"];
                 };
+            };
+            /** @description 回收站中有未解锁的文件夹或素材（LOCKED），整次操作取消 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

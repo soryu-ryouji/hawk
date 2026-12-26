@@ -172,6 +172,74 @@ func TestFilterItemLocationsInTrash(t *testing.T) {
 	}
 }
 
+func TestWriteResponsesHideLockedCopies(t *testing.T) {
+	server, lib, token := setupAPI(t)
+	httpServer := httptest.NewServer(server.Handler())
+	defer httpServer.Close()
+	picture := makePNG(t, color.Black)
+	src := filepath.Join(t.TempDir(), "open.png")
+	if err := os.WriteFile(src, picture, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	for _, path := range []string{"private/deep/secret.png", "public/open.png"} {
+		status, reply := sendFile(t, httpServer.URL, "upload", token, filepath.Base(path), picture, url.Values{"folder_path": {library.DirOf(path)}})
+		if status != http.StatusOK {
+			t.Fatal(reply)
+		}
+		id = reply["data"].(map[string]any)["item"].(map[string]any)["id"].(string)
+	}
+	if outcome := lib.Locks.Set(library.LockFolder, "private", "pw", nil); outcome != library.ManageOK {
+		t.Fatal(outcome)
+	}
+	check := func(item map[string]any, folder string) {
+		t.Helper()
+		path := folder + "/open.png"
+		if item["id"] != id || item["path"] != path || item["name"] != "open" ||
+			!slices.Equal(item["paths"].([]any), []any{path}) || !slices.Equal(item["folders"].([]any), []any{folder}) {
+			t.Fatalf("wrong write projection: %v", item)
+		}
+	}
+	for _, skip := range []string{"true", "false"} {
+		status, reply := request(t, httpServer.URL, http.MethodPost, "/api/v1/item/add", token, map[string]any{
+			"path": src, "folder_path": "public", "skip_existing": skip == "true", "tags": []string{"same"},
+		})
+		if status != http.StatusOK {
+			t.Fatal(reply)
+		}
+		check(reply["data"].(map[string]any)["item"].(map[string]any), "public")
+		status, reply = sendFile(t, httpServer.URL, "upload", token, "open.png", picture, url.Values{
+			"folder_path": {"public"}, "skip_existing": {skip}, "tags": {"same"},
+		})
+		if status != http.StatusOK {
+			t.Fatal(reply)
+		}
+		check(reply["data"].(map[string]any)["item"].(map[string]any), "public")
+	}
+	update := func(patch map[string]any, want int) map[string]any {
+		t.Helper()
+		patch["id"] = id
+		status, reply := request(t, httpServer.URL, http.MethodPost, "/api/v1/item/update", token, patch)
+		if status != want {
+			t.Fatalf("update = %d %v", status, reply)
+		}
+		if want == http.StatusForbidden {
+			if reply["data"] != nil || reply["error"].(map[string]any)["code"] != CodeLocked {
+				t.Fatalf("expected LOCKED without metadata: %v", reply)
+			}
+			return nil
+		}
+		return reply["data"].(map[string]any)
+	}
+	update(map[string]any{"path": "private/deep/secret.png", "star": 5}, 403)
+	check(update(map[string]any{"star": 3}, 200), "public")
+	check(update(map[string]any{"folder_path": "private"}, 200), "private")
+	update(map[string]any{"star": 5}, 403)
+	if dto, _ := lib.Index.GetDTO(id); dto.Star != 3 || dto.Path != "private/deep/secret.png" {
+		t.Fatalf("locked copy was changed: %+v", dto)
+	}
+}
+
 func TestInvalidImportHTTP(t *testing.T) {
 	server, lib, token := setupAPI(t)
 	httpServer := httptest.NewServer(server.Handler())
@@ -199,7 +267,7 @@ func TestInvalidImportHTTP(t *testing.T) {
 			t.Fatalf("invalid form %v: %d %v", test.fields, status, reply)
 		}
 	}
-	if lib.Index.Count() != 0 {
+	if lib.Index.Count(library.LockGuard{}) != 0 {
 		t.Fatal("invalid multipart created an item")
 	}
 }

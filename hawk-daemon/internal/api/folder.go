@@ -20,21 +20,21 @@ type folderNode struct {
 }
 
 func (s *Server) handleFolderList(w http.ResponseWriter, r *http.Request) {
-	root := s.buildFolderNode(s.Lib.Paths.Root, s.Lib.Index.FolderCounts())
-	writeOK(w, root)
+	writeOK(w, s.folderTree(r, s.Lib.Paths.Root))
 }
 
-func (s *Server) buildFolderNode(abs string, counts map[string]int) folderNode {
+func (s *Server) folderTree(r *http.Request, abs string) folderNode {
+	guard := s.lockGuard(r)
 	rel, _ := s.Lib.Paths.ToRelative(abs)
-	name := filepath.Base(filepath.ToSlash(abs))
-	if rel != "" {
-		if i := strings.LastIndexByte(rel, '/'); i >= 0 {
-			name = rel[i+1:]
-		} else {
-			name = rel
-		}
+	return s.buildFolderNode(abs, rel, s.Lib.Index.DirectFolderCounts(guard), guard)
+}
+
+func (s *Server) buildFolderNode(abs, rel string, counts map[string]int, guard library.LockGuard) folderNode {
+	node := folderNode{Path: rel, Name: filepath.Base(abs), Children: []folderNode{}}
+	// 保留解锁和移入入口，不读取锁内目录或暴露其更新时间。
+	if guard.FolderViewLocked(rel) {
+		return node
 	}
-	node := folderNode{Path: rel, Name: name, Children: []folderNode{}}
 	if info, err := os.Stat(abs); err == nil {
 		node.ModificationTime = library.UnixMillis(info.ModTime())
 	}
@@ -43,7 +43,6 @@ func (s *Server) buildFolderNode(abs string, counts map[string]int) folderNode {
 	if err != nil {
 		return node
 	}
-	dirs := make([]string, 0)
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -59,14 +58,13 @@ func (s *Server) buildFolderNode(abs string, counts map[string]int) folderNode {
 		if library.IsHidden(childRel) || s.Lib.Config.IsIgnored(childRel) {
 			continue
 		}
-		dirs = append(dirs, childName)
+		child := s.buildFolderNode(filepath.Join(abs, childName), childRel, counts, guard)
+		node.Count += child.Count
+		node.Children = append(node.Children, child)
 	}
-	sort.Slice(dirs, func(i, j int) bool {
-		return strings.ToLower(dirs[i]) < strings.ToLower(dirs[j])
+	sort.Slice(node.Children, func(i, j int) bool {
+		return strings.ToLower(node.Children[i].Name) < strings.ToLower(node.Children[j].Name)
 	})
-	for _, child := range dirs {
-		node.Children = append(node.Children, s.buildFolderNode(filepath.Join(abs, child), counts))
-	}
 	return node
 }
 
@@ -84,6 +82,10 @@ func (s *Server) handleFolderCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parentRel := strings.TrimSpace(body.ParentPath)
+	if s.lockGuard(r).FolderWriteLocked(parentRel, false) {
+		writeError(w, http.StatusForbidden, CodeLocked, "请先解锁目标文件夹")
+		return
+	}
 	parentAbs, ok := s.resolveExistingDir(w, parentRel)
 	if !ok {
 		return
@@ -99,7 +101,9 @@ func (s *Server) handleFolderCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Lib.PublishFolderChanged()
-	writeOK(w, s.buildFolderNode(targetAbs, s.Lib.Index.FolderCounts()))
+	// 新建目录没有已索引的位置，无需扫描全库计数。
+	rel, _ := s.Lib.Paths.ToRelative(targetAbs)
+	writeOK(w, s.buildFolderNode(targetAbs, rel, nil, s.lockGuard(r)))
 }
 
 func (s *Server) resolveExistingDir(w http.ResponseWriter, rel string) (string, bool) {
@@ -136,6 +140,11 @@ func (s *Server) handleFolderUpdate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "非法文件夹路径")
 		return
 	}
+	guard := s.lockGuard(r)
+	if guard.FolderWriteLocked(body.Path, true) {
+		writeError(w, http.StatusForbidden, CodeLocked, "请先解锁文件夹及其子目录")
+		return
+	}
 	dirAbs, _ := s.Lib.Paths.ToAbsolute(body.Path)
 	if info, err := os.Stat(dirAbs); err != nil || !info.IsDir() {
 		writeError(w, http.StatusBadRequest, CodeFolderNotFound, "文件夹不存在")
@@ -153,6 +162,10 @@ func (s *Server) handleFolderUpdate(w http.ResponseWriter, r *http.Request) {
 	if body.ParentPath != nil {
 		newParentRel = strings.TrimSpace(*body.ParentPath)
 	}
+	if guard.FolderWriteLocked(newParentRel, false) {
+		writeError(w, http.StatusForbidden, CodeLocked, "请先解锁目标文件夹")
+		return
+	}
 	newParentAbs, ok := s.resolveExistingDir(w, newParentRel)
 	if !ok {
 		return
@@ -162,7 +175,7 @@ func (s *Server) handleFolderUpdate(w http.ResponseWriter, r *http.Request) {
 		targetRel = newParentRel + "/" + newName
 	}
 	if targetRel == body.Path {
-		writeOK(w, s.buildFolderNode(dirAbs, s.Lib.Index.FolderCounts()))
+		writeOK(w, s.folderTree(r, dirAbs))
 		return
 	}
 	if strings.HasPrefix(targetRel, body.Path+"/") {
@@ -181,7 +194,7 @@ func (s *Server) handleFolderUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Lib.DirMove(dirAbs, targetAbs)
-	writeOK(w, s.buildFolderNode(targetAbs, s.Lib.Index.FolderCounts()))
+	writeOK(w, s.folderTree(r, targetAbs))
 }
 
 func (s *Server) handleFolderDelete(w http.ResponseWriter, r *http.Request) {
@@ -194,6 +207,10 @@ func (s *Server) handleFolderDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	if !library.IsValidLibraryPath(body.Path) {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "非法文件夹路径")
+		return
+	}
+	if s.lockGuard(r).FolderWriteLocked(body.Path, true) {
+		writeError(w, http.StatusForbidden, CodeLocked, "请先解锁文件夹及其子目录")
 		return
 	}
 	dirAbs, ok := s.Lib.Paths.ToAbsolute(body.Path)
@@ -228,6 +245,11 @@ func (s *Server) handleFolderRestore(w http.ResponseWriter, r *http.Request) {
 	}
 	if !library.IsValidLibraryPath(body.Path) {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, "非法文件夹路径")
+		return
+	}
+	guard := s.lockGuard(r)
+	if guard.FolderWriteLocked(library.LibraryToTrashPath(body.Path), true) || guard.FolderWriteLocked(body.Path, false) {
+		writeError(w, http.StatusForbidden, CodeLocked, "请先解锁要恢复的文件夹和目标目录")
 		return
 	}
 	trashAbs := filepath.Join(s.Lib.Paths.TrashDir, filepath.FromSlash(body.Path))

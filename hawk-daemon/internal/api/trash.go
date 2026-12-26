@@ -1,12 +1,18 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"os"
+
+	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/library"
 )
 
 func (s *Server) handleTrashClear(w http.ResponseWriter, r *http.Request) {
-	if err := s.Lib.ClearTrash(); err != nil {
+	if err := s.Lib.ClearTrash(s.unlockTickets(r)); errors.Is(err, library.ErrTrashLocked) {
+		writeError(w, http.StatusForbidden, CodeLocked, err.Error())
+		return
+	} else if err != nil {
 		writeError(w, http.StatusInternalServerError, CodeInternal, err.Error())
 		return
 	}

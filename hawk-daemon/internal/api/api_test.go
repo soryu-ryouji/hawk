@@ -212,8 +212,8 @@ func TestItemLifecycleHTTP(t *testing.T) {
 	if status != 200 {
 		t.Fatalf("restore status=%d body=%v", status, envelope)
 	}
-	if lib.Index.Count() != 1 {
-		t.Fatalf("count after restore = %d", lib.Index.Count())
+	if count := lib.Index.Count(library.LockGuard{}); count != 1 {
+		t.Fatalf("count after restore = %d", count)
 	}
 }
 

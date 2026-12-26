@@ -104,11 +104,9 @@ func (s *Server) buildItemQuery(req itemListRequest, r *http.Request) (library.I
 		return q, &apiError{Code: CodeInvalidParam, Message: "order 须为 asc/desc"}
 	}
 	guard := s.lockGuard(r)
-	if q.Folders != nil {
-		for _, folder := range q.Folders {
-			if guard.FolderViewLocked(folder) {
-				return q, &apiError{Code: CodeLocked, Message: "文件夹已锁定"}
-			}
+	for _, folder := range q.Folders {
+		if guard.FolderViewLocked(folder) {
+			return q, &apiError{Code: CodeLocked, Message: "文件夹已锁定"}
 		}
 	}
 	for _, category := range q.Categories {
@@ -139,15 +137,28 @@ func filterItemLocations(guard library.LockGuard, dto *library.ItemDTO) {
 	dto.Folders = slices.DeleteFunc(dto.Folders, func(dir string) bool { return guard.FolderViewLocked(prefix + dir) })
 }
 
-func (s *Server) handleItemList(w http.ResponseWriter, r *http.Request) {
+func (s *Server) readItemQuery(w http.ResponseWriter, r *http.Request) (library.ItemQuery, bool) {
 	var req itemListRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
-		return
+		return library.ItemQuery{}, false
 	}
 	q, apiErr := s.buildItemQuery(req, r)
 	if apiErr != nil {
-		writeError(w, http.StatusBadRequest, apiErr.Code, apiErr.Message)
+		status := http.StatusBadRequest
+		if apiErr.Code == CodeLocked {
+			status = http.StatusForbidden
+		}
+		writeError(w, status, apiErr.Code, apiErr.Message)
+		return q, false
+	}
+	q.IncludeSearchText = req.IncludeSearchText
+	return q, true
+}
+
+func (s *Server) handleItemList(w http.ResponseWriter, r *http.Request) {
+	q, ok := s.readItemQuery(w, r)
+	if !ok {
 		return
 	}
 	result := s.Lib.Index.Query(q)
@@ -164,17 +175,10 @@ func (s *Server) handleItemList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleItemSkeleton(w http.ResponseWriter, r *http.Request) {
-	var req itemListRequest
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
+	q, ok := s.readItemQuery(w, r)
+	if !ok {
 		return
 	}
-	q, apiErr := s.buildItemQuery(req, r)
-	if apiErr != nil {
-		writeError(w, http.StatusBadRequest, apiErr.Code, apiErr.Message)
-		return
-	}
-	q.IncludeSearchText = req.IncludeSearchText
 	items, totalSize := s.Lib.Index.QuerySkeleton(q)
 	writeOK(w, map[string]any{"items": items, "total_size": totalSize})
 }
@@ -206,7 +210,7 @@ func (s *Server) handleItemDetail(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleItemCount(w http.ResponseWriter, r *http.Request) {
-	writeOK(w, s.Lib.Index.Count())
+	writeOK(w, s.Lib.Index.Count(s.lockGuard(r)))
 }
 
 func (s *Server) handleItemAggregate(w http.ResponseWriter, r *http.Request) {
@@ -217,7 +221,11 @@ func (s *Server) handleItemAggregate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeInvalidParam, err.Error())
 		return
 	}
-	tags, categories := s.Lib.Index.CommonTaxonomy(body.IDs)
+	tags, categories, ok := s.Lib.Index.CommonTaxonomy(body.IDs, s.lockGuard(r))
+	if !ok {
+		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
+		return
+	}
 	writeOK(w, map[string]any{"common_tags": tags, "common_categories": categories})
 }
 
