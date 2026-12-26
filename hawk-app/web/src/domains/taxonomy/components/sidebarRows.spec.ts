@@ -50,6 +50,7 @@ import TaxonomyRow from './TaxonomyRow.vue';
 import { useQuickAccessStore } from '../quickAccess';
 import { useContextMenu } from '@/shared/composables/useContextMenu';
 import { clearUnlockTicket, setUnlockTicket } from '@/shared/api/client';
+import { useConnectionLabel } from '@/shared/connection';
 import { ITEMS_MIME } from '@/shared/lib/dnd';
 import { STORAGE_KEYS } from '@/shared/lib/persist';
 import { itemKey, useLibraryStore } from '@/domains/library';
@@ -200,12 +201,13 @@ describe('FolderTreeNode', () => {
     const child = makeNode({ path: '素材堆/子目录', name: '子目录' });
     const wrapper = mountNode(makeNode({ children: [child] }));
     const row = wrapper.get('.node');
-    await row.trigger('keydown', { key: 'ArrowLeft' });
     expect(row.attributes('aria-expanded')).toBe('false');
-    expect(wrapper.findAll('.node')).toHaveLength(1);
     await row.trigger('keydown', { key: 'ArrowRight' });
     expect(row.attributes('aria-expanded')).toBe('true');
     expect(wrapper.get('.node[title="素材堆/子目录"]').attributes('aria-expanded')).toBeUndefined();
+    await row.trigger('keydown', { key: 'ArrowLeft' });
+    expect(row.attributes('aria-expanded')).toBe('false');
+    expect(wrapper.findAll('.node')).toHaveLength(1);
   });
 
   it('非重命名态：显示名称与计数，不渲染重命名输入框（v-if/v-else 回归）', () => {
@@ -263,20 +265,29 @@ describe('FolderTreeNode', () => {
     expect(mocks.openFolder).toHaveBeenCalledWith('素材堆');
   });
 
-  it('未解锁的锁定文件夹不能展开，解锁后才能展开子目录', async () => {
+  it('首次解锁不展开，重新解锁只还原手动打开的层级', async () => {
     const taxonomy = useTaxonomyStore();
     taxonomy.locks.folders = ['私密'];
-    const child = makeNode({ path: '私密/子目录', name: '子目录', children: [] });
+    const leaf = makeNode({ path: '私密/子目录/草稿', name: '草稿' });
+    const child = makeNode({ path: '私密/子目录', name: '子目录', children: [leaf] });
     const wrapper = mountNode(makeNode({ path: '私密', name: '私密', children: [child] }));
     expect(wrapper.find('.arrow').exists()).toBe(false);
     expect(wrapper.text()).not.toContain('子目录');
 
     setUnlockTicket('global');
     await wrapper.vm.$nextTick();
+    expect(wrapper.get('.node').attributes('aria-expanded')).toBe('false');
+    expect(wrapper.text()).not.toContain('子目录');
+    await wrapper.get('.arrow').trigger('click');
     expect(wrapper.text()).toContain('子目录');
+    expect(wrapper.text()).not.toContain('草稿');
     clearUnlockTicket();
     await wrapper.vm.$nextTick();
     expect(wrapper.text()).not.toContain('子目录');
+    setUnlockTicket('again');
+    await nextTick();
+    expect(wrapper.text()).toContain('子目录');
+    expect(wrapper.text()).not.toContain('草稿');
   });
 
   it('删除文件夹走应用内确认框：取消不删，确认后才调用 folderDelete', async () => {
@@ -300,6 +311,19 @@ describe('FolderTreeNode', () => {
 });
 
 describe('FolderTreePicker', () => {
+  it('打开选择器只展开当前目录的上级，不改侧栏', async () => {
+    const taxonomy = useTaxonomyStore();
+    const child = makeNode({ path: '素材堆/原稿', name: '原稿', children: [makeNode({ path: '素材堆/原稿/草稿', name: '草稿' })] });
+    taxonomy.folders = makeNode({ path: '', name: '', children: [makeNode({ children: [child] })] });
+    const trigger = document.createElement('button');
+    const wrapper = mount(FolderTreePicker, { props: { current: child.path, trigger }, attachTo: document.body });
+    await nextTick();
+    expect(document.querySelector('.folder-picker .node.active')?.textContent).toBe('原稿');
+    expect(document.querySelector('.folder-picker')?.textContent).not.toContain('草稿');
+    expect(taxonomy.expandedFolders.size).toBe(0);
+    wrapper.unmount();
+  });
+
   it('未解锁时不展开锁内子目录', async () => {
     const taxonomy = useTaxonomyStore();
     taxonomy.locks.folders = ['私密'];
@@ -322,7 +346,7 @@ describe('FolderTreePicker', () => {
   });
 });
 
-describe('快速访问', () => {
+describe('侧栏目录树与快速访问', () => {
   function openLibrary(path: string) {
     useLibraryStore().library = { name: path, path, modification_time: 0, application_version: '', scan: { periodic: false, interval: 60 } };
   }
@@ -335,6 +359,87 @@ describe('快速访问', () => {
     localStorage.clear();
     mocks.itemBatchUpdate.mockClear();
     openLibrary('A');
+  });
+
+  function branch(path: string) {
+    const leaf = makeNode({ path: path + '/子目录/草稿', name: '草稿' });
+    const child = makeNode({ path: path + '/子目录', name: '子目录', children: [leaf] });
+    return makeNode({ name: path, path, children: [child] });
+  }
+
+  it('不同设备的同路径库分别记住展开状态，连接切换不会改写旧库', async () => {
+    const { peerId } = useConnectionLabel();
+    const taxonomy = useTaxonomyStore();
+    try {
+      taxonomy.expandedFolders.add('本机');
+      await nextTick();
+      for (const device of ['甲', '乙', null]) {
+        peerId.value = device;
+        useLibraryStore().library = null;
+        openLibrary('A');
+        expect([...taxonomy.expandedFolders]).toEqual(device ? [] : ['本机']);
+        if (device) taxonomy.expandedFolders.add(device);
+        await nextTick();
+      }
+      expect(localStorage.getItem(STORAGE_KEYS.expandedFolders('A', '甲'))).toBe('["甲"]');
+    } finally {
+      peerId.value = null;
+    }
+  });
+
+  it('展开选择按库保存，刷新、筛选和收起父级都不丢失，受保护路径不写入展开记录', async () => {
+    const taxonomy = useTaxonomyStore();
+    const tree = () => makeNode({ name: '', path: '', children: [branch('公开'), branch('私密'), branch('其他')] });
+    taxonomy.folders = tree();
+    taxonomy.locks.folders = ['私密', '其他'];
+    const sidebar = mountSidebar();
+    const arrow = (path: string) => sidebar.get(`.folder-tree .node[title="${path}"] .arrow`);
+    await arrow('公开').trigger('click', { altKey: true });
+    await arrow('公开').trigger('click');
+    setUnlockTicket('global');
+    await nextTick();
+    expect(sidebar.findAll('.folder-tree .node')).toHaveLength(3);
+    await arrow('私密').trigger('click');
+    const input = sidebar.get('.nav-filter input');
+    await input.setValue('草稿');
+    expect(sidebar.findAll('.folder-tree .node')).toHaveLength(9);
+    await input.setValue('');
+    taxonomy.folders = tree();
+    await nextTick();
+    expect(sidebar.findAll('.folder-tree .node')).toHaveLength(4);
+    await arrow('公开').trigger('click');
+    expect(sidebar.find('[title="公开/子目录/草稿"]').exists()).toBe(true);
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.expandedFolders('A'))!).sort()).toEqual(['公开', '公开/子目录']);
+    openLibrary('B');
+    await nextTick();
+    expect(sidebar.findAll('.folder-tree .node')).toHaveLength(3);
+    openLibrary('A');
+    await nextTick();
+    expect(sidebar.findAll('.folder-tree .node')).toHaveLength(5);
+    sidebar.unmount();
+  });
+
+  it('跳转只打开目标的上级，刷新不重开手动收起的分支，批量展开跳过锁内目录', async () => {
+    const taxonomy = useTaxonomyStore();
+    const tree = () => makeNode({ name: '', path: '', children: [branch('甲'), branch('乙'), branch('丙')] });
+    taxonomy.folders = tree();
+    taxonomy.locks.folders = ['丙'];
+    const sidebar = mountSidebar();
+    const arrow = sidebar.get('.folder-tree .node[title="甲"] .arrow');
+    useLibraryStore().view = { kind: 'folder', path: '甲/子目录' };
+    await nextTick();
+    expect([...taxonomy.expandedFolders]).toEqual(['甲']);
+    await arrow.trigger('click');
+    taxonomy.folders = tree();
+    await nextTick();
+    expect(sidebar.findAll('.folder-tree .node')).toHaveLength(3);
+    await arrow.trigger('click', { ctrlKey: true });
+    expect([...taxonomy.expandedFolders]).toEqual(['甲', '乙']);
+    await arrow.trigger('click', { metaKey: true, altKey: true });
+    expect(taxonomy.expandedFolders.size).toBe(0);
+    await arrow.trigger('click', { ctrlKey: true, altKey: true });
+    expect([...taxonomy.expandedFolders]).toEqual(['甲', '甲/子目录', '乙', '乙/子目录']);
+    sidebar.unmount();
   });
 
   it('各库独立恢复，过滤损坏、重复的条目', () => {

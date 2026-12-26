@@ -9,6 +9,7 @@ import { clearUnlockTicket, hasUnlockTicket, setUnlockTicket, unlockGeneration }
 import { errorText } from '@/shared/lib/storeUtil';
 import { useLibraryStore } from '@/domains/library';
 import { useQuickAccessStore } from './quickAccess';
+import { createFolderExpansion } from './folderExpansion';
 import type { CategoryInfo, FolderNode, GlobalFilter, Locks, TagInfo } from '@/shared/types';
 
 export const useTaxonomyStore = defineStore('taxonomy', () => {
@@ -108,6 +109,16 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     return entry !== null && hasUnlockTicket();
   }
 
+  const expansion = createFolderExpansion((path) => isLocked('folder', path));
+
+  function canExpandFolder(path: string) {
+    return hasUnlockTicket() || !isLocked('folder', path);
+  }
+
+  function openFolderShortcut(path: string) {
+    expansion.withoutReveal(() => library.setView({ kind: 'folder', path }));
+  }
+
   const visibilityRevision = ref(0);
 
   /** 切换连接或收紧权限时，旧目录树、计数和排队的刷新都不能沿用。 */
@@ -125,6 +136,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
 
   function clearSession() {
     clearUnlockTicket();
+    expansion.expanded.clear();
     locks.value = { folders: [], categories: [], tags: [] };
     clearSidebar();
   }
@@ -149,7 +161,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     void refreshTaxonomy();
     const path = library.currentFolderPath;
     const entry = path && coveringLock('folder', path);
-    if (entry && entry !== path) library.correctView({ kind: 'folder', path: entry });
+    if (entry && entry !== path) expansion.withoutReveal(() => library.correctView({ kind: 'folder', path: entry }));
     else void library.resetList();
     library.resetHistory();
   }
@@ -269,7 +281,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     const walk = (node: FolderNode, depth: number) => {
       for (const child of node.children) {
         list.push({ path: child.path, label: '　'.repeat(depth) + child.name });
-        if (hasUnlockTicket() || !isLocked('folder', child.path)) walk(child, depth + 1);
+        if (canExpandFolder(child.path)) walk(child, depth + 1);
       }
     };
     if (folders.value) {
@@ -349,15 +361,19 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   }
 
   function folderCreate(parentPath: string, name: string) {
-    return afterWrite(api.folderCreate(name, parentPath || undefined), refreshFolders);
+    return afterWrite(api.folderCreate(name, parentPath || undefined), () => {
+      if (parentPath) expansion.expanded.add(parentPath);
+      return refreshFolders();
+    });
   }
 
   function folderRename(path: string, name: string) {
     return afterWrite(api.folderUpdate(path, { name }), (updated) => {
       quick.rename('folder', path, updated.path);
+      expansion.remap(path, updated.path);
       const current = library.currentFolderPath;
       if (current && (current === path || current.startsWith(path + '/'))) {
-        library.correctView({ kind: 'folder', path: updated.path + current.slice(path.length) });
+        expansion.withoutReveal(() => library.correctView({ kind: 'folder', path: updated.path + current.slice(path.length) }));
       }
       return refreshFolders();
     });
@@ -366,6 +382,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   function folderDelete(path: string) {
     return afterWrite(api.folderDelete(path), () => {
       quick.remove('folder', path);
+      expansion.remap(path);
       if (library.currentFolderPath === path || library.currentFolderPath?.startsWith(path + '/')) {
         library.correctView({ kind: 'all' });
       }
@@ -513,6 +530,9 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   return {
     clearSession,
     folders,
+    expandedFolders: expansion.expanded,
+    openFolderShortcut,
+    canExpandFolder,
     categories,
     tagList,
     trashTotal,

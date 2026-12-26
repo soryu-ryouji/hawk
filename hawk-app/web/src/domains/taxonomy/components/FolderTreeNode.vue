@@ -21,7 +21,7 @@ const vFocus: Directive<HTMLElement> = {
   },
 };
 
-const props = defineProps<{ node: FolderNode; depth: number; filter?: string; shortcut?: boolean }>();
+const props = defineProps<{ node: FolderNode; parent?: FolderNode; depth: number; filter?: string; shortcut?: boolean }>();
 
 const store = useLibraryStore();
 const taxonomy = useTaxonomyStore();
@@ -30,7 +30,7 @@ const importer = useImporterStore();
 const menu = useContextMenu();
 const { isLan } = useConnectionLabel();
 
-const expanded = ref(props.depth < 1);
+const expanded = computed(() => taxonomy.expandedFolders.has(props.node.path));
 const editing = ref<false | 'rename' | 'create'>(false);
 const editText = ref('');
 /** 删除确认（应用内对话框，与清空回收站/重复图片等一致；不用原生 confirm） */
@@ -50,7 +50,8 @@ const lockEntry = computed(() => taxonomy.coveringLock('folder', props.node.path
 function onClick() {
   // 锁定文件夹照常进入（可见性 A：树可见、内容需解锁）——内容区由 lockedView 驱动锁占位界面，
   // 误点时点别处即可离开，不弹模态框
-  store.setView({ kind: 'folder', path: props.node.path });
+  if (props.shortcut) taxonomy.openFolderShortcut(props.node.path);
+  else store.setView({ kind: 'folder', path: props.node.path });
 }
 
 /** 锁定菜单段（admin）：未锁→设锁；已锁→重新锁定/改密/移除 */
@@ -84,10 +85,7 @@ function lockMenuItems() {
 // 匹配节点与其祖先可见（祖先仅作上下文）；含匹配后代的节点强制展开，保证匹配链可达
 function subtreeMatches(node: FolderNode): boolean {
   const kw = props.filter ?? '';
-  return (
-    node.name.toLowerCase().includes(kw) ||
-    ((!taxonomy.isLocked('folder', node.path) || taxonomy.isUnlocked('folder', node.path)) && node.children.some(subtreeMatches))
-  );
+  return node.name.toLowerCase().includes(kw) || (taxonomy.canExpandFolder(node.path) && node.children.some(subtreeMatches));
 }
 
 const visible = computed(() => !props.filter || subtreeMatches(props.node));
@@ -97,10 +95,35 @@ const hasVisibleChildren = computed(() => canExpand.value && (props.filter ? pro
 
 const active = computed(() => store.view.kind === 'folder' && store.view.path === props.node.path);
 
+function setExpanded(path: string, open: boolean) {
+  if (open) taxonomy.expandedFolders.add(path);
+  else taxonomy.expandedFolders.delete(path);
+}
+
+function toggleArrow(event: MouseEvent) {
+  if (forcedExpand.value) return;
+  const open = !expanded.value;
+  const siblings = event.ctrlKey || event.metaKey;
+  const all = siblings && event.altKey;
+  function toggle(nodes: FolderNode[]) {
+    for (const node of nodes) {
+      if (!node.children.length || !taxonomy.canExpandFolder(node.path)) continue;
+      setExpanded(node.path, open);
+      if (all) toggle(node.children);
+    }
+  }
+  if (siblings) {
+    const parent = all ? taxonomy.folders : (props.parent ?? taxonomy.folders);
+    toggle(parent?.children ?? []);
+  } else {
+    setExpanded(props.node.path, open);
+    if (event.altKey) toggle(props.node.children);
+  }
+}
+
 function startEdit(kind: 'rename' | 'create') {
   editText.value = kind === 'rename' ? props.node.name : '';
   editing.value = kind;
-  expanded.value = true;
 }
 
 async function submitEdit() {
@@ -227,8 +250,8 @@ function onDrop(e: DragEvent) {
       :title="node.path"
       :aria-current="active ? 'page' : undefined"
       :aria-expanded="hasVisibleChildren ? expanded || forcedExpand : undefined"
-      @keydown.left.self.prevent="hasVisibleChildren && !forcedExpand && (expanded = false)"
-      @keydown.right.self.prevent="hasVisibleChildren && (expanded = true)"
+      @keydown.left.self.prevent="hasVisibleChildren && !forcedExpand && setExpanded(node.path, false)"
+      @keydown.right.self.prevent="hasVisibleChildren && !forcedExpand && setExpanded(node.path, true)"
       @keydown.enter.self.prevent="onClick"
       @keydown.space.self.prevent="onClick"
       :class="{ active, shortcut, 'drop-target': dropDepth > 0 }"
@@ -240,7 +263,7 @@ function onDrop(e: DragEvent) {
       @dragover="onDragOver"
       @drop="onDrop"
     >
-      <span v-if="hasVisibleChildren" class="arrow" :class="{ expanded: expanded || forcedExpand }" @click.stop="!forcedExpand && (expanded = !expanded)">
+      <span v-if="hasVisibleChildren" class="arrow" :class="{ expanded: expanded || forcedExpand }" @click.stop="toggleArrow">
         <Icon name="chevronRight" :size="12" />
       </span>
 
@@ -279,7 +302,7 @@ function onDrop(e: DragEvent) {
     </div>
 
     <template v-if="canExpand && (expanded || forcedExpand)">
-      <FolderTreeNode v-for="child in node.children" :key="child.path" :node="child" :depth="depth + 1" :filter="filter" />
+      <FolderTreeNode v-for="child in node.children" :key="child.path" :node="child" :parent="node" :depth="depth + 1" :filter="filter" />
     </template>
 
     <ConfirmDialog

@@ -25,6 +25,7 @@ public partial class LibraryView
 
     internal void BuildNavigation(Catalog catalog)
     {
+        publicFolders.Clear();
         Geometry Icon(string name) => (Geometry)FindResource(name);
         var next = LibraryBrowser.SmartViews.Select(s =>
             new NavRow(s.Label, Icon(s.Icon), new View(s.Scope, s.Label), catalog.Counts[s.Scope])).ToList();
@@ -36,8 +37,10 @@ public partial class LibraryView
             var target = new View(Scope.Folder, node.Name, node.Path);
             var entry = catalog.Locks.Covering(target);
             var locked = entry != null && !session.Api.Unlocked(entry);
+            if (entry == null) publicFolders.Add(node.Path);
             next.Add(new(node.Name, Icon("folder"), target, node.Count, depth,
                 HasChildren: node.Children.Length > 0 && !locked, Locked: locked));
+            if (locked) return;
             foreach (var child in node.Children) AddFolder(child, depth + 1);
         }
         AddSection(Scope.Folder, "文件夹");
@@ -55,10 +58,25 @@ public partial class LibraryView
         }
 
         var knownFolders = next.Where(n => n.Target?.Scope == Scope.Folder).Select(n => n.Target!.Value).ToHashSet();
-        if (collapsedFolders.RemoveWhere(path => !knownFolders.Contains(path)) > 0)
-            settings.CollapsedFolders = [.. collapsedFolders.Order(StringComparer.Ordinal)];
+        // 锁遮住的目录暂时不在目录树中，保留本次打开库期间的展开状态。
+        expandedFolders.RemoveWhere(path => !knownFolders.Contains(path) && (session.Api.HasUnlockTicket ||
+            !catalog.Locks.Folders.Any(root => path.StartsWith(root + '/', StringComparison.Ordinal))));
+        // 只有主动跳转才展开祖先。启动恢复、刷新和重锁都保留用户收起的分支。
+        var revealed = false;
+        if (navigationTarget == view && view.Scope == Scope.Folder && Filter.Text.Trim() == "" && knownFolders.Contains(view.Value))
+        {
+            if (collapsed.Remove(Scope.Folder))
+            {
+                settings.Collapsed = [.. collapsed];
+                revealed = true;
+            }
+            for (var i = view.Value.IndexOf('/'); i >= 0; i = view.Value.IndexOf('/', i + 1))
+                revealed |= expandedFolders.Add(view.Value[..i]);
+        }
+        navigationTarget = null;
+        SaveExpandedFolders();
 
-        if (!entries.SequenceEqual(next))
+        if (revealed || !entries.SequenceEqual(next))
         {
             entries = next;
             folders = entries.Where(n => n.Target?.Scope == Scope.Folder).Select(n => n.Target!.Value).ToArray();
@@ -80,11 +98,43 @@ public partial class LibraryView
 
     private void ToggleFolder(object sender, RoutedEventArgs e)
     {
-        if (((FrameworkElement)sender).DataContext is not NavRow { Target: { Scope: Scope.Folder } target }) return;
+        if (((FrameworkElement)sender).DataContext is not NavRow row) return;
         e.Handled = true;
-        if (!collapsedFolders.Add(target.Value)) collapsedFolders.Remove(target.Value);
-        settings.CollapsedFolders = [.. collapsedFolders.Order(StringComparer.Ordinal)];
+        ToggleFolders(row, Keyboard.Modifiers);
+    }
+
+    internal void ToggleFolders(NavRow row, ModifierKeys modifiers)
+    {
+        if (!row.HasChildren || row.Target is not { Scope: Scope.Folder } target || Filter.Text.Trim() != "") return;
+        var ctrl = modifiers.HasFlag(ModifierKeys.Control);
+        var alt = modifiers.HasFlag(ModifierKeys.Alt);
+        void Toggle(string path)
+        {
+            if (row.Expanded) expandedFolders.Remove(path);
+            else expandedFolders.Add(path);
+        }
+        Toggle(target.Value);
+        if (ctrl || alt)
+        {
+            var parent = BatchChange.Parent(target.Value);
+            foreach (var entry in entries)
+            {
+                if (!entry.HasChildren || entry.Target is not { Scope: Scope.Folder } folder || folder == target) continue;
+                if (ctrl && alt || BatchChange.Parent(folder.Value) == (ctrl ? parent : target.Value)) Toggle(folder.Value);
+            }
+        }
+        SaveExpandedFolders();
         DisplayNavigation();
+    }
+
+    private void SaveExpandedFolders()
+    {
+        var paths = expandedFolders.Where(publicFolders.Contains).Order(StringComparer.Ordinal).ToArray();
+        if (paths.SequenceEqual(settings.ExpandedFolders.GetValueOrDefault(libraryKey) ?? [])) return;
+        var saved = new Dictionary<string, string[]>(settings.ExpandedFolders);
+        if (paths.Length == 0) saved.Remove(libraryKey);
+        else saved[libraryKey] = paths;
+        settings.ExpandedFolders = saved;
     }
 
     private void FilterNavigation(object sender, TextChangedEventArgs e)
@@ -101,6 +151,8 @@ public partial class LibraryView
 
         if (pattern == "")
         {
+            // 目录按先序排列，收起后直接跳过更深的行。
+            var visibleDepth = 0;
             foreach (var entry in entries)
             {
                 if (entry.Section is { } section)
@@ -117,8 +169,9 @@ public partial class LibraryView
                 if (collapsed.Contains(target.Scope)) continue;
                 if (target.Scope == Scope.Folder)
                 {
-                    if (HasCollapsedAncestor(target.Value) || HasLockedAncestor(target.Value)) continue;
-                    var expanded = entry.HasChildren && !collapsedFolders.Contains(target.Value);
+                    if (entry.Depth > visibleDepth) continue;
+                    var expanded = entry.HasChildren && expandedFolders.Contains(target.Value);
+                    visibleDepth = entry.Depth + (expanded ? 1 : 0);
                     rows.Add(entry with
                     {
                         Expanded = expanded,
@@ -155,7 +208,6 @@ public partial class LibraryView
                 }
                 if (target.Scope == Scope.Folder)
                 {
-                    if (HasLockedAncestor(target.Value)) continue;
                     if (!matchedFolders.Contains(target.Value) && !ancestorFolders.Contains(target.Value)) continue;
                     rows.Add(entry with { HasChildren = false, Expanded = true, Toggle = null });
                 }
@@ -170,17 +222,6 @@ public partial class LibraryView
         Navigation.SelectedItem = rows.Find(n => n.Target == view);
     }
 
-    private bool HasCollapsedAncestor(string path)
-    {
-        for (var i = path.IndexOf('/'); i >= 0; i = path.IndexOf('/', i + 1))
-            if (collapsedFolders.Contains(path[..i])) return true;
-        return false;
-    }
-
-    private bool HasLockedAncestor(string path) =>
-        entries.Any(entry => entry.Locked && entry.Target is { Scope: Scope.Folder } target &&
-            path.StartsWith(target.Value + "/", StringComparison.Ordinal));
-
     private void Navigate(object sender, SelectionChangedEventArgs e)
     {
         if (Navigation.SelectedItem is not NavRow { Target: { } target } || target == view) return;
@@ -190,6 +231,7 @@ public partial class LibraryView
             return;
         }
         browser.Go(target);
+        navigationTarget = view;
         Search.Clear();
         Reload(false);
     }
@@ -198,6 +240,7 @@ public partial class LibraryView
     {
         if (!ConfirmDiscard()) return;
         browser.Step(delta);
+        navigationTarget = view;
         Search.Clear();
         Reload(false);
     }

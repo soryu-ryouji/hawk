@@ -24,7 +24,10 @@ public partial class LibraryView : UserControl
     private DialogHost? modal;
     private bool restoredView;
     private readonly HashSet<Scope> collapsed;
-    private readonly HashSet<string> collapsedFolders;
+    private readonly string libraryKey;
+    private readonly HashSet<string> expandedFolders;
+    private readonly HashSet<string> publicFolders = [];
+    private View? navigationTarget;
     private List<NavRow> entries = [];
     private string[] folders = [];
     internal event Action? SwitchLibrary;
@@ -37,7 +40,8 @@ public partial class LibraryView : UserControl
         plugins = new(current, preferences, Preferences.DirectoryPath);
         browser = new(current) { DefaultSort = new(preferences.OrderBy, preferences.Ascending ? "asc" : "desc") };
         collapsed = [.. preferences.Collapsed];
-        collapsedFolders = [.. preferences.CollapsedFolders];
+        libraryKey = current.Root ?? "peer:" + current.Peer?.PeerId;
+        expandedFolders = [.. preferences.ExpandedFolders.GetValueOrDefault(libraryKey) ?? []];
         settings = preferences;
         InitializeComponent();
         GridView.Session = session;
@@ -136,7 +140,7 @@ public partial class LibraryView : UserControl
     {
         if (session.Token.IsCancellationRequested) return;
         Busy.Visibility = Visibility.Visible;
-        Heading.Text = view.Scope == Scope.Folder ? "全部素材  ›  " + view.Value.Replace("/", "  ›  ") : view.Name;
+        UpdateHeading();
         Back.IsEnabled = browser.CanBack;
         Forward.IsEnabled = browser.CanForward;
         RenderFilters(browser.Filters);
@@ -160,15 +164,14 @@ public partial class LibraryView : UserControl
             Window.GetWindow(this).Title = $"hawk-win | {catalog.Library.Name}";
             BuildNavigation(catalog);
             Editor.Catalog = catalog;
-            var libraryKey = session.Root ?? "peer:" + session.Peer?.PeerId;
+            if (browser.Locked != null) UpdateHeading();
             if (!restoredView)
             {
                 restoredView = true;
                 if (settings.LastViews.TryGetValue(libraryKey, out var last) && last != view)
                 {
                     // 目录树只保留锁入口，恢复视图时也不能展示其下的路径。
-                    if (last.Scope == Scope.Folder && catalog.Locks.Covering(last) is { } entry && !session.Api.Unlocked(entry))
-                        last = new(Scope.Folder, Path.GetFileName(entry.Name), entry.Name);
+                    if (!session.Api.HasUnlockTicket) last = catalog.Locks.VisibleFolder(last);
                     if (entries.Any(n => n.Target == last))
                     {
                         browser.Go(last);
@@ -177,7 +180,7 @@ public partial class LibraryView : UserControl
                     }
                 }
             }
-            settings.RememberView(libraryKey, view);
+            settings.RememberView(libraryKey, catalog.Locks.VisibleFolder(view));
             totalSize = data.TotalSize;
             var same = preserve && data.Items.SequenceEqual(GridView.Items);
             if (preserve && !forceInspect && Editor.HasChanges)
@@ -202,6 +205,9 @@ public partial class LibraryView : UserControl
         catch (Exception e) { if (!session.Token.IsCancellationRequested) ShowMessage(e.Message, true); }
         finally { if (!browser.Loading) Busy.Visibility = Visibility.Collapsed; }
     }
+
+    private void UpdateHeading() =>
+        Heading.Text = view.Scope == Scope.Folder ? "全部素材  ›  " + view.Value.Replace("/", "  ›  ") : view.Name;
 
     private void InspectSelection()
     {

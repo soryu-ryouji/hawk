@@ -77,6 +77,7 @@ public partial class LibraryView
                 Search.Clear();
                 browser.Go(target);
                 browser.Step(0);
+                navigationTarget = view;
                 Reload(false);
             });
         }

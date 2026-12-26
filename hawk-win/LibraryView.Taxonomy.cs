@@ -19,8 +19,7 @@ public partial class LibraryView
             if (scope == Scope.Folder)
             {
                 await session.Api.Post<Folder>("folder/create", new { name, parent_path = parent }, session.Token);
-                if (collapsedFolders.Remove(parent))
-                    settings.CollapsedFolders = [.. collapsedFolders.Order(StringComparer.Ordinal)];
+                if (parent != "") expandedFolders.Add(parent);
             }
             else await session.Api.Post(scope == Scope.Tag ? "tag/create" : "category/create", new { name }, session.Token);
             if (collapsed.Remove(scope)) settings.Collapsed = [.. collapsed];
@@ -35,7 +34,10 @@ public partial class LibraryView
         {
             var replacement = name;
             if (target.Scope == Scope.Folder)
+            {
                 replacement = (await session.Api.Post<Folder>("folder/update", new { path = target.Value, name }, session.Token)).Path;
+                RenameExpandedFolders(target.Value, replacement);
+            }
             else await session.Api.Post($"{target.Kind}/update", new { name = target.Value, new_name = name }, session.Token);
             browser.Rename(target, replacement);
             return $"已重命名为 {name}";
@@ -43,6 +45,15 @@ public partial class LibraryView
         dialog.NameInput.Text = target.Name;
         dialog.NameInput.SelectAll();
         OpenDialog(dialog);
+    }
+
+    internal void RenameExpandedFolders(string from, string to)
+    {
+        foreach (var path in expandedFolders.Where(path => path == from || path.StartsWith(from + '/', StringComparison.Ordinal)).ToArray())
+        {
+            expandedFolders.Remove(path);
+            expandedFolders.Add(to + path[from.Length..]);
+        }
     }
 
     private void DeleteEntry(View target)
@@ -205,6 +216,8 @@ public partial class LibraryView
         session.Images.Clear();
         filterCounts = null;
         GridView.Show([], false);
+        browser.HideLockedPaths();
+        if (browser.Catalog is { } catalog) BuildNavigation(catalog);
         Reload(true);
     }
 }

@@ -74,6 +74,13 @@ internal sealed class LibraryBrowser(LibrarySession session)
 
     public void Cancel() => loading?.Cancel();
 
+    public void HideLockedPaths()
+    {
+        if (Catalog == null) return;
+        for (var i = 0; i < history.Count; i++)
+            history[i] = Catalog.Locks.VisibleFolder(history[i]);
+    }
+
     // 切分区和改搜索条件只重查骨架。元数据变更、初次加载、手动刷新才读侧栏。
     public async Task<Skeleton?> Load(bool refresh)
     {
@@ -109,6 +116,7 @@ internal sealed class LibraryBrowser(LibrarySession session)
             token.ThrowIfCancellationRequested();
             Locked = locked;
             Catalog = catalog;
+            if (locked != null) HideLockedPaths();
             return data;
         }
         catch (Exception) when (token.IsCancellationRequested) { return null; }

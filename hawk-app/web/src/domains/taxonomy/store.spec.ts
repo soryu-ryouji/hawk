@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
+import { nextTick } from 'vue';
+import { STORAGE_KEYS } from '@/shared/lib/persist';
 import { hasUnlockTicket, setUnlockTicket } from '@/shared/api/client';
 import { useLibraryStore } from '@/domains/library';
 
@@ -23,6 +25,9 @@ const mocks = vi.hoisted(() => ({
   tagList: vi.fn(() => Promise.resolve([])),
   libraryCounts: vi.fn(),
   folderList: vi.fn(),
+  folderUpdate: vi.fn(),
+  folderDelete: vi.fn(),
+  folderCreate: vi.fn(),
   lockList: vi.fn(),
   lockUnlock: vi.fn(),
   globalFilterList: vi.fn(),
@@ -55,8 +60,45 @@ describe('分类会话', () => {
     vi.useFakeTimers();
   });
 
+  it('只在新建成功后展开，改名和删除按整段路径更新展开记录', async () => {
+    const taxonomy = useTaxonomyStore();
+    mocks.folderList.mockResolvedValueOnce(folder).mockResolvedValueOnce(folder).mockResolvedValueOnce(folder);
+    mocks.folderCreate.mockRejectedValueOnce(new Error('已存在')).mockResolvedValueOnce({});
+    await taxonomy.folderCreate('作品', '原稿');
+    expect(taxonomy.expandedFolders.size).toBe(0);
+    await taxonomy.folderCreate('作品', '封面');
+    expect([...taxonomy.expandedFolders]).toEqual(['作品']);
+    taxonomy.expandedFolders.add('作品/封面');
+    taxonomy.expandedFolders.add('作品集');
+    mocks.folderUpdate.mockResolvedValueOnce({ path: '设计' });
+    await taxonomy.folderRename('作品', '设计');
+    expect([...taxonomy.expandedFolders].sort()).toEqual(['作品集', '设计', '设计/封面']);
+    mocks.folderDelete.mockResolvedValueOnce({});
+    await taxonomy.folderDelete('设计');
+    expect([...taxonomy.expandedFolders]).toEqual(['作品集']);
+  });
+
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('改名响应与锁变更通知无论谁先到，都不把锁内展开路径写入偏好', async () => {
+    const taxonomy = useTaxonomyStore();
+    useLibraryStore().library = { name: '库', path: '/rename', modification_time: 0, application_version: '', scan: { periodic: false, interval: 60 } };
+    taxonomy.locks.folders = ['私密'];
+    taxonomy.expandedFolders.add('私密/草稿');
+    await nextTick();
+    mocks.folderList.mockResolvedValueOnce(folder);
+    mocks.folderUpdate.mockResolvedValueOnce({ path: '新名' });
+    await taxonomy.folderRename('私密', '新名');
+    const key = STORAGE_KEYS.expandedFolders('/rename');
+    expect(localStorage.getItem(key)).toBe('[]');
+    taxonomy.locks.folders = ['新名'];
+    taxonomy.expandedFolders.add('新名/其他');
+    await nextTick();
+    taxonomy.locks.folders = ['再次改名'];
+    await nextTick();
+    expect(localStorage.getItem(key)).toBe('[]');
   });
 
   it('断开后立即撤下锁和侧栏，旧读取与解锁结果不能写回', async () => {

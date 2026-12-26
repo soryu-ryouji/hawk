@@ -4,6 +4,7 @@ using System.Windows.Media.Imaging;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shell;
 using Hawk.Win.Core;
@@ -166,9 +167,14 @@ public class PresentationTests
         Assert.Single(view.GridView.Items);
     }
 
+    private static Button FolderToggle(LibraryView target, string label) =>
+        Descendants<Button>(target.Navigation).First(button =>
+            button.DataContext is LibraryView.NavRow { Target: { Scope: Scope.Folder } } row && row.Label == label &&
+            button.Content is Geometry && button.Visibility == Visibility.Visible);
+
     private static void VerifyNavigationAndScrollbars(LibrarySession peer, BrowserIntegration integration)
     {
-        var settings = new Preferences();
+        var settings = new Preferences { ExpandedFolders = new() { ["另一个库"] = ["Coser"] } };
         var view = new LibraryView(peer, settings, integration)
         {
             FontFamily = new FontFamily("Microsoft YaHei"),
@@ -178,15 +184,16 @@ public class PresentationTests
         var folders = new[]
         {
             new Folder("Coser", "Coser", 12, [
-                new Folder("Coser/Asuka", "Asuka", 5, [new Folder("Coser/Asuka/2024", "2024", 2, [])]),
+                new Folder("Coser/Asuka", "Asuka", 5, [
+                    new Folder("Coser/Asuka/2024", "2024", 2, [new Folder("Coser/Asuka/2024/一月", "一月", 2, [])])]),
                 new Folder("Coser/其他", "其他", 1, []),
             ]),
-            new Folder("Camera", "Camera", 3, []),
+            new Folder("Camera", "Camera", 3, [new Folder("Camera/Raw", "Raw", 3, [])]),
             new Folder("Empty", "Empty", 0, []),
         };
         var catalog = new Catalog(
             new LibraryInfo("素材库", @"D:\素材"),
-            new Folder("", "", 15, [.. folders]),
+            new Folder("", "", 15, [.. folders, .. Enumerable.Range(1, 8).Select(i => new Folder($"目录{i}", $"目录{i}", 0, []))]),
             [new Taxon("分类一", 1)],
             [new Taxon("标签一", 1)],
             new Hidden([], [], []),
@@ -203,10 +210,6 @@ public class PresentationTests
         Layout(view, 1440, 500);
 
         static string[] Labels(LibraryView target) => target.Navigation.Items.Cast<LibraryView.NavRow>().Select(row => row.Label).ToArray();
-        static Button FolderToggle(LibraryView target, string label) =>
-            Descendants<Button>(target.Navigation).First(button =>
-                button.DataContext is LibraryView.NavRow { Target: { Scope: Scope.Folder } } row && row.Label == label &&
-                button.Content is Geometry && button.Visibility == Visibility.Visible);
 
         // 滚动条轨道必须是 8 DIP；WPF 主题默认的最小宽高会让它膨胀到 16.8 DIP。
         var navigationBar = Assert.Single(Descendants<ScrollBar>(view.Navigation),
@@ -224,15 +227,10 @@ public class PresentationTests
         Assert.Equal(16, galleryThumb.ActualHeight);
         Assert.Null(LayoutInformation.GetLayoutClip(galleryThumb));
 
-        Assert.Contains("Asuka", Labels(view));
-        Assert.Contains("2024", Labels(view));
-        var coser = FolderToggle(view, "Coser");
-        Assert.Equal("收起子文件夹", coser.ToolTip);
-        coser.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Layout(view, 1440, 500);
+        var key = "peer:" + peer.Peer?.PeerId;
         Assert.Equal(["Coser", "Camera", "Empty"], Labels(view).Where(label => label is "Coser" or "Camera" or "Empty"));
         Assert.DoesNotContain("Asuka", Labels(view));
-        Assert.Equal(["Coser"], settings.CollapsedFolders);
+        Assert.False(settings.ExpandedFolders.ContainsKey(key));
         Assert.Equal("全部素材", Assert.IsType<LibraryView.NavRow>(view.Navigation.SelectedItem).Label);
 
         // 筛选忽略折叠并展示祖先链；清空后恢复原来的折叠状态。
@@ -242,21 +240,60 @@ public class PresentationTests
         view.Filter.Text = "";
         Layout(view, 1440, 500);
         Assert.DoesNotContain("Asuka", Labels(view));
-        Assert.Equal(["Coser"], settings.CollapsedFolders);
+        Assert.False(settings.ExpandedFolders.ContainsKey(key));
 
-        coser = FolderToggle(view, "Coser");
+        var coser = FolderToggle(view, "Coser");
         Assert.Equal("展开子文件夹", coser.ToolTip);
         coser.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Layout(view, 1440, 500);
         Assert.Contains("Asuka", Labels(view));
-        Assert.Empty(settings.CollapsedFolders);
+        Assert.DoesNotContain("2024", Labels(view));
+        Assert.Equal(["Coser"], settings.ExpandedFolders[key]);
 
-        // 收起子文件夹只隐藏其后代，不影响兄弟节点。
         FolderToggle(view, "Asuka").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Layout(view, 1440, 500);
-        Assert.DoesNotContain("2024", Labels(view));
+        Assert.Contains("2024", Labels(view));
         Assert.Contains("其他", Labels(view));
-        Assert.Equal(["Coser/Asuka"], settings.CollapsedFolders);
+        Assert.Equal(["Coser", "Coser/Asuka"], settings.ExpandedFolders[key]);
+        FolderToggle(view, "Coser").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.DoesNotContain("Asuka", Labels(view));
+        Assert.Equal(["Coser/Asuka"], settings.ExpandedFolders[key]);
+        Assert.Equal(["Coser"], settings.ExpandedFolders["另一个库"]);
+
+        var restored = new LibraryView(peer, settings, integration);
+        restored.BuildNavigation(catalog);
+        Layout(restored, 1440, 500);
+        Assert.DoesNotContain("Asuka", Labels(restored));
+        FolderToggle(restored, "Coser").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Contains("2024", Labels(restored));
+        restored.BuildNavigation(catalog with { Locks = new(["Coser"], [], []) });
+        Assert.DoesNotContain("Asuka", Labels(restored));
+        Assert.False(settings.ExpandedFolders.ContainsKey(key));
+
+        void Toggle(string label, ModifierKeys modifiers) => view.ToggleFolders(
+            view.Navigation.Items.Cast<LibraryView.NavRow>().Single(row => row.Label == label), modifiers);
+        const ModifierKeys all = ModifierKeys.Control | ModifierKeys.Alt;
+        Toggle("Coser", all);
+        Assert.Contains("一月", Labels(view));
+        Assert.Contains("Raw", Labels(view));
+        Toggle("Coser", all);
+        Assert.False(settings.ExpandedFolders.ContainsKey(key));
+        Toggle("Coser", ModifierKeys.Alt);
+        Assert.Contains("2024", Labels(view));
+        Assert.DoesNotContain("一月", Labels(view));
+        Assert.DoesNotContain("Raw", Labels(view));
+        Toggle("Coser", ModifierKeys.Alt);
+        Toggle("Coser", ModifierKeys.Control);
+        Assert.Contains("Asuka", Labels(view));
+        Assert.DoesNotContain("2024", Labels(view));
+        Assert.Contains("Raw", Labels(view));
+        Toggle("Asuka", ModifierKeys.None);
+        view.RenameExpandedFolders("Coser", "Cos");
+        view.BuildNavigation(catalog with { Root = new("", "", 15, [
+            new Folder("Cos", "Cos", 12, [
+                new Folder("Cos/Asuka", "Asuka", 5, [new Folder("Cos/Asuka/2024", "2024", 2, [])])]), folders[1]]) });
+        Assert.Equal(["Camera", "Cos", "Cos/Asuka"], settings.ExpandedFolders[key]);
+        Assert.Contains("2024", Labels(view));
     }
 
     private static async Task VerifyScrollFade()
@@ -335,7 +372,7 @@ public class PresentationTests
             settings.SidebarWidth = 254;
             settings.FilterBarVisible = true;
             settings.InspectorWidth = 331;
-            settings.CollapsedFolders = ["作品/2024"];
+            settings.ExpandedFolders = new() { [directory.FullName] = ["作品/2024"] };
             Layout(view, 1440, 900);
             Assert.Equal(224, view.Zoom.Value);
             Assert.Equal(0, view.RightColumn.ActualWidth);
@@ -359,7 +396,7 @@ public class PresentationTests
             Assert.Equal(254, restored.SidebarWidth);
             Assert.True(restored.FilterBarVisible);
             Assert.Equal(331, restored.InspectorWidth);
-            Assert.Equal(["作品/2024"], restored.CollapsedFolders);
+            Assert.Equal(["作品/2024"], restored.ExpandedFolders[directory.FullName]);
             Assert.Equal(directory.FullName, restored.LastLibrary);
             Assert.Equal("已自动保存", settings.SaveStatus);
             Layout(view, 960, 600);
@@ -499,13 +536,15 @@ public class PresentationTests
             const string password = "测试口令";
             var item = (await api.Post<ImportResult>("item/add", new
             {
-                path = Path.Combine(AppContext.BaseDirectory, "source.png"), folder_path = "私密/内部",
+                path = Path.Combine(AppContext.BaseDirectory, "source.png"), folder_path = "公开/私密/内部/深层",
                 categories = new[] { "参考" }, tags = new[] { "风景" }
             }, token)).Item;
-            Dimension[] locks = [new("folder", "私密"), new("category", "参考"), new("tag", "风景")];
+            await api.Post<Folder>("folder/create", new { name = "存档" }, token);
+            await api.Post<Folder>("folder/create", new { name = "副本", parent_path = "存档" }, token);
+            Dimension[] locks = [new("folder", "公开/私密"), new("folder", "存档"), new("category", "参考"), new("tag", "风景")];
             foreach (var entry in locks)
                 await api.Post("lock/set", new { dimension = entry.DimensionName, entry.Name, password }, token);
-            prefs.RememberView(session.Root!, new(Scope.Folder, "内部", "私密/内部"));
+            prefs.RememberView(session.Root!, new(Scope.Folder, "内部", "公开/私密/内部"));
             var view = new LibraryView(session, prefs, window.Integration);
             window.Workspace.Content = view;
             window.Welcome.Visibility = Visibility.Collapsed;
@@ -521,12 +560,23 @@ public class PresentationTests
                 return Assert.Single(view.Layers.Children.OfType<DialogHost>());
             }
             string[] NavLabels() => view.Navigation.Items.Cast<LibraryView.NavRow>().Select(row => row.Label).ToArray();
+            LibraryView.NavRow Row(string label) => Assert.Single(view.Navigation.Items.Cast<LibraryView.NavRow>(), row => row.Label == label);
+            void Toggle(string label)
+            {
+                view.UpdateLayout();
+                FolderToggle(view, label).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
             foreach (var action in new[] { CloseAction.Tray, CloseAction.Taskbar })
             {
                 prefs.CloseAction = action;
                 await WaitFor(() => view.UnlockButton.IsVisible);
+                // 恢复上次视图和重锁退回入口都不能重新展开用户收起的父级。
+                Assert.Contains("私密", view.Heading.Text);
+                Assert.DoesNotContain("私密", NavLabels());
+                Assert.Empty(prefs.ExpandedFolders);
+                Toggle("公开");
                 await WaitFor(() => NavLabels().Contains("私密") && !NavLabels().Contains("内部"));
-                var lockedFolder = Assert.Single(view.Navigation.Items.Cast<LibraryView.NavRow>(), row => row.Label == "私密");
+                var lockedFolder = Row("私密");
                 Assert.Equal(lockedFolder, view.Navigation.SelectedItem);
                 Assert.DoesNotContain("内部", view.Heading.Text);
                 Assert.True(lockedFolder.Locked);
@@ -536,13 +586,47 @@ public class PresentationTests
                 Assert.Single(dialog.Extra.Children.OfType<PasswordBox>()).Password = password;
                 dialog.AcceptButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 await WaitFor(() => view.GridView.Items.Length == 1);
-                // 只输入文件夹锁的密码也会解锁分类和标签锁，并恢复此前展开的文件夹子树。
-                await WaitFor(() => NavLabels().Contains("内部"));
-                var unlockedFolder = Assert.Single(view.Navigation.Items.Cast<LibraryView.NavRow>(), row => row.Label == "私密");
+                var unlockedFolder = Row("私密");
                 Assert.False(unlockedFolder.Locked);
                 Assert.True(unlockedFolder.HasChildren);
-                Assert.True(unlockedFolder.Expanded);
                 Assert.Equal(Visibility.Visible, unlockedFolder.ArrowVisible);
+                Assert.False(Row("存档").Locked);
+                Assert.False(Row("存档").Expanded);
+                Assert.DoesNotContain("副本", NavLabels());
+                if (action == CloseAction.Tray)
+                {
+                    Assert.False(unlockedFolder.Expanded);
+                    Assert.DoesNotContain("内部", NavLabels());
+                    view.Filter.Text = "深层";
+                    Assert.Contains("深层", NavLabels());
+                    view.Filter.Clear();
+                    Assert.DoesNotContain("内部", NavLabels());
+                    Toggle("私密");
+                    Assert.Contains("内部", NavLabels());
+                    Assert.DoesNotContain("深层", NavLabels());
+                    Toggle("内部");
+                    Assert.Contains("深层", NavLabels());
+                    view.Navigation.SelectedItem = Row("深层");
+                    await WaitFor(() => !view.Busy.IsVisible && view.GridView.Items.Length == 1);
+                    Assert.Equal("公开/私密", prefs.LastViews[session.Root!].Value);
+                    Toggle("内部");
+                    Toggle("私密");
+                    view.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(view), 0, Key.F5)
+                        { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                    await WaitFor(() => !view.Busy.IsVisible);
+                    Assert.DoesNotContain("内部", NavLabels());
+                    view.Back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await WaitFor(() => !view.Busy.IsVisible);
+                    Assert.DoesNotContain("内部", NavLabels());
+                    view.Forward.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await WaitFor(() => !view.Busy.IsVisible && view.GridView.Items.Length == 1);
+                    Assert.Equal(Row("深层"), view.Navigation.SelectedItem);
+                }
+                // 第二次解锁只恢复上次手动展开的分支。
+                Assert.Contains("深层", NavLabels());
+                Assert.Equal(["公开"], prefs.ExpandedFolders[session.Root!]);
+                Toggle("公开");
+                Assert.Empty(prefs.ExpandedFolders);
                 view.GridView.Select(0);
                 view.GridView.OpenPreview();
                 Assert.Single(view.LayoutRoot.Children.OfType<PreviewOverlay>());

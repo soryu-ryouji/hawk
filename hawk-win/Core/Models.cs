@@ -13,6 +13,16 @@ internal record Folder(string Path, string Name, int Count, Folder[] Children, l
 internal record Taxon(string Name, int Count);
 internal record Hidden(string[] Folders, string[] Categories, string[] Tags)
 {
+    // 嵌套锁只允许把最外层入口带到锁定后的导航和本机偏好中。
+    public View VisibleFolder(View view)
+    {
+        if (view.Scope != Scope.Folder) return view;
+        foreach (var path in Folders)
+            if (view.Value.StartsWith(path + '/', StringComparison.Ordinal))
+                view = new(Scope.Folder, Path.GetFileName(path), path);
+        return view;
+    }
+
     public Dimension? Covering(View view)
     {
         var name = view.Value;

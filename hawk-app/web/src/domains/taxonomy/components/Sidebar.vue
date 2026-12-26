@@ -39,7 +39,7 @@ watch(collapsed, (value) => saveJSON(STORAGE_KEYS.sidebarCollapsed, value));
 function findVisibleFolder(path: string) {
   let node = taxonomy.folders;
   for (const part of path.split('/')) {
-    if (!node || (taxonomy.isLocked('folder', node.path) && !taxonomy.isUnlocked('folder', node.path))) return;
+    if (!node || !taxonomy.canExpandFolder(node.path)) return;
     node = node.children.find((child) => child.name === part) ?? null;
   }
   return node;

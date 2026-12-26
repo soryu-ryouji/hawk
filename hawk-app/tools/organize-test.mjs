@@ -29,7 +29,19 @@ try {
     await page.getByText('固定到快速访问', { exact: true }).click();
     await page.locator('.quick-access .node[title="' + name + '"]').waitFor();
   };
+  await folder('设计').locator('.arrow').waitFor();
+  assert.equal(await folder('设计').getAttribute('aria-expanded'), 'false');
+  await folder('设计').locator('.arrow').click();
   await pin('设计/封面');
+  await folder('设计/封面').click();
+  await folder('设计').press('ArrowLeft');
+  await page.reload();
+  await folder('设计').locator('.arrow').waitFor();
+  assert.equal(await folder('设计').getAttribute('aria-expanded'), 'false');
+  await folder('设计').press('ArrowRight');
+  await page.locator('.folder-tree .node.active[title="设计/封面"]').waitFor();
+  await page.locator('.sidebar .entry').first().click();
+  console.log('PASS  刷新后恢复深层目录且保留父目录的手动折叠');
   const cards = page.locator('.card');
   await cards.nth(1).waitFor();
   assert.equal(await cards.count(), 2);
@@ -74,6 +86,11 @@ try {
   await password.fill('pw');
   await password.press('Enter');
   await page.locator('.relock').waitFor();
+  await folder('作品').locator('.arrow').waitFor();
+  assert.equal(await folder('作品').getAttribute('aria-expanded'), 'false');
+  assert.equal(await folder('作品/原稿').count(), 0);
+  await folder('设计/封面').waitFor();
+  await folder('作品').locator('.arrow').click();
   await pin('作品/原稿');
   await folder('作品/原稿').click();
   await cards.filter({ hasText: '收藏' }).click();
@@ -91,12 +108,17 @@ try {
   await globalPassword.fill('pw');
   await globalPassword.press('Enter');
   await page.locator('.quick-access .node[title="作品/原稿"]').waitFor();
+  await folder('作品/原稿').waitFor();
+  await folder('作品').press('ArrowLeft');
+  await page.locator('.quick-access .node[title="作品/原稿"]').click();
+  await cards.filter({ hasText: '收藏' }).waitFor();
+  assert.equal(await folder('作品').getAttribute('aria-expanded'), 'false');
   await folder('作品').click();
   await page.setViewportSize({ width: 390, height: 740 });
   await page.locator('.relock').click();
   await password.waitFor();
   assert.equal(await page.evaluate(() => document.body.scrollWidth > innerWidth), false);
-  console.log('PASS  锁内移入、密码重试、锁内固定项、预览快捷锁定与窄屏锁定');
+  console.log('PASS  解锁不展开、恢复手动展开、快速访问不展开、预览快捷锁定与窄屏锁定');
 
   // 另一个窗口给当前预览的素材批量添加锁定标签，旁观窗口必须退出预览并撤回卡片。
   const observer = await browser.newPage();
@@ -125,6 +147,7 @@ try {
   console.log('PASS  批量添加已上锁标签后，另一窗口关闭预览并刷新网格');
 
   await observer.locator('.folder-tree .node[title="设计"]').click();
+  await observer.locator('.folder-tree .node[title="设计"]').press('ArrowRight');
   const source = path.join(path.dirname(server.library), '参考');
   mkdirSync(path.join(source, '海边'), { recursive: true });
   writeFileSync(path.join(source, '海边', '图.png'), solidPng(50, 60, [41, 55, 63]));

@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref } from 'vue';
 import { onClickOutside, useEventListener } from '@vueuse/core';
 import { useTaxonomyStore } from '@/domains/taxonomy';
+import { folderAncestors } from '../folderExpansion';
 import Icon from '@/shared/ui/Icon.vue';
 import type { FolderNode } from '@/shared/types';
 
@@ -54,24 +55,11 @@ useEventListener(panelEl, 'keydown', (e: KeyboardEvent) => {
 });
 
 /** 展开态（不持久化）：默认沿当前文件夹路径展开，其余收起 */
-const expanded = ref<Set<string>>(new Set());
-for (let dir = props.current; dir.includes('/'); dir = dir.slice(0, dir.lastIndexOf('/'))) {
-  expanded.value.add(dir);
-}
+const expanded = ref(new Set(folderAncestors(props.current)));
 
 function toggle(path: string) {
-  if (!canExpand(path)) return;
-  const next = new Set(expanded.value);
-  if (next.has(path)) {
-    next.delete(path);
-  } else {
-    next.add(path);
-  }
-  expanded.value = next;
-}
-
-function canExpand(path: string): boolean {
-  return !taxonomy.isLocked('folder', path) || taxonomy.isUnlocked('folder', path);
+  if (!taxonomy.canExpandFolder(path)) return;
+  if (!expanded.value.delete(path)) expanded.value.add(path);
 }
 
 /** 展开过滤后的可见行（平铺渲染，与 taxonomy.flatFolders 同款思路） */
@@ -79,7 +67,7 @@ const rows = computed(() => {
   const out: { path: string; name: string; depth: number; hasChildren: boolean }[] = [];
   const walk = (children: FolderNode['children'], depth: number) => {
     for (const child of children) {
-      const expandable = canExpand(child.path);
+      const expandable = taxonomy.canExpandFolder(child.path);
       out.push({ path: child.path, name: child.name, depth, hasChildren: expandable && child.children.length > 0 });
       if (expandable && expanded.value.has(child.path)) {
         walk(child.children, depth + 1);
@@ -130,7 +118,7 @@ function pick(path: string) {
         </span>
         <span v-else class="arrow-placeholder" />
         <span class="name">{{ row.name }}</span>
-        <Icon v-if="taxonomy.isLocked('folder', row.path)" :name="canExpand(row.path) ? 'unlock' : 'lock'" :size="12" />
+        <Icon v-if="taxonomy.isLocked('folder', row.path)" :name="taxonomy.canExpandFolder(row.path) ? 'unlock' : 'lock'" :size="12" />
       </div>
       <div v-if="rows.length === 0" class="empty">暂无文件夹</div>
     </div>
