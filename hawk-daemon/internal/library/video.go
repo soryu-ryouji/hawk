@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"image"
 	"os"
-	"path/filepath"
-	"time"
 
 	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/media"
 )
@@ -45,32 +43,35 @@ func (l *Library) runVideoDerive(job deriveJob) {
 		return
 	}
 	var probe *media.ProbeResult
-	var durationMS int64
+	var img image.Image
+	rebuild := job.Force
 	if !job.Force && item.Media != nil && item.Media.Status == MediaReady {
-		durationMS = item.Media.DurationMS
-	} else {
-		result, err := l.Media.Probe(l.deriveCtx, abs)
+		probe = &media.ProbeResult{
+			DurationMS: item.Media.DurationMS, VideoCodec: item.Media.VideoCodec, AudioCodec: item.Media.AudioCodec, HasAudio: item.Media.HasAudio,
+			Width: item.Width, Height: item.Height,
+		}
+		var err error
+		img, err = decodeImage(l.thumbnailPath(job.Hash, previewSize))
+		if err != nil {
+			img = nil
+			rebuild = invalidImageData(err)
+		}
+	}
+	// 仅缺小图时直接使用本地预览，无需启动解码器。
+	if img == nil {
+		result, frame, err := l.Media.Extract(l.deriveCtx, abs, probe)
 		if err != nil {
 			if errors.Is(err, media.ErrToolUnavailable) || l.deriveCtx.Err() != nil {
 				return
 			}
-			l.applyVideoDerived(job.Hash, MediaFailed, nil, 0, 0, nil, false)
-			fmt.Fprintf(os.Stderr, "视频探测失败 %s: %v\n", job.Hash, err)
+			l.applyVideoDerived(job.Hash, MediaFailed, result, nil)
+			fmt.Fprintf(os.Stderr, "视频抽帧失败 %s: %v\n", job.Hash, err)
 			return
 		}
-		probe, durationMS = &result, result.DurationMS
+		probe, img = &result, frame
 	}
-	img, err := l.videoPoster(job, abs, durationMS)
-	if err != nil {
-		if errors.Is(err, media.ErrToolUnavailable) || l.deriveCtx.Err() != nil {
-			return
-		}
-		l.applyVideoDerived(job.Hash, MediaFailed, probe, 0, 0, nil, false)
-		fmt.Fprintf(os.Stderr, "视频海报生成失败 %s: %v\n", job.Hash, err)
-		return
-	}
-	if err := l.generateThumbnails(img, job.Hash, job.Force, []int{512}); err != nil {
-		l.applyVideoDerived(job.Hash, MediaFailed, probe, 0, 0, nil, false)
+	if err := l.generateThumbnails(img, job.Hash, rebuild, thumbnailSizes); err != nil {
+		l.applyVideoDerived(job.Hash, MediaFailed, *probe, nil)
 		fmt.Fprintf(os.Stderr, "视频缩略图生成失败 %s: %v\n", job.Hash, err)
 		return
 	}
@@ -78,55 +79,24 @@ func (l *Library) runVideoDerive(job deriveJob) {
 		l.publishChanged(job.Hash)
 		return
 	}
-	bounds := img.Bounds()
-	l.applyVideoDerived(job.Hash, MediaReady, probe, bounds.Dx(), bounds.Dy(), ExtractPalette(img), true)
+	l.applyVideoDerived(job.Hash, MediaReady, *probe, ExtractPalette(img))
 }
 
-// FFmpeg 输出本身就是最长边 1024 的 WebP，校验后直接作为预览，避免重复有损编码。
-func (l *Library) videoPoster(job deriveJob, abs string, durationMS int64) (image.Image, error) {
-	poster := l.thumbnailPath(job.Hash, previewSize)
-	if !job.Force {
-		if img, err := decodeImage(poster); err == nil {
-			return img, nil
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(poster), 0o755); err != nil {
-		return nil, err
-	}
-	tmp := filepath.Join(filepath.Dir(poster), job.Hash+".tmp.webp")
-	defer os.Remove(tmp)
-	seek := time.Duration(0)
-	if durationMS > 1000 {
-		seek = time.Second
-	}
-	if err := l.Media.Poster(l.deriveCtx, abs, tmp, seek); err != nil {
-		return nil, err
-	}
-	img, err := decodeImage(tmp)
-	if err != nil {
-		return nil, err
-	}
-	if err := os.Rename(tmp, poster); err != nil {
-		return nil, err
-	}
-	return img, nil
-}
-
-func (l *Library) applyVideoDerived(hash, status string, probe *media.ProbeResult, width, height int, palette []PaletteEntry, paletteSet bool) {
+func (l *Library) applyVideoDerived(hash, status string, probe media.ProbeResult, palette []PaletteEntry) {
 	l.updateDerived(hash, func(item *Item) {
 		item.ensureMediaState()
 		if item.Media == nil {
 			return
 		}
 		item.Media.Status = status
-		if probe != nil {
+		if probe.Width > 0 && probe.Height > 0 {
 			item.Media.DurationMS = probe.DurationMS
 			item.Media.VideoCodec = probe.VideoCodec
 			item.Media.AudioCodec = probe.AudioCodec
 			item.Media.HasAudio = probe.HasAudio
+			item.Width, item.Height = probe.Width, probe.Height
 		}
-		if paletteSet {
-			item.Width, item.Height = width, height
+		if status == MediaReady {
 			item.Palette = append([]PaletteEntry{}, palette...)
 			item.PaletteSet = true
 			item.rebuildPaletteLab()

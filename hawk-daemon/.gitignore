@@ -1,6 +1,7 @@
 # Go 构建产物
 /hawk-daemon
 /hawk-daemon.exe
+/hawk-media.exe
 /bin/
 .DS_Store
 

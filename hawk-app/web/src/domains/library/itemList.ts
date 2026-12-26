@@ -5,7 +5,7 @@ import { ApiError } from '@/shared/api/client';
 import type { Item, ItemSkeletonResult, SkeletonItem } from '@/shared/types';
 import { errorText } from '@/shared/lib/storeUtil';
 import { countOptions } from './logic/filters';
-import { createSkeletonSnapshot, splitKey } from './logic/viewLogic';
+import { createSkeletonSnapshot, splitKey, updatedMedia } from './logic/viewLogic';
 import { createDetailCache } from './detailCache';
 import { createSelection } from './selection';
 import type { LibraryQuery } from './query';
@@ -15,7 +15,7 @@ interface SkeletonRequest {
   controller: AbortController;
   background: boolean;
   dirty: boolean;
-  updates: Map<string, Pick<SkeletonItem, 'width' | 'height' | 'star'>>;
+  updates: Map<string, Pick<SkeletonItem, 'width' | 'height' | 'star' | 'media'>>;
 }
 
 export function createItemList(listParams: LibraryQuery['listParams'], taxonomy: ShallowRef<TaxonomyHooks | null>, showToast: (message: string) => void) {
@@ -122,17 +122,17 @@ export function createItemList(listParams: LibraryQuery['listParams'], taxonomy:
     }
   }
 
-  // 实时事件可能先于旧快照到达。仅保留当前请求期间变化的三个骨架字段。
+  // 实时事件可能先于旧快照到达。只保留当前请求期间更新的骨架字段。
   function recordUpdates(items: Item[]) {
     if (!active) return;
-    for (const { id, star, width, height } of items) active.updates.set(id, { star, width, height });
+    for (const { id, star, width, height, media } of items) active.updates.set(id, { star, width, height, media });
   }
 
   function applySnapshot(result: ItemSkeletonResult, request: SkeletonRequest) {
     if (request.updates.size) {
       for (const row of result.items) {
         const patch = request.updates.get(row.id);
-        if (patch) Object.assign(row, patch);
+        if (patch) Object.assign(row, patch, { media: updatedMedia(row, patch.media) });
       }
     }
     replaceSkeleton(result);

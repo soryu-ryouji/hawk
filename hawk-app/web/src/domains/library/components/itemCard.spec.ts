@@ -261,6 +261,25 @@ describe('ItemCard 缩略图', () => {
     expect(wrapper.find('.placeholder').exists()).toBe(false);
   });
 
+  it('视频分析失败时保留播放入口，不反复请求封面或显示零时长', async () => {
+    setActivePinia(createPinia());
+    const video: Item = {
+      ...item,
+      resource_kind: 'video',
+      ext: 'mp4',
+      media: { status: 'failed', duration_ms: 0, mime_type: 'video/mp4', video_codec: '', audio_codec: '', has_audio: false },
+    };
+    const wrapper = mountCard(video);
+    await drainMicrotasks();
+    expect(wrapper.find('.play-badge').exists()).toBe(true);
+    expect(wrapper.find('.duration-badge').exists()).toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
+    await wrapper.setProps({ item: { ...video, media: { ...video.media!, status: 'ready', duration_ms: 3000 } } });
+    await drainMicrotasks();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(wrapper.get('.duration-badge').text()).toBe('0:03');
+  });
+
   it('视频显示播放与时长角标，图片不显示', () => {
     setActivePinia(createPinia());
     const wrapper = mountCard({

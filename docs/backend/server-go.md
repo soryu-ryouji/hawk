@@ -24,7 +24,7 @@ hawk 素材管理后端，Go 实现（`hawk-daemon/`）。纯局域网：只提�
 | 哈希 | `zeebo/blake3` | item id = BLAKE3 hex（存储契约） |
 | 图像解码/缩放 | stdlib + `golang.org/x/image` + `disintegration/imaging` | Lanczos |
 | WebP 编码 | `gen2brain/webp` | cgo-free，q80 |
-| 视频探测/海报 | 独立 `ffprobe` / `ffmpeg` 进程 | 参数数组执行，超时/取消/输出限制，与 daemon 同目录分发 |
+| 视频探测/海报 | Windows 使用 Media Foundation，macOS 和 Linux 使用 FFprobe 和 FFmpeg | 独立进程，支持取消，限制执行时间和输出大小 |
 | TOML | `pelletier/go-toml/v2` | 配置与小型注册表 |
 | 锁密码 | `golang.org/x/crypto/argon2` | Argon2id PHC，兼容旧 Rust 数据 |
 
@@ -44,6 +44,10 @@ go build -o hawk-daemon.exe .     # 产物 hawk-daemon(.exe)
 go test ./...                     # 单元/行为/API 测试
 ```
 
+Windows 本地开发需要在 Visual Studio 或 Build Tools 中安装 MSVC x64 和 Windows SDK。在仓库根目录运行 `node tools/build-media.mjs hawk-daemon/hawk-media.exe`，将视频工具放到 daemon 旁边。
+
+Windows 默认只使用 daemon 同目录的 `hawk-media.exe`，不搜索 `PATH`。需要改用外部工具时，将 `HAWK_FFMPEG` 和 `HAWK_FFPROBE` 同时设为有效的可执行文件路径。macOS 和 Linux 可分别指定这两个路径，未指定时依次检查 daemon 目录和 `PATH`。
+
 运行协议：
 
 ```bash
@@ -59,16 +63,19 @@ hawk-daemon openapi              # 打印 openapi.json
 `--port` 严格绑定（被占用即以退出码 4 + `PORT_IN_USE <port>` 退出，不自动换端口）；`--port 0`
 由系统分配空闲端口（仅供测试/脚本）。
 
-环境变量：`HAWK_ADMIN_TOKEN`、`HAWK_PORT`、`HAWK_WEB_DIST`、`HAWK_CACHE_PARENT`、`HAWK_IDENTITY_DIR`、
-`HAWK_FFMPEG`、`HAWK_FFPROBE`、`HAWK_MEDIA_TOOLS_DIR`（打包输入目录）、
+其他环境变量包括 `HAWK_ADMIN_TOKEN`、`HAWK_PORT`、`HAWK_WEB_DIST`、`HAWK_CACHE_PARENT`、`HAWK_IDENTITY_DIR` 和
 `HAWK_MAINTENANCE_INTERVAL`（秒，默认 60）。
 
 ## 测试
 
+以下命令在仓库根目录执行。视频测试需先在 `hawk-app` 目录执行 `npm ci` 安装依赖，默认使用 `hawk-daemon/` 中的服务程序，也可通过 `HAWK_DAEMON_EXE` 指定。
+
+Windows 上运行 [tools/fetch-ffmpeg.ps1](../../tools/fetch-ffmpeg.ps1) 准备样本生成工具，或将 `HAWK_MEDIA_TOOLS_DIR` 指向已有的 FFmpeg 目录。测试只用 FFmpeg 生成样本，随后在隔离的环境中验证 daemon 仅靠同目录的 `hawk-media.exe` 生成海报。macOS 和 Linux 测试需在 `HAWK_MEDIA_TOOLS_DIR` 内同时提供 `ffmpeg` 和 `ffprobe`。
+
 ```bash
-go test ./... -count=1
+go -C hawk-daemon test ./... -count=1
 bash tools/smoke.sh               # 端到端 HTTP 冒烟（需先构建二进制；Linux 环境）
-node tools/video-smoke.mjs        # 真实视频 probe、海报、Range 和播放会话
+node tools/video-smoke.mjs        # 视频信息、旋转方向、两档海报、Range 和播放会话
 ```
 
 `tools/bench-*.py` 为性能压测脚本（启动/入库/图像管线/大库全链路），输出带 git SHA 的 `RESULT` 行。
@@ -77,7 +84,7 @@ node tools/video-smoke.mjs        # 真实视频 probe、海报、Range 和播�
 
 Electron 主进程的开发态直接运行 `hawk-daemon/hawk-daemon(.exe)`（`HAWK_DAEMON_EXE` 环境变量可覆盖）。
 打包与 CI 经 `scripts/build-server.mjs`（`go build`，按 RID 设置 `GOOS/GOARCH`，`CGO_ENABLED=0`）。
-Windows 先运行 `tools/fetch-ffmpeg.ps1` 下载并校验固定版本；其他平台以 `HAWK_MEDIA_TOOLS_DIR` 提供同目录的 ffmpeg、ffprobe 与上游许可证。两个工具随 daemon 一起分发。
+Windows 打包时自动编译 `hawk-media.exe`。macOS 和 Linux 打包时将 `HAWK_MEDIA_TOOLS_DIR` 指向含 `ffmpeg` 和 `ffprobe` 的目录，上一级目录需含上游 `LICENSE`。视频工具随 daemon 同目录分发。
 
 ## OpenAPI
 

@@ -92,24 +92,6 @@ jobs:
           ) | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
           Write-Host "channel=$channel version=$version sha=$sha"
 
-      - name: Prepare FFmpeg
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          # host runner 每次 job 都是全新检出；FFmpeg 放宿主持久缓存，后续构建只复制不重下。
-          $cacheRoot = Join-Path $env:USERPROFILE '.gitea\workspace\ryouji\hawk\cache\ffmpeg-9.1'
-          $mediaDir = Join-Path $cacheRoot 'ffmpeg-9.1-essentials_build'
-          $binDir = Join-Path $mediaDir 'bin'
-          $cached = (Test-Path (Join-Path $binDir 'ffmpeg.exe')) -and (Test-Path (Join-Path $binDir 'ffprobe.exe')) -and (Test-Path (Join-Path $mediaDir 'LICENSE'))
-          if (-not $cached) {
-            Write-Host 'FFmpeg 缓存缺失，下载并校验...'
-            & ./tools/fetch-ffmpeg.ps1
-            New-Item -ItemType Directory -Force -Path $cacheRoot | Out-Null
-            Copy-Item -Recurse -Force (Join-Path $env:GITHUB_WORKSPACE 'tools\.tmp\ffmpeg-9.1\*') $cacheRoot
-          }
-          Add-Content -Path $env:GITHUB_ENV -Value "HAWK_MEDIA_TOOLS_DIR=$binDir" -Encoding utf8
-          Write-Host "HAWK_MEDIA_TOOLS_DIR=$binDir"
-
       - name: Build hawk-app (Windows)
         shell: pwsh
         env:
@@ -139,16 +121,19 @@ jobs:
           } finally {
             Pop-Location
           }
-          # 回归守卫：daemon 必须真进了 zip，防止打包静默产出无 daemon 的安装包。
+          # 检查最终 zip，避免缺少服务、视频工具或混入旧版二进制。
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $zipPath = Join-Path $env:GITHUB_WORKSPACE 'hawk-app\dist\hawk-windows-x64.zip'
           $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
           try {
-            $hasDaemon = $zip.Entries.FullName -contains 'resources/hawk-daemon/hawk-daemon.exe'
+            $files = $zip.Entries.FullName
+            foreach ($name in 'hawk-daemon.exe', 'hawk-media.exe') {
+              if ($files -notcontains "resources/hawk-daemon/$name") { throw "Windows 产物缺少 resources/hawk-daemon/$name" }
+            }
+            if ($files -match '(^|/)(ffmpeg|ffprobe)\.exe$') { throw 'Windows 产物包含旧版 FFmpeg 工具' }
           } finally {
             $zip.Dispose()
           }
-          if (-not $hasDaemon) { throw 'Windows 产物缺少 resources/hawk-daemon/hawk-daemon.exe' }
           Write-Host "已产出 $zipPath"
 
       - name: Build browser extension

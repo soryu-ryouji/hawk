@@ -1,4 +1,4 @@
-# 下载并校验 Windows x64 FFmpeg，供桌面打包和本地集成测试使用。
+# 下载并校验 Windows x64 FFmpeg，供视频集成测试生成样本。
 # 产物位于 tools/.tmp（不入库）；升级时同步修改版本与上游 SHA-256。
 param(
     [string]$Version = '9.1',

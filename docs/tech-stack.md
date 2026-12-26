@@ -20,7 +20,7 @@ Go 1.27，见 [hawk-daemon](backend/server-go.md)（`hawk-daemon/`）：
 - 文件监听：`fsnotify`
 - 内容哈希：`zeebo/blake3`（item id = BLAKE3 hex，存储契约）
 - 图像：标准库 + `golang.org/x/image` + `disintegration/imaging`（Lanczos）+ `gen2brain/webp`（cgo-free WebP 编解码）
-- 视频：独立 `ffmpeg` / `ffprobe` 子进程，负责容器/流探测和海报抽帧；不链接 cgo，不修改原文件
+- 视频探测和抽帧在独立进程中执行。Windows 使用 [hawk-media.exe](../tools/media-windows.cpp) 调用 Media Foundation，macOS 和 Linux 使用 FFprobe 和 FFmpeg。Go 端与图片共用 WebP 编码器。
 - 配置/注册表：`pelletier/go-toml/v2`
 - 密码哈希：`golang.org/x/crypto/argon2`（锁）
 

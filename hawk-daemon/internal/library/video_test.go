@@ -10,9 +10,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
-	"time"
 
-	"github.com/gen2brain/webp"
 	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/media"
 )
 
@@ -32,22 +30,19 @@ func (f *fakeMediaProcessor) Available() bool {
 	return f.available
 }
 
-func (f *fakeMediaProcessor) Probe(context.Context, string) (media.ProbeResult, error) {
+func (f *fakeMediaProcessor) Extract(_ context.Context, _ string, known *media.ProbeResult) (media.ProbeResult, image.Image, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.probeCalls++
-	return f.probe, f.probeErr
-}
-
-func (f *fakeMediaProcessor) Poster(_ context.Context, _, output string, seek time.Duration) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
+	if known == nil {
+		f.probeCalls++
+		if f.probeErr != nil {
+			return media.ProbeResult{}, nil, f.probeErr
+		}
+		known = &f.probe
+	}
 	f.posterCalls++
 	if f.posterErr != nil {
-		return f.posterErr
-	}
-	if seek != time.Second {
-		return errors.New("unexpected seek")
+		return *known, nil, f.posterErr
 	}
 	img := image.NewRGBA(image.Rect(0, 0, 60, 120))
 	for y := 0; y < 120; y++ {
@@ -55,15 +50,7 @@ func (f *fakeMediaProcessor) Poster(_ context.Context, _, output string, seek ti
 			img.Set(x, y, color.RGBA{R: 30, G: 100, B: 200, A: 255})
 		}
 	}
-	file, err := os.Create(output)
-	if err != nil {
-		return err
-	}
-	if err := webp.Encode(file, img, webp.Options{Quality: 80}); err != nil {
-		file.Close()
-		return err
-	}
-	return file.Close()
+	return *known, img, nil
 }
 
 func addVideoForTest(t *testing.T, lib *Library, rel string) string {
@@ -101,7 +88,7 @@ func TestVideoDeriveReadyRotationPersistenceAndSkeleton(t *testing.T) {
 		t.Fatalf("video DTO = %+v", dto)
 	}
 	if dto.Media.DurationMS != 12345 || dto.Media.MIMEType != "video/mp4" || dto.Media.VideoCodec != "h264" ||
-		dto.Media.AudioCodec != "aac" || !dto.Media.HasAudio || dto.Width != 60 || dto.Height != 120 {
+		dto.Media.AudioCodec != "aac" || !dto.Media.HasAudio || dto.Width != 1080 || dto.Height != 1920 {
 		t.Fatalf("derived DTO = %+v", dto)
 	}
 	if !lib.thumbnailsComplete(hash) || len(dto.Palette) == 0 {

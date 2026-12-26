@@ -97,10 +97,23 @@ export function resolveSort(v: ViewState, prefs: ViewPrefs): Pick<QueryState, 'o
   return DEFAULT_SORT;
 }
 
-/** 骨架就地合并判定：star 变化影响徽章，宽高变化（0 × 0 自愈修复）影响布局比例；任一变化才替换，
- *  避免高频 updated 事件触发无谓重渲染 */
-export function skeletonNeedsPatch(prev: SkeletonItem, updated: Item): boolean {
-  return prev.star !== updated.star || prev.width !== updated.width || prev.height !== updated.height;
+// 同一视频的不同副本共用探测结果，MIME 仍由文件路径决定。
+export function updatedMedia(prev: SkeletonItem, media: SkeletonItem['media']) {
+  const old = prev.media;
+  if (!media || prev.resource_kind !== 'video') return old;
+  if (
+    old?.status === media.status &&
+    old.duration_ms === media.duration_ms &&
+    old.has_audio === media.has_audio &&
+    old.audio_codec === media.audio_codec &&
+    old.video_codec === media.video_codec
+  )
+    return old;
+  return old && old.mime_type !== media.mime_type ? { ...media, mime_type: old.mime_type } : media;
+}
+
+export function skeletonNeedsPatch(prev: SkeletonItem, updated: SkeletonItem): boolean {
+  return prev.star !== updated.star || prev.width !== updated.width || prev.height !== updated.height || updatedMedia(prev, updated.media) !== prev.media;
 }
 
 /** 全局类视图（隐藏排除生效的视图）：全部素材/根目录/未分类/未标签；维度自身视图与回收站不排除 */
@@ -150,6 +163,7 @@ export function mergeDetailOnUpdate(prev: Item, updated: Item, isEventLocation: 
     url: updated.url,
     width: updated.width,
     height: updated.height,
+    media: updatedMedia(prev, updated.media),
     palette: updated.palette,
     paths: updated.paths,
     folders: updated.folders,
@@ -173,7 +187,7 @@ export function patchSkeletonOnUpdate(snapshot: SkeletonSnapshot, indices: reado
     if (!skeletonNeedsPatch(s, updated)) continue;
     if (next === snapshot) next = { ...snapshot, rows: snapshot.rows.slice() };
     const { star, width, height } = updated;
-    next.rows[idx] = { ...s, star, width, height };
+    next.rows[idx] = { ...s, star, width, height, media: updatedMedia(s, updated.media) };
     if (s.width !== width || s.height !== height) {
       if (next.cells === snapshot.cells) next.cells = snapshot.cells.slice();
       next.cells[idx] = { id: next.cells[idx].id, width, height };

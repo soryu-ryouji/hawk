@@ -94,8 +94,8 @@ async function enableTestWeb(base, adminToken) {
   return { url: 'http://127.0.0.1:' + settings.port + '/', accessKey: key.access_key, setLock };
 }
 
-export async function startTestWeb(images, folders = []) {
-  const command = resolveServer();
+export async function startTestWeb(images, folders = [], daemonEnv = {}) {
+  const command = daemonEnv.HAWK_DAEMON_EXE ?? resolveServer();
   const temp = path.join(root, '.tmp');
   fs.mkdirSync(temp, { recursive: true });
   const dir = fs.mkdtempSync(path.join(temp, 'web-test-'));
@@ -127,7 +127,7 @@ export async function startTestWeb(images, folders = []) {
       '--cache-parent',
       path.join(dir, 'cache'),
     ],
-    { env: { ...process.env, HAWK_ADMIN_TOKEN: token }, windowsHide: true, stdio: ['ignore', 'ignore', 'inherit'] },
+    { env: { ...process.env, ...daemonEnv, HAWK_ADMIN_TOKEN: token }, windowsHide: true, stdio: ['ignore', 'ignore', 'inherit'] },
   );
 
   const closed = once(server, 'close');

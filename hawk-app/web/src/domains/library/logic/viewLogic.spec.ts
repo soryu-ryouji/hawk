@@ -303,6 +303,19 @@ describe('mergeDetailOnUpdate', () => {
 });
 
 describe('patchSkeletonOnUpdate', () => {
+  it('时长就绪后同步不同位置，保留各自 MIME 和网格布局', () => {
+    const media = { status: 'pending' as const, duration_ms: 0, mime_type: 'video/mp4', video_codec: '', audio_codec: '', has_audio: false };
+    const source = item({ resource_kind: 'video', media, path: 'test.mp4' });
+    const copy = { ...source, path: 'test.mov', media: { ...media, mime_type: 'video/quicktime' } };
+    const snapshot = createSkeletonSnapshot([source, copy]);
+    const ready = item({ ...source, media: { ...media, status: 'ready', duration_ms: 12300, video_codec: 'h264' } });
+    const next = patchSkeletonOnUpdate(snapshot, [0, 1], ready);
+    expect(next.cells).toBe(snapshot.cells);
+    expect(next.rows[1].media).toMatchObject({ status: 'ready', duration_ms: 12300, mime_type: 'video/quicktime' });
+    expect(mergeDetailOnUpdate(copy, ready, false).media).toEqual(next.rows[1].media);
+    expect(patchSkeletonOnUpdate(next, [0, 1], ready)).toBe(next);
+  });
+
   it('按索引补丁 star/宽高，不动其他条目', () => {
     const skeleton = createSkeletonSnapshot([skel('x', 'a.png'), skel('x', 'b.png'), skel('y', 'c.png')]);
     const next = patchSkeletonOnUpdate(skeleton, [0, 1], item({ id: 'x', star: 3, width: 16, height: 16 }));

@@ -53,7 +53,7 @@ Windows 原生端以一次素材库连接为生命周期边界。主窗口持有
 
 [构建脚本](../../hawk-win/tools/build-assets.mjs) 复用 hawk-app 的前端依赖、QuickJS worker、Extensions、PluginHost、MCP 服务与视觉整理实现，不加载 Electron 壳或 AI 搜索服务。Web 与插件分别压缩并作为程序集资源嵌入，按摘要解压到本机数据目录。插件包包含 Node.js 和 sharp，插件启用或进入设置时才按需解压启动。[PluginService](../../hawk-win/Core/PluginService.cs) 经标准输入输出传递 JSON 消息，子进程与当前会话同生命周期。密钥不出现在命令行或用户脚本中，MCP 与视觉模型密钥用 DPAPI 保存。
 
-[更新](../../hawk-win/Core/Updates.cs) 读取 GitHub Releases，稳定版比较版本号，nightly 比较提交 SHA。安装只接受同类型 Windows 原生压缩包和对应的 SHA-256 边车文件。包根固定为客户端、daemon、ffmpeg、ffprobe 与 FFmpeg 许可证/来源说明；同卷暂存，PowerShell 等待关窗退出后原子替换已有文件并安装新增工具，失败恢复备份并清理新增文件，不替换用户的整个安装目录。
+[更新](../../hawk-win/Core/Updates.cs) 读取 GitHub Releases，稳定版比较版本号，nightly 比较提交 SHA。安装只接受同类型 Windows 原生压缩包和对应的 SHA-256 边车文件。包根只包含 `hawk.exe`、`hawk-daemon.exe` 和 `hawk-media.exe`。更新包暂存在安装目录所在卷，PowerShell 等待关窗退出后逐个替换或新增这三个程序。失败时恢复备份并清理本次新增的程序，保留用户的其他文件。
 
 ## 与 hawk-app 对齐
 
@@ -82,7 +82,7 @@ Windows 原生端以一次素材库连接为生命周期边界。主窗口持有
 
 图片和视频在整个窗口内居中显示。图片底部的浮动工具条提供翻页、复制、编辑和缩放复位。视频的翻页按钮与序号位于顶部，播放、进度、音量和全屏控件在底部排列成一行。播放时空闲 2.5 秒自动隐藏控件，移动指针、触摸画面、按键或暂停时恢复。悬停、拖动或用键盘操作控件时保持显示。滑杆获得焦点后，左右键调节进度或音量，其他时候左右键翻页。
 
-视频通过短期播放会话和 WPF MediaElement 播放。窗口失焦时暂停，切页和关闭时释放会话。视频卡片与详情复用 daemon 海报和时长。原文件导出由 HawkApi 流式复制到目标文件。
+视频通过短期播放会话和 WPF MediaElement 播放。窗口失焦时暂停，切页和关闭时释放会话。视频卡片与详情复用 daemon 提供的海报和时长。本地库通过 `hawk-media.exe` 调用 Windows Media Foundation 提取视频信息和画面，支持的格式取决于系统解码器。远程库由所在设备处理视频。原文件导出由 HawkApi 流式复制到目标文件。
 
 ## 设置与弹窗
 

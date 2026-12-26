@@ -22,7 +22,7 @@ defineProps<{ item: Item }>();
     <template v-if="item.resource_kind === 'video' && item.media">
       <dt>媒体状态</dt>
       <dd>{{ { pending: '分析中', ready: '就绪', failed: '分析失败' }[item.media.status] }}</dd>
-      <template v-if="item.media.duration_ms != null">
+      <template v-if="item.media.duration_ms > 0">
         <dt>时长</dt>
         <dd>{{ formatDuration(Number(item.media.duration_ms)) }}</dd>
       </template>
@@ -34,7 +34,7 @@ defineProps<{ item: Item }>();
         <dt>视频编码</dt>
         <dd>{{ item.media.video_codec }}</dd>
       </template>
-      <template v-if="item.media.has_audio != null">
+      <template v-if="item.media.status === 'ready'">
         <dt>音轨</dt>
         <dd>{{ item.media.has_audio ? item.media.audio_codec || '有' : '无' }}</dd>
       </template>

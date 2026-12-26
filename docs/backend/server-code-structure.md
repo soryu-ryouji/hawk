@@ -9,6 +9,7 @@
 ```text
 main.go（CLI / 启动 / 信号）
   └─ internal/library（领域核心：库、索引、扫描、监听、缩略图、注册表、锁）
+       └─ internal/media（视频工具定位、进程管理、抽帧）
   └─ internal/auth   （AccessKey、Web Session）
   └─ internal/api    （HTTP 路由、鉴权、SSE、局域网 supervisor/发现/配对）
 ```
@@ -40,6 +41,8 @@ main.go（CLI / 启动 / 信号）
 | `internal/library/import.go` | 图像格式识别、按流计算哈希、重名处理、排他创建与替换文件 |
 | `internal/library/upsert.go` | 单文件入库/移动/删除、元数据应用、回收站、索引体检 |
 | `internal/library/thumbnail.go` | WebP 512/1024 生成、缩略图 worker、调色板/宽高回写 |
+| `internal/library/video.go` | 视频任务队列、媒体信息回写、海报补图 |
+| `internal/media/discovery.go` / `runner.go` / `frame.go` | 定位并运行视频工具，校验和解码输出帧。Windows 默认调用 [hawk-media.exe](../../tools/media-windows.cpp) |
 | `internal/library/color.go` | CIELAB、ΔE、median-cut 调色板 |
 | `internal/library/taxonomy.go` / `taxonomy_ops.go` | 分类/标签注册表与级联迁移 |
 | `internal/library/views.go` | 视图排序偏好（`view.toml`） |

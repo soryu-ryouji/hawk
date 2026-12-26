@@ -4,9 +4,9 @@ Windows 原生桌面客户端，使用 C#、.NET 10 和 WPF。沿用 [hawk-app](
 
 ## 启动
 
-已有 Windows x64 压缩包时，解压到同一目录，保留 `hawk.exe`、`hawk-daemon.exe`、`ffmpeg.exe`、`ffprobe.exe`、`ffmpeg-LICENSE.txt` 和 `ffmpeg-SOURCE.txt`，运行 `hawk.exe`。默认包自带运行时。轻量包需要本机安装 [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0)，可用 `dotnet --list-runtimes` 检查是否已有 `Microsoft.WindowsDesktop.App 10.x`。
+将 Windows x64 压缩包中的 `hawk.exe`、`hawk-daemon.exe` 和 `hawk-media.exe` 解压到同一目录，运行 `hawk.exe`。默认包自带运行时。轻量包需要本机安装 [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0)，可用 `dotnet --list-runtimes` 检查是否已有 `Microsoft.WindowsDesktop.App 10.x`。
 
-从源码运行需要 Windows x64、.NET 10 SDK、Node.js 26（含 npm）和 [go.mod](../hawk-daemon/go.mod) 指定的 Go 工具链。首次构建会使用 `hawk-app` 的锁文件安装前端依赖。网站与插件运行时嵌入 Windows 客户端，发布包用户不必另装 Node.js。以下命令在仓库根目录执行。
+从源码运行需要 Windows x64、.NET 10 SDK、Node.js 26（含 npm）和 [go.mod](../hawk-daemon/go.mod) 指定的 Go 工具链。编译视频工具还需在 Visual Studio 或 Build Tools 中安装 MSVC x64 和 Windows 10 或 11 SDK。首次构建会使用 `hawk-app` 的锁文件安装前端依赖。网站与插件运行时嵌入 Windows 客户端，发布包用户不必另装 Node.js。以下命令在仓库根目录执行。
 
 ```powershell
 ./tools/install.ps1 --platform win
@@ -14,7 +14,7 @@ Windows 原生桌面客户端，使用 C#、.NET 10 和 WPF。沿用 [hawk-app](
 ./tools/install.ps1 --platform win --lite --path "D:\Tools\hawk"
 ```
 
-第一条命令安装到仓库的 `out/`，第二条指定安装目录，第三条在指定目录安装轻量版。安装时复制客户端、daemon、FFmpeg 及许可证文件，保留目录中的其他文件。省略 `--platform` 或指定 `--platform app` 会安装 Electron 版。两版主程序都叫 `hawk.exe`，要同时保留两版，请用 `--path` 指定不同目录，以免相互覆盖。也可以使用 `-Platform win -Path <目录>` 或 `--platform=win --path=<目录>`。
+第一条命令安装到仓库的 `out/`，第二条指定安装目录，第三条在指定目录安装轻量版。安装时只复制上述三个程序，保留目录中的其他文件。省略 `--platform` 或指定 `--platform app` 会安装 Electron 版。两版主程序都叫 `hawk.exe`，要同时保留两版，请用 `--path` 指定不同目录，以免相互覆盖。也可以使用 `-Platform win -Path <目录>` 或 `--platform=win --path=<目录>`。
 
 开发时可直接运行：
 
@@ -78,7 +78,7 @@ dotnet run --project hawk-win -- "D:\素材"
 - **网络**　直连、局域网网站、连接密钥、设备在线状态、配对二维码和端口设置。网站首次开启且没有密钥时自动生成一把。点击「查看 / 二维码」显示单把密钥，收起时清除。网站、直连端口立即生效，本地 API 端口重新打开库后生效，0 为自动。可扫描设备、申请配对、忘记设备或测试当前连接延时。开启直连后从设置申请配对会互相授权，请只对可信设备使用。
 - **插件**　浏览器收集、[外部脚本、AI 整理和 MCP](../docs/frontend/plugins.md)。安装 `.hawk.js` 后需显式启用。整库命令在设置执行，选区和整理命令在网格右键执行，搜索命令在搜索建议中执行。AI 整理使用包含 `/v1` 的服务地址、模型 ID 和可选密钥。运行时会向该服务发送缩略图，整理建议需逐项核对后应用。启用 MCP 后可显示客户端配置，勿分享 Bearer 密钥。插件不继承界面解锁票据。
 - **存储**　本地库可迁移缩略图缓存至空目录、重建索引、定期扫描、清理失效索引。扫描重复图片后按位置勾选移入回收站，每组至少保留一个位置。
-- **更新**　发布包支持稳定版、nightly 和关闭自动检查。检查开始后显示进度和结果，切换通道时清除上次结果。确认安装后下载相同类型的原生版，校验 SHA-256，重启时只替换两个 EXE，不会安装 Electron 版。
+- **更新**　发布包支持稳定版、nightly 和关闭自动检查。检查开始后显示进度和结果，切换通道时清除上次结果。确认安装后下载相同类型的原生版，校验 SHA-256，重启时更新客户端、daemon 和视频工具。
 - **关于**　查看客户端版本与快捷键。
 
 本机偏好自动写入 `%LOCALAPPDATA%\hawk-win\settings.json`。拖动滑杆或分隔条停止约 250 毫秒后保存，面板左下角显示写入状态。各库上次视图、侧栏分区和文件夹的折叠状态也会保留。文件夹、分类、标签可单独记住排序，子目录继承上级排序。库级设置由 daemon 保存，素材信息编辑仍需点击「保存」或按 Ctrl+S。
@@ -88,12 +88,11 @@ dotnet run --project hawk-win -- "D:\素材"
 ```powershell
 dotnet build hawk-win -c Release
 dotnet test hawk-win/tests -c Release
-./tools/fetch-ffmpeg.ps1
 ./hawk-win/publish.ps1
 ./hawk-win/publish.ps1 -Lite
 ```
 
-浏览器联调测试使用 Node.js 26 直接运行扩展的 TypeScript 接口，无需安装浏览器。MSBuild 自动构建 daemon，并将与 hawk-app 同源的多尺寸 [icon.ico](icon.ico) 嵌入 EXE。测试会创建临时素材库，其中 Peer 测试短暂开启真实直连监听器并通过环回地址访问。发布脚本面向 Windows x64，发布目录与同名压缩包包含客户端、daemon、FFmpeg 及许可证/来源说明，SkiaSharp 调试符号留在构建目录。Release 构建与 hawk-app 使用相同的 Go 符号精简参数。
+浏览器联调测试使用 Node.js 26 直接运行扩展的 TypeScript 接口，无需安装浏览器。MSBuild 自动构建 daemon 和 [视频工具](../tools/build-media.mjs)，并将与 hawk-app 同源的多尺寸 [icon.ico](icon.ico) 嵌入 EXE。测试会创建临时素材库，其中 Peer 测试短暂开启真实直连监听器并通过环回地址访问。发布脚本面向 Windows x64，SkiaSharp 调试符号留在构建目录。Release 构建与 hawk-app 使用相同的 Go 符号精简参数。
 
 | 发布方式 | 输出文件 | 适用场景 |
 | --- | --- | --- |

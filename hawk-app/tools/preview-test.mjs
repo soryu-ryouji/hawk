@@ -1,15 +1,13 @@
-// 运行 npm run build 和 npm run build:server 后执行 node tools/preview-test.mjs。
+// 先构建 Web 和 daemon，用 tools/fetch-ffmpeg.ps1 或 HAWK_MEDIA_TOOLS_DIR 准备测试视频生成工具。
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
+import { videoTestTools } from '../../tools/video-smoke.mjs';
 import { startTestWeb } from '../scripts/test-web-server.mjs';
 
-const bin = path.resolve(import.meta.dirname, '../resources/hawk-daemon');
-const exe = (name) => path.join(bin, name + (process.platform === 'win32' ? '.exe' : ''));
-process.env.HAWK_DAEMON_EXE = exe('hawk-daemon');
+const { daemonEnv, generate } = videoTestTools(path.resolve(import.meta.dirname, '../resources/hawk-daemon'));
 
-const server = await startTestWeb([]);
+const server = await startTestWeb([], [], daemonEnv);
 let browser;
 try {
   browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -20,17 +18,19 @@ try {
   await server.login(page);
   const files = ['320x180', '180x320'].map((size) => {
     const file = path.join(path.dirname(server.library), size + '.mp4');
-    execFileSync(
-      exe('ffmpeg'),
-      ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=' + size + ':rate=5', '-t', '30', '-c:v', 'libx264', '-preset', 'ultrafast', file],
-      { windowsHide: true },
-    );
+    generate('-f', 'lavfi', '-i', 'testsrc2=size=' + size + ':rate=5', '-t', '30', '-c:v', 'libx264', '-preset', 'ultrafast', file);
     return file;
   });
   const chooser = page.waitForEvent('filechooser');
   await page.locator('.titlebar [title="导入文件"]').tap();
   await (await chooser).setFiles(files);
   await page.locator('.card .play-badge').nth(1).waitFor();
+  await page
+    .locator('.card .duration-badge')
+    .filter({ hasText: /^0:30$/ })
+    .nth(1)
+    .waitFor();
+  await page.waitForFunction(() => [...document.querySelectorAll('.card .thumb img')].filter((img) => img.naturalWidth > 0).length === 2);
   await page.locator('.card').first().tap();
   const video = page.locator('video');
   const controls = page.locator('.video-controls');

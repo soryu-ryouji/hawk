@@ -13,6 +13,7 @@ internal record UpdateInfo(string Version, Uri Package, Uri Checksum);
 internal static class Updates
 {
     private const string Repo = "soryu-ryouji/hawk";
+    private static readonly string[] PackageFiles = ["hawk-daemon.exe", "hawk-media.exe", "hawk.exe"];
     private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromMinutes(5) };
     private static readonly Assembly Assembly = typeof(Updates).Assembly;
     private static readonly string Build = Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
@@ -56,10 +57,9 @@ internal static class Updates
             throw new InvalidDataException("更新包 SHA-256 校验失败。");
         zip.Position = 0;
         using var archive = new ZipArchive(zip, ZipArchiveMode.Read, true);
-        string[] files = ["hawk.exe", "hawk-daemon.exe", "ffmpeg.exe", "ffprobe.exe", "ffmpeg-LICENSE.txt", "ffmpeg-SOURCE.txt"];
-        if (archive.Entries.Count != files.Length || files.Any(f => archive.GetEntry(f) is not { Length: > 0 and < 536870912 }))
+        if (archive.Entries.Count != PackageFiles.Length || PackageFiles.Any(f => archive.GetEntry(f) is not { Length: > 0 and < 536870912 }))
             throw new InvalidDataException("不是有效的 Windows 原生版安装包。");
-        foreach (var name in files) archive.GetEntry(name)!.ExtractToFile(Path.Combine(directory, name));
+        foreach (var name in PackageFiles) archive.GetEntry(name)!.ExtractToFile(Path.Combine(directory, name));
     }
 
     public static async Task<string> Download(UpdateInfo update, IProgress<long> progress, CancellationToken token)
@@ -95,7 +95,7 @@ internal static class Updates
             ArgumentList = { "-NoProfile", "-NonInteractive", "-Command", """
                 $ErrorActionPreference='Stop'
                 $stage=$env:HAWK_UPDATE_STAGE
-                $files='hawk-daemon.exe','ffmpeg.exe','ffprobe.exe','ffmpeg-LICENSE.txt','ffmpeg-SOURCE.txt','hawk.exe'
+                $files=$env:HAWK_UPDATE_FILES -split ','
                 $app=Join-Path $PWD 'hawk.exe'
                 $old=Get-Process -Id $env:HAWK_UPDATE_PID -ErrorAction SilentlyContinue
                 if ($old -and !$old.WaitForExit(30000)) { exit 1 }
@@ -125,6 +125,7 @@ internal static class Updates
                 """ }
         };
         info.Environment["HAWK_UPDATE_STAGE"] = stage;
+        info.Environment["HAWK_UPDATE_FILES"] = string.Join(',', PackageFiles);
         info.Environment["HAWK_UPDATE_PID"] = Environment.ProcessId.ToString();
         Process.Start(info)?.Dispose();
     }

@@ -34,7 +34,7 @@ const item = computed<CardItem>(() => {
   const dot = base.lastIndexOf('.');
   return { ...props.item, name: dot > 0 ? base.slice(0, dot) : base, ext: dot > 0 ? base.slice(dot + 1).toLowerCase() : '' };
 });
-const canThumbnail = computed(() => props.item.resource_kind === 'image' || props.item.resource_kind === 'video');
+const canThumbnail = computed(() => props.item.resource_kind === 'image' || (props.item.resource_kind === 'video' && props.item.media?.status !== 'failed'));
 // 网格按卡片实际显示像素（CSS px × DPR）在 512/1024 两档间选择；其余类型没有缩略图，直接显示扩展名占位。
 const thumbUrl = computed(() => (canThumbnail.value ? api.thumbnailUrl(props.item.id, thumbnailSizeFor(props.width, props.height, props.pixelRatio)) : null));
 // 虚拟行比预热区宽。短距离回滚时保留已显示的同一张图，卡片卸载时由 useImageSource 释放。

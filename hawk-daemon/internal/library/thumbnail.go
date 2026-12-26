@@ -86,7 +86,7 @@ func (l *Library) enqueueDerive(hash string, force bool, priority derivePriority
 	blocked := !force && item.derivedFailed()
 	if ResourceKindForPath(loc.Path) == ResourceVideo {
 		queue = l.videoQueue
-		// 已经探测过的视频可以直接用 1024 档海报补小图，无需 FFmpeg。
+		// 已经探测过的视频可以直接用 1024 档海报补小图，无需启动解码器。
 		if !l.Media.Available() && (force || item.Media == nil || item.Media.Status != MediaReady || !regularFile(l.thumbnailPath(hash, previewSize))) {
 			blocked = true
 		}

@@ -6,29 +6,31 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"math"
 	"os/exec"
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/image/bmp"
 )
 
 var (
-	ErrToolUnavailable = errors.New("ffmpeg 或 ffprobe 不可用")
+	ErrToolUnavailable = errors.New("视频处理工具不可用")
 	ErrOutputLimit     = errors.New("媒体工具输出超过限制")
 )
 
 const (
 	defaultTimeout     = 45 * time.Second
-	defaultOutputLimit = 4 << 20
+	defaultOutputLimit = (4 << 20) + 4096 // 1024 × 1024 BGRA 和元数据
 	stderrLimit        = 64 << 10
 )
 
-// Processor 让派生队列可在测试中使用 fake，不改变生产子进程边界。
+// 一次提取元数据和封面。仅补图时，known 提供已保存的元数据。
 type Processor interface {
 	Available() bool
-	Probe(context.Context, string) (ProbeResult, error)
-	Poster(context.Context, string, string, time.Duration) error
+	Extract(ctx context.Context, input string, known *ProbeResult) (ProbeResult, image.Image, error)
 }
 
 // Runner 直接执行工具，不经过 shell。
@@ -40,7 +42,7 @@ type Runner struct {
 }
 
 func NewRunner(tools Tools) *Runner {
-	return &Runner{Tools: tools, Timeout: defaultTimeout, OutputLimit: defaultOutputLimit, command: exec.CommandContext}
+	return &Runner{Tools: tools, Timeout: defaultTimeout, OutputLimit: defaultOutputLimit, command: mediaCommand}
 }
 
 func (r *Runner) Available() bool { return r.Tools.Available() }
@@ -140,24 +142,39 @@ func normalizeRotation(rotation int) int {
 	return rotation
 }
 
-// Poster 抽取单帧 WebP。未传 -noautorotate，ffmpeg 默认按旋转元数据输出显示方向。
-func (r *Runner) Poster(ctx context.Context, input, output string, seek time.Duration) error {
-	if r.Tools.FFmpeg == "" {
-		return ErrToolUnavailable
+func (r *Runner) Extract(ctx context.Context, input string, known *ProbeResult) (ProbeResult, image.Image, error) {
+	if !r.Available() {
+		return ProbeResult{}, nil, ErrToolUnavailable
 	}
-	if seek < 0 {
-		seek = 0
+	if r.Tools.Native != "" {
+		stdout, stderr, err := r.run(ctx, r.Tools.Native, input)
+		if err != nil {
+			return ProbeResult{}, nil, fmt.Errorf("hawk-media: %w%s", err, formatStderr(stderr))
+		}
+		return decodeFrame(stdout)
 	}
-	_, stderr, err := r.run(ctx, r.Tools.FFmpeg,
-		"-nostdin", "-v", "error", "-ss", strconv.FormatFloat(seek.Seconds(), 'f', 3, 64),
+	if known == nil {
+		result, err := r.Probe(ctx, input)
+		if err != nil {
+			return ProbeResult{}, nil, err
+		}
+		known = &result
+	}
+	seek := "0"
+	if known.DurationMS > 1000 {
+		seek = "1"
+	}
+	// 用无损像素交给同一套 WebP 编码和缓存逻辑，避免二次有损编码。
+	stdout, stderr, err := r.run(ctx, r.Tools.FFmpeg,
+		"-nostdin", "-v", "error", "-ss", seek,
 		"-i", input, "-frames:v", "1", "-an",
 		"-vf", "scale=w='if(gt(iw,ih),min(iw,1024),-2)':h='if(gt(iw,ih),-2,min(ih,1024))'",
-		"-c:v", "libwebp", "-quality", "80",
-		"-update", "1", "-y", output)
+		"-pix_fmt", "bgr24", "-c:v", "bmp", "-f", "image2pipe", "pipe:1")
 	if err != nil {
-		return fmt.Errorf("ffmpeg: %w%s", err, formatStderr(stderr))
+		return *known, nil, fmt.Errorf("ffmpeg: %w%s", err, formatStderr(stderr))
 	}
-	return nil
+	img, err := bmp.Decode(bytes.NewReader(stdout))
+	return *known, img, err
 }
 
 func (r *Runner) run(ctx context.Context, tool string, args ...string) ([]byte, []byte, error) {

@@ -195,9 +195,10 @@ public partial class DaemonTests
     [Fact]
     public void NativeUpdateRejectsCorruptAndForeignPackages()
     {
+        string[] files = ["hawk.exe", "hawk-daemon.exe", "hawk-media.exe"];
         using var bytes = new MemoryStream();
         using (var archive = new ZipArchive(bytes, ZipArchiveMode.Create, true))
-            foreach (var name in new[] { "hawk.exe", "hawk-daemon.exe", "ffmpeg.exe", "ffprobe.exe", "ffmpeg-LICENSE.txt", "ffmpeg-SOURCE.txt" })
+            foreach (var name in files)
             {
                 using var stream = archive.CreateEntry(name).Open();
                 stream.WriteByte(1);
@@ -206,8 +207,12 @@ public partial class DaemonTests
         Assert.Throws<InvalidDataException>(() => Updates.Extract(bytes, "bad", temp.FullName));
         bytes.Position = 0;
         Updates.Extract(bytes, Convert.ToHexString(SHA256.HashData(bytes.ToArray())), temp.FullName);
-        Assert.Equal(6, temp.GetFiles().Length);
-        using (var archive = new ZipArchive(bytes, ZipArchiveMode.Update, true)) archive.CreateEntry("../escape");
+        Assert.Equal(files.Order(), temp.GetFiles().Select(file => file.Name).Order());
+        using (var archive = new ZipArchive(bytes, ZipArchiveMode.Update, true))
+        using (var stream = archive.CreateEntry("../escape").Open()) stream.WriteByte(1);
+        bytes.Position = 0;
+        Assert.Throws<InvalidDataException>(() => Updates.Extract(bytes, Convert.ToHexString(SHA256.HashData(bytes.ToArray())), temp.FullName));
+        using (var archive = new ZipArchive(bytes, ZipArchiveMode.Update, true)) archive.GetEntry("hawk-media.exe")!.Delete();
         bytes.Position = 0;
         Assert.Throws<InvalidDataException>(() => Updates.Extract(bytes, Convert.ToHexString(SHA256.HashData(bytes.ToArray())), temp.FullName));
     }

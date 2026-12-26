@@ -1,7 +1,7 @@
 import { ref, type Ref } from 'vue';
 import { api } from '@/shared/api/endpoints';
 import type { Item, SkeletonItem } from '@/shared/types';
-import { displayPath, itemKey, mergeDetailOnUpdate, splitKey, taxonomyChanged } from './logic/viewLogic';
+import { displayPath, itemKey, mergeDetailOnUpdate, splitKey, taxonomyChanged, updatedMedia } from './logic/viewLogic';
 import type { LibraryQuery } from './query';
 
 interface PendingDetail {
@@ -11,8 +11,12 @@ interface PendingDetail {
   updated?: Item;
 }
 
-function dimensionsChanged(before: Pick<SkeletonItem, 'width' | 'height'>, row: SkeletonItem) {
-  return row.width > 0 && row.height > 0 && (before.width !== row.width || before.height !== row.height);
+function stale(before: SkeletonItem, row: SkeletonItem) {
+  return (
+    before.star !== row.star ||
+    updatedMedia(before, row.media) !== before.media ||
+    (row.width > 0 && row.height > 0 && (before.width !== row.width || before.height !== row.height))
+  );
 }
 
 // 请求按内容 id 合并。文件名、时间和缓存键仍属于各自的位置。
@@ -41,7 +45,7 @@ export function createDetailCache(skeleton: Ref<SkeletonItem[]>, index: Ref<Map<
   function reconcile(keys: ReadonlyMap<string, SkeletonItem>) {
     for (const [key, cached] of details.value) {
       const row = keys.get(key);
-      if (!row || dimensionsChanged(cached, row) || cached.star !== row.star) details.value.delete(key);
+      if (!row || stale(cached, row)) details.value.delete(key);
     }
     // 刷新期间允许继续滚动。保留未变化的请求，位置增减时重新计算该 id 的返回条数。
     for (const [id, { rows }] of pending) {
@@ -49,7 +53,7 @@ export function createDetailCache(skeleton: Ref<SkeletonItem[]>, index: Ref<Map<
         rows.length !== index.value.get(id)?.length ||
         rows.some((old) => {
           const row = keys.get(itemKey(id, old.path));
-          return !row || dimensionsChanged(old, row) || old.star !== row.star;
+          return !row || stale(old, row);
         })
       )
         pending.delete(id);

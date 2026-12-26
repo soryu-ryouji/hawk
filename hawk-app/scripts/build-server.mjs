@@ -1,7 +1,7 @@
-// 发布当前平台的 hawk-daemon（Go）与 FFmpeg 到 resources/hawk-daemon/（electron-builder 的 extraResources 来源）。
+// 发布当前平台的 hawk-daemon（Go）与视频工具到 resources/hawk-daemon/（electron-builder 的 extraResources 来源）。
 // 用法：node scripts/build-server.mjs [RID]   例：node scripts/build-server.mjs osx-arm64
 // RID：win-x64 / osx-arm64 / osx-x64 / linux-x64；内部映射到 GOOS/GOARCH。
-import { spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,27 +36,23 @@ fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 const built = path.join(out, `hawk-daemon${ext}`);
 
-const result = spawnSync('go', ['build', '-trimpath', '-ldflags', '-s -w', '-o', built, '.'], {
+execFileSync('go', ['build', '-trimpath', '-ldflags', '-s -w', '-o', built, '.'], {
   cwd: daemonDir,
   stdio: 'inherit',
   env: { ...process.env, CGO_ENABLED: '0', GOOS: target.goos, GOARCH: target.goarch },
 });
-if (result.error || result.status !== 0) {
-  process.exit(result.status ?? 1);
-}
 
-// FFmpeg 与 daemon 同目录，daemon 启动时直接发现，无需额外环境变量。
-// Windows 默认使用 tools/fetch-ffmpeg.ps1 下载并校验的固定版本；其他平台由构建机显式提供。
-const windowsTools = path.join(root, '..', 'tools', '.tmp', 'ffmpeg-9.1', 'ffmpeg-9.1-essentials_build', 'bin');
-const toolsDir = process.env.HAWK_MEDIA_TOOLS_DIR ?? (target.goos === 'windows' ? windowsTools : '');
-for (const name of ['ffmpeg', 'ffprobe']) {
-  const source = path.join(toolsDir, `${name}${ext}`);
-  if (!fs.existsSync(source)) {
-    console.error(`缺少 ${source}。Windows 先运行 tools/fetch-ffmpeg.ps1，其他平台设置 HAWK_MEDIA_TOOLS_DIR。`);
-    process.exit(1);
+if (target.goos === 'windows') {
+  const script = path.join(root, '..', 'tools', 'build-media.mjs');
+  execFileSync(process.execPath, [script, path.join(out, 'hawk-media.exe')], { stdio: 'inherit' });
+} else {
+  const toolsDir = process.env.HAWK_MEDIA_TOOLS_DIR ?? '';
+  for (const name of ['ffmpeg', 'ffprobe']) {
+    const source = path.join(toolsDir, name);
+    if (!fs.existsSync(source)) throw new Error(`缺少 ${source}，请设置 HAWK_MEDIA_TOOLS_DIR`);
+    fs.copyFileSync(source, path.join(out, name));
   }
-  fs.copyFileSync(source, path.join(out, `${name}${ext}`));
+  fs.copyFileSync(path.join(toolsDir, '..', 'LICENSE'), path.join(out, 'ffmpeg-LICENSE.txt'));
+  fs.copyFileSync(path.join(root, '..', 'licenses', 'FFmpeg-SOURCE.txt'), path.join(out, 'ffmpeg-SOURCE.txt'));
 }
-fs.copyFileSync(path.join(toolsDir, '..', 'LICENSE'), path.join(out, 'ffmpeg-LICENSE.txt'));
-fs.copyFileSync(path.join(root, '..', 'licenses', 'FFmpeg-SOURCE.txt'), path.join(out, 'ffmpeg-SOURCE.txt'));
-console.log(`已发布 ${target.goos}/${target.goarch} 与 FFmpeg → resources/hawk-daemon`);
+console.log(`已发布 ${target.goos}/${target.goarch} 服务和视频工具 → resources/hawk-daemon`);

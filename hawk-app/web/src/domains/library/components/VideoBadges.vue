@@ -7,7 +7,7 @@ defineProps<{ duration?: number | null }>();
 
 <template>
   <span class="video-badge play-badge" aria-hidden="true"><Icon name="play" :size="13" /></span>
-  <span v-if="duration != null" class="video-badge duration-badge">{{ formatDuration(Number(duration)) }}</span>
+  <span v-if="duration && duration > 0" class="video-badge duration-badge">{{ formatDuration(duration) }}</span>
 </template>
 
 <style scoped>

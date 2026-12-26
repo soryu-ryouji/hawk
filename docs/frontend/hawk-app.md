@@ -114,6 +114,7 @@ web/src/
 - 调整布局、栏宽、窗口、缩略图大小或在前方插入新素材时，网格优先保留可见选中项的位置，其次保留首个可见行。再次点击当前文件夹保留选区和滚动位置。持续收到新增事件时，列表与侧栏计数每隔约一秒刷新一次，最后一批分别等待 200 ms 和 300 ms 合并。
 - [网格导航](../../hawk-app/web/src/domains/library/logic/useGridNav.ts)按视图和排序记住首个可见行的素材 ID、文件路径和行内偏移。后退、前进或重新点击目录时，首批详情直接加载原来的可见区域。原文件已移走时回到顶部。搜索和筛选不覆盖普通浏览位置，切库、重新上锁或关闭页面会清空记录。
 - 网格拿到列表骨架就能显示文件名、尺寸和评分，取图与详情请求并行。详情未到时也能选择、拖拽、预览和打开图片编辑器。详情只覆盖视口及上下各四行，按缺失的内容 ID 合并查询，重叠窗口与预览共用在途请求。详情返回后沿用原卡片和图片节点。
+- 视频分析失败时，网格停止请求海报，保留扩展名和播放图标。未读到有效时长时，卡片和检查器都隐藏时长。
 - 网格优先加载可见图片，并预热上下 200 px 的缩略图。预热中的图片滚入视口时直接调整优先级。全网格共用设备像素比，按实际显示尺寸选择 512 或 1024 档。[卡片](../../hawk-app/web/src/domains/library/components/ItemCard.vue)离开预热区时释放尚未显示的图片订阅，最后一个订阅者离开时取消请求。已经显示的缩略图保留到卡片卸载或图片地址改变，短距离回滚时直接复用。缩略图生成完成时可以提前结束 404 退避等待。
 - 连续到达的单条素材更新在 16 ms 内合并，最多每 1000 条交付一次。改评分时网格复用原布局和位置索引，多选检查器只统计选中的文件。尺寸变化时按批更新布局，涉及筛选结果或排序时仍向服务端重查。删除、移位失效等事件会先结清此前的更新，切库或切换解锁票据则丢弃旧连接积压的数据。
 - 在网格空白处拖动鼠标可框选，拖到上下边缘自动滚动。按住 Shift 追加，Ctrl 或 ⌘ 切换选中状态。松手提交，Esc 放弃框选。按 Shift 点击或配合方向键可以从固定起点扩展、收缩选区。
@@ -183,8 +184,9 @@ npm run build
 npm run pack            # 前端 + Go daemon + electron-builder
 ```
 
-Go 二进制由 `scripts/build-server.mjs` 按 RID 交叉编译到 `resources/hawk-daemon/`；`pack` 时经 electron-builder `extraResources` 进入安装包。
-Windows 先运行 `tools/fetch-ffmpeg.ps1`，其他平台通过 `HAWK_MEDIA_TOOLS_DIR` 提供 ffmpeg、ffprobe 和上游许可证。媒体工具与 daemon 同目录分发，视频播放本身不依赖 Electron 自定义协议或 IPC；只有远程另存为使用主进程流式下载。
+`scripts/build-server.mjs` 将 Go 服务和视频工具放在 `resources/hawk-daemon/`，打包时由 electron-builder 的 `extraResources` 收录。Windows 构建机需要 MSVC x64 和 Windows SDK，用于编译调用 Media Foundation 的 `hawk-media.exe`。Electron 自带的 `ffmpeg.dll` 保留。macOS 和 Linux 通过 `HAWK_MEDIA_TOOLS_DIR` 提供 FFmpeg 和 FFprobe。开发态使用的 daemon 和视频工具见[后端构建与运行](../backend/server-go.md#构建与运行)。
+
+视频播放由浏览器直接请求原文件，远程另存为使用主进程流式下载。
 
 ## 契约与测试
 
@@ -192,5 +194,5 @@ Windows 先运行 `tools/fetch-ffmpeg.ps1`，其他平台通过 `HAWK_MEDIA_TOOL
 - 单测：`npm run test:unit`（Vitest）。
 - 类型/构建：`npm run build`。
 - 端到端：`node tools/ui-check.mjs`（vite + electron + daemon + CDP）。
-- 视频预览回归在 `npm run build` 和 `npm run build:server` 后执行 `node tools/preview-test.mjs`。测试用随包 FFmpeg 生成横竖两段无声视频，验证触屏滑动、进度拖动、横竖屏布局与全屏翻页。
+- 按[视频测试说明](../backend/server-go.md#测试)准备样本生成工具。在 `hawk-app` 中运行 `npm run build`、`npm run build:server` 和 `node tools/preview-test.mjs`，验证横竖视频的海报、时长、触屏滑动、进度拖动和全屏翻页。此测试默认使用 `resources/hawk-daemon/` 下的服务程序，可通过 `HAWK_DAEMON_EXE` 指定。
 - 移动端 Web 冒烟使用 `npm run test:mobile`，网格交互使用 `node tools/grid-test.mjs`，快速访问、移动与锁定回归使用 `node tools/organize-test.mjs`，拖拽回归使用 `node tools/dnd-test.mjs`，缩略图进度使用 `node tools/thumbnail-progress-test.mjs`。它们复用 Playwright、系统 Chrome 和真实 daemon Web 登录流程。拖拽回归同时检查移入锁定文件夹后的磁盘位置与网格可见性。进度回归验证检查器能显示当前资源、扫描和缩略图任务能独立结束、断线重连后会清除过期提示。

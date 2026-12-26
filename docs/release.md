@@ -17,14 +17,14 @@
 
 每次运行构建并发布以下资产（发布时附各自的 `.sha256` 边车）：
 
-- `hawk-windows-x64.zip`：Electron 桌面端（`hawk-app`，内嵌 daemon 与 FFmpeg）
+- `hawk-windows-x64.zip` 包含 Electron 桌面端、`hawk-daemon.exe` 和 `hawk-media.exe`。
 - `hawk-extension-chrome.zip`：Chrome 插件（MV3）
 - `hawk-extension-firefox.zip`：Firefox 插件（MV2）
 
 令牌与缓存：
 
 - **GitHub 令牌**：在 Gitea 仓库 `Settings → Actions → Secrets` 添加 `GH_TOKEN`（fine-grained PAT 需 Contents 读写权限，经典 PAT / OAuth token 需 `repo` scope）；也可在 runner 宿主环境变量设置 `GH_TOKEN`。`publish=none` 不需要令牌。
-- **FFmpeg**：首次构建经 `tools/fetch-ffmpeg.ps1` 下载校验并缓存到宿主 `~/.gitea/workspace/ryouji/hawk/cache/ffmpeg-9.1`，后续复用；npm / electron / Go 依赖使用宿主机用户级缓存。
+- **Windows 构建机**需安装 MSVC x64 和 Windows SDK。[构建脚本](../tools/build-media.mjs)调用本机编译器生成 `hawk-media.exe`。npm、Electron 和 Go 依赖使用宿主机用户级缓存。
 - **并发**：runner 容量为 1，工作流用 `concurrency` 串行化构建与发布，避免资产冲突与 nightly 互相覆盖。
 - **限制**：当前只构建 Windows 桌面端与浏览器插件，不构建 Linux / macOS 与 `hawk-win` 原生包；对应平台仍可用下文的手动构建方式产出。
 
@@ -129,8 +129,9 @@ tag 本身不是空 Release：只有完整门禁与三平台构建全部成功�
 ## 发布后验证
 
 - 五个桌面产物与五个 sha256 边车齐全，缺少边车时存量客户端无法自动更新。
-- Windows zip 的 `resources/hawk-daemon/` 包含 daemon、ffmpeg、ffprobe 及 FFmpeg 许可证/来源说明，另含 `resources/update.ps1`；Linux 和 macOS 产物包含对应 daemon 与媒体工具。
-- Windows 原生 zip 包含 `hawk.exe`、`hawk-daemon.exe`、`ffmpeg.exe`、`ffprobe.exe`、`ffmpeg-LICENSE.txt` 和 `ffmpeg-SOURCE.txt`；更新器支持首次新增工具及失败回滚。
+- Windows Electron 包的 `resources/hawk-daemon/` 包含 `hawk-daemon.exe` 和 `hawk-media.exe`，更新脚本为 `resources/update.ps1`。CI 检查压缩包中两个程序齐全且没有 `ffmpeg.exe` 或 `ffprobe.exe`。Electron 自带的 `ffmpeg.dll` 保留。
+- Windows 原生包包含 `hawk.exe`、`hawk-daemon.exe` 和 `hawk-media.exe`。
+- Linux 和 macOS 包随 daemon 分发 `ffmpeg`、`ffprobe`、许可证和来源说明。
 - stable 客户端在「设置 → 更新」能发现并完成新版本安装。
 - nightly 客户端切到 stable 后，可按正式版 semver 获取更新。
 
