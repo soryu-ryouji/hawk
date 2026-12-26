@@ -235,10 +235,10 @@ onBeforeUnmount(() => {
   max-height: 240px;
   overflow-y: auto;
   padding: 4px;
-  border-radius: 6px;
-  background: var(--bg-3);
-  border: 1px solid var(--border);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  border-radius: 9px;
+  background: var(--bg-2);
+  border: 1px solid var(--popup-border);
+  box-shadow: var(--popup-shadow);
   display: flex;
   flex-direction: column;
 }

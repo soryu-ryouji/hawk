@@ -222,7 +222,10 @@ header strong {
 }
 header span,
 small {
-  color: var(--fg-2);
+  color: var(--fg-1);
+}
+.field-error {
+  color: var(--danger);
 }
 .fields {
   padding-top: 0;

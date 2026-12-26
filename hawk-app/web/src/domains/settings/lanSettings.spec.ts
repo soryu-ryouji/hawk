@@ -166,7 +166,10 @@ describe('连接密钥弹窗', () => {
     const pane = mount(SettingsLanKeys);
     try {
       await flushPromises();
-      await pane.get('.create-btn').trigger('click');
+      await pane
+        .findAll('button')
+        .find((button) => button.text() === '创建密钥')!
+        .trigger('click');
       const button = document.querySelector<HTMLButtonElement>('.key-actions .primary')!;
       const input = document.querySelector<HTMLInputElement>('#lan-key-secret')!;
       expect(document.querySelector('.key-error')).toBeNull();

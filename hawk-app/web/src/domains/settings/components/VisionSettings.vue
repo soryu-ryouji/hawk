@@ -104,11 +104,7 @@ input:not([type='checkbox']) {
 .picker button {
   margin-left: 6px;
 }
-.primary:not(:disabled) {
-  background: var(--accent);
-  color: white;
-  border-color: var(--accent);
-}
+
 .forget,
 .controls {
   display: flex;
@@ -119,8 +115,24 @@ input:not([type='checkbox']) {
   margin-left: 74px;
   min-width: 0;
 }
+.controls {
+  flex-wrap: wrap;
+}
 .controls span {
   flex: 1;
-  color: var(--fg-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--fg-1);
+}
+@media (max-width: 460px) {
+  .picker,
+  label {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .picker button,
+  .forget {
+    margin-left: 0;
+  }
 }
 </style>

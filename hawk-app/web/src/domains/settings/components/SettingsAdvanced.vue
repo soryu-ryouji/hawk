@@ -69,5 +69,3 @@ async function saveLan(field: 'port' | 'peer_port', port: number) {
     <p v-if="lan.peerError" class="settings-message error" role="alert">{{ lan.peerError }}</p>
   </div>
 </template>
-
-<style src="./settings-shared.css"></style>

@@ -59,18 +59,17 @@ function onSizeSelect(size: SizeFilter | undefined) {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-1);
+  padding: 0 15px 4px;
 }
 
 .chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 10px;
-  border-radius: 11px;
-  background: var(--bg-3);
+  padding: 0 10px;
+  height: 27px;
+  border-radius: 6px;
+  background: var(--bg-2);
   border: none;
   color: var(--fg-1);
   font-size: 12px;
@@ -84,6 +83,7 @@ function onSizeSelect(size: SizeFilter | undefined) {
 
 /* 条件激活的 chip 高亮（评分已定值/颜色筛选中） */
 .chip.active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
 }
 

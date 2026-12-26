@@ -23,9 +23,13 @@ const quick = useQuickAccessStore();
 const importer = useImporterStore();
 const menu = useContextMenu();
 
-/** 库名位置：macOS 壳层顶条左侧让给原生红绿灯，库名留在正文首行（触屏经 body.touch 上移，见样式）；
- *  其余平台（Windows/Linux/浏览器）顶条没有窗口控件，库名占住左上角空位，正文整体上移 */
-const libInHead = !hasShell || !isMac;
+const entries = [
+  { kind: 'all', label: '全部素材', icon: 'all', count: 'allCount' },
+  { kind: 'root', label: '根目录', icon: 'home', count: 'rootCount' },
+  { kind: 'uncategorized', label: '未分类', icon: 'inbox', count: 'uncategorizedCount' },
+  { kind: 'untagged', label: '无标签', icon: 'tagOff', count: 'untaggedCount' },
+  { kind: 'trash', label: '回收站', icon: 'trash', count: 'trashTotal' },
+] as const;
 
 // 分区折叠态（点分区标题收起/展开，v-show 保留树节点内部的展开/编辑状态）
 const collapsed = reactive({ quick: false, folder: false, category: false, tag: false, ...loadJSON(STORAGE_KEYS.sidebarCollapsed, {}) });
@@ -69,7 +73,7 @@ const filteredTags = computed(() => (navKeyword.value ? taxonomy.tagList.filter(
 const folderMatches = computed(() => taxonomy.flatFolders.filter((f) => f.path && f.label.toLowerCase().includes(navKeyword.value)).length);
 const noNavMatch = computed(() => !!navKeyword.value && !folderMatches.value && !filteredCategories.value.length && !filteredTags.value.length);
 
-/** 顶部拖拽条双击切换最大化（与 TitleBar 一致；条内无交互控件，无需排除判断） */
+/** 顶部拖拽条双击切换最大化，库选择与面板按钮各自阻止双击冒泡。 */
 function onHeadDblClick() {
   void shell.toggleMaximizeWindow();
 }
@@ -159,7 +163,7 @@ function onCategoryContextMenu(e: MouseEvent) {
   menu.open([{ label: '新建分类', action: () => (showCreateCategory.value = true) }], e);
 }
 
-// ---- 外部文件/文件夹拖入文件夹树：树空白处落库根（结构化导入，目录树重建）；
+// ---- 外部文件/文件夹拖入文件夹树：分区标题和树空白处落库根（结构化导入，目录树重建）；
 //  节点行上的 drop 由 FolderTreeNode 自行处理（导入到该节点）----
 function onFolderTreeDragOver(e: DragEvent) {
   if (!store.viewerMode) {
@@ -180,54 +184,25 @@ function onFolderTreeDrop(e: DragEvent) {
 </script>
 
 <template>
-  <aside class="sidebar" :class="{ 'lib-in-head': libInHead }">
-    <!-- 顶部拖拽条：侧栏色块通高到窗口上沿；macOS 原生红绿灯压在本条左侧；右端为侧栏开关 -->
-    <div class="sidebar-head" @dblclick="onHeadDblClick">
-      <!-- 库名：macOS 顶条左侧被红绿灯占用（name 留正文首行），其余平台与触屏上移到本条左上角 -->
-      <LibraryDropdown v-if="hasShell" class="in-head" />
-      <div v-else class="library-name in-head static">
-        <Icon name="library" />
-        <span class="lib-text">{{ store.library?.name ?? 'hawk' }}</span>
-      </div>
-      <button class="panel-toggle" title="侧栏与检查器" @click="store.toggleSidebar()" @dblclick.stop>
-        <Icon name="panelLeft" :size="16" />
+  <aside class="sidebar" aria-label="素材库导航">
+    <div class="sidebar-head" :class="{ mac: hasShell && isMac }" @dblclick="onHeadDblClick">
+      <LibraryDropdown />
+      <button class="panel-toggle" title="侧栏与检查器" aria-label="收起侧栏与检查器" @click="store.toggleSidebar()" @dblclick.stop>
+        <Icon name="panelLeft" :size="17" />
       </button>
     </div>
     <div class="sidebar-body">
-      <LibraryDropdown v-if="hasShell" class="in-body" />
-      <div v-else class="library-name in-body static">
-        <Icon name="library" />
-        <span class="lib-text">{{ store.library?.name ?? 'hawk' }}</span>
-      </div>
-
-      <button class="entry" :class="{ active: store.view.kind === 'all' }" @click="store.setView({ kind: 'all' })">
-        <Icon name="all" />
-        <span class="label">全部素材</span>
-        <span class="count">{{ taxonomy.allCount }}</span>
-      </button>
-
-      <button class="entry" :class="{ active: store.view.kind === 'root' }" @click="store.setView({ kind: 'root' })">
-        <Icon name="home" />
-        <span class="label">根目录素材</span>
-        <span class="count">{{ taxonomy.rootCount }}</span>
-      </button>
-
-      <button class="entry" :class="{ active: store.view.kind === 'uncategorized' }" @click="store.setView({ kind: 'uncategorized' })">
-        <Icon name="inbox" />
-        <span class="label">未分类素材</span>
-        <span class="count">{{ taxonomy.uncategorizedCount }}</span>
-      </button>
-
-      <button class="entry" :class="{ active: store.view.kind === 'untagged' }" @click="store.setView({ kind: 'untagged' })">
-        <Icon name="tagOff" />
-        <span class="label">未标签素材</span>
-        <span class="count">{{ taxonomy.untaggedCount }}</span>
-      </button>
-
-      <button class="entry" :class="{ active: store.view.kind === 'trash' }" @click="store.setView({ kind: 'trash' })">
-        <Icon name="trash" />
-        <span class="label">回收站</span>
-        <span class="count">{{ taxonomy.trashTotal }}</span>
+      <button
+        v-for="entry in entries"
+        :key="entry.kind"
+        class="entry nav-row"
+        :class="{ active: store.view.kind === entry.kind }"
+        :aria-current="store.view.kind === entry.kind ? 'page' : undefined"
+        @click="store.setView({ kind: entry.kind })"
+      >
+        <Icon :name="entry.icon" :size="16" class="nav-icon" />
+        <span class="label">{{ entry.label }}</span>
+        <span class="count">{{ taxonomy[entry.count] || '' }}</span>
       </button>
 
       <template v-if="!navKeyword && shortcuts.length">
@@ -251,13 +226,20 @@ function onFolderTreeDrop(e: DragEvent) {
         </div>
       </template>
 
-      <div v-show="!navKeyword || folderMatches" class="section" @click="!navKeyword && (collapsed.folder = !collapsed.folder)">
-        <button class="section-title" :aria-expanded="!!navKeyword || !collapsed.folder">
+      <div
+        v-show="!navKeyword || folderMatches"
+        class="section"
+        @click="!navKeyword && (collapsed.folder = !collapsed.folder)"
+        @contextmenu.prevent="onTreeContextMenu"
+        @dragover="onFolderTreeDragOver"
+        @drop="onFolderTreeDrop"
+      >
+        <button class="section-title" :disabled="!!navKeyword" :aria-expanded="!!navKeyword || !collapsed.folder">
           <Icon v-if="!navKeyword" name="chevronRight" :size="12" class="chev" :class="{ open: !collapsed.folder }" />
           文件夹
           <span v-if="navKeyword" class="count">{{ folderMatches }}</span>
         </button>
-        <button v-if="!store.viewerMode" class="add" title="新建文件夹" @click.stop="showCreateFolder = true"><Icon name="plus" :size="14" /></button>
+        <button v-if="!store.viewerMode" class="add" title="新建文件夹" @click.stop="showCreateFolder = true"><Icon name="plus" :size="15" /></button>
       </div>
       <div
         v-show="navKeyword ? !!folderMatches : !collapsed.folder"
@@ -269,13 +251,18 @@ function onFolderTreeDrop(e: DragEvent) {
         <FolderTreeNode v-for="node in taxonomy.folders?.children ?? []" :key="node.path" :node="node" :depth="0" :filter="navKeyword" />
       </div>
 
-      <div v-show="!navKeyword || filteredCategories.length" class="section" @click="!navKeyword && (collapsed.category = !collapsed.category)">
-        <button class="section-title" :aria-expanded="!!navKeyword || !collapsed.category">
+      <div
+        v-show="!navKeyword || filteredCategories.length"
+        class="section"
+        @click="!navKeyword && (collapsed.category = !collapsed.category)"
+        @contextmenu.prevent="onCategoryContextMenu"
+      >
+        <button class="section-title" :disabled="!!navKeyword" :aria-expanded="!!navKeyword || !collapsed.category">
           <Icon v-if="!navKeyword" name="chevronRight" :size="12" class="chev" :class="{ open: !collapsed.category }" />
           分类
           <span v-if="navKeyword" class="count">{{ filteredCategories.length }}</span>
         </button>
-        <button v-if="!store.editLocked" class="add" title="新建分类" @click.stop="showCreateCategory = true"><Icon name="plus" :size="14" /></button>
+        <button v-if="!store.editLocked" class="add" title="新建分类" @click.stop="showCreateCategory = true"><Icon name="plus" :size="15" /></button>
       </div>
       <div v-show="navKeyword ? !!filteredCategories.length : !collapsed.category" class="tree" @contextmenu.prevent="onCategoryContextMenu">
         <TaxonomyRow
@@ -289,12 +276,12 @@ function onFolderTreeDrop(e: DragEvent) {
       </div>
 
       <div v-show="!navKeyword || filteredTags.length" class="section" @click="!navKeyword && (collapsed.tag = !collapsed.tag)">
-        <button class="section-title" :aria-expanded="!!navKeyword || !collapsed.tag">
+        <button class="section-title" :disabled="!!navKeyword" :aria-expanded="!!navKeyword || !collapsed.tag">
           <Icon v-if="!navKeyword" name="chevronRight" :size="12" class="chev" :class="{ open: !collapsed.tag }" />
           标签
           <span v-if="navKeyword" class="count">{{ filteredTags.length }}</span>
         </button>
-        <button v-if="!store.editLocked" class="add" title="新建标签" @click.stop="showCreateTag = true"><Icon name="plus" :size="14" /></button>
+        <button v-if="!store.editLocked" class="add" title="新建标签" @click.stop="showCreateTag = true"><Icon name="plus" :size="15" /></button>
       </div>
       <div v-show="navKeyword ? !!filteredTags.length : !collapsed.tag" class="tags">
         <TaxonomyRow v-for="tag in filteredTags" :key="tag.name" kind="tag" :name="tag.name" :count="tag.count" @rename="startRenameTag" />
@@ -304,10 +291,10 @@ function onFolderTreeDrop(e: DragEvent) {
     </div>
 
     <!-- 底栏筛选框：固定在侧栏底部，不随分区列表滚动；清空沿用 type=search 的原生 ×（与顶栏搜索框一致） -->
-    <div class="nav-filter">
-      <Icon name="filter" :size="12" />
-      <input v-model="navFilter" type="search" placeholder="筛选文件夹、分类、标签" aria-label="筛选侧栏" @keydown.esc.prevent="navFilter = ''" />
-    </div>
+    <label class="nav-filter">
+      <Icon name="filter" :size="15" />
+      <input v-model="navFilter" type="search" placeholder="筛选" aria-label="筛选侧栏" @keydown.esc.prevent="navFilter = ''" />
+    </label>
   </aside>
 
   <PromptDialog v-if="showCreateFolder" title="新建文件夹" placeholder="文件夹名称" @confirm="createRootFolder" @cancel="showCreateFolder = false" />
@@ -332,8 +319,10 @@ function onFolderTreeDrop(e: DragEvent) {
 
 <style scoped>
 .sidebar {
+  --row-height: 28px;
   display: flex;
   flex-direction: column;
+  min-width: 0;
   background: var(--bg-1);
   border-right: 1px solid var(--border);
   overflow: hidden;
@@ -341,33 +330,46 @@ function onFolderTreeDrop(e: DragEvent) {
 
 .sidebar-head {
   flex: none;
-  height: 40px;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  padding: 0 8px;
+  justify-content: space-between;
+  gap: 4px;
+  height: var(--chrome-height);
+  padding: 0 10px 0 12px;
   -webkit-app-region: drag;
 }
 
-/* 侧栏开关：可见时在本条右端（激活态）；条在拖拽区内，按钮须退出拖拽 */
-.panel-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--accent);
-  -webkit-app-region: no-drag;
+/* macOS 的第一行左侧留给原生窗口控件，库名独占第二行。 */
+.sidebar-head.mac {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: var(--chrome-height) 34px;
+  justify-items: start;
+  gap: 0;
+  height: auto;
 }
 
-@media (hover: hover) {
-  .panel-toggle:hover {
-    background: var(--bg-3);
-  }
+.mac .panel-toggle {
+  grid-row: 1;
+  justify-self: end;
+}
+
+.panel-toggle,
+.add {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--fg-1);
+}
+
+.panel-toggle {
+  width: 30px;
+  height: 30px;
+  color: var(--fg-0);
+  -webkit-app-region: no-drag;
 }
 
 .sidebar-body {
@@ -375,116 +377,113 @@ function onFolderTreeDrop(e: DragEvent) {
   display: flex;
   flex-direction: column;
   overflow-y: auto;
-  /* 恒定预留滚动条槽位：展开长列表时滚动条出现/消失不再挤压内容宽度（否则整栏跳变 8px） */
+  overflow-x: hidden;
   scrollbar-gutter: stable;
-  padding: 6px 0 8px;
+  padding: 4px 3px 10px 12px;
 }
 
-/* 滚动容器的子项不参与压缩：.folder-tree 的 min-height 会覆盖 flex 项的自动最小尺寸，
-   窗口高度不足时树被压扁、行内容溢出压到下面的「分类/标签」分区上（应改为整体滚动） */
 .sidebar-body > * {
   flex: none;
 }
 
-.library-name {
+/* 导航、快速访问、目录树与标签沿用同一行高、选中态与计数列。 */
+.sidebar-body :deep(.nav-row) {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin: 0 8px 8px;
-  padding: 5px 6px;
-  font-weight: 600;
+  gap: 7px;
+  min-height: var(--row-height);
+  padding: 0 8px;
+  padding-left: var(--row-indent, 8px);
+  margin-bottom: 1px;
+  overflow: hidden;
   border: none;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
+  color: var(--fg-0);
   text-align: left;
-  /* 顶条内实例（触屏）须退出拖拽区 */
-  -webkit-app-region: no-drag;
+  line-height: 1.4;
+  cursor: pointer;
 }
 
-/* 正文实例收缩到内容宽度，避免整行空白也触发素材库按钮；长名称受最大宽度约束并省略 */
-.library-name.in-body {
-  align-self: flex-start;
-  max-width: calc(100% - 16px);
+.sidebar-body :deep(.nav-icon) {
+  color: color-mix(in srgb, var(--fg-0) 65%, var(--fg-1));
 }
 
-/* 顶条内实例默认隐藏（macOS 红绿灯占位）；非 macOS 平台与触屏显示并与开关同排。
-   按钮仅覆盖实际内容，剩余空白留给窗口拖拽；margin-right:auto 将侧栏开关推到右端 */
-.library-name.in-head {
-  display: none;
-}
-
-/* Windows/Linux：6px 顶条内边距 + 6px 按钮内边距，与正文入口的 12px 左缘对齐；
-   macOS 保留正文布局，不走这条规则 */
-.lib-in-head .sidebar-head {
-  padding-left: 6px;
-}
-
-.lib-in-head .library-name.in-head,
-body.touch .library-name.in-head {
-  display: flex;
-  flex: 0 1 auto;
+.sidebar-body :deep(.label) {
+  flex: 1;
   min-width: 0;
-  margin: 0 auto 0 0;
-  padding: 4px 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
-.lib-in-head .library-name.in-body,
-body.touch .library-name.in-body {
-  display: none;
+.sidebar-body :deep(.count) {
+  flex: none;
+  color: var(--fg-1);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
 }
 
 @media (hover: hover) {
-  .library-name:hover {
-    background: var(--bg-2);
+  .panel-toggle:hover,
+  .add:hover,
+  .sidebar-body :deep(.nav-row:hover) {
+    background: var(--hover);
+    color: #fff;
   }
 }
 
-.library-name.static {
-  cursor: default;
+.sidebar-body :deep(.nav-row.active) {
+  background: var(--selected);
+  color: #fff;
 }
 
-.lib-text {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.sidebar-body :deep(.nav-row.active .nav-icon),
+.sidebar-body :deep(.nav-row.active .count) {
+  color: var(--fg-0);
+}
+
+.sidebar-body :deep(.nav-row.drop-target) {
+  background: color-mix(in srgb, var(--accent) 19%, transparent);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .section {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 8px 12px 4px;
   color: var(--fg-1);
   font-size: 12px;
-  cursor: pointer;
+}
+
+.tree:not(:empty) {
+  margin-bottom: 10px;
+}
+
+.entry + .section {
+  margin-top: 14px;
 }
 
 .section-title {
-  flex: 1;
-  padding: 4px 0;
-  background: transparent;
-  border: none;
-  font-weight: 600;
   display: flex;
   align-items: center;
-  gap: 5px;
-}
-.section-title:hover {
-  color: var(--fg-0);
+  gap: 4px;
+  flex: 1;
+  min-height: var(--row-height);
+  padding: 0 8px;
+  border: none;
   background: transparent;
-}
-.nav-filter input[type='search'] {
-  color-scheme: dark;
+  font-weight: 600;
 }
 
-/* 文件夹树空态仍有可拖入高度（外部文件夹拖入 → 结构化导入到库根） */
-.folder-tree {
-  min-height: 12px;
+.section-title:enabled:hover {
+  color: var(--fg-0);
 }
 
 .chev {
-  transition: transform 0.1s;
+  order: 1;
+  transition: transform 100ms ease;
 }
 
 .chev.open {
@@ -492,82 +491,40 @@ body.touch .library-name.in-body {
 }
 
 .add {
-  padding: 0 6px;
-  border: none;
-  background: transparent;
-  color: var(--fg-1);
-  line-height: 1.2;
+  width: 26px;
+  height: 24px;
+  margin-right: 1px;
 }
 
-@media (hover: hover) {
-  .add:hover {
-    color: var(--accent);
-    background: transparent;
-  }
+.tags,
+.tree:not(.quick-access) {
+  --row-indent: 16px;
 }
 
-.entry {
-  border: none;
-  background: transparent;
-  text-align: left;
-  min-height: 30px;
-  margin-left: 6px;
-  border-radius: 5px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 8px;
-  cursor: pointer;
-}
-
-@media (hover: hover) {
-  .entry:hover {
-    background: var(--bg-2);
-  }
-}
-
-.entry.active {
-  /* Eagle 式选中高亮:暗灰微亮(--bg-3),不用亮色 accent */
-  background: var(--bg-3);
-  color: #fff;
-}
-
-.entry.active .count {
-  color: #fff;
-  font-weight: 600;
-}
-
-.label {
-  flex: 1;
-}
-
-.count {
-  font-size: 11px;
-  color: var(--fg-1);
-}
-
-/* ---- 底栏筛选框：Eagle 式，固定在侧栏底部 ---- */
 .nav-filter {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin: 4px 8px 8px;
-  padding: 0 8px;
-  height: 28px;
+  gap: 7px;
+  height: 30px;
+  padding: 0 9px;
+  margin: 6px 10px 10px;
   border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--bg-2);
+  border-radius: 7px;
+  background: var(--bg-0);
   color: var(--fg-1);
+  cursor: text;
 }
 
 .nav-filter:focus-within {
   border-color: var(--accent);
+  color: var(--fg-0);
 }
 
 .nav-filter input {
   flex: 1;
   min-width: 0;
+  height: 100%;
   padding: 0;
   border: none;
   background: transparent;
@@ -575,15 +532,33 @@ body.touch .library-name.in-body {
   font-size: 12px;
 }
 
-/* 保持输入框在聚焦时不重复 accent 边框（全局 input:focus 规则） */
-.nav-filter input:focus {
-  border-color: transparent;
-}
-
 .nav-filter-empty {
-  padding: 12px;
+  padding: 14px 8px;
   font-size: 12px;
   color: var(--fg-1);
   text-align: center;
+}
+
+body.touch .sidebar {
+  --row-height: 40px;
+}
+
+body.touch .sidebar-body {
+  padding-right: 12px;
+  scrollbar-gutter: auto;
+}
+
+body.touch :is(.panel-toggle, .add) {
+  width: 40px;
+  height: 40px;
+}
+
+body.touch .nav-filter {
+  height: 40px;
+  margin-bottom: max(10px, env(safe-area-inset-bottom));
+}
+
+body.touch .nav-filter input {
+  font-size: 16px;
 }
 </style>

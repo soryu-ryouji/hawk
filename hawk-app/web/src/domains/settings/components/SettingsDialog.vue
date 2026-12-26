@@ -31,29 +31,30 @@ import SettingsConnection from './SettingsConnection.vue';
 const emit = defineEmits<{ close: [] }>();
 
 const sections = [
-  { id: 'appearance', label: '外观', icon: 'all', terms: '缩略图 尺寸 关闭 预览 托盘' },
+  { id: 'appearance', label: '外观', icon: 'settings', terms: '缩略图 尺寸 布局 自适应 等大 网格 检查器 关闭 预览 托盘' },
   { id: 'hiding', label: '隐藏项', icon: 'eyeOff', terms: '全局 文件夹 分类 标签' },
   { id: 'network', label: '网络', icon: 'globe', terms: '局域网 端口 高级 配对 网站 访问 密钥 设备 API', desktop: true },
   {
     id: 'plugins',
     label: '插件',
-    icon: 'inbox',
+    icon: 'puzzle',
     terms: '浏览器 扩展 图片收集 Chrome Firefox Safari AI MCP 语义 以图搜图 远程 安装 导入 本地 命令',
     desktop: true,
   },
-  { id: 'storage', label: '存储', icon: 'folder', terms: '重复 缓存 扫描 清理 文件', desktop: true },
+  { id: 'storage', label: '存储', icon: 'hardDrive', terms: '重复 缓存 扫描 清理 文件', desktop: true },
   { id: 'update', label: '更新', icon: 'refresh', terms: '版本 下载 通道', desktop: true },
   { id: 'connection', label: '连接', icon: 'globe', terms: '退出 登录 设备', desktop: false },
 ] as const;
 type Section = (typeof sections)[number]['id'];
 const section = ref<Section>('appearance');
+const sectionTitle = computed(() => sections.find((s) => s.id === section.value)?.label);
 const visited = ref(new Set<Section>(['appearance']));
 const filter = ref('');
 const matches = computed(() =>
   sections.filter((s) => (!('desktop' in s) || s.desktop === hasShell) && (s.label + ' ' + s.terms).toLowerCase().includes(filter.value.trim().toLowerCase())),
 );
 function goTo(id: Section) {
-  if (id === 'network' && /端口|高级|api/i.test(filter.value)) networkTab.value = 'advanced';
+  if (id === 'network' && filter.value.trim()) networkTab.value = /端口|高级|api/i.test(filter.value) ? 'advanced' : 'lan-access';
   section.value = id;
   filter.value = '';
 }
@@ -125,20 +126,10 @@ useEventListener(
   <Teleport to="body">
     <div class="mask" @pointerdown="onMaskDown" @pointerup="onMaskUp">
       <div class="dialog settings-dialog" role="dialog" aria-modal="true" aria-label="设置">
-        <header class="dialog-head">
-          <button v-if="isMac" class="icon-btn dialog-close" title="关闭 (Esc)" @click="emit('close')">
-            <Icon name="close" :size="14" />
-          </button>
-          <span v-else class="dialog-head-spacer" />
-          <span class="dialog-title">设置</span>
-          <button v-if="!isMac" class="icon-btn dialog-close" title="关闭 (Esc)" @click="emit('close')">
-            <Icon name="close" :size="14" />
-          </button>
-          <span v-else class="dialog-head-spacer" />
-        </header>
-
-        <div class="dialog-main">
-          <nav class="nav" aria-label="设置分区">
+        <nav class="nav" aria-label="设置分区">
+          <h2 class="dialog-title">设置</h2>
+          <label class="nav-search">
+            <Icon name="search" :size="15" />
             <input
               ref="searchField"
               v-model="filter"
@@ -147,18 +138,29 @@ useEventListener(
               aria-label="搜索设置"
               @keydown.enter="!$event.isComposing && matches[0] && goTo(matches[0].id)"
             />
+          </label>
+          <div class="nav-list">
             <button
               v-for="s in matches"
               :key="s.id"
               class="nav-item"
-              :class="{ active: section === s.id }"
+              :class="{ active: section === s.id, boundary: !filter && (s.id === 'network' || s.id === 'connection' || s.id === 'update') }"
               :aria-current="section === s.id ? 'page' : undefined"
               @click="goTo(s.id)"
             >
-              <Icon :name="s.icon" :size="15" />{{ s.label }}
+              <Icon :name="s.icon" :size="16" />{{ s.label }}
             </button>
             <span v-if="!matches.length" class="hint">未找到设置</span>
-          </nav>
+          </div>
+        </nav>
+
+        <section class="dialog-main" :aria-label="sectionTitle">
+          <header class="dialog-head">
+            <h2 class="dialog-title">{{ sectionTitle }}</h2>
+            <button class="icon-btn" :class="{ 'close-left': isMac }" aria-label="关闭设置" title="关闭 (Esc)" @click="emit('close')">
+              <Icon name="close" :size="16" />
+            </button>
+          </header>
 
           <!-- 首次访问才挂载，切换分区后保留编辑和下载状态。 -->
           <SettingsAppearance v-show="section === 'appearance'" />
@@ -195,7 +197,7 @@ useEventListener(
           <SettingsStorage v-if="hasShell && visited.has('storage')" v-show="section === 'storage'" />
           <SettingsUpdate v-if="hasShell && visited.has('update')" v-show="section === 'update'" />
           <SettingsConnection v-if="!hasShell && visited.has('connection')" v-show="section === 'connection'" />
-        </div>
+        </section>
       </div>
     </div>
   </Teleport>
@@ -208,146 +210,166 @@ useEventListener(
   position: fixed;
   inset: 0;
   z-index: 170;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.5);
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 46%);
 }
 
-/* 标题栏常驻，只有内容区滚动。
-   高度固定（钳制视口）：分区切换/开关展开细节/错误条出现只改变内容区滚动，
-   面板尺寸不变，避免界面跳跃 */
 .dialog {
-  width: min(720px, calc(100vw - 32px));
-  height: min(570px, 86vh);
+  --heading-height: 48px;
+  width: min(904px, 100vw - 32px);
+  height: min(652px, 100dvh - 40px);
+  display: grid;
+  grid-template-columns: clamp(164px, 25%, 224px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  padding: 7px 7px 7px 0;
+  background: var(--bg-1);
+  border: 1px solid var(--settings-line);
+  border-radius: 11px;
+  box-shadow: 0 16px 46px rgb(0 0 0 / 36%);
+  overflow: hidden;
+}
+
+.nav,
+.dialog-main {
   display: flex;
   flex-direction: column;
-  border-radius: 10px;
-  background: var(--bg-1);
+  min-width: 0;
+  min-height: 0;
+}
+
+.nav {
+  padding: 0 12px;
+}
+
+.dialog-main {
+  background: var(--bg-2);
   border: 1px solid var(--border);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
+  border-radius: 8px;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 16%);
   overflow: hidden;
 }
 
 .dialog-head {
-  display: grid;
-  grid-template-columns: 28px 1fr 28px;
+  display: flex;
   align-items: center;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
+  gap: 8px;
+  flex: none;
+  padding: 0 10px 0 16px;
 }
 
 .dialog-title {
-  text-align: center;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-height: var(--heading-height);
+  font-size: 14px;
   font-weight: 600;
 }
 
-.dialog-close {
-  justify-self: center;
-}
-
-.dialog-head-spacer {
-  width: 28px;
-  height: 28px;
-}
-
-/* ---- 左导航 + 右内容；窄屏折叠为顶部横向页签 ---- */
-.dialog-main {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-}
-
-.nav {
+.nav > .dialog-title {
   flex: none;
-  width: 158px;
+}
+
+.close-left {
+  order: -1;
+  margin-left: -6px;
+}
+
+.nav-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  flex: none;
+  padding: 0 9px;
   background: var(--bg-0);
-  overflow-y: auto;
-  padding: 14px 10px;
-  border-right: 1px solid var(--border);
+  border: 1px solid var(--settings-line);
+  border-radius: 6px;
+  color: var(--fg-1);
+}
+
+.nav-search:focus-within {
+  color: var(--fg-0);
+  border-color: var(--accent);
+}
+
+.nav-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  background: none;
+  color: var(--fg-0);
+  padding: 0;
+  outline: none;
+  color-scheme: dark;
+}
+
+.nav-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  padding: 8px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
-.nav input {
-  min-width: 0;
-  padding: 6px 8px;
-  margin: 0 0 10px;
-  font-size: 12px;
-}
 .nav-item {
+  flex: none;
+  position: relative;
   display: flex;
-  gap: 10px;
   align-items: center;
-  min-height: 34px;
+  gap: 8px;
   text-align: left;
-  border: none;
+  min-height: 33px;
+  padding: 6px 9px;
   border-radius: 6px;
-  background: transparent;
-  color: var(--fg-1);
-  padding: 6px 10px;
+  border: none;
+  background: none;
+}
+
+.nav-item.boundary {
+  margin-top: 10px;
+}
+
+.nav-item.boundary::before {
+  content: '';
+  position: absolute;
+  inset: -6px 0 auto;
+  height: 1px;
+  background: var(--border);
 }
 
 @media (hover: hover) {
-  .nav-item:hover {
-    background: var(--bg-3);
+  .nav-item:hover,
+  .subnav-item:hover {
     color: var(--fg-0);
+    background: var(--hover);
   }
 }
 
-.nav-item.active {
-  background: color-mix(in srgb, var(--accent) 18%, var(--bg-1));
+.nav-item.active,
+.subnav-item.active {
+  background: var(--selected);
   color: var(--fg-0);
-  font-weight: 600;
-}
-
-/* ---- 网络分区内的二级标签：独立滚动的仍是 .pane，标签是内容区首行 ---- */
-.network-pane {
-  gap: 12px;
-  /* 手动配对展开触发纵向滚动时预留滚动条宽度，避免内容区横向抖动 */
-  scrollbar-gutter: stable;
 }
 
 .subnav {
-  flex: none;
   display: flex;
-  gap: 18px;
-  padding: 0 2px;
-  border-bottom: 1px solid var(--border);
-  overflow-x: auto;
-  overflow-y: hidden;
-  /* 标签不足一屏时不要出现滚动条；窄屏仍可横向滚动 */
-  scrollbar-width: none;
-}
-
-.subnav::-webkit-scrollbar {
-  display: none;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 7px;
+  background: var(--bg-1);
 }
 
 .subnav-item {
-  flex: none;
-  margin-bottom: -1px;
-  padding: 2px 0 8px;
+  flex: 1;
+  min-height: 28px;
   border: none;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  background: transparent;
+  border-radius: 5px;
+  background: none;
   color: var(--fg-1);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-@media (hover: hover) {
-  .subnav-item:hover {
-    color: var(--fg-0);
-  }
-}
-
-.subnav-item.active {
-  color: var(--fg-0);
-  border-bottom-color: var(--accent);
-  font-weight: 600;
 }
 
 .tab-content {
@@ -356,31 +378,56 @@ useEventListener(
   gap: 12px;
 }
 
-/* 窄屏（手机竖屏）：导航折叠为顶部横向页签，内容占满剩余宽度 */
-@media (max-width: 520px) {
-  .dialog-main {
-    flex-direction: column;
+@media (max-width: 620px) {
+  .dialog {
+    --heading-height: 40px;
+    width: calc(100vw - 16px);
+    height: min(652px, 100dvh - 16px);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    padding: 6px;
   }
 
   .nav {
-    width: auto;
-    flex-direction: row;
-    border-right: none;
-    border-bottom: 1px solid var(--border);
-    padding: 8px 10px;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 16px;
+    padding: 0 6px;
   }
 
-  .nav input,
+  .nav-list {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    overflow: auto hidden;
+    scrollbar-width: none;
+    padding: 4px 0 8px;
+  }
+
+  .nav-item {
+    flex: 1 0 auto;
+    justify-content: center;
+    padding: 5px 9px;
+  }
+
+  .nav-item.boundary {
+    margin-top: 0;
+  }
+
+  .nav-item.boundary::before,
   .nav-item .icon {
     display: none;
   }
-  .nav {
-    overflow-x: auto;
+
+  .dialog-head {
+    padding: 0 6px 0 10px;
   }
-  .nav-item {
-    justify-content: center;
-    flex: 1 0 auto;
-    text-align: center;
+}
+
+@media (max-height: 420px) {
+  .dialog {
+    --heading-height: 36px;
+    height: calc(100dvh - 12px);
   }
 }
 </style>

@@ -98,6 +98,30 @@ afterEach(() => {
   cleanupDom();
 });
 
+describe('Sidebar', () => {
+  it('切换库浮层接收键盘焦点，按 Escape 回到唯一的库按钮', async () => {
+    const sidebar = mount(Sidebar, { attachTo: document.body });
+    expect(sidebar.findAll('.library-name')).toHaveLength(1);
+    const trigger = sidebar.get('button.library-name');
+    await trigger.trigger('click');
+    await nextTick();
+    expect(trigger.attributes('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(document.querySelector('.lib-panel'));
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await nextTick();
+    expect(trigger.attributes('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger.element);
+    sidebar.unmount();
+  });
+
+  it('空库仍可通过文件夹分区标题访问库根目录操作', async () => {
+    const sidebar = mount(Sidebar);
+    const items = await openMenu(sidebar, '.section-title');
+    expect(items.some((item) => item.label === '新建文件夹')).toBe(true);
+  });
+});
+
 describe('TaxonomyRow', () => {
   function mountRow(props: { kind: 'category' | 'tag'; name: string }) {
     return mount(TaxonomyRow, {
@@ -171,6 +195,18 @@ describe('FolderTreeNode', () => {
   function mountNode(node: FolderNode) {
     return mount(FolderTreeNode, { props: { node, depth: 0 } });
   }
+
+  it('方向键可折叠和展开有子项的目录，叶节点不显示展开状态', async () => {
+    const child = makeNode({ path: '素材堆/子目录', name: '子目录' });
+    const wrapper = mountNode(makeNode({ children: [child] }));
+    const row = wrapper.get('.node');
+    await row.trigger('keydown', { key: 'ArrowLeft' });
+    expect(row.attributes('aria-expanded')).toBe('false');
+    expect(wrapper.findAll('.node')).toHaveLength(1);
+    await row.trigger('keydown', { key: 'ArrowRight' });
+    expect(row.attributes('aria-expanded')).toBe('true');
+    expect(wrapper.get('.node[title="素材堆/子目录"]').attributes('aria-expanded')).toBeUndefined();
+  });
 
   it('非重命名态：显示名称与计数，不渲染重命名输入框（v-if/v-else 回归）', () => {
     const wrapper = mountNode(makeNode());

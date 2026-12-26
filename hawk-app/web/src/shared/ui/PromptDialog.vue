@@ -82,21 +82,24 @@ function onMaskClick(): void {
   width: min(360px, 92vw);
   max-height: 88vh;
   overflow-y: auto;
-  padding: 16px;
-  border-radius: 8px;
+  padding: 20px;
+  border-radius: 12px;
   background: var(--bg-2);
-  border: 1px solid var(--border);
+  border: 1px solid var(--popup-border);
+  box-shadow: var(--popup-shadow);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
 }
 
 .title {
+  font-size: 15px;
   font-weight: 600;
 }
 
 .dialog input {
-  padding: 6px 8px;
+  padding: 8px 10px;
+  background: var(--bg-0);
 }
 
 .actions {
@@ -105,6 +108,10 @@ function onMaskClick(): void {
   gap: 8px;
 }
 
+.actions button {
+  min-width: 72px;
+  padding: 6px 14px;
+}
 .primary {
   background: var(--accent);
   border-color: var(--accent);

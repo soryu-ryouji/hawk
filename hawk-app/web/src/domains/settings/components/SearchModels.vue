@@ -70,21 +70,10 @@ async function add() {
   </div>
 </template>
 <style scoped>
-.switch {
-  border: none;
-  padding: 0;
-  background: none;
-}
-.switch[aria-checked='true'] .track {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.switch[aria-checked='true'] .track::after {
-  transform: translateX(14px);
-}
 .models {
   display: grid;
   width: 100%;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 .model-row {

@@ -29,6 +29,10 @@ import { debounce, errorText } from '@/shared/lib/storeUtil';
 import { ApiError } from '@/shared/api/client';
 import type { GlobalFilter, Item, ItemListRequest, LibraryInfo, Locks, QueryState, SkeletonItem, ViewPrefs, ViewState } from '@/shared/types';
 
+export const THUMB_SIZE_MIN = 120;
+export const THUMB_SIZE_MAX = 280;
+export const THUMB_SIZE_STEP = 8;
+
 /** 分类维度刷新钩子：taxonomy store 创建时注册（子 → 主方向 import，主 store 不反向引用 taxonomy）。
  *  分类与文件级事件刷新内部防抖；目录结构事件单独走立即刷新入口。 */
 export interface TaxonomyHooks {
@@ -127,8 +131,6 @@ export const useLibraryStore = defineStore('library', () => {
   }
   const library = ref<LibraryInfo | null>(null);
   // 顶栏与设置共用尺寸偏好。首次使用时小屏浏览器默认为单列大图流，手动调节后固定。
-  const THUMB_SIZE_MIN = 120;
-  const THUMB_SIZE_MAX = 280;
   const userThumbSize = ref(loadUserThumbSize());
   const squareGrid = ref(loadText(STORAGE_KEYS.squareGrid) === '1');
   watch(squareGrid, (enabled) => saveText(STORAGE_KEYS.squareGrid, enabled ? '1' : '0'));
@@ -211,9 +213,9 @@ export const useLibraryStore = defineStore('library', () => {
   const viewTitle = computed(() => {
     const v = view.value;
     if (v.kind === 'all') return '全部素材';
-    if (v.kind === 'root') return '根目录素材';
-    if (v.kind === 'uncategorized') return '未分类素材';
-    if (v.kind === 'untagged') return '未标签素材';
+    if (v.kind === 'root') return '根目录';
+    if (v.kind === 'uncategorized') return '未分类';
+    if (v.kind === 'untagged') return '无标签';
     if (v.kind === 'trash') return '回收站';
     if (v.kind === 'tag' || v.kind === 'category') return v.name;
     return v.path.split('/').pop() ?? '';

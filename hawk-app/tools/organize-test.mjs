@@ -1,9 +1,9 @@
 // 临时库和真实 Web 登录。验证移动目标、锁内子目录、快捷键和重新锁定。
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
-import { startTestWeb } from '../scripts/test-web-server.mjs';
+import { solidPng, startTestWeb } from '../scripts/test-web-server.mjs';
 
 const server = await startTestWeb(
   [
@@ -123,6 +123,21 @@ try {
   await observer.locator('.card').waitFor({ state: 'hidden' });
   assert.deepEqual(errors, []);
   console.log('PASS  批量添加已上锁标签后，另一窗口关闭预览并刷新网格');
+
+  await observer.locator('.folder-tree .node[title="设计"]').click();
+  const source = path.join(path.dirname(server.library), '参考');
+  mkdirSync(path.join(source, '海边'), { recursive: true });
+  writeFileSync(path.join(source, '海边', '图.png'), solidPng(50, 60, [41, 55, 63]));
+  writeFileSync(path.join(source, '.隐藏.png'), solidPng(50, 60, [0, 12, 74]));
+  const chooseFolder = observer.waitForEvent('filechooser');
+  await observer.getByRole('button', { name: '导入文件夹', exact: true }).click();
+  await (await chooseFolder).setFiles(source);
+  await observer.locator('.folder-tree .node[title="设计/参考"]').press('ArrowRight');
+  await observer.locator('.folder-tree .node[title="设计/参考/海边"]').waitFor();
+  assert.ok(existsSync(path.join(server.library, '设计/参考/海边/图.png')));
+  assert.ok(!existsSync(path.join(server.library, '设计/参考/.隐藏.png')));
+  assert.deepEqual(errors, []);
+  console.log('PASS  空文件夹导入保留目录结构并跳过隐藏项');
 } finally {
   await browser?.close();
   await server.close();

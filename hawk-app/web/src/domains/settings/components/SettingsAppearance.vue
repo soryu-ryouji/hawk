@@ -1,11 +1,11 @@
 <script setup lang="ts">
-// 外观分区：缩略图尺寸滑杆（实时生效）+ 预览关闭按钮开关 + 关窗行为（仅 Electron，实时生效）。
-// 无保存语义，改动即时写入偏好。显隐由主组件 v-show 作用于本组件根元素。
+// 网格和检查器沿用主窗口状态，所有修改即时生效。
 import { onMounted, ref } from 'vue';
-import { useLibraryStore } from '@/domains/library';
+import { ThumbSize, useLibraryStore } from '@/domains/library';
 import { usePreviewStore } from '@/domains/preview';
 import { hasShell, shell } from '@/shared/lib/platform';
 import SelectBox from '@/shared/ui/SelectBox.vue';
+import Icon from '@/shared/ui/Icon.vue';
 import type { CloseAction } from '@/shared/types';
 
 const store = useLibraryStore();
@@ -19,6 +19,7 @@ const closeOptions: { value: CloseAction; label: string }[] = [
 ];
 
 onMounted(() => {
+  if (!hasShell) return;
   void shell.getCloseAction().then((v) => {
     closeAction.value = v;
   });
@@ -28,69 +29,98 @@ function onCloseActionChange(action: CloseAction) {
   closeAction.value = action;
   void shell.setCloseAction(action);
 }
-
-/** 缩略图尺寸步进（滑杆 ± 按钮）：用户显式设置，写入偏好 */
-function stepThumb(delta: number) {
-  store.setUserThumbSize(store.thumbSize + delta);
-}
-
-/** 滑杆输入：用户显式设置（不复用动态默认的写入路径，避免被持久化逻辑混淆） */
-function onThumbInput(e: Event) {
-  store.setUserThumbSize(Number((e.target as HTMLInputElement).value));
-}
-
-/** 预览关闭按钮开关（即时生效）：写入偏好并记忆 */
-function onHidePreviewClose(e: Event) {
-  preview.setHidePreviewClose((e.target as HTMLInputElement).checked);
-}
 </script>
 
 <template>
   <div class="pane">
-    <div class="field">
-      <label class="field-label" for="settings-thumb-size">缩略图尺寸</label>
-      <span class="slider-val">{{ store.thumbSize }}</span>
-    </div>
-    <div class="slider-row">
-      <button title="缩小" @click="stepThumb(-8)">−</button>
-      <input id="settings-thumb-size" :value="store.thumbSize" type="range" min="120" max="280" step="8" @input="onThumbInput" />
-      <button title="放大" @click="stepThumb(8)">＋</button>
-    </div>
-
-    <div class="switch-row">
-      <label class="switch-label" for="settings-hide-close">预览时隐藏关闭按钮</label>
-      <label class="switch">
-        <input id="settings-hide-close" type="checkbox" :checked="preview.hidePreviewClose" @change="onHidePreviewClose" />
-        <span class="track" />
+    <section class="settings-group">
+      <h3 class="pref-title">素材浏览</h3>
+      <div class="pref-row">
+        <span class="pref-label">网格布局</span>
+        <div class="layouts" role="group" aria-label="网格布局">
+          <button :aria-pressed="!store.squareGrid" @click="store.squareGrid = false"><Icon name="justified" :size="15" />自适应</button>
+          <button :aria-pressed="store.squareGrid" @click="store.squareGrid = true"><Icon name="all" :size="15" />等大网格</button>
+        </div>
+      </div>
+      <div class="pref-row">
+        <label class="pref-label" for="settings-thumb-size">缩略图尺寸</label>
+        <div class="thumb-control">
+          <ThumbSize id="settings-thumb-size" show-value />
+        </div>
+      </div>
+      <label v-if="store.sidebarVisible" class="pref-check inspector-option">
+        <input v-model="store.inspectorVisible" type="checkbox" />
+        显示检查器
       </label>
-    </div>
+    </section>
 
-    <div v-if="hasShell" class="field column">
-      <span class="field-label">关闭行为</span>
-      <SelectBox :model-value="closeAction" :options="closeOptions" @update:model-value="onCloseActionChange($event as CloseAction)" />
-    </div>
+    <section class="settings-group">
+      <h3 class="pref-title">{{ hasShell ? '窗口与预览' : '预览' }}</h3>
+      <div v-if="hasShell" class="pref-row">
+        <span id="settings-close-action" class="pref-label">关闭窗口时</span>
+        <SelectBox
+          aria-labelledby="settings-close-action"
+          :model-value="closeAction"
+          :options="closeOptions"
+          @update:model-value="onCloseActionChange($event as CloseAction)"
+        />
+      </div>
+      <label class="pref-check">
+        <input
+          id="settings-hide-close"
+          type="checkbox"
+          :checked="preview.hidePreviewClose"
+          @change="preview.setHidePreviewClose(($event.target as HTMLInputElement).checked)"
+        />
+        预览时隐藏关闭按钮
+      </label>
+    </section>
   </div>
 </template>
 
-<style src="./settings-shared.css"></style>
-
 <style scoped>
-.slider-row {
+body.mobile .inspector-option {
+  display: none;
+}
+
+.layouts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 7px;
+  background: var(--bg-1);
+}
+
+.layouts button {
+  flex: 1 0 auto;
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-
-.slider-row input[type='range'] {
-  flex: 1;
-  padding: 0;
-  border: none;
-  background: transparent;
-}
-
-.slider-val {
-  margin-left: auto;
+  justify-content: center;
+  gap: 6px;
+  min-height: 26px;
+  font-size: 12px;
+  padding: 3px 10px;
   color: var(--fg-1);
-  font-variant-numeric: tabular-nums;
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+}
+.layouts button:hover {
+  background: var(--hover);
+}
+.layouts button[aria-pressed='true'] {
+  color: var(--fg-0);
+  background: var(--selected);
+}
+.thumb-control {
+  width: min(100%, 288px);
+}
+
+@media (max-width: 460px) {
+  .thumb-control {
+    width: 100%;
+  }
 }
 </style>

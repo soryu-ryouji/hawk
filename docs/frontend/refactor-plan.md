@@ -45,7 +45,7 @@ web/src/
 ├── shared/                       # 无业务依赖的原语，任何层可引用
 │   ├── api/                      # client / endpoints / events / schema.d.ts（生成物）
 │   ├── types.ts                  # 契约 re-export（schema + IPC）
-│   ├── ui/                       # Icon / EmptyState / PromptDialog / SelectBox / ContextMenu
+│   ├── ui/                       # Icon / PromptDialog / SelectBox / ContextMenu
 │   ├── lib/                      # format / persist / platform / clipboard / saveImage
 │   └── composables/              # useLayout / useLongPress / useContextMenu（通用交互）
 └── domains/

@@ -48,11 +48,11 @@ export function usePluginCenter() {
     return entries;
   });
   const groups = computed(() => {
-    const external = { label: '本地插件', items: services.value.filter((p) => p.group === 'external') };
+    const external = { id: 'external', label: '本地插件', items: services.value.filter((p) => p.group === 'external') };
     const builtins = [
-      { label: '智能工具', items: services.value.filter((p) => p.group === 'tools') },
-      { label: '连接与采集', items: services.value.filter((p) => p.group === 'connections') },
-    ];
+      { id: 'tools', label: '智能工具', items: services.value.filter((p) => p.group === 'tools') },
+      { id: 'connections', label: '连接与采集', items: services.value.filter((p) => p.group === 'connections') },
+    ].filter((group) => group.items.length > 0);
     return external.items.length ? [external, ...builtins] : [...builtins, external];
   });
   return { groups, local, lan, plugins };

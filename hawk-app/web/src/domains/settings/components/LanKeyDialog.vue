@@ -187,8 +187,6 @@ useEventListener(
   </Teleport>
 </template>
 
-<style src="./settings-shared.css"></style>
-
 <style scoped>
 .key-mask {
   position: fixed;

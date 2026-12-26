@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue';
+import Icon from '@/shared/ui/Icon.vue';
 
 const props = defineProps<{ modelValue: number }>();
 const emit = defineEmits<{ 'update:modelValue': [value: number] }>();
@@ -29,7 +30,7 @@ function rate(i: number) {
       @mouseenter="hover = i"
       @click="rate(i - 1)"
     >
-      ★
+      <Icon name="star" :size="15" />
     </button>
   </span>
 </template>
@@ -37,22 +38,27 @@ function rate(i: number) {
 <style scoped>
 .rating {
   display: inline-flex;
-  gap: 2px;
+  vertical-align: top;
 }
 
 .star {
-  cursor: pointer;
-  font-size: 17px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
   background: transparent;
   border: none;
-  padding: 0 1px;
+  padding: 0;
 }
 
 .star.on {
-  color: #f5c518;
+  color: #f6bb45;
+}
+.star.on .icon {
+  fill: currentColor;
 }
 
 .star.off {
-  color: #737379;
+  color: var(--fg-1);
 }
 </style>

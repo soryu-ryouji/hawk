@@ -57,7 +57,29 @@ describe('ItemGrid 整表加载', () => {
 
     store.loading = false;
     await nextTick();
-    expect(wrapper.find('.empty').text()).toBe('暂无素材');
+    expect(wrapper.get('.empty h2').text()).toBe('暂无素材');
+    expect(wrapper.get('.empty button').text()).toBe('导入文件');
+    wrapper.unmount();
+  });
+
+  it('只读、空筛选、回收站和扫描中的视图不提供空库导入', async () => {
+    const store = useLibraryStore();
+    store.viewerMode = true;
+    const wrapper = mount(ItemGrid);
+    expect(wrapper.get('.empty').text()).toBe('暂无素材');
+    expect(wrapper.find('.empty button').exists()).toBe(false);
+    store.viewerMode = false;
+    store.indexProgress = { pending: 1, active: 0, phase: 'scan', processed: 5, total: 10 };
+    await nextTick();
+    expect(wrapper.get('.empty').text()).toBe('正在查找素材…');
+    store.indexProgress = null;
+    store.query.keywords = ['空结果'];
+    await nextTick();
+    expect(wrapper.get('.empty').text()).toBe('没有符合搜索或筛选条件的素材');
+    store.query.keywords = [];
+    store.view = { kind: 'trash' };
+    await nextTick();
+    expect(wrapper.get('.empty').text()).toBe('回收站为空');
     wrapper.unmount();
   });
 

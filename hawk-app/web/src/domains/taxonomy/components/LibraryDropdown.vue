@@ -5,7 +5,7 @@
 // 历史由主进程记录（最近在前），当前库打勾且不可移除；目录已删的置灰不可切换但可移除记录。
 // 换库就绪经 hawk:server-started 事件驱动 App 原地重启数据。
 import { nextTick, onBeforeUnmount, ref, watch, computed } from 'vue';
-import { shell } from '@/shared/lib/platform';
+import { hasShell, shell } from '@/shared/lib/platform';
 import { useContextMenu } from '@/shared/composables/useContextMenu';
 import { useLibraryStore } from '@/domains/library';
 import { renameLibrary } from '@/domains/library';
@@ -84,6 +84,8 @@ async function placePanel(): Promise<void> {
   if (!panel || !open.value) {
     return;
   }
+  // 面板挂在 body 末尾，移入焦点以便 Tab 从第一条可用记录开始。
+  panel.focus({ preventScroll: true });
   const height = panel.offsetHeight;
   if (rect.bottom + PANEL_GAP + height > window.innerHeight && rect.top - PANEL_GAP - height > 0) {
     pos.value = { x: rect.left, y: rect.top - PANEL_GAP - height, width: rect.width };
@@ -95,6 +97,7 @@ function bindOutside(): void {
   window.addEventListener('resize', close);
   window.addEventListener('scroll', onScroll, true);
   document.addEventListener('mousedown', onOutside, true);
+  document.addEventListener('focusin', onOutside, true);
   document.addEventListener('keydown', onKeydown, true);
 }
 
@@ -102,6 +105,7 @@ function unbindOutside(): void {
   window.removeEventListener('resize', close);
   window.removeEventListener('scroll', onScroll, true);
   document.removeEventListener('mousedown', onOutside, true);
+  document.removeEventListener('focusin', onOutside, true);
   document.removeEventListener('keydown', onKeydown, true);
 }
 
@@ -138,6 +142,7 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
     event.stopPropagation();
     close();
+    triggerRef.value?.focus();
   }
 }
 
@@ -158,7 +163,6 @@ function switchTo(lib: LibraryHistoryItem): void {
   void shell.openLibrary(lib.path);
 }
 
-/** 连接远程素材库（复用远程 store：直连失败按「中继回退」偏好询问）；失败 toast 展示 */
 /** 连接已配对的局域网设备；失败在 toast 中展示，不阻塞浮层关闭 */
 async function connectLan(peer: LanPeerProfile): Promise<void> {
   if (connection.isLan.value && connection.peerId.value === peer.id) {
@@ -234,179 +238,222 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <!-- 单根 button：父 scoped 的 .library-name 规则与 in-head/in-body 显隐类均依赖根元素继承；
-       Teleport 置于 button 内（不产生实际 DOM），仅为保住单根结构 -->
-  <button ref="triggerRef" class="library-name" :class="{ open }" :title="triggerTitle" @click="open = !open" @dblclick.stop>
-    <Icon name="library" />
+  <!-- 浏览器只展示当前库，桌面端可切换库。 -->
+  <component
+    :is="hasShell ? 'button' : 'div'"
+    ref="triggerRef"
+    class="library-name"
+    :class="{ open }"
+    :title="hasShell ? triggerTitle : store.library?.name"
+    :aria-expanded="hasShell ? open : undefined"
+    @click="hasShell && (open = !open)"
+    @dblclick.stop
+  >
+    <span class="library-icon"><Icon name="archive" :size="16" /></span>
     <span class="lib-text">{{ store.library?.name ?? 'hawk' }}</span>
-    <!-- 局域网浏览标识：远端库与本地库在视觉上必须可区分，悬停提示带写能力 -->
     <span v-if="connection.isPeer.value" class="badge">局域网</span>
-    <Icon name="chevronDown" :size="12" class="lib-chev" />
-    <Teleport to="body">
-      <div v-if="open" ref="panelRef" class="lib-panel" :style="{ left: pos.x + 'px', top: pos.y + 'px', width: pos.width + 'px' }">
-        <!-- 远程浏览中：显式断开入口（回到本地库，徽标随之消失） -->
-        <template v-if="connection.isPeer.value">
-          <button type="button" class="lib-item" :title="`当前浏览：${connection.label.value}`" @click="disconnectRemote">
-            <span class="check" />
-            <span class="label">断开局域网连接 · 回到我的库</span>
-            <Icon name="close" :size="12" />
-          </button>
-          <div class="separator" />
-        </template>
-        <div v-for="lib in libraries" :key="lib.path" class="library-row">
-          <button
-            type="button"
-            class="lib-item"
-            :class="{ selected: lib.path === current && !connection.isPeer.value, disabled: !lib.exists }"
-            :title="lib.path"
-            @click="switchTo(lib)"
-          >
-            <span class="check">{{ lib.path === current && !connection.isPeer.value ? '✓' : '' }}</span>
-            <span class="label">{{ lib.exists ? lib.name : `${lib.name}（已删除）` }}</span>
-          </button>
-          <button type="button" class="more" title="更多操作" @click.stop="openItemMenu(lib, $event)">···</button>
-        </div>
-        <!-- 局域网素材库：已配对设备，直连不经服务器（与远程分区用徽标区分来源） -->
-        <template v-if="lanPeers.length > 0">
-          <div class="separator" />
-          <button
-            v-for="peer in lanPeers"
-            :key="peer.id"
-            type="button"
-            class="lib-item"
-            :class="{ selected: connection.isLan.value && peer.id === connection.peerId.value }"
-            :title="`${peer.name} · ${peer.library_name} · ${peer.url}`"
-            @click="connectLan(peer)"
-          >
-            <span class="check">{{ connection.isLan.value && peer.id === connection.peerId.value ? '✓' : '' }}</span>
-            <span class="label">{{ peer.name }}（{{ peer.library_name }}）{{ lanStore.connectingId === peer.id ? ' 连接中…' : '' }}</span>
-            <span class="badge">局域网</span>
-          </button>
-        </template>
-        <div class="separator" />
-        <button type="button" class="lib-item" @click="pickFolder">
+    <Icon v-if="hasShell" name="chevronsUpDown" :size="13" class="lib-chev" />
+  </component>
+  <Teleport to="body">
+    <div
+      v-if="open"
+      ref="panelRef"
+      class="lib-panel"
+      role="group"
+      tabindex="-1"
+      aria-label="切换素材库"
+      :style="{ left: pos.x + 'px', top: pos.y + 'px', width: pos.width + 'px' }"
+    >
+      <!-- 远程浏览中：显式断开入口（回到本地库，徽标随之消失） -->
+      <template v-if="connection.isPeer.value">
+        <button type="button" class="lib-item" :title="`当前浏览：${connection.label.value}`" @click="disconnectRemote">
           <span class="check" />
-          <span class="label">打开文件夹…</span>
+          <span class="label">断开局域网连接 · 回到我的库</span>
+          <Icon name="close" :size="12" />
         </button>
+        <div class="separator" />
+      </template>
+      <div v-for="lib in libraries" :key="lib.path" class="library-row">
+        <button
+          type="button"
+          class="lib-item"
+          :aria-current="lib.path === current && !connection.isPeer.value"
+          :disabled="!lib.exists"
+          :title="lib.path"
+          @click="switchTo(lib)"
+        >
+          <span class="check"><Icon v-if="lib.path === current && !connection.isPeer.value" name="check" :size="14" /></span>
+          <span class="label">{{ lib.exists ? lib.name : `${lib.name}（已删除）` }}</span>
+        </button>
+        <button type="button" class="more" title="更多操作" :aria-label="lib.name + '的更多操作'" @click.stop="openItemMenu(lib, $event)">···</button>
       </div>
-    </Teleport>
-    <!-- Teleport 不产生实际 DOM：置于 button 内保住单根结构（父 scoped 显隐类依赖根元素继承） -->
-    <PromptDialog
-      v-if="renameTarget"
-      title="重命名素材库"
-      placeholder="素材库名称"
-      :default-value="libraries.find((l) => l.path === renameTarget)?.name"
-      :dismiss-on-mask="false"
-      @confirm="submitRename"
-      @cancel="renameTarget = ''"
-    />
-  </button>
+      <!-- 局域网素材库：已配对设备，直连不经服务器（与远程分区用徽标区分来源） -->
+      <template v-if="lanPeers.length > 0">
+        <div class="separator" />
+        <button
+          v-for="peer in lanPeers"
+          :key="peer.id"
+          type="button"
+          class="lib-item"
+          :aria-current="connection.isLan.value && peer.id === connection.peerId.value"
+          :title="`${peer.name} · ${peer.library_name} · ${peer.url}`"
+          @click="connectLan(peer)"
+        >
+          <span class="check"><Icon v-if="connection.isLan.value && peer.id === connection.peerId.value" name="check" :size="14" /></span>
+          <span class="label">{{ peer.name }}（{{ peer.library_name }}）{{ lanStore.connectingId === peer.id ? ' 连接中…' : '' }}</span>
+          <span class="badge">局域网</span>
+        </button>
+      </template>
+      <div class="separator" />
+      <button type="button" class="lib-item" @click="pickFolder">
+        <Icon name="folder" :size="14" />
+        <span class="label">打开文件夹…</span>
+      </button>
+    </div>
+  </Teleport>
+
+  <PromptDialog
+    v-if="renameTarget"
+    title="重命名素材库"
+    placeholder="素材库名称"
+    :default-value="libraries.find((l) => l.path === renameTarget)?.name"
+    :dismiss-on-mask="false"
+    @confirm="submitRename"
+    @cancel="renameTarget = ''"
+  />
 </template>
 
 <style scoped>
-/* 「远程」徽标：面板内远程设备行与触发按钮共用（触发按钮上标明当前浏览的是远端库） */
-.badge {
-  flex: none;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 11px;
-  line-height: 1.4;
-  color: var(--accent);
-  border: 1px solid var(--accent);
-}
-
-/* 触发按钮的尺寸/间距由 Sidebar 的 .library-name 规则承担（父 scoped 可作用到子组件根元素）；
-   本文件只补下拉态与浮层 */
-.library-name.open {
-  background: var(--bg-2);
-}
-
-.lib-chev {
-  transition: transform 0.15s;
-}
-
-.library-name.open .lib-chev {
-  transform: rotate(180deg);
-}
-
-.lib-panel {
-  position: fixed;
-  /* 触发器已收缩到内容宽度，浮层仍保留足够的条目与操作空间；极窄窗口不超出视口 */
-  min-width: min(220px, calc(100vw - 16px));
-  /* 设置对话框 170 / 预览浮层 200 / 右键菜单 400；本浮层须盖过侧栏与顶栏 */
-  z-index: 300;
-  max-height: 280px;
-  overflow-y: auto;
-  padding: 4px;
-  border-radius: 6px;
-  background: var(--bg-3);
-  border: 1px solid var(--border);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
-  display: flex;
-  flex-direction: column;
-}
-
-.lib-item {
+.library-name {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 100%;
-  padding: 6px 12px;
+  min-width: 0;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 6px;
   border: none;
-  border-radius: 4px;
+  border-radius: 7px;
   background: transparent;
-  text-align: left;
+  font-size: 14px;
+  font-weight: 600;
+  -webkit-app-region: no-drag;
 }
 
-@media (hover: hover) {
-  .lib-item:hover {
-    background: color-mix(in srgb, var(--accent) 35%, transparent);
-  }
-}
-
-.lib-item.disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.lib-item .check {
-  width: 12px;
+.library-icon {
+  display: grid;
+  place-items: center;
   flex: none;
-  color: var(--accent);
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  color: white;
+  background: linear-gradient(#52afff, #1775ef);
+  box-shadow: inset 0 1px 0 #fff3;
 }
 
+.lib-text,
 .lib-item .label {
-  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.lib-chev {
+  margin-left: -3px;
+  color: var(--fg-1);
+}
+
+.badge {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--accent) 68%, white);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.library-name.open {
+  background: var(--selected);
+}
+
+.lib-panel {
+  position: fixed;
+  z-index: 300;
+  min-width: min(240px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: min(320px, calc(100dvh - var(--chrome-height) - 54px));
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--bg-2);
+  border: 1px solid color-mix(in srgb, var(--border) 90%, white);
+  box-shadow: 0 10px 30px #0006;
+}
+
+.lib-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+}
+
+.lib-item:disabled {
+  opacity: 0.45;
+}
+
+.lib-item[aria-current='true'] {
+  font-weight: 600;
+}
+
+.lib-item .check {
+  display: flex;
+  width: 14px;
+  flex: none;
+  color: var(--accent);
+}
+
+.lib-item .label {
+  flex: 1;
+}
+
 .library-row {
   display: flex;
   align-items: center;
 }
-.library-row .lib-item {
-  min-width: 0;
-}
+
 .more {
   flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border: none;
   background: transparent;
-  padding: 0 4px;
-  font-size: 12px;
   line-height: 1;
+  font-weight: 600;
   letter-spacing: 1px;
   color: var(--fg-1);
 }
 
 @media (hover: hover) {
-  .library-row:not(:hover, :focus-within) .more {
-    opacity: 0;
-  }
+  button.library-name:hover,
+  .lib-item:hover:enabled,
   .more:hover {
-    color: var(--accent);
+    color: #fff;
+    background: var(--hover);
+  }
+
+  body:not(.touch) .library-row:not(:hover, :focus-within) .more {
+    opacity: 0;
   }
 }
 
@@ -416,16 +463,16 @@ onBeforeUnmount(() => {
   background: var(--border);
 }
 
-/* 远程设备行的在线点（与设置面板设备列表同款） */
-.lib-item .dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--text-tertiary, #999);
-  flex: none;
+.separator:first-child,
+.separator + .separator {
+  display: none;
 }
 
-.lib-item .dot.online {
-  background: #4caf50;
+body.touch :is(.library-name, .lib-item, .more) {
+  min-height: 40px;
+}
+
+body.touch .more {
+  width: 40px;
 }
 </style>

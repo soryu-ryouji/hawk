@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 
-// 极简描边图标（feather 风格，1.8px stroke）；值为数组时渲染多条 path（组合图标）
+// 图标使用统一的 24 × 24 画布，组合图标可包含多条 path。
 const props = withDefaults(defineProps<{ name: keyof typeof icons; size?: number }>(), { size: 15 });
 
 /** 组合图标（arrowUpDown 等）为多条 path，统一规整成数组 */
@@ -44,8 +44,13 @@ const icons = {
   chevronDown: 'M6 9l6 6 6-6',
   chevronLeft: 'M15 18l-6-6 6-6',
   chevronRight: 'M9 18l6-6-6-6',
-  panelRight: 'M3 3h18v18H3zM15 3v18',
-  panelLeft: 'M3 3h18v18H3zM9 3v18',
+  chevronsUpDown: 'm7 9 5-5 5 5M7 15l5 5 5-5',
+  panelRight: 'M5 3.5h14a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3v-11a3 3 0 0 1 3-3ZM15 4v16',
+  panelLeft: 'M5 3.5h14a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3v-11a3 3 0 0 1 3-3ZM9 4v16',
+  archive: 'M4 8.5h16a1.5 1.5 0 0 1 1.5 1.5v8.5A1.5 1.5 0 0 1 20 20H4a1.5 1.5 0 0 1-1.5-1.5V10A1.5 1.5 0 0 1 4 8.5ZM4.5 5.5h15M7 2.5h10M9 12h6',
+  hardDrive: 'M2 14l3.7-9a2 2 0 0 1 1.8-1h9a2 2 0 0 1 1.8 1l3.7 9M4 13h16a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2Zm2 3.5h.1m3.9 0h.1',
+  puzzle:
+    'M4 6h5V4a2.5 2.5 0 0 1 5 0v2h4a1 1 0 0 1 1 1v4h1a2.5 2.5 0 0 1 0 5h-1v4a1 1 0 0 1-1 1h-4v-1.5a2.5 2.5 0 0 0-5 0V21H4a1 1 0 0 1-1-1v-4h1a2.5 2.5 0 0 0 0-5H3V7a1 1 0 0 1 1-1Z',
   minus: 'M5 12h14',
   plus: 'M12 5v14M5 12h14',
   winMinimize: 'M6 12h12',
@@ -79,7 +84,7 @@ const icons = {
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    stroke-width="1.8"
+    stroke-width="1.65"
     stroke-linecap="round"
     stroke-linejoin="round"
     aria-hidden="true"

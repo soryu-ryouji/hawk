@@ -26,11 +26,12 @@ async function logout() {
 
 <template>
   <div class="pane">
-    <div class="actions-left">
-      <button class="danger" :disabled="busy" @click="logout">退出登录</button>
-      <span v-if="error" role="alert">{{ error }}</span>
+    <div class="settings-group">
+      <div class="pref-row">
+        <span class="pref-label">当前会话</span>
+        <button class="danger" :disabled="busy" @click="logout">退出登录</button>
+      </div>
+      <p v-if="error" class="settings-message error" role="alert">{{ error }}</p>
     </div>
   </div>
 </template>
-
-<style src="./settings-shared.css"></style>

@@ -14,7 +14,7 @@ const store = useLibraryStore();
       <Icon v-if="store.lockedView" name="lock" :size="14" />
       {{ store.viewTitle }}
     </div>
-    <section v-if="!store.lockedView">
+    <section v-if="!store.lockedView" class="properties">
       <div class="section-title">基本信息</div>
       <dl class="info">
         <dt>文件数</dt>
@@ -29,22 +29,26 @@ const store = useLibraryStore();
 <style src="./inspector-shared.css"></style>
 
 <style scoped>
-.section-status {
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
 .status-title {
-  padding: 8px 10px;
+  padding: 7px 10px;
   border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--bg-3);
+  border-radius: 6px;
+  background: var(--bg-0);
+  color: var(--fg-1);
   font-weight: 600;
+  line-height: 18px;
   overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.section-status .properties {
+  margin-top: 18px;
+}
+
+.info dd {
+  font-family: ui-monospace, Consolas, monospace;
+  font-weight: 600;
 }
 </style>

@@ -52,10 +52,10 @@ export function createWindow(): void {
     minWidth: 960,
     minHeight: 600,
     show: false,
-    backgroundColor: '#1e1e1e',
+    backgroundColor: '#18191b',
     // macOS：隐藏系统标题栏但保留原生红绿灯（悬停 glyph、失焦置灰、全屏行为由系统保证），
-    // trafficLightPosition 按 40px 标题栏垂直居中；Windows/Linux：无边框，窗口控制由前端自绘
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 12, y: 14 } } : { frame: false }),
+    // macOS 红绿灯与 48px 标题栏对齐。Windows/Linux 使用自绘窗口按钮。
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 12, y: 17 } } : { frame: false }),
     // 开发态 / Linux 的窗口图标；打包后各平台图标由 electron-builder 嵌入
     icon: APP_ICON,
     webPreferences: {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 检查器壳：顶部拖拽条+ 按选中数分区分发：
-// 单选 → InspectorItem（完整编辑）；多选 → InspectorBatch（批量操作）；无选中 → InspectorStatus（分区状态）。
+// 单选 → InspectorItem（完整编辑）；多选 → InspectorBatch（批量操作）；无选中 → InspectorViewSummary（分区状态）。
 // 壳只做分发，三种形态的实现在各自组件内。
 import { useLibraryStore } from '../../store';
 import { shell } from '@/shared/lib/platform';
@@ -17,10 +17,8 @@ function onHeadDblClick() {
 </script>
 
 <template>
-  <aside class="inspector inspector-scope">
-    <div class="inspector-head" @dblclick="onHeadDblClick">
-      {{ store.selection.length > 1 ? '批量操作' : store.selection.length ? '素材信息' : '视图概览' }}
-    </div>
+  <aside class="inspector inspector-scope" :aria-label="store.selection.length > 1 ? '批量操作' : store.selection.length ? '素材信息' : '视图概览'">
+    <div class="inspector-head" @dblclick="onHeadDblClick" />
     <div class="inspector-body">
       <!-- 单选：完整编辑 -->
       <InspectorItem v-if="store.primarySelected && store.selection.length === 1" />
@@ -42,33 +40,25 @@ function onHeadDblClick() {
 .inspector {
   display: flex;
   flex-direction: column;
-  background: var(--bg-2);
+  background: var(--bg-1);
   border-left: 1px solid var(--border);
   overflow: hidden;
 }
 
 .inspector-head {
   flex: none;
-  height: 40px;
-  display: flex;
-  align-items: center;
-  padding: 0 12px;
-  font-size: 12px;
-  font-weight: 600;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-1);
-  color: var(--fg-1);
+  height: var(--chrome-height);
   -webkit-app-region: drag;
 }
 
 .pending {
   color: var(--fg-1);
-  padding: 16px 12px;
 }
 .inspector-body {
   flex: 1;
+  padding: 8px 8px 18px;
   overflow-y: auto;
-  /* 恒定预留滚动条槽位：内容增减触发滚动条出现/消失时不改变内容宽度（否则整栏跳变 8px） */
-  scrollbar-gutter: stable;
+  /* 两侧各保留一份滚动条宽度，切换选中态时预览与字段始终居中。 */
+  scrollbar-gutter: stable both-edges;
 }
 </style>

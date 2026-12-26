@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createPinia } from 'pinia';
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { useLibraryStore } from '@/domains/library';
+import { usePreviewStore } from '@/domains/preview';
 import { shell } from '@/shared/lib/platform';
 import { useLanSettingsStore } from '../lanSettings';
 import SettingsDialog from './SettingsDialog.vue';
@@ -32,6 +33,45 @@ async function openNetwork(role: 'editor' | 'admin') {
   await flushPromises();
   return wrapper;
 }
+
+describe('设置分区', () => {
+  it('外观控制与网格、检查器及预览共用实时状态', async () => {
+    const pinia = createPinia();
+    const library = useLibraryStore(pinia);
+    const preview = usePreviewStore(pinia);
+    library.squareGrid = false;
+    library.inspectorVisible = true;
+    library.sidebarVisible = true;
+    preview.setHidePreviewClose(false);
+    mount(SettingsDialog, { global: { plugins: [pinia] } });
+    const wrapper = new DOMWrapper(document.body);
+    expect(wrapper.get('.dialog-head').text()).toBe('外观');
+    await wrapper.get('.layouts button:last-child').trigger('click');
+    expect(library.squareGrid).toBe(true);
+    await wrapper.get('#settings-thumb-size').setValue('200');
+    expect(library.thumbSize).toBe(200);
+    await wrapper.get('.pref-check input').setValue(false);
+    expect(library.inspectorVisible).toBe(false);
+    await wrapper.get('#settings-hide-close').setValue(true);
+    expect(preview.hidePreviewClose).toBe(true);
+    expect(wrapper.find('.settings-dialog footer').exists()).toBe(false);
+  });
+
+  it('按关键词进入对应网络页，标题和当前导航同步', async () => {
+    const wrapper = await openNetwork('admin');
+    const search = wrapper.get('.nav input');
+    for (const [term, tab] of [
+      ['端口', '高级'],
+      ['密钥', '局域网访问'],
+    ]) {
+      await search.setValue(term);
+      await search.trigger('keydown', { key: 'Enter' });
+      expect(wrapper.get('.nav-item[aria-current="page"]').text()).toBe('网络');
+      expect(wrapper.get('.dialog-head').text()).toBe('网络');
+      expect(wrapper.get('[aria-selected=true]').text()).toBe(tab);
+    }
+  });
+});
 
 describe('网络设置', () => {
   it('纯远程会话可扫描设备，不加载本机设置或显示高级端口', async () => {

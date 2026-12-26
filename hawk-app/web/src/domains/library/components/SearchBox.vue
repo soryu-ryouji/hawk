@@ -175,13 +175,15 @@ defineExpose({ focus });
     >
       AI
     </button>
-    <Icon v-else name="search" :size="14" />
+    <Icon v-else name="search" :size="16" />
     <input
       ref="input"
       v-model="store.searchText"
       type="search"
       role="combobox"
       aria-label="搜索素材或跳转"
+      :aria-keyshortcuts="isMac ? 'Meta+F' : 'Control+F'"
+      :title="isMac ? '搜索（⌘ F）' : '搜索（Ctrl F）'"
       :aria-expanded="focused && !!keyword"
       :aria-controls="id"
       :aria-activedescendant="focused && keyword ? id + '-' + active : undefined"
@@ -209,7 +211,6 @@ defineExpose({ focus });
     <button v-if="store.searchText || store.rankingBusy" class="clear" title="清空搜索" @mousedown.prevent @click="clear">
       <Icon name="close" :size="13" />
     </button>
-    <kbd v-else-if="!focused && !available">{{ isMac ? '⌘ F' : 'Ctrl F' }}</kbd>
     <div v-if="focused && keyword" :id="id" class="results" role="listbox" @mousedown.prevent>
       <button tabindex="-1" :id="id + '--1'" role="option" :aria-selected="active === -1" @click="submit(-1)">
         <Icon name="search" /><span>{{ store.searchText.trim() }}</span
@@ -237,15 +238,14 @@ defineExpose({ focus });
   display: flex;
   align-items: center;
   align-self: center;
-  gap: 6px;
-  padding: 0 8px;
-  width: clamp(160px, 16vw, 260px);
+  gap: 7px;
+  padding: 0 9px;
   min-width: 96px;
-  height: 28px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg-2);
-  color: var(--fg-1);
+  height: 32px;
+  border: 1px solid #ffffff14;
+  border-radius: 7px;
+  background: rgb(0 0 0 / 22%);
+  color: #d3d4d7;
 }
 .busy {
   color: var(--fg-1);
@@ -282,6 +282,9 @@ defineExpose({ focus });
 .applied {
   border-color: var(--accent);
 }
+.search-box:focus-within {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 13%, transparent);
+}
 input {
   flex: 1;
   min-width: 0;
@@ -294,16 +297,11 @@ input {
 input::-webkit-search-cancel-button {
   display: none;
 }
-kbd {
-  white-space: nowrap;
-  font-family: inherit;
-  font-size: 11px;
-  color: var(--fg-1);
-}
 .clear {
   border: 0;
   padding: 2px;
   line-height: 1;
+  background: transparent;
 }
 .results {
   position: absolute;
@@ -314,10 +312,10 @@ kbd {
   overflow: auto;
   padding: 4px;
   z-index: 120;
-  border: 1px solid var(--border);
-  background: var(--bg-1);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 38%);
+  border: 1px solid var(--popup-border);
+  background: var(--bg-2);
+  border-radius: 9px;
+  box-shadow: var(--popup-shadow);
   -webkit-app-region: no-drag;
 }
 .results button {

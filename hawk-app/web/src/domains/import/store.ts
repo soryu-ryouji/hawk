@@ -3,6 +3,7 @@
 // 引用规则：可读主 store 的 state/getter、调其 action；主 store 不反向依赖本 store。
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
+import { useFileDialog } from '@vueuse/core';
 import { api } from '@/shared/api/endpoints';
 import { runImportBatch } from './logic/importBatch';
 import { hasShell, shell } from '@/shared/lib/platform';
@@ -135,15 +136,24 @@ export const useImporterStore = defineStore('importer', () => {
     }
   }
 
-  /** 浏览器端导入（无 hawkShell，拖拽/文件选择器拿到的是 File 内容）：逐个 multipart 上传。
-   *  重复策略与 importEntries 一致（首问后整批生效） */
-  async function importFiles(files: File[]) {
-    await runBatch(
-      files.map((file) => ({ file, relPath: file.name })),
-      () => library.currentFolderPath ?? '',
-      '上传',
-    );
+  const picker = useFileDialog({ multiple: true });
+  function pickFiles(directory = false) {
+    if (!library.viewerMode && !importProgress.value) picker.open({ directory });
   }
+
+  picker.onChange(async (selection) => {
+    if (!selection?.length) return;
+    const files = Array.from(selection, (file) => ({ file, relPath: file.webkitRelativePath || file.name }));
+    picker.reset();
+    if (library.viewerMode || !importBegin()) return;
+    const target = library.currentFolderPath ?? '';
+    // 文件夹选择器返回含所选根目录的相对路径。导入端点会按需创建父目录。
+    await runBatch(
+      files.filter(({ relPath }) => !relPath.split('/').some((part) => part.startsWith('.'))),
+      (path) => joinFolder(target, dirOf(path)),
+      canImportByPath() ? '导入' : '上传',
+    );
+  });
 
   /** 批量入库：folderOf 决定每个文件的目标文件夹；文案动词按渠道区分（导入=路径导入，上传=multipart）。
    *  远端库（app 正在浏览的远端会话）读不到本机路径：即使有 hawkShell 也走 multipart 上传——
@@ -194,5 +204,5 @@ export const useImporterStore = defineStore('importer', () => {
     return base && sub ? `${base}/${sub}` : base || sub;
   }
 
-  return { importProgress, dupPrompt, resolveDuplicatePolicy, importBegin, importEntries, importFiles };
+  return { importProgress, dupPrompt, resolveDuplicatePolicy, importEntries, pickFiles };
 });

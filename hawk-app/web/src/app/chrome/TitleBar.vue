@@ -4,7 +4,7 @@
 // 窄屏保留排序和筛选按钮，搜索框收为搜索按钮（点开浮层），
 // 面包屑只显示当前层级（完整路径经侧栏抽屉导航）。横屏/宽屏布局不受影响。
 import { computed, nextTick, ref, watch } from 'vue';
-import { rescanFiles, SearchBox, TrashToolbarAction, useLibraryStore } from '@/domains/library';
+import { rescanFiles, SearchBox, ThumbSize, TrashToolbarAction, useLibraryStore } from '@/domains/library';
 import { useContextMenu } from '@/shared/composables/useContextMenu';
 import { useLayout } from '@/shared/composables/useLayout';
 import Icon from '@/shared/ui/Icon.vue';
@@ -26,20 +26,6 @@ const { narrow } = useLayout();
 const mobileSearchOpen = ref(false);
 const mobileSearchInput = ref<InstanceType<typeof SearchBox> | null>(null);
 
-/** 上传文件选择器：多选，选定即逐个上传；input 隐藏在标题栏，选完置空以便重复选同一文件 */
-const pickerInput = ref<HTMLInputElement | null>(null);
-
-function openPicker() {
-  pickerInput.value?.click();
-}
-
-function onPicked(e: Event) {
-  const files = [...((e.target as HTMLInputElement).files ?? [])];
-  (e.target as HTMLInputElement).value = '';
-  if (files.length) {
-    void importer.importFiles(files);
-  }
-}
 watch(mobileSearchOpen, async (open) => {
   if (open) {
     await nextTick();
@@ -73,17 +59,6 @@ const breadcrumb = computed(() => {
     kind: view.kind,
     segs: segs.map((name, i) => ({ name, path: segs.slice(0, i + 1).join('/') })),
   };
-});
-
-const locationTitle = computed(() => {
-  const view = store.view;
-  if (view.kind === 'all') return '全部素材';
-  if (view.kind === 'root') return '根目录素材';
-  if (view.kind === 'uncategorized') return '未分类素材';
-  if (view.kind === 'untagged') return '未标签素材';
-  if (view.kind === 'trash') return '回收站';
-  if (view.kind === 'tag' || view.kind === 'category') return view.name;
-  return '';
 });
 
 /** 排序选项（字段 × 方向，弹层单选；不再用顶栏大下拉） */
@@ -157,31 +132,29 @@ function onDblClick(e: MouseEvent) {
     <div class="group left">
       <!-- 侧栏可见时开关在侧栏顶条右端；隐藏时挪到本栏左上角 -->
       <button v-if="!store.sidebarVisible" class="bar-btn" title="侧栏与检查器" @click="store.toggleSidebar()">
-        <Icon name="panelLeft" :size="16" />
+        <Icon name="panelLeft" :size="17" />
       </button>
-      <button class="bar-btn" title="后退" :disabled="!store.canGoBack" @click="store.goBack()">
-        <Icon name="chevronLeft" :size="16" />
+      <button class="bar-btn history" title="后退" :disabled="!store.canGoBack" @click="store.goBack()">
+        <Icon name="chevronLeft" :size="17" />
       </button>
-      <button class="bar-btn" title="前进" :disabled="!store.canGoForward" @click="store.goForward()">
-        <Icon name="chevronRight" :size="16" />
+      <button class="bar-btn history" title="前进" :disabled="!store.canGoForward" @click="store.goForward()">
+        <Icon name="chevronRight" :size="17" />
       </button>
 
       <nav v-if="breadcrumb" class="location crumbs">
-        <template v-if="narrow">
-          <!-- 窄屏只显示当前层级；祖先层级经侧栏抽屉导航 -->
-          <span class="crumb current">{{ breadcrumb.segs.at(-1)?.name }}</span>
-        </template>
-        <template v-else>
+        <div v-if="!narrow" class="parents">
           <button class="crumb" @click="store.setView({ kind: 'all' })">全部素材</button>
-          <template v-for="(seg, i) in breadcrumb.segs" :key="seg.path">
+          <template v-for="seg in breadcrumb.segs.slice(0, -1)" :key="seg.path">
             <Icon name="chevronRight" :size="12" class="sep" />
-            <button class="crumb" :class="{ current: i === breadcrumb.segs.length - 1 }" @click="store.setView({ kind: breadcrumb.kind, path: seg.path })">
+            <button class="crumb" :title="seg.path" @click="store.setView({ kind: breadcrumb.kind, path: seg.path })">
               {{ seg.name }}
             </button>
           </template>
-        </template>
+          <Icon name="chevronRight" :size="12" class="sep" />
+        </div>
+        <span class="crumb current" :title="breadcrumb.segs.at(-1)?.path">{{ store.viewTitle }}</span>
       </nav>
-      <span v-else class="location title">{{ locationTitle }}</span>
+      <span v-else class="location title">{{ store.viewTitle }}</span>
       <TrashToolbarAction v-if="store.isTrash" />
 
       <span v-if="store.selection.length" class="selected-count">已选 {{ store.selection.length }} 项</span>
@@ -194,7 +167,7 @@ function onDblClick(e: MouseEvent) {
       </span>
     </div>
 
-    <div class="spacer" />
+    <ThumbSize v-if="!narrow" class="zoom" />
 
     <div class="group right">
       <button
@@ -204,7 +177,7 @@ function onDblClick(e: MouseEvent) {
         :title="`重新锁定（${isMac ? '⌘' : 'Ctrl'} + Shift + L）`"
         @click="taxonomy.relockAll()"
       >
-        <Icon name="unlock" :size="15" />
+        <Icon name="unlock" :size="17" />
         <span>重新锁定</span>
       </button>
       <button
@@ -214,60 +187,48 @@ function onDblClick(e: MouseEvent) {
         aria-label="解锁全部内容"
         @click="taxonomy.lockDialog = { mode: 'unlock', ...taxonomy.unlockTarget }"
       >
-        <Icon name="lock" :size="15" />
+        <Icon name="lock" :size="17" />
       </button>
-      <div v-if="!narrow" class="view-tools">
-        <button
-          class="bar-btn layout-toggle"
-          :title="store.squareGrid ? '切换到自适应布局' : '切换到等大网格'"
-          aria-label="等大网格"
-          :aria-pressed="store.squareGrid"
-          @click="store.squareGrid = !store.squareGrid"
-        >
-          <Icon :name="store.squareGrid ? 'all' : 'justified'" :size="15" />
-        </button>
-        <input
-          class="thumb-size"
-          :title="`缩略图尺寸 · ${store.thumbSize} px（Alt + 滚轮）`"
-          type="range"
-          min="120"
-          max="280"
-          step="8"
-          aria-label="缩略图尺寸"
-          :value="store.thumbSize"
-          @input="store.setUserThumbSize(($event.target as HTMLInputElement).valueAsNumber)"
-        />
-      </div>
+      <button
+        v-if="!narrow"
+        class="bar-btn layout-toggle"
+        :title="store.squareGrid ? '切换到自适应布局' : '切换到等大网格'"
+        aria-label="等大网格"
+        :aria-pressed="store.squareGrid"
+        @click="store.squareGrid = !store.squareGrid"
+      >
+        <Icon :name="store.squareGrid ? 'all' : 'justified'" :size="17" />
+      </button>
 
       <!-- 上传（文件选择器）：仅浏览器/手机端显示——Electron 桌面端有拖拽导入，只读查看不可写 -->
-      <button v-if="!hasShell && !store.viewerMode" class="bar-btn" title="导入文件" @click="openPicker">
-        <Icon name="upload" :size="14" />
+      <button v-if="!hasShell && !store.viewerMode" class="bar-btn" title="导入文件" @click="importer.pickFiles()">
+        <Icon name="upload" :size="17" />
       </button>
-      <input v-if="!hasShell && !store.viewerMode" ref="pickerInput" type="file" multiple class="file-picker" @change="onPicked" />
 
       <!-- 重新扫描：仅浏览器端显示——Electron 端走侧栏文件夹树右键菜单，只读查看不可写 -->
       <button v-if="!hasShell && !store.viewerMode" class="bar-btn" title="重新扫描素材库" @click="rescanFiles()">
-        <Icon name="refresh" :size="14" />
+        <Icon name="refresh" :size="17" />
       </button>
 
       <button
         class="bar-btn filter-btn"
+        :aria-pressed="store.filterBarVisible || store.hasActiveFilters"
         :class="{ active: store.filterBarVisible || store.hasActiveFilters }"
         title="筛选工具列"
         @click="store.toggleFilterBar()"
       >
-        <Icon name="filter" :size="14" />
+        <Icon name="filter" :size="17" />
       </button>
 
       <button class="bar-btn sort-btn" :disabled="!!store.ranked" :title="store.ranked ? '按搜索结果排序' : `排序：${currentSortLabel}`" @click="openSortMenu">
-        <Icon name="arrowUpDown" :size="14" />
+        <Icon name="arrowUpDown" :size="17" />
       </button>
 
       <SearchBox v-if="!narrow" />
 
       <!-- 窄屏：搜索框退化为按钮，点开浮层输入 -->
       <button v-if="narrow" class="bar-btn mobile-search-btn" title="搜索" @click="openMobileSearch">
-        <Icon name="search" :size="14" />
+        <Icon name="search" :size="17" />
       </button>
 
       <button
@@ -277,10 +238,10 @@ function onDblClick(e: MouseEvent) {
         :aria-pressed="store.inspectorVisible"
         @click="store.inspectorVisible = !store.inspectorVisible"
       >
-        <Icon name="panelRight" :size="15" />
+        <Icon name="panelRight" :size="17" />
       </button>
       <button class="bar-btn settings-btn" title="设置" @click="emit('open-settings')">
-        <Icon name="settings" :size="14" />
+        <Icon name="settings" :size="17" />
       </button>
     </div>
 
@@ -288,7 +249,7 @@ function onDblClick(e: MouseEvent) {
     <div v-if="mobileSearchOpen" class="mobile-search-mask" @click="closeMobileSearch">
       <div class="mobile-search-bar" @click.stop>
         <SearchBox ref="mobileSearchInput" @done="closeMobileSearch" />
-        <button class="bar-btn" title="关闭" @click="closeMobileSearch"><Icon name="close" :size="14" /></button>
+        <button class="bar-btn" title="关闭" @click="closeMobileSearch"><Icon name="close" :size="17" /></button>
       </div>
     </div>
   </header>
@@ -296,25 +257,67 @@ function onDblClick(e: MouseEvent) {
 
 <style scoped>
 .titlebar {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
-  gap: 8px;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-1);
+  padding: 0 14px 0 10px;
+  background: var(--bg-0);
   -webkit-app-region: drag;
   container-type: inline-size;
 }
-
-/* 交互控件退出拖拽区域 */
+.titlebar.reserve-traffic {
+  padding-left: 78px;
+}
+.titlebar.reserve-controls {
+  padding-right: 136px;
+}
 .titlebar button,
-.titlebar input,
-.titlebar select,
-.titlebar .search-box {
+.titlebar .search-box,
+.mobile-search-mask {
   -webkit-app-region: no-drag;
 }
-
-/* 窄屏搜索浮层：遮罩整屏（盖住抽屉/预览），搜索条靠顶部 */
+.group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.group.right {
+  grid-column: 3;
+  justify-self: end;
+}
+.zoom {
+  width: clamp(124px, 16cqw, 166px);
+  margin: 0 12px;
+}
+.group.right .search-box {
+  width: clamp(156px, 22cqw, 232px);
+  margin: 0 6px;
+}
+@container (max-width: 780px) {
+  .zoom,
+  .selected-count {
+    display: none;
+  }
+}
+@container (max-width: 615px) {
+  .group.right .search-box {
+    width: 132px;
+    margin-inline: 2px;
+  }
+  .group.left :deep(.trash-clear span),
+  .crumbs .parents {
+    display: none;
+  }
+}
+@container (max-width: 520px) {
+  .group {
+    gap: 0;
+  }
+  .group.right .search-box {
+    width: 110px;
+  }
+}
 .mobile-search-mask {
   position: fixed;
   inset: 0;
@@ -346,110 +349,23 @@ function onDblClick(e: MouseEvent) {
   background: transparent;
   border: none;
 }
-.view-tools {
-  display: flex;
-  align-items: center;
-  flex: none;
-  gap: 4px;
-  padding-right: 12px;
-  border-right: 1px solid var(--border);
-  color: var(--fg-1);
-  -webkit-app-region: no-drag;
-}
-.thumb-size {
-  width: clamp(64px, 10cqw, 112px);
-  height: 18px;
-  cursor: pointer;
-  accent-color: var(--accent);
-}
-@container (max-width: 820px) {
-  .group.right .search-box {
-    width: 160px;
-  }
-}
-@container (max-width: 640px) {
-  .thumb-size {
-    display: none;
-  }
-  .view-tools {
-    padding-right: 4px;
-  }
-}
-@container (max-width: 660px) {
-  .selected-count {
-    display: none;
-  }
-  .group.right .search-box {
-    width: 140px;
-  }
-}
-@container (max-width: 550px) {
-  .group.right .search-box {
-    width: 110px;
-  }
-  .group.left :deep(.trash-clear span),
-  .group.right :deep(kbd) {
-    display: none;
-  }
-}
-
-.group {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-}
-
-/* 上传文件选择器：仅作 click 触发器，不参与布局 */
-.file-picker {
-  display: none;
-}
-
-/* 侧栏隐藏时标题栏通栏：macOS 左端避开窗口左上角的原生红绿灯 */
-.titlebar.reserve-traffic {
-  padding-left: 78px;
-}
-
-/* 侧栏隐藏时标题栏通栏：右端避开 fixed 在窗口右上角的自绘窗口控制（3 × 42px + 间隙） */
-.titlebar.reserve-controls {
-  padding-right: 130px;
-}
-
-.group.right {
-  flex: 0 0 auto;
-  gap: 6px;
-}
-
-@container (max-width: 550px) {
-  .group.right {
-    gap: 2px;
-  }
-  .crumbs .crumb:not(.current),
-  .crumbs .sep {
-    display: none;
-  }
-}
-
-.spacer {
-  flex: 1;
-}
 .bar-btn {
   flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 29px;
+  height: 30px;
   padding: 0;
   border: none;
   border-radius: 5px;
   background: transparent;
-  color: var(--fg-1);
+  color: #c7c8cc;
 }
 
 @media (hover: hover) {
   .bar-btn:hover {
-    background: var(--bg-3);
+    background: var(--hover);
     color: var(--fg-0);
   }
 }
@@ -461,7 +377,11 @@ function onDblClick(e: MouseEvent) {
   cursor: default;
 }
 
+.bar-btn:active:enabled {
+  background: var(--selected);
+}
 .bar-btn.active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
 }
 
@@ -472,7 +392,7 @@ function onDblClick(e: MouseEvent) {
 .relock span {
   display: none;
 }
-@container (min-width: 840px) {
+@container (min-width: 1050px) {
   .bar-btn.relock {
     width: auto;
     padding: 0 8px;
@@ -490,7 +410,7 @@ function onDblClick(e: MouseEvent) {
 }
 
 .location {
-  margin-left: 4px;
+  margin: 0 7px;
   font-size: 13px;
   white-space: nowrap;
 }
@@ -501,8 +421,10 @@ function onDblClick(e: MouseEvent) {
   text-overflow: ellipsis;
 }
 
-.crumbs {
+.crumbs,
+.parents {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 2px;
   overflow: hidden;
@@ -521,13 +443,15 @@ function onDblClick(e: MouseEvent) {
 }
 
 @media (hover: hover) {
-  .crumb:hover {
-    background: var(--bg-3);
+  button.crumb:hover {
+    background: var(--hover);
     color: var(--fg-0);
   }
 }
 
 .crumb.current {
+  flex-shrink: 0;
+  max-width: 100%;
   color: var(--fg-0);
   font-weight: 600;
 }
@@ -537,6 +461,7 @@ function onDblClick(e: MouseEvent) {
 }
 
 .selected-count {
+  flex: none;
   color: var(--fg-1);
   font-size: 12px;
   white-space: nowrap;
@@ -556,5 +481,38 @@ function onDblClick(e: MouseEvent) {
   font-size: 12px;
   line-height: 1.4;
   white-space: nowrap;
+}
+@media (max-width: 959px), (pointer: coarse) and (max-width: 1200px) {
+  .titlebar {
+    padding-inline: 6px;
+  }
+  .bar-btn {
+    width: 32px;
+    height: 36px;
+  }
+}
+@container (max-width: 405px) {
+  .history:disabled {
+    display: none;
+  }
+  .location {
+    margin-inline: 2px;
+  }
+  .remote-chip {
+    padding: 3px;
+    border: none;
+  }
+  .remote-chip span {
+    display: none;
+  }
+}
+@container (max-width: 346px) {
+  .group .bar-btn {
+    width: 28px;
+  }
+  .group.left :deep(.trash-clear) {
+    margin: 0;
+    padding-inline: 4px;
+  }
 }
 </style>

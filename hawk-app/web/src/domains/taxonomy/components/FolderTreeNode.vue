@@ -95,9 +95,7 @@ const forcedExpand = computed(() => canExpand.value && !!props.filter && props.n
 /** 展开箭头：筛选态下只有含匹配后代时才出现（否则点开是空链） */
 const hasVisibleChildren = computed(() => canExpand.value && (props.filter ? props.node.children.some(subtreeMatches) : props.node.children.length > 0));
 
-function isActive() {
-  return store.view.kind === 'folder' && store.view.path === props.node.path;
-}
+const active = computed(() => store.view.kind === 'folder' && store.view.path === props.node.path);
 
 function startEdit(kind: 'rename' | 'create') {
   editText.value = kind === 'rename' ? props.node.name : '';
@@ -223,14 +221,18 @@ function onDrop(e: DragEvent) {
 <template>
   <div v-if="visible">
     <div
-      class="node"
+      class="node nav-row"
       role="button"
       tabindex="0"
       :title="node.path"
+      :aria-current="active ? 'page' : undefined"
+      :aria-expanded="hasVisibleChildren ? expanded || forcedExpand : undefined"
+      @keydown.left.self.prevent="hasVisibleChildren && !forcedExpand && (expanded = false)"
+      @keydown.right.self.prevent="hasVisibleChildren && (expanded = true)"
       @keydown.enter.self.prevent="onClick"
       @keydown.space.self.prevent="onClick"
-      :class="{ active: isActive(), 'drop-target': dropDepth > 0 }"
-      :style="{ paddingLeft: 6 + depth * 14 + 'px' }"
+      :class="{ active, shortcut, 'drop-target': dropDepth > 0 }"
+      :style="{ '--depth': depth }"
       @click="onClick"
       @contextmenu.prevent.stop="onContextMenu"
       @dragenter="onDragEnter"
@@ -238,24 +240,42 @@ function onDrop(e: DragEvent) {
       @dragover="onDragOver"
       @drop="onDrop"
     >
-      <span v-if="hasVisibleChildren" class="arrow" :class="{ expanded: expanded || forcedExpand }" @click.stop="expanded = !expanded">
+      <span v-if="hasVisibleChildren" class="arrow" :class="{ expanded: expanded || forcedExpand }" @click.stop="!forcedExpand && (expanded = !expanded)">
         <Icon name="chevronRight" :size="12" />
       </span>
-      <span v-else class="arrow-placeholder" />
+
       <template v-if="editing !== 'rename'">
-        <Icon name="folder" :size="14" />
-        <span class="name">{{ node.name }}</span>
+        <Icon class="nav-icon" name="folder" :size="16" />
+        <span class="name label">{{ node.name }}</span>
         <Icon v-if="locked && !unlocked" name="lock" :size="12" class="node-hidden" />
         <Icon v-else-if="locked" name="unlock" :size="12" class="node-hidden" />
         <Icon v-if="hidden" name="eyeOff" :size="12" class="node-hidden" />
       </template>
-      <input v-else v-model="editText" v-focus class="edit" @keydown.enter="submitEdit" @keydown.esc="editing = false" @blur="submitEdit" @click.stop />
+      <input
+        v-else
+        v-model="editText"
+        v-focus
+        class="edit"
+        aria-label="重命名文件夹"
+        @keydown.enter="submitEdit"
+        @keydown.esc="editing = false"
+        @blur="submitEdit"
+        @click.stop
+      />
       <span v-if="editing !== 'rename' && (!locked || unlocked)" class="count">{{ node.count || '' }}</span>
     </div>
 
-    <div v-if="editing === 'create'" class="node" :style="{ paddingLeft: 12 + (depth + 1) * 14 + 'px' }">
-      <span class="arrow-placeholder" />
-      <input v-model="editText" v-focus class="edit" placeholder="新文件夹名称" @keydown.enter="submitEdit" @keydown.esc="editing = false" @blur="submitEdit" />
+    <div v-if="editing === 'create'" class="node nav-row" :style="{ '--depth': depth + 1 }">
+      <input
+        v-model="editText"
+        v-focus
+        class="edit"
+        aria-label="新文件夹名称"
+        placeholder="新文件夹名称"
+        @keydown.enter="submitEdit"
+        @keydown.esc="editing = false"
+        @blur="submitEdit"
+      />
     </div>
 
     <template v-if="canExpand && (expanded || forcedExpand)">
@@ -275,80 +295,30 @@ function onDrop(e: DragEvent) {
 </template>
 
 <style scoped>
-.node {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 5px 8px 5px 0;
-  border-radius: 5px;
-  margin-left: 6px;
-  cursor: pointer;
-  overflow: hidden;
+/* 深层目录在窄侧栏中仍为名称、计数和锁标记留出位置。 */
+.node:not(.shortcut) {
+  --row-indent: clamp(16px, calc(16px + var(--depth) * 14px), 100% - 110px);
 }
 
-@media (hover: hover) {
-  .node:hover {
-    background: var(--bg-2);
-  }
-}
-
-.node.active {
-  /* Eagle 式选中高亮:暗灰微亮(--bg-3),不用亮色 accent */
-  background: var(--bg-3);
-  color: #fff;
-}
-
-/* Eagle 式:选中行的计数纯白加粗,灰字压蓝底对比度不足 */
-.node.active .count {
-  color: #fff;
-  font-weight: 600;
-}
-
-/* 素材悬停：整行高亮示意可放置 */
-.node.drop-target {
-  background: color-mix(in srgb, var(--accent) 30%, transparent);
-  outline: 1px dashed var(--accent);
-  outline-offset: -1px;
-}
-
-/* 展开箭头用 SVG 图标（与分区标题同款）：▸ 字形在字身框内偏左，绕盒子中心旋转会把水平偏移转成
-   垂直偏移（展开态上移约 4px）；图标在槽位内居中后，旋转前后可视中心不变 */
 .arrow {
+  display: grid;
+  place-items: center;
   flex: none;
   align-self: stretch;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
+  width: 16px;
+  margin: 0 -7px 0 -16px;
   color: var(--fg-1);
-  transition: transform 0.1s;
 }
 
-.arrow.expanded {
+.arrow .icon {
+  transition: transform 100ms ease;
+}
+
+.arrow.expanded .icon {
   transform: rotate(90deg);
 }
 
-.arrow-placeholder {
-  flex: none;
-  width: 14px;
-}
-
-.name {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.count {
-  padding-right: 4px;
-  font-size: 11px;
-  color: var(--fg-1);
-}
-
-/* 全局列表隐藏标记（名称右侧眼睛划线图标） */
 .node-hidden {
-  flex: none;
   color: var(--fg-1);
 }
 
@@ -356,5 +326,15 @@ function onDrop(e: DragEvent) {
   flex: 1;
   min-width: 0;
   padding: 1px 6px;
+  background: var(--bg-0);
+}
+
+body.touch .node:not(.shortcut) {
+  --row-indent: clamp(28px, calc(28px + var(--depth) * 16px), 100% - 110px);
+}
+
+body.touch .arrow {
+  width: 28px;
+  margin-left: -28px;
 }
 </style>

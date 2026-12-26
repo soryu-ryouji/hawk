@@ -50,18 +50,17 @@ async function copy(value: string) {
 </script>
 
 <template>
-  <section class="website">
-    <div class="switch-row">
-      <label class="switch-label" for="lan-website">启用局域网网站访问</label>
-      <label class="switch">
-        <input id="lan-website" :checked="pendingEnabled ?? lan.enabled" :disabled="!lan.loaded || lan.saving" type="checkbox" role="switch" @change="toggle" />
-        <span class="track" />
-      </label>
-    </div>
-    <p v-if="!lan.loaded && lan.loading" class="hint" role="status">正在读取设置…</p>
-    <p v-else-if="pendingEnabled !== undefined" class="hint" role="status">{{ pendingEnabled ? '正在开启…' : '正在关闭…' }}</p>
-    <p v-if="changeError || (!lan.loaded && lan.error)" class="field-error" role="alert">{{ changeError || lan.error }}</p>
-    <p v-else-if="lan.enabled && !lan.activePort" class="field-error" role="alert">{{ lan.webError || '网站尚未启动，请检查连接密钥和网站端口。' }}</p>
+  <section class="settings-group website">
+    <label class="pref-check" for="lan-website">
+      <input id="lan-website" :checked="pendingEnabled ?? lan.enabled" :disabled="!lan.loaded || lan.saving" type="checkbox" role="switch" @change="toggle" />
+      启用局域网网站访问
+    </label>
+    <p v-if="!lan.loaded && lan.loading" class="settings-message" role="status">正在读取设置…</p>
+    <p v-else-if="pendingEnabled !== undefined" class="settings-message" role="status">{{ pendingEnabled ? '正在开启…' : '正在关闭…' }}</p>
+    <p v-if="changeError || (!lan.loaded && lan.error)" class="settings-message error" role="alert">{{ changeError || lan.error }}</p>
+    <p v-else-if="lan.enabled && !lan.activePort" class="settings-message error" role="alert">
+      {{ lan.webError || '网站尚未启动，请检查连接密钥和网站端口。' }}
+    </p>
     <ul v-if="lan.enabled && lan.activePort" class="addrs" aria-label="访问地址">
       <li v-for="ip in addresses" :key="ip">
         <a :href="`http://${ip}:${lan.activePort}`" target="_blank" rel="noreferrer">http://{{ ip }}:{{ lan.activePort }}</a>
@@ -74,19 +73,9 @@ async function copy(value: string) {
   </section>
 </template>
 
-<style src="./settings-shared.css"></style>
-
 <style scoped>
-.website {
-  border-top: 1px solid var(--border);
-  padding-top: 12px;
-}
-.switch input:disabled {
-  cursor: default;
-}
-
 .addrs {
-  margin: 6px 0 0;
+  margin: 0 0 12px;
   padding: 0;
   list-style: none;
   display: flex;
@@ -98,6 +87,7 @@ async function copy(value: string) {
   display: flex;
   align-items: center;
   gap: 4px;
+  justify-content: space-between;
 }
 
 .addrs a {

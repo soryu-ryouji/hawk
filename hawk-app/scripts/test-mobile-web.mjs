@@ -65,7 +65,9 @@ try {
 
   // 通过实际文件选择器上传，检查 SSE 让网格同步更新。
   const uploaded = page.waitForResponse((r) => r.url().endsWith('/item/upload'));
-  await page.locator('.file-picker').setInputFiles({
+  const chooser = page.waitForEvent('filechooser');
+  await page.locator('.titlebar [title="导入文件"]').tap();
+  await (await chooser).setFiles({
     name: 'smoke.png',
     mimeType: 'image/png',
     buffer: solidPng(48, 48, [10, 30, 80]),

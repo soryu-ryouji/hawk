@@ -77,56 +77,66 @@ async function runCleanup() {
 
 <template>
   <div class="pane">
-    <div v-if="isAdmin" class="switch-row">
-      <label class="switch-label" for="settings-rescan">定期重新扫描</label>
-      <label class="switch">
+    <section class="settings-group">
+      <div class="pref-row">
+        <div class="cache-location">
+          <h3 class="pref-title">缓存目录</h3>
+          <span class="cache-path">{{ current || '…' }}</span>
+        </div>
+        <button class="pref-action" aria-label="更改缓存目录" :disabled="busy" @click="pick">更改…</button>
+      </div>
+      <p v-if="error" class="settings-message error" role="alert">{{ error }}</p>
+      <p v-if="done" class="settings-message" role="status">缓存已迁移</p>
+      <div v-if="pending" class="migrate-confirm">
+        <p>
+          将缓存迁移到 <b>{{ pending }}</b
+          >？复制完成后会删除原缓存并重启服务，素材库将短暂不可用。
+        </p>
+        <div class="actions-left">
+          <button class="danger" @click="confirmMigrate">开始迁移</button>
+          <button class="pref-action" @click="pending = null">取消</button>
+        </div>
+      </div>
+    </section>
+
+    <section v-if="isAdmin" class="settings-group">
+      <h3 class="pref-title">素材库维护</h3>
+      <label class="pref-check">
         <input id="settings-rescan" type="checkbox" :checked="periodicRescan" @change="onPeriodicRescan" />
-        <span class="track" />
+        定期重新扫描
       </label>
-    </div>
-
-    <div class="field column">
-      <div class="field">
-        <span class="field-label">缓存目录</span>
-        <button aria-label="更改缓存目录" :disabled="busy" @click="pick">更改…</button>
+      <div class="pref-row">
+        <span class="pref-label">重复图片</span>
+        <button class="pref-action" aria-label="管理重复图片" @click="showDuplicates = true">管理…</button>
       </div>
-      <span class="cache-path">{{ current || '…' }}</span>
-      <p v-if="error" class="field-error" role="alert">{{ error }}</p>
-      <p v-if="done" class="hint" role="status">缓存已迁移</p>
-    </div>
-
-    <!-- 迁移确认：整体搬迁 + 服务重启的事前说明 -->
-    <div v-if="pending" class="migrate-confirm">
-      <p>
-        将缓存迁移到 <b>{{ pending }}</b
-        >？复制完成后会删除原缓存并重启服务，素材库将短暂不可用。
-      </p>
-      <div class="actions-left">
-        <button class="danger" @click="confirmMigrate">开始迁移</button>
-        <button @click="pending = null">取消</button>
+      <div class="pref-row">
+        <span class="pref-label">无效索引</span>
+        <button class="pref-action" aria-label="清理无效索引" :disabled="cleaning" @click="runCleanup">{{ cleaning ? '正在检查…' : '清理' }}</button>
       </div>
-    </div>
-
-    <div v-if="isAdmin" class="actions-left">
-      <button @click="showDuplicates = true">管理重复图片…</button>
-      <button :disabled="cleaning" @click="runCleanup">{{ cleaning ? '正在检查…' : '清理无效索引' }}</button>
-    </div>
+    </section>
     <DuplicateManager v-if="isAdmin && showDuplicates" @close="showDuplicates = false" />
   </div>
 </template>
 
 <style scoped>
+.cache-location {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 0;
+}
 .cache-path {
-  font-size: 13px;
-  word-break: break-all;
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--fg-1);
+  overflow-wrap: anywhere;
   user-select: text;
 }
 
 .migrate-confirm {
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  font-size: 13px;
+  padding: 12px 0;
+  border-top: 1px solid var(--settings-line);
+  overflow-wrap: anywhere;
 }
 
 .migrate-confirm p {

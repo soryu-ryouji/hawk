@@ -85,26 +85,26 @@ async function connectDevice(device: DeviceRow): Promise<void> {
 </script>
 
 <template>
-  <section class="devices">
+  <section class="settings-group">
     <button class="devices-head" type="button" :aria-expanded="devicesOpen" @click="toggleDevices">
-      <span class="devices-title">已配对设备</span>
-      <span class="devices-summary">{{ devices.length }} 台</span>
+      <span class="pref-title">已配对设备</span>
+      <span class="hint">{{ devices.length }} 台</span>
       <Icon name="chevronDown" :size="14" :class="['devices-chevron', { open: devicesOpen }]" />
     </button>
 
-    <div v-if="devicesOpen" class="devices-body">
-      <div v-if="devices.length === 0" class="empty-state">暂无已配对设备</div>
-      <div v-for="device in devices" :key="device.id" class="device-row">
-        <div class="device-main">
-          <div class="device-name">
+    <div v-if="devicesOpen" class="saved-list">
+      <div v-if="devices.length === 0" class="settings-message">暂无已配对设备</div>
+      <div v-for="device in devices" :key="device.id" class="saved-row">
+        <div class="saved-name">
+          <div>
             {{ device.name }}
-            <span v-if="device.library_name" class="lib">（{{ device.library_name }}）</span>
-            <span v-if="device.current" class="badge current">已连接</span>
+            <span v-if="device.library_name" class="hint">（{{ device.library_name }}）</span>
+            <span v-if="device.current" class="pref-connected">已连接</span>
           </div>
-          <div v-if="device.url" class="device-meta">{{ device.url }}</div>
+          <div v-if="device.url" class="hint">{{ device.url }}</div>
         </div>
         <div class="row-actions">
-          <button v-if="!device.current" :disabled="busyId !== null" @click="connectDevice(device)">
+          <button class="pref-action" v-if="!device.current" :disabled="busyId !== null" @click="connectDevice(device)">
             {{ busyId === device.id ? '连接中…' : '连接' }}
           </button>
           <button class="icon-btn" title="忘记设备" :disabled="busyId !== null" @click="removeDevice(device)">
@@ -113,7 +113,7 @@ async function connectDevice(device: DeviceRow): Promise<void> {
         </div>
       </div>
 
-      <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <p v-if="error" class="settings-message error" role="alert">{{ error }}</p>
     </div>
 
     <ConfirmDialog
@@ -127,100 +127,23 @@ async function connectDevice(device: DeviceRow): Promise<void> {
     />
   </section>
 </template>
-<style src="./settings-shared.css"></style>
-
 <style scoped>
-.devices {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
 .devices-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  padding: 4px 0;
+  min-height: 48px;
   border: none;
-  background: transparent;
-  color: var(--fg-1);
-  text-align: left;
-}
-.devices-title {
-  font-size: 12px;
-  font-weight: 600;
-}
-.devices-summary {
-  color: var(--fg-1);
-  font-size: 11px;
+  padding: 0;
+  background: none;
 }
 .devices-chevron {
   margin-left: auto;
-  transition: transform 120ms ease;
+  color: var(--fg-1);
+  transition: transform 0.15s;
 }
 .devices-chevron.open {
   transform: rotate(180deg);
-}
-.devices-body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.device-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 7px 0;
-  border-bottom: 1px solid var(--border);
-}
-.device-row:last-of-type {
-  border-bottom: none;
-}
-.device-main {
-  min-width: 0;
-}
-.device-name {
-  overflow: hidden;
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.lib,
-.device-meta {
-  color: var(--fg-1);
-}
-.device-meta {
-  margin-top: 2px;
-  font-size: 11px;
-  overflow-wrap: anywhere;
-}
-.badge {
-  margin-left: 6px;
-  padding: 0 5px;
-  border: 1px solid var(--accent);
-  border-radius: 3px;
-  color: var(--accent);
-  font-size: 10px;
-  font-weight: 400;
-}
-.row-actions {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-}
-.row-actions button {
-  padding: 4px 9px;
-  font-size: 12px;
-}
-.empty-state {
-  padding: 8px 0;
-  color: var(--fg-1);
-  font-size: 12px;
-}
-.error {
-  color: var(--danger);
-  font-size: 12px;
 }
 </style>

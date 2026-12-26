@@ -1,13 +1,15 @@
 <script setup lang="ts">
 // 检查器单选区：完整编辑（布局参考 Eagle）。编辑字段为本地副本，切换选中项时重置；失焦/回车提交。
 // 只读的两个来源：触屏设备（编辑控件易误触）与只读查看（局域网 viewer token）——同结构全静态展示。
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, ref, useTemplateRef, watch } from 'vue';
+import { useTextareaAutosize } from '@vueuse/core';
 import { api } from '@/shared/api/endpoints';
 import { usePreviewStore } from '@/domains/preview';
 import { useLibraryStore } from '../../store';
 import { addCategoryToSelected, deleteLocation, updateItem } from '../../actions';
 import { useLayout } from '@/shared/composables/useLayout';
 import { THUMBNAIL_LOAD_OPTIONS } from '@/shared/lib/imageLoader';
+import Icon from '@/shared/ui/Icon.vue';
 import RemoteImage from '@/shared/ui/RemoteImage.vue';
 import { displayPath, itemKey } from '../../logic/viewLogic';
 import StarRating from './StarRating.vue';
@@ -25,28 +27,12 @@ const readOnly = computed(() => touch.value || store.editLocked);
 const showCategoryPicker = ref(false);
 
 // 编辑字段为本地副本，切换选中项时重置；失焦/回车提交
-const name = ref('');
-const annotation = ref('');
+// 文本或栏宽变化时重新计算换行高度。
+const { input: name } = useTextareaAutosize({ element: useTemplateRef<HTMLTextAreaElement>('nameArea') });
+const { input: annotation } = useTextareaAutosize({ element: useTemplateRef<HTMLTextAreaElement>('annotationArea') });
 const url = ref('');
 const tags = ref<string[]>([]);
 const star = ref(0);
-
-// 名称与注释为自动增高的 textarea，内容长时换行显示完整
-const nameArea = ref<HTMLTextAreaElement>();
-const annotationArea = ref<HTMLTextAreaElement>();
-
-function fit(el?: HTMLTextAreaElement) {
-  if (el) {
-    el.style.height = 'auto';
-    el.style.height = el.scrollHeight + 'px';
-  }
-}
-
-watch([name, annotation], async () => {
-  await nextTick();
-  fit(nameArea.value);
-  fit(annotationArea.value);
-});
 
 const item = computed(() => store.primarySelected);
 const previewUrl = computed(() => (item.value ? api.thumbnailUrl(item.value.id) : ''));
@@ -215,7 +201,7 @@ function finishField(e: KeyboardEvent, reset?: 'name' | 'annotation' | 'url') {
         v-for="p in item.palette"
         :key="p.color"
         class="swatch"
-        :class="{ active: store.query.color === p.color }"
+        :aria-pressed="store.query.color === p.color"
         :style="{ background: p.color }"
         :title="`${p.color} (${p.percentage}%)`"
         @click="searchColor(p.color)"
@@ -254,7 +240,7 @@ function finishField(e: KeyboardEvent, reset?: 'name' | 'annotation' | 'url') {
         <span v-else class="ro-text">—</span>
       </section>
 
-      <section>
+      <section class="properties">
         <div class="section-title">基本信息</div>
         <ItemMetaFields :item="item" />
       </section>
@@ -317,12 +303,12 @@ function finishField(e: KeyboardEvent, reset?: 'name' | 'annotation' | 'url') {
           <button ref="folderValueEl" class="folder-value" title="移动到文件夹" @click="toggleFolderPicker">
             {{ currentDir || '（根目录）' }}
           </button>
-          <button class="finder" title="打开所在文件夹" @click="goView(folderViewOf(currentDir))">›</button>
+          <button class="finder" title="打开所在文件夹" @click="goView(folderViewOf(currentDir))"><Icon name="chevronRight" :size="15" /></button>
         </div>
         <FolderTreePicker v-if="showFolderPicker" :current="currentDir" :trigger="folderValueEl" @pick="moveToFolder" @close="showFolderPicker = false" />
       </section>
 
-      <section>
+      <section class="properties">
         <div class="section-title">基本信息</div>
         <ItemMetaFields :item="item">
           <StarRating v-model="star" />
@@ -350,25 +336,26 @@ function finishField(e: KeyboardEvent, reset?: 'name' | 'annotation' | 'url') {
 <style scoped>
 .preview {
   width: 100%;
-  border: none;
-  border-radius: 0;
+  aspect-ratio: 4 / 3;
+  min-height: 148px;
+  max-height: 264px;
   cursor: zoom-in;
   position: relative;
-  padding: 12px;
+  padding: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 160px;
-  max-height: 280px;
-  background: #171717;
+  background: var(--bg-0);
+  overflow: hidden;
 }
 
 .preview:hover {
-  background: #171717;
+  background: var(--bg-0);
+  border-color: var(--fg-1);
 }
 .preview img {
   max-width: 100%;
-  max-height: 256px;
+  max-height: 100%;
   object-fit: contain;
 }
 
@@ -381,9 +368,9 @@ function finishField(e: KeyboardEvent, reset?: 'name' | 'annotation' | 'url') {
 
 .ext-badge {
   position: absolute;
-  top: 18px;
-  left: 18px;
-  padding: 1px 6px;
+  top: 8px;
+  left: 8px;
+  padding: 2px 5px;
   border-radius: 3px;
   background: rgba(0, 0, 0, 0.55);
   color: #fff;
@@ -393,55 +380,24 @@ function finishField(e: KeyboardEvent, reset?: 'name' | 'annotation' | 'url') {
 
 .palette {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 10px 12px 0;
+  align-items: center;
+  gap: min(2%, 6px);
+  padding-top: 10px;
 }
 
 .swatch {
-  width: 21px;
-  height: 21px;
+  flex: 0 1 20px;
+  aspect-ratio: 1;
+  min-width: 0;
   padding: 0;
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 50%;
   cursor: pointer;
 }
 
-.swatch.active {
+.swatch[aria-pressed='true'] {
   box-shadow:
-    0 0 0 2px var(--bg-2),
-    0 0 0 4px var(--accent);
-}
-
-.folder-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.folder-row .finder {
-  font-size: 16px;
-}
-
-/* 文件夹为单值排他语义：Eagle 式树选择（点击当前值弹出 FolderTreePicker，选择即移动） */
-.folder-value {
-  flex: 1;
-  min-width: 0;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--bg-3);
-  color: var(--fg-0);
-  font-size: 12px;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-@media (hover: hover) {
-  .folder-value:hover {
-    border-color: var(--accent);
-  }
+    0 0 0 2px var(--bg-1),
+    0 0 0 3px var(--accent);
 }
 </style>

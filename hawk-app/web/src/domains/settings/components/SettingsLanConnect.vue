@@ -107,229 +107,85 @@ async function testSpeed(): Promise<void> {
 </script>
 
 <template>
-  <div class="lan-connect">
-    <div class="section-head">
-      <h3 class="lan-connect-title">连接其他设备</h3>
-      <div class="status-actions">
-        <button v-if="isLanConnected" class="action-btn" :disabled="testingSpeed || store.scanning" @click="testSpeed">
+  <div class="settings-group">
+    <div class="pref-row">
+      <h3 class="pref-title">连接其他设备</h3>
+      <div class="row-actions">
+        <button v-if="isLanConnected" class="pref-action" :disabled="testingSpeed || store.scanning" @click="testSpeed">
           {{ testingSpeed ? '测速中…' : speedMs === null ? '测速' : speedMs + ' ms' }}
         </button>
-        <button class="action-btn" :disabled="store.scanning" @click="scan">
+        <button class="pref-action" :disabled="store.scanning" @click="scan">
           <Icon name="refresh" :size="12" />
           {{ store.scanning ? '扫描中…' : '扫描局域网' }}
         </button>
       </div>
     </div>
 
-    <div v-if="currentPeer" class="current-peer">
-      <div class="peer-main">
-        <div class="peer-name">
+    <div v-if="currentPeer" class="saved-row">
+      <div class="saved-name">
+        <div>
           {{ currentPeer.name }}
-          <span class="lib">（{{ currentPeer.library_name }}）</span>
-          <span class="current-badge">已连接</span>
+          <span class="hint">（{{ currentPeer.library_name }}）</span>
+          <span class="pref-connected">已连接</span>
         </div>
-        <div class="peer-meta">{{ currentPeer.url }}</div>
+        <div class="hint">{{ currentPeer.url }}</div>
       </div>
-      <button :disabled="store.connectingId !== null" @click="connection.disconnect()">断开</button>
+      <button class="pref-action" :disabled="store.connectingId !== null" @click="connection.disconnect()">断开</button>
     </div>
 
     <div class="connect-box">
-      <input v-model="url" aria-label="设备地址" placeholder="设备地址" autocomplete="off" spellcheck="false" />
-      <input v-model="accessKey" type="password" aria-label="访问密钥" placeholder="访问密钥" autocomplete="off" spellcheck="false" />
-      <div class="connect-actions">
-        <button class="secondary" :disabled="!url.trim() || store.connectingId !== null" @click="requestPairByAddress">
+      <input class="settings-input" v-model="url" aria-label="设备地址" placeholder="设备地址" autocomplete="off" spellcheck="false" />
+      <input class="settings-input" v-model="accessKey" type="password" aria-label="访问密钥" placeholder="访问密钥" autocomplete="off" spellcheck="false" />
+      <div class="row-actions">
+        <button class="pref-action" :disabled="!url.trim() || store.connectingId !== null" @click="requestPairByAddress">
           {{ store.connectingId ? '处理中…' : '申请授权' }}
         </button>
-        <button class="primary" :disabled="!url.trim() || !accessKey.trim() || store.connectingId !== null" @click="connectWithKey">
+        <button class="pref-action primary" :disabled="!url.trim() || !accessKey.trim() || store.connectingId !== null" @click="connectWithKey">
           {{ store.connectingId === 'manual' ? '连接中…' : '连接' }}
         </button>
       </div>
     </div>
 
-    <div v-if="store.error" class="error">{{ store.error }}</div>
-    <div v-if="savedMessage" class="ok">{{ savedMessage }}</div>
+    <div v-if="store.error" class="settings-message error" role="alert">{{ store.error }}</div>
+    <div v-if="savedMessage" class="settings-message" role="status">{{ savedMessage }}</div>
 
-    <div v-if="visibleDiscovered.length > 0" class="group">
-      <div class="group-title">发现的设备</div>
-      <div v-for="peer in visibleDiscovered" :key="peer.id" class="peer-row">
-        <div class="peer-main">
-          <div class="peer-name">
+    <div v-if="visibleDiscovered.length > 0" class="saved-list">
+      <h4 class="pref-title">发现的设备</h4>
+      <div v-for="peer in visibleDiscovered" :key="peer.id" class="saved-row">
+        <div class="saved-name">
+          <div>
             {{ peer.name }}
-            <span class="lib">（{{ peer.library_name }}）</span>
+            <span class="hint">（{{ peer.library_name }}）</span>
           </div>
-          <div class="peer-meta">{{ peer.url }}</div>
+          <div class="hint">{{ peer.url }}</div>
         </div>
-        <button class="primary" :disabled="store.connectingId !== null" @click="requestPair(peer)">
+        <button class="pref-action primary" :disabled="store.connectingId !== null" @click="requestPair(peer)">
           {{ store.connectingId === peer.id ? '等待对方确认…' : '申请配对' }}
         </button>
       </div>
     </div>
-    <div v-else-if="hasScanned && !store.scanning" class="empty-state">未发现其他设备</div>
+    <div v-else-if="hasScanned && !store.scanning" class="settings-message">未发现其他设备</div>
   </div>
 </template>
 
-<style src="./settings-shared.css"></style>
-
 <style scoped>
-.lan-connect {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+.connect-box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  margin-bottom: 14px;
 }
-.current-peer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 11px;
-  border: 1px solid var(--accent);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--accent) 7%, transparent);
-}
-
-.current-peer button {
-  flex: none;
-  font-size: 12px;
-  padding: 4px 10px;
-}
-
-.section-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 32px;
-}
-
-.lan-connect-title {
-  flex: 1;
-  margin: 0;
-  color: var(--fg-1);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.status-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-}
-
-.action-btn {
+.pref-action {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 10px;
-  font-size: 12px;
-  white-space: nowrap;
 }
-
-.error {
-  color: var(--danger);
-  font-size: 12px;
-  white-space: pre-wrap;
-}
-.ok {
-  color: var(--accent);
-  font-size: 12px;
-}
-.empty-state {
-  padding: 12px;
-  border: 1px dashed var(--border);
-  border-radius: 7px;
-  color: var(--fg-1);
-  font-size: 12px;
-  line-height: 1.5;
-}
-.group {
-  display: flex;
-  flex-direction: column;
-}
-.group-title {
-  padding: 4px 0 3px;
-  color: var(--fg-1);
-  font-size: 11px;
-  font-weight: 600;
-}
-.peer-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border);
-}
-.peer-row:last-child {
-  border-bottom: none;
-}
-.peer-main {
-  min-width: 0;
-}
-.peer-name {
-  font-size: 13px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.lib {
-  color: var(--fg-1);
-}
-.peer-meta {
-  margin-top: 2px;
-  color: var(--fg-1);
-  font-family: monospace;
-  font-size: 11px;
-  overflow-wrap: anywhere;
-}
-.current-badge {
-  margin-left: 6px;
-  padding: 0 5px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  color: var(--fg-1);
-  font-family: inherit;
-  font-size: 10px;
-  font-weight: 400;
-}
-.peer-row button {
-  font-size: 12px;
-  padding: 5px 10px;
-}
-.connect-box {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-2);
-}
-.connect-box input {
-  width: 100%;
-  padding: 7px 9px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--bg-1);
-}
-.connect-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-.connect-actions button {
-  padding: 5px 12px;
-  font-size: 12px;
-}
-.connect-actions .primary {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: #fff;
-}
-.connect-actions .primary:disabled {
-  opacity: 0.5;
-}
-.connect-actions .secondary {
-  background: transparent;
-  color: var(--fg-1);
+@media (max-width: 780px) {
+  .connect-box {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .connect-box .row-actions {
+    justify-content: flex-end;
+  }
 }
 </style>

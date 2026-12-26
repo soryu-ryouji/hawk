@@ -46,7 +46,7 @@ function close() {
   right: 0;
   z-index: 100;
   display: flex;
-  height: 40px;
+  height: var(--chrome-height);
   /* 退出窗口拖拽区：下方是检查器/标题栏的拖拽区域，缺了会被拖拽区拦截真实点击 */
   -webkit-app-region: no-drag;
 }
@@ -57,7 +57,7 @@ function close() {
   border: none;
   border-radius: 0;
   background: transparent;
-  color: var(--fg-1);
+  color: var(--fg-0);
   display: flex;
   align-items: center;
   justify-content: center;

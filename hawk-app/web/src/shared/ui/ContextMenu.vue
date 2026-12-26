@@ -112,24 +112,27 @@ watch(
 
 .menu {
   position: fixed;
-  min-width: 160px;
-  padding: 4px;
-  border-radius: 6px;
-  background: var(--bg-3);
-  border: 1px solid var(--border);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  min-width: 174px;
+  max-height: calc(100dvh - 8px);
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: 9px;
+  background: var(--bg-2);
+  border: 1px solid var(--popup-border);
+  box-shadow: var(--popup-shadow);
   display: flex;
   flex-direction: column;
 }
 
 .item {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 6px;
   text-align: left;
-  padding: 6px 12px;
+  padding: 6px 16px 6px 7px;
   border: none;
-  border-radius: 4px;
+  border-radius: 5px;
   background: transparent;
 }
 
@@ -145,6 +148,13 @@ watch(
 
 .item.danger {
   color: var(--danger);
+  background: transparent;
+}
+.item:enabled:hover {
+  background: var(--selected);
+}
+.item.danger:enabled:hover {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
 
 .item:disabled {
@@ -153,8 +163,9 @@ watch(
 }
 
 .separator {
+  flex-shrink: 0;
   height: 1px;
   margin: 4px 8px;
-  background: var(--border);
+  background: var(--popup-border);
 }
 </style>

@@ -37,77 +37,75 @@ onMounted(() => {
 
 <template>
   <div class="pane">
-    <div class="field">
-      <span class="field-label">当前版本</span>
-      <!-- 开发态显示「开发版」：package.json 保持下个发布版本，不追加 dev 后缀（避免发版前忘改回） -->
-      <span class="update-current">{{ !buildSha ? '…' : buildSha === 'dev' ? '开发版' : `v${appVersion} · ${buildSha.slice(0, 7)}` }}</span>
+    <div class="settings-group">
+      <div class="pref-row">
+        <span class="pref-label">当前版本</span>
+        <!-- 开发态显示「开发版」：package.json 保持下个发布版本，不追加 dev 后缀（避免发版前忘改回） -->
+        <span class="update-current">{{ !buildSha ? '…' : buildSha === 'dev' ? '开发版' : `v${appVersion} · ${buildSha.slice(0, 7)}` }}</span>
+      </div>
+
+      <div class="pref-row">
+        <span id="update-channel" class="pref-label">更新通道</span>
+        <SelectBox
+          aria-labelledby="update-channel"
+          :model-value="updater.channel.value"
+          :options="channelOptions"
+          @update:model-value="updater.setChannel($event as UpdateChannel)"
+        />
+      </div>
     </div>
 
-    <div class="field column">
-      <span class="field-label">更新通道</span>
-      <SelectBox :model-value="updater.channel.value" :options="channelOptions" @update:model-value="updater.setChannel($event as UpdateChannel)" />
+    <div v-if="updater.phase.value !== 'idle'" class="update-status" role="status">
+      <template v-if="updater.phase.value === 'checking'">正在检查…</template>
+      <template v-else-if="updater.update.value">
+        发现新版本
+        {{ updater.update.value.channel === 'nightly' ? `nightly ${updater.update.value.version}` : `v${updater.update.value.version}` }}
+        <a :href="updater.update.value.url" target="_blank" rel="noreferrer">发布说明</a>
+      </template>
+      <template v-else-if="updater.phase.value === 'uptodate'">已是最新版本</template>
+      <p v-if="updater.error.value" class="field-error">{{ updater.error.value }}</p>
     </div>
 
-    <div class="field column">
-      <div v-if="updater.phase.value !== 'idle'" class="update-status" role="status">
-        <template v-if="updater.phase.value === 'checking'">正在检查…</template>
-        <template v-else-if="updater.update.value">
-          发现新版本
-          {{ updater.update.value.channel === 'nightly' ? `nightly ${updater.update.value.version}` : `v${updater.update.value.version}` }}
-          <a :href="updater.update.value.url" target="_blank" rel="noreferrer">发布说明</a>
-        </template>
-        <template v-else-if="updater.phase.value === 'uptodate'">已是最新版本</template>
-        <p v-if="updater.error.value" class="field-error">{{ updater.error.value }}</p>
+    <!-- 下载进度 -->
+    <div v-if="updater.phase.value === 'downloading'" class="update-progress">
+      <div class="update-progress-bar">
+        <div
+          class="update-progress-fill"
+          :style="{ width: downloadPct !== null ? `${downloadPct}%` : '100%' }"
+          :class="{ indeterminate: downloadPct === null }"
+        />
       </div>
+      <span class="update-progress-text">
+        {{
+          updater.verifying.value
+            ? '校验中…'
+            : updater.progress.value
+              ? `${formatMB(updater.progress.value.received)} / ${updater.progress.value.total > 0 ? formatMB(updater.progress.value.total) : '…'}`
+              : '准备下载…'
+        }}
+      </span>
+    </div>
 
-      <!-- 下载进度 -->
-      <div v-if="updater.phase.value === 'downloading'" class="update-progress">
-        <div class="update-progress-bar">
-          <div
-            class="update-progress-fill"
-            :style="{ width: downloadPct !== null ? `${downloadPct}%` : '100%' }"
-            :class="{ indeterminate: downloadPct === null }"
-          />
-        </div>
-        <span class="update-progress-text">
-          {{
-            updater.verifying.value
-              ? '校验中…'
-              : updater.progress.value
-                ? `${formatMB(updater.progress.value.received)} / ${updater.progress.value.total > 0 ? formatMB(updater.progress.value.total) : '…'}`
-                : '准备下载…'
-          }}
-        </span>
-      </div>
-
-      <div class="update-actions">
-        <button
-          :disabled="
-            updater.channel.value === 'off' || updater.phase.value === 'checking' || updater.phase.value === 'downloading' || updater.phase.value === 'ready'
-          "
-          @click="void updater.check()"
-        >
-          检查更新
-        </button>
-        <button v-if="updater.phase.value === 'available'" class="primary" @click="void updater.download()">下载并安装</button>
-        <button v-if="updater.phase.value === 'downloading'" @click="void updater.cancel()">取消下载</button>
-        <button v-if="updater.phase.value === 'ready'" class="primary" @click="void updater.install()">重启并安装</button>
-      </div>
+    <div class="update-actions">
+      <button
+        :disabled="
+          updater.channel.value === 'off' || updater.phase.value === 'checking' || updater.phase.value === 'downloading' || updater.phase.value === 'ready'
+        "
+        @click="void updater.check()"
+      >
+        检查更新
+      </button>
+      <button v-if="updater.phase.value === 'available'" class="primary" @click="void updater.download()">下载并安装</button>
+      <button v-if="updater.phase.value === 'downloading'" @click="void updater.cancel()">取消下载</button>
+      <button v-if="updater.phase.value === 'ready'" class="primary" @click="void updater.install()">重启并安装</button>
     </div>
   </div>
 </template>
 
-<style src="./settings-shared.css"></style>
-
 <style scoped>
-.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-}
-
 .update-current {
-  color: var(--fg-1);
+  user-select: text;
+  font-variant-numeric: tabular-nums;
 }
 
 .update-status {
@@ -164,7 +162,7 @@ onMounted(() => {
 
 .update-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  margin-top: 4px;
 }
 </style>

@@ -11,6 +11,7 @@ import { useLongPress } from '@/shared/composables/useLongPress';
 import { CARD_META_H } from '../logic/layout';
 import type { CardItem, Item, SkeletonItem } from '@/shared/types';
 import VideoBadges from './VideoBadges.vue';
+import Icon from '@/shared/ui/Icon.vue';
 
 const props = withDefaults(
   defineProps<{ item: SkeletonItem | Item; selected: boolean; width?: number; height?: number; pixelRatio: number; priority: 'normal' | 'low' | null }>(),
@@ -120,7 +121,7 @@ function onClick(e: MouseEvent) {
       <img v-if="thumbSrc && !decodeFailed" :src="thumbSrc" :alt="item.name" decoding="async" draggable="false" @error="onThumbError" />
       <div v-else-if="!canThumbnail || thumbFailed || decodeFailed" class="placeholder">{{ item.ext || '?' }}</div>
       <VideoBadges v-if="item.resource_kind === 'video'" :duration="item.media?.duration_ms" />
-      <span v-if="Number(item.star) > 0" class="star">★{{ item.star }}</span>
+      <span v-if="Number(item.star) > 0" class="star"><Icon name="star" :size="11" />{{ item.star }}</span>
     </div>
     <div class="meta">
       <div class="name" :title="filename">{{ filename }}</div>
@@ -132,8 +133,7 @@ function onClick(e: MouseEvent) {
 <style scoped>
 .card {
   flex: none; /* 行内宽度由齐行网格精确分配，不允许伸缩 */
-  border-radius: 5px;
-  transition: background-color 90ms ease;
+  border-radius: 6px;
   cursor: default;
   /* 禁 iOS 长按系统弹层：缩略图是 1024 压缩图，系统「存储图像」存到的不是原图，
      长按保存统一走条目菜单的「保存图片」（useLongPress） */
@@ -142,7 +142,7 @@ function onClick(e: MouseEvent) {
 
 @media (hover: hover) {
   .card:hover {
-    background: var(--bg-2);
+    background: var(--hover);
   }
   .card:hover .thumb {
     outline-color: color-mix(in srgb, var(--fg-1) 50%, transparent);
@@ -150,8 +150,8 @@ function onClick(e: MouseEvent) {
 }
 
 .card.selected {
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
-  outline: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
 .card.selected .dims {
@@ -161,8 +161,8 @@ function onClick(e: MouseEvent) {
 .thumb {
   position: relative;
   overflow: hidden;
-  border-radius: 5px;
-  background: #171717;
+  border-radius: 6px;
+  background: var(--bg-1);
   outline: 1px solid rgb(255 255 255 / 6%);
   outline-offset: -1px;
 }
@@ -188,20 +188,27 @@ function onClick(e: MouseEvent) {
 
 .star {
   position: absolute;
-  right: 5px;
-  top: 4px;
-  background: rgb(0 0 0 / 64%);
-  border-radius: 4px;
-  padding: 2px 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  right: 6px;
+  top: 6px;
+  background: rgb(14 15 17 / 75%);
+  border-radius: 5px;
+  padding: 2px 6px;
   color: #ffd26e;
   font-size: 11px;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  font-weight: 600;
+  line-height: 14px;
+}
+.star .icon {
+  fill: currentColor;
 }
 
 .meta {
   height: var(--meta-h);
   box-sizing: border-box;
-  padding: 5px 3px;
+  padding: 5px 5px 3px;
   overflow: hidden;
   text-align: center;
 }
@@ -212,7 +219,7 @@ function onClick(e: MouseEvent) {
   overflow: hidden;
   color: var(--fg-0);
   font-size: 12px;
-  line-height: 14px;
+  line-height: 16px;
 }
 
 .dims {

@@ -432,9 +432,10 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 3px 6px 3px 0;
-  border-radius: 11px;
-  background: var(--bg-3);
+  padding: 0 6px;
+  height: 27px;
+  border-radius: 6px;
+  background: var(--bg-2);
   color: var(--fg-1);
   font-size: 12px;
 }
@@ -457,6 +458,7 @@ onBeforeUnmount(() => {
 }
 
 .chip.active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
 }
 
@@ -482,10 +484,10 @@ onBeforeUnmount(() => {
   max-height: min(460px, 70vh);
   overflow-y: auto;
   padding: 4px;
-  border-radius: 6px;
-  background: var(--bg-3);
-  border: 1px solid var(--border);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  border-radius: 9px;
+  background: var(--bg-2);
+  border: 1px solid var(--popup-border);
+  box-shadow: var(--popup-shadow);
   display: flex;
   flex-direction: column;
 }

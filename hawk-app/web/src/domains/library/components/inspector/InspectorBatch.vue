@@ -87,7 +87,7 @@ function applyStarToAll(value: number) {
         v-for="(selected, i) in thumbnails"
         :key="itemKey(selected.id, selected.path)"
         :src="api.thumbnailUrl(selected.id)"
-        :style="{ zIndex: 3 - i, transform: `translateX(${i * 18}px) rotate(${(i - 1) * 5}deg)` }"
+        :style="{ zIndex: 3 - i, '--offset': i - (thumbnails.length - 1) / 2 }"
         :image-options="THUMBNAIL_LOAD_OPTIONS"
         alt=""
       >
@@ -135,15 +135,15 @@ function applyStarToAll(value: number) {
         />
       </section>
 
-      <section>
+      <section class="properties">
         <div class="section-title">基本信息</div>
         <dl class="info">
           <dt>评分</dt>
           <dd :title="commonStar === null ? '评分不一' : undefined">
             <StarRating :model-value="commonStar ?? 0" @update:model-value="applyStarToAll" />
           </dd>
-          <dt>文件大小</dt>
-          <dd>{{ formatSize(totalSelectedSize) }}（合计）</dd>
+          <dt>总大小</dt>
+          <dd>{{ formatSize(totalSelectedSize) }}</dd>
         </dl>
       </section>
 
@@ -178,13 +178,13 @@ function applyStarToAll(value: number) {
         </button>
         <span v-else class="ro-text">多个值</span>
       </section>
-      <section>
+      <section class="properties">
         <div class="section-title">基本信息</div>
         <dl class="info">
           <dt>评分</dt>
           <dd>{{ commonStar !== null && commonStar > 0 ? '★'.repeat(commonStar) : '—' }}</dd>
-          <dt>文件大小</dt>
-          <dd>{{ formatSize(totalSelectedSize) }}（合计）</dd>
+          <dt>总大小</dt>
+          <dd>{{ formatSize(totalSelectedSize) }}</dd>
         </dl>
       </section>
     </template>
@@ -202,16 +202,9 @@ function applyStarToAll(value: number) {
 <style src="./inspector-shared.css"></style>
 
 <style scoped>
-.multi {
-  padding: 16px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
 .stack {
   position: relative;
-  height: 140px;
+  height: 132px;
   display: flex;
   justify-content: center;
   align-items: center;
@@ -220,10 +213,11 @@ function applyStarToAll(value: number) {
 .stack img {
   position: absolute;
   max-width: 120px;
-  max-height: 130px;
+  max-height: 112px;
+  transform: translateX(calc(var(--offset) * 18px)) rotate(calc(var(--offset) * 5deg));
   border-radius: 4px;
-  border: 2px solid var(--bg-2);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+  border: 2px solid var(--bg-3);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 35%);
   object-fit: cover;
 }
 
@@ -235,43 +229,29 @@ function applyStarToAll(value: number) {
 
 .multi-title {
   text-align: center;
-  font-size: 14px;
+  color: var(--fg-1);
+  font-variant-numeric: tabular-nums;
 }
 
 .multi-title b {
-  color: var(--accent);
-}
-
-.add {
-  padding: 0 8px;
-  border-radius: 10px;
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-/* 与单选面板同款：文件夹当前值撑满整行（FolderTreePicker 的锚宽取自它） */
-.folder-row {
-  display: flex;
-}
-
-.folder-value {
-  flex: 1;
-  min-width: 0;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--bg-3);
   color: var(--fg-0);
+}
+
+.multi > button {
+  margin-top: 8px;
+  min-height: 32px;
   font-size: 12px;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.multi > .danger {
+  background: var(--bg-2);
+  border-color: var(--border);
+  color: color-mix(in srgb, var(--danger) 80%, white);
 }
 
 @media (hover: hover) {
-  .folder-value:hover {
-    border-color: var(--accent);
+  .multi > .danger:hover {
+    background: color-mix(in srgb, var(--danger) 14%, transparent);
   }
 }
 </style>

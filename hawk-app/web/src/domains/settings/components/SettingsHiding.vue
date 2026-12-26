@@ -40,38 +40,34 @@ const KIND_LABEL: Record<HiddenRow['kind'], string> = { folder: '文件夹', cat
 
 <template>
   <section class="pane" aria-label="全局列表隐藏项">
-    <div v-if="rows.length === 0" class="hint">暂无隐藏项</div>
-
-    <div v-for="row in rows" :key="`${row.kind}:${row.name}`" class="hiding-row">
-      <Icon :name="row.icon" :size="13" />
-      <span class="hiding-kind">{{ KIND_LABEL[row.kind] }}</span>
-      <span class="hiding-name">{{ row.label }}</span>
-      <button v-if="!store.editLocked" class="icon-btn" title="恢复在全局列表显示" @click="void taxonomy.setHidden(row.kind, row.name, false)">
-        <Icon name="close" :size="12" />
-      </button>
+    <div v-if="!rows.length" class="empty-list">暂无隐藏项</div>
+    <div v-else class="settings-group">
+      <div v-for="row in rows" :key="`${row.kind}:${row.name}`" class="pref-row hiding-row">
+        <Icon :name="row.icon" :size="15" />
+        <span class="hiding-name">{{ row.label }}</span>
+        <span class="hint">{{ KIND_LABEL[row.kind] }}</span>
+        <button v-if="!store.editLocked" class="icon-btn" title="恢复在全局列表显示" @click="void taxonomy.setHidden(row.kind, row.name, false)">
+          <Icon name="close" :size="14" />
+        </button>
+      </div>
     </div>
   </section>
 </template>
 
 <style scoped>
-.hiding-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-size: 13px;
-}
-
-.hiding-kind {
-  flex: none;
-  font-size: 11px;
+.empty-list {
+  margin: auto;
   color: var(--fg-1);
 }
-
+.hiding-row {
+  flex-wrap: nowrap;
+  gap: 9px;
+  padding: 7px 0;
+  min-height: 42px;
+}
 .hiding-name {
   flex: 1;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 </style>

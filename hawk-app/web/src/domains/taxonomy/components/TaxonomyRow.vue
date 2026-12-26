@@ -120,7 +120,8 @@ function onDrop(e: DragEvent) {
 
 <template>
   <div
-    class="tax-row"
+    class="tax-row nav-row"
+    :aria-current="active ? 'page' : undefined"
     :title="name"
     tabindex="0"
     role="button"
@@ -135,12 +136,12 @@ function onDrop(e: DragEvent) {
     @dragover="!store.editLocked && itemsDragOver($event)"
     @drop="onDrop"
   >
-    <Icon :name="kind === 'category' ? 'category' : 'tag'" :size="13" />
-    <span class="tax-name">{{ name }}</span>
+    <Icon class="nav-icon" :name="kind === 'category' ? 'category' : 'tag'" :size="16" />
+    <span class="tax-name label">{{ name }}</span>
     <Icon v-if="locked && !unlocked" name="lock" :size="12" class="tax-hidden" />
     <Icon v-else-if="locked" name="unlock" :size="12" class="tax-hidden" />
     <Icon v-if="hidden" name="eyeOff" :size="12" class="tax-hidden" />
-    <span v-if="!locked || unlocked" class="tax-count">{{ count }}</span>
+    <span v-if="!locked || unlocked" class="tax-count count">{{ Number(count) ? count : '' }}</span>
 
     <ConfirmDialog
       v-if="deleteOpen"
@@ -155,57 +156,7 @@ function onDrop(e: DragEvent) {
 </template>
 
 <style scoped>
-/* 左缩进与树节点名称列对齐（12px 内边距 + 14px 箭头占位），三个分区内容同一垂直线 */
-.tax-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 8px 5px 20px;
-  border-radius: 5px;
-  margin-left: 6px;
-  cursor: pointer;
-  overflow: hidden;
-}
-
-@media (hover: hover) {
-  .tax-row:hover {
-    background: var(--bg-2);
-  }
-}
-
-.tax-row.active {
-  /* Eagle 式选中高亮:暗灰微亮(--bg-3),不用亮色 accent */
-  background: var(--bg-3);
-  color: #fff;
-}
-
-.tax-row.active .tax-count {
-  color: #fff;
-  font-weight: 600;
-}
-
-/* 素材悬停：整行高亮示意可放置（与 FolderTreeNode 同款） */
-.tax-row.drop-target {
-  background: color-mix(in srgb, var(--accent) 30%, transparent);
-  outline: 1px dashed var(--accent);
-  outline-offset: -1px;
-}
-
-.tax-name {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tax-count {
-  font-size: 11px;
-  color: var(--fg-1);
-}
-
-/* 全局列表隐藏标记（行尾眼睛划线图标） */
 .tax-hidden {
-  flex: none;
   color: var(--fg-1);
 }
 </style>

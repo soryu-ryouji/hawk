@@ -77,24 +77,24 @@ function formatDate(ms: number): string {
 </script>
 
 <template>
-  <section class="keys">
-    <div class="keys-head">
-      <h3 class="section-title">连接密钥</h3>
-      <button class="create-btn" :disabled="!!busyId" @click="openCreate">创建密钥</button>
+  <section class="settings-group">
+    <div class="pref-row">
+      <h3 class="pref-title">连接密钥</h3>
+      <button class="pref-action" :disabled="!!busyId" @click="openCreate">创建密钥</button>
     </div>
 
-    <p v-if="error" class="error">{{ error }}</p>
-    <div v-if="keys.length === 0" class="empty-state">暂无连接密钥</div>
+    <p v-if="error" class="settings-message error" role="alert">{{ error }}</p>
+    <div v-if="keys.length === 0" class="settings-message">暂无连接密钥</div>
 
-    <div v-else class="key-list">
-      <div v-for="key in keys" :key="key.id" class="key-row">
-        <span class="key-icon"><Icon name="key" :size="16" /></span>
-        <div class="key-main">
-          <div class="key-name">
+    <div v-else class="saved-list">
+      <div v-for="key in keys" :key="key.id" class="saved-row">
+        <Icon name="key" :size="16" />
+        <div class="saved-name">
+          <div>
             {{ key.label }}
-            <span v-if="key.library_name" class="lib">（{{ key.library_name }}）</span>
+            <span v-if="key.library_name" class="hint">（{{ key.library_name }}）</span>
           </div>
-          <div class="key-meta">
+          <div class="hint">
             <span>{{ formatDate(key.created_at_ms) }}</span>
             <span v-if="key.url"> · {{ key.url }}</span>
           </div>
@@ -123,102 +123,3 @@ function formatDate(ms: number): string {
     />
   </section>
 </template>
-
-<style src="./settings-shared.css"></style>
-
-<style scoped>
-.keys {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.keys-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.create-btn {
-  flex: none;
-  padding: 5px 10px;
-  font-size: 12px;
-}
-.key-list {
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-2);
-}
-.key-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 11px;
-  border-top: 1px solid var(--border);
-}
-.key-row:first-child {
-  border-top: none;
-}
-@media (hover: hover) {
-  .key-row:hover {
-    background: var(--bg-3);
-  }
-}
-.key-icon {
-  display: flex;
-  flex: none;
-  color: var(--fg-1);
-}
-.key-main {
-  flex: 1;
-  min-width: 0;
-}
-.key-name {
-  overflow: hidden;
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.lib,
-.key-meta {
-  color: var(--fg-1);
-}
-.key-meta {
-  margin-top: 2px;
-  font-size: 11px;
-  overflow-wrap: anywhere;
-}
-.row-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-}
-.row-actions .icon-btn {
-  width: 26px;
-  height: 26px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--fg-1);
-}
-@media (hover: hover) {
-  .row-actions .icon-btn:hover {
-    border-color: var(--border);
-    background: var(--bg-3);
-    color: var(--fg-0);
-  }
-}
-.row-actions .icon-btn:disabled {
-  opacity: 0.4;
-}
-.empty-state {
-  color: var(--fg-1);
-  font-size: 12px;
-}
-.error {
-  margin: 0;
-  color: var(--danger);
-  font-size: 12px;
-}
-</style>

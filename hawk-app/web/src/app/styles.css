@@ -1,14 +1,20 @@
 /* 深色主题变量与全局样式（组件样式一律 style scoped，此处只放变量与 reset） */
 :root {
-  --bg-0: #1e1e1e; /* 主区 */
-  --bg-1: #252526; /* 侧栏 */
-  --bg-2: #2d2d30; /* 检查器/卡片 */
-  --bg-3: #3a3a3d; /* 悬浮/菜单 */
-  --fg-0: #e8e8e8;
-  --fg-1: #9d9d9d;
-  --accent: #4f8cff;
+  color-scheme: dark;
+  --bg-0: #18191b;
+  --bg-1: #202124;
+  --bg-2: #27282b;
+  --bg-3: #303135;
+  --fg-0: #eeeef0;
+  --fg-1: #a1a2a9;
+  --accent: #3799ff;
   --danger: #e5534b;
-  --border: #3c3c3c;
+  --border: #333438;
+  --hover: rgb(255 255 255 / 6%);
+  --selected: rgb(255 255 255 / 10.5%);
+  --popup-border: #ffffff1f;
+  --popup-shadow: 0 1px 3px #0003, 0 10px 30px #0006;
+  --chrome-height: 48px;
 }
 
 * {
@@ -24,7 +30,7 @@ body,
 }
 
 body {
-  font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  font-family: -apple-system, 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
   font-size: 13px;
   color: var(--fg-0);
   background: var(--bg-0);
@@ -45,7 +51,7 @@ button {
   color: inherit;
   background: var(--bg-2);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 6px;
   outline: none;
 }
 
@@ -60,6 +66,10 @@ button:disabled {
 }
 input[type='range'] {
   accent-color: var(--accent);
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--fg-1);
 }
 body:has(.swipe-track) :is(.titlebar, .sidebar-head, .inspector-head) {
   -webkit-app-region: no-drag;
@@ -118,14 +128,16 @@ body.dialog-open .drag-bar {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--border);
+  background: rgb(255 255 255 / 16%);
+  background-clip: padding-box;
+  border: 1px solid transparent;
   border-radius: 4px;
 }
 
 /* 悬停变亮：提示当前落在滚动条上、可以拖动 */
 @media (hover: hover) {
   ::-webkit-scrollbar-thumb:hover {
-    background: #4a4a4f;
+    background-color: rgb(255 255 255 / 28%);
   }
 }
 
@@ -138,7 +150,7 @@ body.dialog-open .drag-bar {
   position: relative;
   /* 列宽由 App.vue 内联 style 控制（侧栏可拖拽调宽），此处仅为兜底 */
   grid-template-columns: 220px 1fr 280px;
-  grid-template-rows: 40px auto 1fr;
+  grid-template-rows: var(--chrome-height) auto minmax(0, 1fr);
   grid-template-areas:
     'sidebar titlebar inspector'
     'sidebar filterbar inspector'
@@ -250,11 +262,6 @@ body.dialog-open .drag-bar {
   transform: none;
 }
 
-/* 窄屏顶栏减负（390px 手机实测）：选中计数/搜索框隐藏——搜索退化为搜索按钮（点开浮层输入，
-   见 TitleBar.vue）；排序/筛选按钮与宽屏一致直出（图标统一 filter / arrowUpDown）。
-   面包屑只显示当前层级（TitleBar 内 narrow 分支渲染），祖先层级经侧栏抽屉导航 */
-.app.mobile .titlebar .group .search-box,
-/* 选中计数（.selected-count，勿用 .selected——与网格卡片选中态同名会连卡片一起隐藏） */
 .app.mobile .selected-count {
   display: none;
 }
@@ -298,7 +305,7 @@ body.mobile .bar button {
 
 .drag-bar {
   flex: none;
-  height: 40px;
+  height: var(--chrome-height);
   -webkit-app-region: drag;
 }
 

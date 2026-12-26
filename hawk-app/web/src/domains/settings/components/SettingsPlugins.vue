@@ -87,76 +87,76 @@ async function toggle(p: PluginEntry) {
 <template>
   <div class="pane plugin-pane" @dragover.stop.prevent @drop.stop.prevent="install($event.dataTransfer?.files[0])">
     <input ref="input" type="file" hidden accept=".js" @change="install(input?.files?.[0])" />
-    <button type="button" class="install" :disabled="plugins.busy" @click="input?.click()">安装本地插件…</button>
     <p v-if="error || plugins.error || (!lan.loaded && local && lan.error)" role="alert" class="field-error">{{ error || plugins.error || lan.error }}</p>
-    <section v-for="group in groups" :key="group.label" class="settings-section">
-      <h3 class="settings-section-title">{{ group.label }}</h3>
-      <div v-if="group.items.length" class="settings-group">
-        <article v-for="p in group.items" :key="p.id" :data-plugin="p.id">
-          <div class="line">
-            <div class="summary">
-              <Icon :name="p.id === 'ai' ? 'search' : p.id === 'mcp' ? 'all' : network(p.id) ? 'globe' : p.commands ? 'tag' : 'inbox'" :size="17" />
-              <span
-                ><strong>{{ p.name }}</strong>
-                <small v-if="p.error" role="alert" class="field-error">{{ p.error }}</small>
-                <small v-else-if="p.enabled || p.remote"
-                  >{{ p.status || (p.ready ? '已启用' : '等待服务') }}{{ p.port ? ' · ' + (network(p.id) ? '端口 ' : '127.0.0.1:') + p.port : '' }}</small
-                >
-              </span>
-              <button
-                v-if="hasDetails(p)"
-                type="button"
-                :aria-label="p.name"
-                :aria-expanded="expanded === p.id"
-                @click="
-                  expanded = expanded === p.id ? '' : p.id;
-                  result = '';
-                "
+    <section v-for="group in groups" :key="group.id" class="settings-group">
+      <div class="pref-row">
+        <h3 class="pref-title">{{ group.label }}</h3>
+        <div v-if="group.id === 'external'" class="row-actions">
+          <button v-if="!group.items.length" type="button" class="pref-action" :disabled="plugins.busy" @click="install(undefined, sample)">
+            导入示例插件
+          </button>
+          <button type="button" class="pref-action" :disabled="plugins.busy" @click="input?.click()">安装本地插件…</button>
+        </div>
+      </div>
+      <article v-for="p in group.items" :key="p.id" :data-plugin="p.id">
+        <div class="line">
+          <div class="summary">
+            <Icon :name="p.id === 'ai' ? 'search' : p.id === 'mcp' ? 'all' : network(p.id) ? 'globe' : p.commands ? 'tag' : 'inbox'" :size="17" />
+            <span
+              ><strong>{{ p.name }}</strong>
+              <small v-if="p.error" role="alert" class="field-error">{{ p.error }}</small>
+              <small v-else-if="p.enabled || p.remote"
+                >{{ p.status || (p.ready ? '已启用' : '等待服务') }}{{ p.port ? ' · ' + (network(p.id) ? '端口 ' : '127.0.0.1:') + p.port : '' }}</small
               >
-                <Icon :name="expanded === p.id ? 'chevronDown' : 'chevronRight'" :size="13" />
-              </button>
-            </div>
-            <small v-if="p.remote">由远程设备管理</small>
-            <button v-else class="switch" type="button" role="switch" :aria-label="p.name" :aria-checked="p.enabled" :disabled="p.disabled" @click="toggle(p)">
-              <span class="track" />
+            </span>
+            <button
+              v-if="hasDetails(p)"
+              type="button"
+              :aria-label="p.name"
+              :aria-expanded="expanded === p.id"
+              @click="
+                expanded = expanded === p.id ? '' : p.id;
+                result = '';
+              "
+            >
+              <Icon :name="expanded === p.id ? 'chevronDown' : 'chevronRight'" :size="13" />
             </button>
           </div>
-          <progress v-if="p.progress !== undefined && p.progress < 1" :value="p.progress" max="1" />
-          <div v-if="hasDetails(p) && expanded === p.id" class="more">
-            <VisionSettings v-if="p.vision" :settings="p.vision" />
-            <template v-else-if="p.commands">
-              <code>{{ p.id }} · v{{ p.version }}</code>
-              <div class="config" v-for="cmd in p.commands" :key="cmd.id">
-                <span>{{ cmd.title }}</span>
-                <small v-if="cmd.scope === 'suggest'">素材右键菜单 · 预览后应用</small>
-                <small v-else-if="cmd.scope === 'selection'">素材右键菜单</small>
-                <small v-else-if="cmd.scope === 'search'">顶栏搜索建议</small>
-                <button v-else type="button" :disabled="library.editLocked || !p.enabled || running" @click="run(p.id, cmd.id)">运行</button>
-              </div>
-              <output v-if="result">{{ result }}</output>
-              <p class="hint">插件可读写当前库（含远程库），也可由 MCP 调用。仅启用可信插件。</p>
-              <button type="button" class="remove" :disabled="plugins.busy" @click="plugins.change({ op: 'remove', id: p.id })">移除插件</button>
-            </template>
-            <template v-if="p.id === 'mcp'">
-              <div v-if="p.enabled" class="config">
-                <code>http://127.0.0.1:{{ p.port }}/mcp</code><button type="button" @click="copy">复制配置</button>
-              </div>
-              <p class="hint">客户端可读写当前库（含远程库），可能将素材发送给模型。<template v-if="p.enabled">停用会撤销密钥。</template></p>
-            </template>
-            <p v-if="p.id === 'ai' && p.remote" class="hint">搜索词、素材 ID 或参考图缩略图将发送到远程设备。</p>
-            <SearchModels v-else-if="p.id === 'ai'" :plugin="p" />
-          </div>
-        </article>
-      </div>
-      <button v-else type="button" class="sample" :disabled="plugins.busy" @click="install(undefined, sample)">导入示例插件</button>
+          <small v-if="p.remote">由远程设备管理</small>
+          <button v-else class="switch" type="button" role="switch" :aria-label="p.name" :aria-checked="p.enabled" :disabled="p.disabled" @click="toggle(p)">
+            <span class="track" />
+          </button>
+        </div>
+        <progress v-if="p.progress !== undefined && p.progress < 1" :value="p.progress" max="1" />
+        <div v-if="hasDetails(p) && expanded === p.id" class="more">
+          <VisionSettings v-if="p.vision" :settings="p.vision" />
+          <template v-else-if="p.commands">
+            <code>{{ p.id }} · v{{ p.version }}</code>
+            <div class="config" v-for="cmd in p.commands" :key="cmd.id">
+              <span>{{ cmd.title }}</span>
+              <small v-if="cmd.scope === 'suggest'">素材右键菜单 · 预览后应用</small>
+              <small v-else-if="cmd.scope === 'selection'">素材右键菜单</small>
+              <small v-else-if="cmd.scope === 'search'">顶栏搜索建议</small>
+              <button v-else type="button" :disabled="library.editLocked || !p.enabled || running" @click="run(p.id, cmd.id)">运行</button>
+            </div>
+            <output v-if="result">{{ result }}</output>
+            <p class="hint">插件可读写当前库（含远程库），也可由 MCP 调用。仅启用可信插件。</p>
+            <button type="button" class="remove" :disabled="plugins.busy" @click="plugins.change({ op: 'remove', id: p.id })">移除插件</button>
+          </template>
+          <template v-if="p.id === 'mcp'">
+            <div v-if="p.enabled" class="config">
+              <code>http://127.0.0.1:{{ p.port }}/mcp</code><button type="button" @click="copy">复制配置</button>
+            </div>
+            <p class="hint">客户端可读写当前库（含远程库），可能将素材发送给模型。<template v-if="p.enabled">停用会撤销密钥。</template></p>
+          </template>
+          <p v-if="p.id === 'ai' && p.remote" class="hint">搜索词、素材 ID 或参考图缩略图将发送到远程设备。</p>
+          <SearchModels v-else-if="p.id === 'ai'" :plugin="p" />
+        </div>
+      </article>
     </section>
   </div>
 </template>
 <style scoped>
-.sample,
-.install {
-  align-self: flex-start;
-}
 output {
   max-height: 120px;
   max-width: 100%;
@@ -166,11 +166,8 @@ output {
 }
 .more code {
   user-select: text;
-  color: var(--fg-2);
-}
-.plugin-pane {
-  scrollbar-gutter: stable;
-  gap: 13px;
+  color: var(--fg-1);
+  overflow-wrap: anywhere;
 }
 .config,
 .line,
@@ -186,10 +183,8 @@ output {
   justify-content: space-between;
 }
 article {
-  padding: 9px 13px;
-}
-article + article {
-  border-top: 1px solid var(--border);
+  padding: 11px 0;
+  border-top: 1px solid var(--settings-line);
 }
 .summary {
   position: relative;
@@ -230,22 +225,10 @@ small {
 .more {
   display: grid;
   justify-items: start;
-  gap: 9px;
-  padding: 5px 0 5px 31px;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 10px 0 3px 31px;
   font-size: 12px;
-}
-.switch {
-  border: 0;
-  padding: 0;
-  background: none;
-}
-.switch[aria-checked='true'] .track {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.switch[aria-checked='true'] .track::after {
-  transform: translateX(14px);
-  background: white;
 }
 progress {
   width: calc(100% - 32px);
@@ -253,10 +236,9 @@ progress {
   margin-left: 32px;
   accent-color: var(--accent);
 }
-.settings-group {
-  flex: none;
-}
-.settings-section {
-  flex: none;
+@media (max-width: 620px) {
+  .more {
+    padding-left: 0;
+  }
 }
 </style>
