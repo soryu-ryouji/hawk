@@ -2,7 +2,10 @@ import { createApp } from 'vue';
 import { createPinia } from 'pinia';
 import App from './App.vue';
 import { useLibraryStore } from '@/domains/library';
+import { showScrollbar } from './scrollbars';
 import './styles.css';
+
+document.addEventListener('scroll', showScrollbar, { capture: true, passive: true });
 
 // IME 组合态（中文输入法选词）中的 Enter/Escape 不下发给应用：
 // Enter 是确认候选（不是提交）、Escape 是关闭候选窗（不是取消/关闭弹层）。

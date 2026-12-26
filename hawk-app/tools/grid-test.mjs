@@ -11,7 +11,7 @@ const server = await startTestWeb(
 );
 let browser;
 try {
-  browser = await chromium.launch({ channel: 'chrome', headless: true });
+  browser = await chromium.launch({ channel: 'chrome', headless: true, ignoreDefaultArgs: ['--hide-scrollbars'] });
   const page = await browser.newPage({ viewport: { width: 1440, height: 880 } });
   page.setDefaultTimeout(10000);
   const errors = [];
@@ -166,9 +166,19 @@ try {
     .catch(() => null);
   assert.ok(prewarm, '滚动容器 200px 预热区内应加载缩略图，更远的 overscan 卡片不应加载');
 
+  const gridWidth = await grid.evaluate((el) => el.clientWidth);
+  const waitForOpacity = (opacity) =>
+    page.waitForFunction(
+      (value) => getComputedStyle(document.querySelector('.grid-scroll')).getPropertyValue('--scrollbar-opacity') === value,
+      String(opacity),
+    );
+  await waitForOpacity(0);
   await grid.evaluate((el) => {
     el.scrollTop = 700;
   });
+  await waitForOpacity(1);
+  assert.equal(await page.locator('.sidebar-body').evaluate((el) => getComputedStyle(el).getPropertyValue('--scrollbar-opacity')), '0');
+  assert.equal(await grid.evaluate((el) => el.clientWidth), gridWidth);
   const cancelled = await page
     .waitForFunction(
       () => {
@@ -191,6 +201,9 @@ try {
   await grid.evaluate((el) => {
     el.scrollTop = 0;
   });
+  await waitForOpacity(0);
+  assert.equal(await grid.evaluate((el) => el.clientWidth), gridWidth);
+  console.log('✓ 滚动时滑块出现，停下后隐藏，内容宽度保持不变');
   console.log('✓ 缩略图按滚动容器 200px 预热，离屏 overscan 卡片取消/释放');
 
   await page.keyboard.press('Control+f');

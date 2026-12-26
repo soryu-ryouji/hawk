@@ -71,6 +71,7 @@ public class PresentationTests
                 VerifyPreview(peer);
                 var check = app.Dispatcher.InvokeAsync(async () =>
                 {
+                    await VerifyScrollFade();
                     await VerifyStartupConnection();
                     await VerifyBackgroundLocks();
                     await DragSmoke.Run();
@@ -190,23 +191,6 @@ public class PresentationTests
         Assert.Equal(16, galleryThumb.ActualHeight);
         Assert.Null(LayoutInformation.GetLayoutClip(galleryThumb));
 
-        var scroller = new ScrollViewer
-        {
-            Width = 220,
-            Height = 100,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Content = new Border { Width = 5000, Height = 40 },
-        };
-        Layout(scroller, 220, 100);
-        var horizontal = Assert.Single(Descendants<ScrollBar>(scroller),
-            bar => bar.Orientation == Orientation.Horizontal && bar.ActualWidth > 0);
-        Assert.Equal(8, horizontal.ActualHeight);
-        var horizontalThumb = Assert.Single(Descendants<Thumb>(horizontal));
-        Assert.Equal(8, horizontalThumb.ActualHeight);
-        Assert.Equal(16, horizontalThumb.ActualWidth);
-        Assert.Null(LayoutInformation.GetLayoutClip(horizontalThumb));
-
         Assert.Contains("Asuka", Labels(view));
         Assert.Contains("2024", Labels(view));
         var coser = FolderToggle(view, "Coser");
@@ -240,6 +224,44 @@ public class PresentationTests
         Assert.DoesNotContain("2024", Labels(view));
         Assert.Contains("其他", Labels(view));
         Assert.Equal(["Coser/Asuka"], settings.CollapsedFolders);
+    }
+
+    private static async Task VerifyScrollFade()
+    {
+        var scroller = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = new Border { Width = 5000, Height = 5000 },
+        };
+        Layout(scroller, 220, 100);
+        var horizontal = Assert.Single(Descendants<ScrollBar>(scroller), bar => bar.Orientation == Orientation.Horizontal);
+        var vertical = Assert.Single(Descendants<ScrollBar>(scroller), bar => bar.Orientation == Orientation.Vertical);
+        var thumb = Assert.Single(Descendants<Thumb>(horizontal));
+        Assert.Equal(8, thumb.ActualHeight);
+        Assert.Equal(16, thumb.ActualWidth);
+        Assert.Null(LayoutInformation.GetLayoutClip(thumb));
+        var idle = SystemParameters.HighContrast ? 1d : 0d;
+        Assert.Equal(idle, horizontal.Opacity);
+        Assert.True(horizontal.IsHitTestVisible);
+        Assert.NotNull(VisualTreeHelper.HitTest(horizontal, new Point(8, 4)));
+        Assert.NotNull(VisualTreeHelper.HitTest(horizontal, new Point(120, 4)));
+
+        scroller.ScrollToHorizontalOffset(500);
+        Layout(scroller, 220, 100);
+        await Task.Delay(100);
+        Assert.Equal(1, horizontal.Opacity);
+        Assert.Equal(idle, vertical.Opacity);
+        scroller.LineDown();
+        Layout(scroller, 220, 100);
+        await Task.Delay(100);
+        Assert.Equal(1, vertical.Opacity);
+
+        await Task.Delay(1100);
+        Assert.Equal(idle, horizontal.Opacity);
+        Assert.Equal(idle, vertical.Opacity);
+        Assert.Equal(8, horizontal.ActualHeight);
+        Assert.Equal(8, vertical.ActualWidth);
     }
 
     private static void VerifySettings(LibrarySession peer)

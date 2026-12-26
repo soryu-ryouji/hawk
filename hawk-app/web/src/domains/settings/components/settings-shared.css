@@ -25,13 +25,6 @@
   flex-shrink: 0;
 }
 
-.settings-dialog .pane::-webkit-scrollbar-thumb {
-  background: rgb(255 255 255 / 24%);
-  border: 1px solid transparent;
-  background-clip: padding-box;
-  border-radius: 6px;
-}
-
 .settings-group {
   min-width: 0;
   padding: 0 var(--settings-inset);

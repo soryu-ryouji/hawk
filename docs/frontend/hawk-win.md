@@ -66,6 +66,10 @@ Windows 原生端以一次素材库连接为生命周期边界。主窗口持有
 | [检查器](../../hawk-app/web/src/domains/library/components/inspector/Inspector.vue)、[预览](../../hawk-app/web/src/domains/preview/components/PreviewOverlay.vue) | [Inspector](../../hawk-win/Inspector.xaml) 按选择数切换视图概览、单项资料和批量操作。[PreviewOverlay](../../hawk-win/PreviewOverlay.xaml) 在主窗口内覆盖图片/视频预览 |
 | [设置弹窗](../../hawk-app/web/src/domains/settings/components/SettingsDialog.vue) 和 [分区样式](../../hawk-app/web/src/domains/settings/components/settings-shared.css) | [DialogHost](../../hawk-win/DialogHost.xaml) 提供遮罩、标题、关闭与键盘操作。[设置](../../hawk-win/SettingsDialog.xaml) 采用 720 × 570 上限、86% 窗高、158 宽导航及独立滚动区，[样式](../../hawk-win/SettingsStyles.xaml) 实现开关与选中态 |
 
+## 滚动条
+
+[ScrollFade](../../hawk-win/ScrollFade.cs) 通过全局滚动条样式响应滚动位置变化。横向、纵向各自计时，滚动后显示，停止 800 毫秒后用 180 毫秒淡出。鼠标移入轨道、拖动滑块或键盘焦点在滚动条内时保持显示。隐藏只改变透明度，保留 8 DIP 的操作区域和原有布局。系统关闭动画时到时直接隐藏，高对比度模式下始终显示。
+
 ## 预览
 
 图片和视频在整个窗口内居中显示。图片底部的浮动工具条提供翻页、复制、编辑和缩放复位。视频的翻页按钮与序号位于顶部，播放、进度、音量和全屏控件在底部排列成一行。播放时空闲 2.5 秒自动隐藏控件，移动指针、触摸画面、按键或暂停时恢复。悬停、拖动或用键盘操作控件时保持显示。滑杆获得焦点后，左右键调节进度或音量，其他时候左右键翻页。

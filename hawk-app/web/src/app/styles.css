@@ -21,6 +21,8 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
+  /* 滑块继承所在容器的透明度，嵌套的滚动区从隐藏状态开始。 */
+  --scrollbar-opacity: 0;
 }
 
 html,
@@ -122,22 +124,44 @@ body.dialog-open .drag-bar {
   -webkit-app-region: no-drag;
 }
 
+/* Chromium 的滑块不支持直接过渡背景色，在滚动容器上动画化透明度。 */
+@property --scrollbar-opacity {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 ::-webkit-scrollbar-thumb {
-  background: rgb(255 255 255 / 16%);
+  background-color: rgb(255 255 255 / calc(20% * var(--scrollbar-opacity)));
   background-clip: padding-box;
   border: 1px solid transparent;
   border-radius: 4px;
 }
 
-/* 悬停变亮：提示当前落在滚动条上、可以拖动 */
-@media (hover: hover) {
+@media (any-hover: hover) {
   ::-webkit-scrollbar-thumb:hover {
-    background-color: rgb(255 255 255 / 28%);
+    background-color: rgb(255 255 255 / 30%);
+  }
+}
+
+::-webkit-scrollbar-thumb:active {
+  background-color: rgb(255 255 255 / 42%);
+}
+
+@media (forced-colors: active) {
+  ::-webkit-scrollbar-thumb,
+  ::-webkit-scrollbar-thumb:hover,
+  ::-webkit-scrollbar-thumb:active {
+    background-color: CanvasText;
   }
 }
 
