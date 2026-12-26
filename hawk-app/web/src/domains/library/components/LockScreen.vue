@@ -48,17 +48,18 @@ async function submit() {
 
 <template>
   <div class="lock-screen">
-    <form class="panel" aria-labelledby="unlock-title" aria-describedby="unlock-note" :aria-busy="busy" @submit.prevent="submit">
-      <span class="badge"><Icon name="lock" :size="25" /></span>
-      <h2 id="unlock-title" :title="target?.name">{{ displayName }}</h2>
-      <p id="unlock-note">此{{ dimLabel }}已锁定。输入密码可解锁全库。<br />关闭窗口后需重新解锁。</p>
+    <form class="panel" aria-labelledby="unlock-title" :aria-busy="busy" @submit.prevent="submit">
+      <h2 id="unlock-title" :title="target?.name" :aria-label="`${dimLabel}「${displayName}」已锁定`">
+        <Icon name="lock" :size="16" />
+        <span>{{ displayName }}</span>
+      </h2>
       <PasswordInput
         :key="targetKey"
         ref="input"
         v-model="password"
         :busy="busy"
         label="内容锁密码"
-        placeholder="输入内容锁密码"
+        placeholder="密码"
         autocomplete="current-password"
         enterkeyhint="go"
         :aria-invalid="!!error"
@@ -66,8 +67,8 @@ async function submit() {
         @input="error = ''"
         @keydown.enter.prevent="submit"
       />
+      <button class="primary" type="submit" :disabled="busy || !password.trim()">{{ busy ? '解锁中…' : '解锁全库' }}</button>
       <p v-if="error" id="unlock-error" role="alert">{{ error }}</p>
-      <button class="primary" type="submit" :disabled="busy || !password.trim()">{{ busy ? '正在解锁…' : '解锁' }}</button>
     </form>
   </div>
 </template>
@@ -76,52 +77,49 @@ async function submit() {
 .lock-screen {
   display: flex;
   min-height: 100%;
-  padding-block: 20px;
+  padding: 20px 12px;
 }
 
 .panel {
-  width: min(304px, 100%);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: min(320px, 100%);
   min-width: 0;
   margin: auto;
-  text-align: center;
-}
-
-.badge {
-  display: grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  margin: 0 auto 16px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: var(--bg-2);
 }
 
 h2 {
-  font-size: 17px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  margin-bottom: 8px;
+  font-size: 16px;
   font-weight: 600;
-  overflow-wrap: anywhere;
 }
 
-p {
-  margin: 8px 0 20px;
-  color: var(--fg-1);
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
+h2 span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.password-input {
+  flex: 4 1 150px;
 }
 
 [role='alert'] {
-  margin: 8px 0 0;
+  width: 100%;
+  overflow-wrap: anywhere;
   font-size: 12px;
-  text-align: left;
   color: color-mix(in srgb, var(--danger) 75%, white);
 }
 
 .primary {
-  width: 100%;
-  margin-top: 12px;
-  padding: 9px;
+  flex-grow: 1;
+  padding: 9px 14px;
   border-radius: 8px;
   background: var(--accent);
   border-color: var(--accent);

@@ -213,12 +213,8 @@ function formatDate(ms: number): string {
   opacity: 0.4;
 }
 .empty-state {
-  padding: 16px;
-  border: 1px dashed var(--border);
-  border-radius: 8px;
   color: var(--fg-1);
   font-size: 12px;
-  text-align: center;
 }
 .error {
   margin: 0;

@@ -21,7 +21,6 @@ const connection = useConnectionLabel();
 const devicesOpen = ref(false);
 const busyId = ref<string | null>(null);
 const error = ref('');
-const notice = ref('');
 /** 待忘记的设备（null = 未打开确认框） */
 const pendingForget = ref<DeviceRow | null>(null);
 
@@ -68,8 +67,7 @@ async function confirmForgetDevice(): Promise<void> {
   error.value = '';
   await lanStore.forget(device.profile.id);
   busyId.value = null;
-  notice.value = '已忘记设备';
-  window.setTimeout(() => (notice.value = ''), 3000);
+  error.value = lanStore.error ?? '';
 }
 
 async function connectDevice(device: DeviceRow): Promise<void> {
@@ -88,7 +86,7 @@ async function connectDevice(device: DeviceRow): Promise<void> {
 
 <template>
   <section class="devices">
-    <button class="devices-head" type="button" @click="toggleDevices">
+    <button class="devices-head" type="button" :aria-expanded="devicesOpen" @click="toggleDevices">
       <span class="devices-title">已配对设备</span>
       <span class="devices-summary">{{ devices.length }} 台</span>
       <Icon name="chevronDown" :size="14" :class="['devices-chevron', { open: devicesOpen }]" />
@@ -103,9 +101,7 @@ async function connectDevice(device: DeviceRow): Promise<void> {
             <span v-if="device.library_name" class="lib">（{{ device.library_name }}）</span>
             <span v-if="device.current" class="badge current">已连接</span>
           </div>
-          <div class="device-meta">
-            <span v-if="device.url">{{ device.url }}</span>
-          </div>
+          <div v-if="device.url" class="device-meta">{{ device.url }}</div>
         </div>
         <div class="row-actions">
           <button v-if="!device.current" :disabled="busyId !== null" @click="connectDevice(device)">
@@ -117,8 +113,7 @@ async function connectDevice(device: DeviceRow): Promise<void> {
         </div>
       </div>
 
-      <p v-if="notice" class="ok">{{ notice }}</p>
-      <p v-if="error" class="error">{{ error }}</p>
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
     </div>
 
     <ConfirmDialog
@@ -222,10 +217,6 @@ async function connectDevice(device: DeviceRow): Promise<void> {
 .empty-state {
   padding: 8px 0;
   color: var(--fg-1);
-  font-size: 12px;
-}
-.ok {
-  color: var(--accent);
   font-size: 12px;
 }
 .error {

@@ -47,9 +47,11 @@ export function openFolderPicker(data: FolderView, selectedPath = '', signal?: A
         <div class="heading"><strong>选择文件夹</strong><small></small></div>
         <button class="close" type="button" aria-label="关闭">×</button>
       </header>
-      <div class="search-wrap"><input class="search" type="search" placeholder="搜索文件夹" autocomplete="off" /></div>
-      <div class="folder-list" role="tree" aria-label="文件夹"></div>
-      <footer><span>↑↓ 移动</span><span>← → 折叠 / 展开</span><span>Enter 选择</span></footer>`;
+      <div class="search-wrap">
+        <input class="search" type="search" placeholder="搜索文件夹" autocomplete="off"
+          aria-label="搜索文件夹" aria-controls="hawk-folder-list" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Enter" />
+      </div>
+      <div class="folder-list" id="hawk-folder-list" role="tree" aria-label="文件夹"></div>`;
     shadow.append(style, dialog);
     const target = dialog.querySelector<HTMLElement>('small')!;
     const input = dialog.querySelector<HTMLInputElement>('.search')!;
@@ -175,12 +177,6 @@ export function openFolderPicker(data: FolderView, selectedPath = '', signal?: A
           for (const entry of rest) addItem({ kind: 'folder', entry, flat: true });
         }
         if (!matches.some(({ node }) => node.name === keyword)) addItem({ kind: 'create', name: keyword });
-      }
-      if (!items.length) {
-        const empty = document.createElement('div');
-        empty.className = 'folder-empty';
-        empty.textContent = '没有匹配的文件夹';
-        list.appendChild(empty);
       }
       const selected = items.findIndex((item) => item.kind !== 'create' && (item.kind === 'root' ? selectedPath === '' : item.entry.node.path === selectedPath));
       activeIndex = keyword && items.length ? 0 : Math.max(0, selected);

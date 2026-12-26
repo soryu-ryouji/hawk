@@ -88,7 +88,7 @@ export const useImporterStore = defineStore('importer', () => {
    *  （无目录信息，直落目标文件夹） */
   async function importEntries(entries: FileSystemEntry[], targetFolder?: string, fallbackFiles?: File[] | null) {
     if (library.viewerMode) {
-      library.showToast('只读模式无法导入，需使用可写 token');
+      library.showToast('只读模式无法导入');
       return;
     }
     // 落下即占用导入态：文件夹递归收集可能耗时，期间进度条显示「正在收集文件」

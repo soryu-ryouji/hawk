@@ -23,16 +23,6 @@ const TIERS = [
 /** 六个输入框的键（档位点击按最近聚焦的框填充） */
 type BoxKey = 'side-min' | 'side-max' | 'wh-minW' | 'wh-maxW' | 'wh-minH' | 'wh-maxH';
 
-/** 档位填入目标的显示名（下限蓝 / 上限红，与输入框颜色一致） */
-const BOX_NAMES: Record<BoxKey, string> = {
-  'side-min': '最小',
-  'side-max': '最大',
-  'wh-minW': '宽 · 最小',
-  'wh-maxW': '宽 · 最大',
-  'wh-minH': '高 · 最小',
-  'wh-maxH': '高 · 最大',
-};
-
 const props = defineProps<{ size?: SizeFilter }>();
 const emit = defineEmits<{ select: [size: SizeFilter | undefined] }>();
 
@@ -200,8 +190,7 @@ function tierBadges(value: number): { text: string; cls: string }[] {
 }
 
 const targetBox = computed(tierTargetBox);
-const targetBoxName = computed(() => BOX_NAMES[targetBox.value]);
-const targetIsMax = computed(() => targetBox.value.includes('max'));
+const targetWidth = computed(() => targetBox.value === 'wh-minW' || targetBox.value === 'wh-maxW');
 const tiersView = computed(() => TIERS.map((t) => ({ ...t, check: tierCheckKind(t.value), badges: tierBadges(t.value) })));
 
 /** 目标轴当前是否无限制（「不限」项的勾选态） */
@@ -213,8 +202,7 @@ const unlimitedChecked = computed(() => {
   if (!s || s.kind !== 'wh') {
     return true;
   }
-  const wide = targetBox.value.startsWith('wh-minW') || targetBox.value === 'wh-maxW';
-  return wide ? s.minWidth === undefined && s.maxWidth === undefined : s.minHeight === undefined && s.maxHeight === undefined;
+  return targetWidth.value ? s.minWidth === undefined && s.maxWidth === undefined : s.minHeight === undefined && s.maxHeight === undefined;
 });
 
 /** 「不限」：清空目标轴的限制并立即生效（另一轴保留；全空即整体清除） */
@@ -222,15 +210,12 @@ function clearTargetAxis(): void {
   if (mode.value === 'side') {
     minSide.value = '';
     maxSide.value = '';
+  } else if (targetWidth.value) {
+    minW.value = '';
+    maxW.value = '';
   } else {
-    const wide = targetBox.value.startsWith('wh-minW') || targetBox.value === 'wh-maxW';
-    if (wide) {
-      minW.value = '';
-      maxW.value = '';
-    } else {
-      minH.value = '';
-      maxH.value = '';
-    }
+    minH.value = '';
+    maxH.value = '';
   }
   applyDraft();
 }
@@ -309,7 +294,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="triggerRef" class="chip" :class="{ active: !!size }" title="尺寸筛选（短边档位区间或宽高区间）">
+  <div ref="triggerRef" class="chip" :class="{ active: !!size }" title="尺寸筛选">
     <button type="button" class="trigger" @click="toggle" @keydown.esc.prevent.stop="close">
       <Icon name="size" :size="13" />
       <span>{{ chipLabel }}</span>
@@ -327,6 +312,7 @@ onBeforeUnmount(() => {
           inputmode="numeric"
           placeholder="最小"
           aria-label="短边下限（像素）"
+          :class="{ target: targetBox === 'side-min' }"
           @focus="focusedBox = 'side-min'"
           @keydown.enter.prevent="apply"
         />
@@ -338,6 +324,7 @@ onBeforeUnmount(() => {
           inputmode="numeric"
           placeholder="最大"
           aria-label="短边上限（像素）"
+          :class="{ target: targetBox === 'side-max' }"
           @focus="focusedBox = 'side-max'"
           @keydown.enter.prevent="apply"
         />
@@ -355,6 +342,7 @@ onBeforeUnmount(() => {
             inputmode="numeric"
             placeholder="最小"
             aria-label="宽度下限（像素）"
+            :class="{ target: targetBox === 'wh-minW' }"
             @focus="focusedBox = 'wh-minW'"
             @keydown.enter.prevent="apply"
           />
@@ -366,6 +354,7 @@ onBeforeUnmount(() => {
             inputmode="numeric"
             placeholder="最大"
             aria-label="宽度上限（像素）"
+            :class="{ target: targetBox === 'wh-maxW' }"
             @focus="focusedBox = 'wh-maxW'"
             @keydown.enter.prevent="apply"
           />
@@ -379,6 +368,7 @@ onBeforeUnmount(() => {
             inputmode="numeric"
             placeholder="最小"
             aria-label="高度下限（像素）"
+            :class="{ target: targetBox === 'wh-minH' }"
             @focus="focusedBox = 'wh-minH'"
             @keydown.enter.prevent="apply"
           />
@@ -390,6 +380,7 @@ onBeforeUnmount(() => {
             inputmode="numeric"
             placeholder="最大"
             aria-label="高度上限（像素）"
+            :class="{ target: targetBox === 'wh-maxH' }"
             @focus="focusedBox = 'wh-maxH'"
             @keydown.enter.prevent="apply"
           />
@@ -397,14 +388,10 @@ onBeforeUnmount(() => {
         <button type="button" class="apply" :disabled="!whValid" @click="apply">应用</button>
       </div>
 
-      <!-- 档位填入目标提示（实时跟随聚焦框；颜色与目标输入框一致） -->
-      <div class="tier-hint" :class="targetIsMax ? 'to-max' : 'to-min'">档位填入：{{ targetBoxName }}</div>
-
-      <!-- 不限：清空目标轴（提示行所指）的限制，另一轴保留；全空即整体清除 -->
+      <!-- 不限只清空当前轴，另一轴保留 -->
       <button type="button" class="item" :class="{ 'checked-unlimited': unlimitedChecked }" @click="clearTargetAxis">
         <span class="check">{{ unlimitedChecked ? '✓' : '' }}</span>
-        <span class="label">不限</span>
-        <span class="alias">{{ mode === 'wh' ? '清除' + (targetBoxName.split(' · ')[0] ?? '') + '限制' : '清除区间' }}</span>
+        <span class="label">{{ mode === 'side' ? '不限' : targetWidth ? '宽度不限' : '高度不限' }}</span>
       </button>
 
       <!-- 标志性档位：点击填入最近聚焦的输入框（无聚焦填下限），立即生效、面板不关；
@@ -543,22 +530,6 @@ onBeforeUnmount(() => {
   color: var(--danger);
 }
 
-/* 档位填入目标提示行（跟随聚焦框变色） */
-.tier-hint {
-  margin: 4px 10px 2px;
-  font-size: 11px;
-  color: var(--fg-1);
-  user-select: none;
-}
-
-.tier-hint.to-min {
-  color: var(--accent);
-}
-
-.tier-hint.to-max {
-  color: var(--danger);
-}
-
 /* 右侧别名标注（SD/HD/FHD 等） */
 .item .alias {
   flex: none;
@@ -609,11 +580,11 @@ onBeforeUnmount(() => {
   outline: none;
 }
 
-.range input.min:focus {
+.range input.min.target {
   border-color: var(--accent);
 }
 
-.range input.max:focus {
+.range input.max.target {
   border-color: var(--danger);
 }
 

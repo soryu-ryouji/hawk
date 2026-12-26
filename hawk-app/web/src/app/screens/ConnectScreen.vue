@@ -23,7 +23,7 @@ async function submit() {
     emit('connect');
   } catch (e) {
     if (e instanceof ApiError && e.code === 'UNAUTHORIZED') {
-      error.value = '访问密钥无效，请确认后重试';
+      error.value = '访问密钥无效';
     } else {
       error.value = '无法连接素材库服务';
     }
@@ -38,7 +38,7 @@ async function submit() {
     <img class="logo" :src="'./icon.png'" alt="hawk" />
     <div class="connect-card">
       <div class="title">连接素材库</div>
-      <input v-model="accessKey" type="password" placeholder="输入访问密钥" autocomplete="off" @keydown.enter="submit" />
+      <input v-model="accessKey" type="password" placeholder="访问密钥" aria-label="访问密钥" autocomplete="off" @keydown.enter="submit" />
       <div v-if="error" class="error">{{ error }}</div>
       <button class="primary" :disabled="busy || !accessKey.trim()" @click="submit">
         {{ busy ? '连接中…' : '连接' }}

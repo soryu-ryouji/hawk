@@ -86,11 +86,8 @@ async function toggle(p: PluginEntry) {
 </script>
 <template>
   <div class="pane plugin-pane" @dragover.stop.prevent @drop.stop.prevent="install($event.dataTransfer?.files[0])">
-    <header>
-      <strong>插件管理</strong>
-      <input ref="input" type="file" hidden accept=".js" @change="install(input?.files?.[0])" />
-      <button type="button" :disabled="plugins.busy" @click="input?.click()">安装本地插件…</button>
-    </header>
+    <input ref="input" type="file" hidden accept=".js" @change="install(input?.files?.[0])" />
+    <button type="button" class="install" :disabled="plugins.busy" @click="input?.click()">安装本地插件…</button>
     <p v-if="error || plugins.error || (!lan.loaded && local && lan.error)" role="alert" class="field-error">{{ error || plugins.error || lan.error }}</p>
     <section v-for="group in groups" :key="group.label" class="settings-section">
       <h3 class="settings-section-title">{{ group.label }}</h3>
@@ -105,8 +102,7 @@ async function toggle(p: PluginEntry) {
                 <small v-else-if="p.enabled || p.remote"
                   >{{ p.status || (p.ready ? '已启用' : '等待服务') }}{{ p.port ? ' · ' + (network(p.id) ? '端口 ' : '127.0.0.1:') + p.port : '' }}</small
                 >
-                <small v-else>已停用</small></span
-              >
+              </span>
               <button
                 v-if="hasDetails(p)"
                 type="button"
@@ -157,7 +153,8 @@ async function toggle(p: PluginEntry) {
   </div>
 </template>
 <style scoped>
-.sample {
+.sample,
+.install {
   align-self: flex-start;
 }
 output {
@@ -176,7 +173,6 @@ output {
   gap: 13px;
 }
 .config,
-header,
 .line,
 .summary {
   display: flex;
@@ -187,13 +183,7 @@ header,
   width: 100%;
   flex-wrap: wrap;
   user-select: text;
-}
-.config,
-header {
   justify-content: space-between;
-}
-header strong {
-  font-size: 15px;
 }
 article {
   padding: 9px 13px;

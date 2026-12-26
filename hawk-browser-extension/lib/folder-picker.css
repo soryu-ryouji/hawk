@@ -177,26 +177,7 @@
 .folder-create > svg {
   color: #6f97ff;
 }
-.folder-empty {
-  padding: 28px 12px;
-  color: #737984;
-  text-align: center;
-}
-.folder-picker footer {
-  display: flex;
-  flex: none;
-  gap: 16px;
-  justify-content: center;
-  padding: 10px 14px;
-  border-top: 1px solid #2c313a;
-  color: #737984;
-  font-size: 11px;
-}
 @media (max-width: 480px) {
-  .folder-picker footer {
-    gap: 8px;
-    font-size: 10px;
-  }
   .folder-parent {
     max-width: 30%;
   }

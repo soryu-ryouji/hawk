@@ -69,20 +69,15 @@ export async function deleteLocation(id: string, path: string) {
 export async function restoreSelected() {
   const store = useLibraryStore();
   const keys = [...store.selection];
-  let failed = 0;
   for (const key of keys) {
     const { id, path } = splitKey(key);
     try {
       await api.itemRestore(id, path);
     } catch (e) {
-      failed++;
       store.showToast(errorText(e));
     }
   }
   store.clearSelection();
-  if (failed === 0) {
-    store.showToast('已恢复');
-  }
   store.requestSkeletonReload();
 }
 
@@ -90,7 +85,6 @@ export async function clearTrash() {
   const store = useLibraryStore();
   try {
     await api.trashClear();
-    store.showToast('回收站已清空');
     if (store.isTrash) {
       store.requestSkeletonReload();
     }
@@ -116,7 +110,6 @@ export async function setPeriodicRescan(periodic: boolean) {
   const store = useLibraryStore();
   try {
     store.library = await api.libraryScanSet({ periodic });
-    store.showToast(periodic ? '已开启周期兜底重扫' : '已关闭周期兜底重扫（仍可手动重新扫描）');
   } catch (e) {
     store.showToast(errorText(e));
   }
@@ -144,7 +137,7 @@ export async function refreshCache(type: 'folder' | 'category' | 'tag' | 'librar
     if (res.removed > 0) {
       parts.push(`已清除 ${res.removed} 个失效位置`);
     }
-    parts.push(res.dispatched > 0 ? `正在刷新「${label ?? type}」缓存（${res.dispatched} 项）` : `「${label ?? type}」派生缓存完好，无需修复`);
+    parts.push(res.dispatched > 0 ? `正在刷新「${label ?? type}」缓存（${res.dispatched} 项）` : `「${label ?? type}」缓存完整`);
     store.showToast(parts.join('，'));
     if (res.removed > 0) {
       store.requestSkeletonReload();
@@ -172,7 +165,7 @@ export async function cleanupIndex() {
       parts.push(`已清除 ${res.removed} 个错误条目（${detail}）`);
       store.requestSkeletonReload();
     } else {
-      parts.push(`索引完好（检查 ${res.checked} 项，无需清理）`);
+      parts.push(`已检查 ${res.checked} 项，索引正常`);
     }
     store.showToast(parts.join('，'));
   } catch (e) {
@@ -186,7 +179,7 @@ export async function addCategoryToSelected(name: string) {
   const store = useLibraryStore();
   const existing = new Set([...store.details.values()].filter((i) => i.categories.includes(name)).map((i) => i.id));
   const ids = selectionUniqueIds(store.selection).filter((id) => !existing.has(id));
-  await batchUpdate(ids, { add_categories: [name] }, '已添加分类');
+  await batchUpdate(ids, { add_categories: [name] });
   useTaxonomyStore().refreshTaxonomySoon();
 }
 
@@ -195,7 +188,7 @@ export async function addTagToSelected(tag: string) {
   const store = useLibraryStore();
   const existing = new Set([...store.details.values()].filter((i) => i.tags.includes(tag)).map((i) => i.id));
   const ids = selectionUniqueIds(store.selection).filter((id) => !existing.has(id));
-  await batchUpdate(ids, { add_tags: [tag] }, '已添加标签');
+  await batchUpdate(ids, { add_tags: [tag] });
   useTaxonomyStore().refreshTaxonomySoon();
 }
 
@@ -211,8 +204,6 @@ export async function moveSelectedToFolder(path: string) {
   await batchUpdate(
     targets.map((t) => t.id),
     { paths: targets.map((t) => t.path), folder_path: path },
-    '已移动',
-    '未移动',
   );
   const taxonomy = useTaxonomyStore();
   taxonomy.refreshFoldersSoon();
@@ -222,25 +213,25 @@ export async function moveSelectedToFolder(path: string) {
 /** 批量设置选中项评分(内容级去重;多选面板与右键菜单共用) */
 export async function setStarForSelected(star: number) {
   const store = useLibraryStore();
-  await batchUpdate(selectionUniqueIds(store.selection), { star }, '已设置评分');
+  await batchUpdate(selectionUniqueIds(store.selection), { star });
 }
 
 /** 从全部选中项移除标签（共有标签 × 摘除）；完成后立即刷新聚合与计数 */
 export async function removeTagFromSelected(tag: string) {
   const store = useLibraryStore();
-  await batchUpdate(selectionUniqueIds(store.selection), { remove_tags: [tag] }, '已移除标签');
+  await batchUpdate(selectionUniqueIds(store.selection), { remove_tags: [tag] });
   useTaxonomyStore().refreshTaxonomySoon();
 }
 
 /** 从全部选中项移除分类（共有分类 × 摘除） */
 export async function removeCategoryFromSelected(name: string) {
   const store = useLibraryStore();
-  await batchUpdate(selectionUniqueIds(store.selection), { remove_categories: [name] }, '已移除分类');
+  await batchUpdate(selectionUniqueIds(store.selection), { remove_categories: [name] });
   useTaxonomyStore().refreshTaxonomySoon();
 }
 
 /** 批量端点统一入口：内容不存在、移动失败与同名冲突分项提示，不整体失败 */
-async function batchUpdate(ids: string[], patch: Parameters<typeof api.itemBatchUpdate>[1], doneText: string, allSkippedText?: string) {
+async function batchUpdate(ids: string[], patch: Parameters<typeof api.itemBatchUpdate>[1]) {
   const store = useLibraryStore();
   if (ids.length === 0) {
     return;
@@ -262,9 +253,7 @@ async function batchUpdate(ids: string[], patch: Parameters<typeof api.itemBatch
     if (skipped > 0) {
       parts.push(`${skipped} 个未处理`);
     }
-    const allSkipped = skipped + res.conflicts.length >= ids.length;
-    const title = allSkipped && allSkippedText ? allSkippedText : doneText;
-    store.showToast(parts.length > 0 ? `${title}（${parts.join('，')}）` : title);
+    if (parts.length) store.showToast(parts.join('，'));
     // 批量写可能改变了选择集的共有特性（加/摘标签分类）→ 立即重拉聚合（不等防抖）
     if (store.selection.length > 1) {
       store.refreshSelectionAggregate();

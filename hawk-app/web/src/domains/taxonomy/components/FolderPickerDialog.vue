@@ -140,9 +140,12 @@ function onKey(e: KeyboardEvent) {
         <p v-if="!results.length">没有匹配的文件夹</p>
       </div>
       <footer>
-        <small v-if="target?.locked && !taxonomy.isUnlocked('folder', target.path)" class="warning">移入后需解锁才能查看</small>
-        <small v-else-if="target" class="destination" :title="target.path">移至 {{ target.path || target.name }}</small>
-        <small v-else>↑ ↓ 选择，Enter 移动</small>
+        <small v-if="target" class="destination" :title="target.path">
+          <span v-if="target.locked && !taxonomy.isUnlocked('folder', target.path)" class="locked" role="img" aria-label="已锁定">
+            <Icon name="lock" :size="13" />
+          </span>
+          {{ target.path || target.name }}
+        </small>
         <button @click="emit('cancel')">取消</button>
         <button class="primary" :disabled="!target || !count" @click="confirm">移动</button>
       </footer>
@@ -290,6 +293,7 @@ p {
   margin-top: 26px;
 }
 footer {
+  justify-content: flex-end;
   border-top: 1px solid var(--border);
   margin-top: 8px;
   padding: 12px 16px;
@@ -299,7 +303,7 @@ footer small {
   margin-right: auto;
   min-width: 0;
 }
-.warning {
+.locked {
   color: #efbd72;
 }
 footer button {

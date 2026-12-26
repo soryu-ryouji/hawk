@@ -10,7 +10,7 @@ const taxonomy = useTaxonomyStore();
 <template>
   <PromptDialog
     :title="title"
-    placeholder="选择已有分类，或输入新分类名称"
+    placeholder="分类名称"
     :suggestions="taxonomy.categories.map((c) => c.name).filter((name) => !excluded?.includes(name))"
     @confirm="emit('confirm', $event)"
     @cancel="emit('cancel')"

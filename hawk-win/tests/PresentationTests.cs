@@ -238,6 +238,14 @@ public class PresentationTests
             Assert.Equal(Visibility.Collapsed, panel.Sharing.Visibility);
             Assert.Equal(Visibility.Collapsed, panel.Scanning.Visibility);
             Assert.Equal("localhost:27375", panel.Address.Text);
+            Assert.Equal(Visibility.Collapsed, panel.UpdateStatus.Visibility);
+            panel.UpdateStatus.Text = "已是最新版本";
+            panel.UpdateStatus.Visibility = Visibility.Visible;
+            panel.Channel.SelectedValue = "off";
+            Assert.Equal(Visibility.Collapsed, panel.UpdateStatus.Visibility);
+            Assert.False(panel.CheckButton.IsEnabled);
+            panel.Channel.SelectedValue = "stable";
+            Assert.True(panel.CheckButton.IsEnabled);
 
             panel.SizePicker.Value = 224;
             panel.InspectorVisible.IsChecked = false;
@@ -435,6 +443,8 @@ public class PresentationTests
                 await WaitFor(() => view.UnlockButton.IsVisible);
                 await WaitFor(() => NavLabels().Contains("私密") && !NavLabels().Contains("内部"));
                 var lockedFolder = Assert.Single(view.Navigation.Items.Cast<LibraryView.NavRow>(), row => row.Label == "私密");
+                Assert.Equal(lockedFolder, view.Navigation.SelectedItem);
+                Assert.DoesNotContain("内部", view.Heading.Text);
                 Assert.True(lockedFolder.Locked);
                 Assert.False(lockedFolder.HasChildren);
                 Assert.Equal(Visibility.Hidden, lockedFolder.ArrowVisible);

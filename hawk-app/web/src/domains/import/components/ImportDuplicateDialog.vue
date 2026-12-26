@@ -15,12 +15,11 @@ function choose(choice: 'skip' | 'import') {
 <template>
   <Teleport to="body">
     <div v-if="visible" class="mask" @pointerdown.self="choose('skip')">
-      <div class="dialog" role="alertdialog" aria-modal="true" aria-label="发现重复内容">
-        <div class="title">发现重复内容</div>
-        <p class="message">继续导入会为本批次的重复文件创建副本。</p>
+      <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="duplicate-title">
+        <div id="duplicate-title">这批文件中有重复项</div>
         <div class="actions">
           <button class="primary" @click="choose('skip')">忽略重复</button>
-          <button @click="choose('import')">仍然导入</button>
+          <button @click="choose('import')">导入为副本</button>
         </div>
       </div>
     </div>
@@ -49,15 +48,8 @@ function choose(choice: 'skip' | 'import') {
   gap: 12px;
 }
 
-.title {
+#duplicate-title {
   font-weight: 600;
-}
-
-.message {
-  margin: 0;
-  color: var(--fg-1);
-  font-size: 12px;
-  line-height: 1.7;
 }
 
 .actions {

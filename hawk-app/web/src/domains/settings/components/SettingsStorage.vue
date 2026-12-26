@@ -13,7 +13,6 @@ const store = useLibraryStore();
 const isAdmin = computed(() => store.role === 'admin');
 
 const current = ref('');
-const isDefault = ref(true);
 const error = ref('');
 /** 迁移确认中的待选目录（确认对话框显示） */
 const pending = ref<string | null>(null);
@@ -26,7 +25,6 @@ const showDuplicates = ref(false);
 onMounted(() => {
   void shell.getCacheDir().then((d) => {
     current.value = d.current;
-    isDefault.value = d.isDefault;
   });
 });
 
@@ -34,6 +32,7 @@ async function pick() {
   const dir = await shell.pickCacheDir();
   if (dir) {
     error.value = '';
+    done.value = false;
     pending.value = dir;
   }
 }
@@ -53,7 +52,6 @@ async function confirmMigrate() {
     error.value = failed;
   } else {
     current.value = target;
-    isDefault.value = false;
     done.value = true;
   }
 }
@@ -80,51 +78,40 @@ async function runCleanup() {
 <template>
   <div class="pane">
     <div v-if="isAdmin" class="switch-row">
-      <div class="switch-label">周期兜底重扫</div>
-      <label class="switch" title="周期兜底重扫">
-        <input type="checkbox" :checked="periodicRescan" @change="onPeriodicRescan" />
+      <label class="switch-label" for="settings-rescan">定期重新扫描</label>
+      <label class="switch">
+        <input id="settings-rescan" type="checkbox" :checked="periodicRescan" @change="onPeriodicRescan" />
         <span class="track" />
       </label>
     </div>
 
     <div class="field column">
-      <span class="field-label">缓存目录</span>
+      <div class="field">
+        <span class="field-label">缓存目录</span>
+        <button aria-label="更改缓存目录" :disabled="busy" @click="pick">更改…</button>
+      </div>
       <span class="cache-path">{{ current || '…' }}</span>
+      <p v-if="error" class="field-error" role="alert">{{ error }}</p>
+      <p v-if="done" class="hint" role="status">缓存已迁移</p>
     </div>
-
-    <div v-if="isAdmin" class="field column">
-      <span class="field-label">重复图片</span>
-      <div class="actions-left">
-        <button class="btn" @click="showDuplicates = true">打开重复图片管理…</button>
-      </div>
-    </div>
-
-    <div v-if="isAdmin" class="field column">
-      <span class="field-label">索引体检</span>
-      <div class="actions-left">
-        <button class="btn" :disabled="cleaning" @click="runCleanup">{{ cleaning ? '正在检查…' : '检查并清理缓存' }}</button>
-      </div>
-    </div>
-
-    <div class="actions-left">
-      <button class="btn" :disabled="busy" @click="pick">更改缓存目录…</button>
-    </div>
-    <p v-if="error" class="field-error">{{ error }}</p>
-    <p v-if="done" class="hint">迁移完成，缓存已搬迁到新目录。</p>
-
-    <DuplicateManager v-if="isAdmin && showDuplicates" @close="showDuplicates = false" />
 
     <!-- 迁移确认：整体搬迁 + 服务重启的事前说明 -->
     <div v-if="pending" class="migrate-confirm">
       <p>
         将缓存迁移到 <b>{{ pending }}</b
-        >？现有缓存将整体搬迁（先复制后删除），期间后台服务会重启，素材库短暂不可用。
+        >？复制完成后会删除原缓存并重启服务，素材库将短暂不可用。
       </p>
       <div class="actions-left">
-        <button class="btn danger" @click="confirmMigrate">开始迁移</button>
-        <button class="btn" @click="pending = null">取消</button>
+        <button class="danger" @click="confirmMigrate">开始迁移</button>
+        <button @click="pending = null">取消</button>
       </div>
     </div>
+
+    <div v-if="isAdmin" class="actions-left">
+      <button @click="showDuplicates = true">管理重复图片…</button>
+      <button :disabled="cleaning" @click="runCleanup">{{ cleaning ? '正在检查…' : '清理无效索引' }}</button>
+    </div>
+    <DuplicateManager v-if="isAdmin && showDuplicates" @close="showDuplicates = false" />
   </div>
 </template>
 
@@ -136,7 +123,6 @@ async function runCleanup() {
 }
 
 .migrate-confirm {
-  margin-top: 12px;
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: 8px;

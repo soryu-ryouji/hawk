@@ -115,7 +115,8 @@ describe('DuplicateManager', () => {
     await clickButton('开始扫描');
     expect(bodyText()).toContain('1.0 KB');
     expect(bodyText()).toContain('1920 × 1080');
-    expect(bodyText()).toContain('文件夹：folder');
+    expect([...document.querySelectorAll('.entry-path')].map((row) => row.textContent)).toEqual(['folder/a.png', 'folder/b.png']);
+    expect(document.querySelector('.footer')).toBeNull();
     const boxes = checkboxes();
     expect(boxes).toHaveLength(2);
     expect(boxes.every((box) => !box.checked)).toBe(true);

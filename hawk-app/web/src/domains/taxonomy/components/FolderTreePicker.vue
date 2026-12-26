@@ -107,6 +107,8 @@ function pick(path: string) {
       v-if="anchor"
       ref="panelEl"
       class="folder-picker"
+      role="group"
+      aria-label="选择所在文件夹"
       tabindex="0"
       :style="
         anchor.flip
@@ -114,7 +116,6 @@ function pick(path: string) {
           : { left: `${anchor.left}px`, width: `${anchor.width}px`, top: `${anchor.top}px` }
       "
     >
-      <div class="picker-title">选择所在文件夹</div>
       <div class="root-row" :class="{ active: current === '' }" @click="pick('')">（根目录）</div>
       <div
         v-for="row in rows"
@@ -149,12 +150,6 @@ function pick(path: string) {
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
   outline: none;
   font-size: 12px;
-}
-
-.picker-title {
-  padding: 2px 12px 6px;
-  color: var(--fg-1);
-  font-size: 11px;
 }
 
 .root-row,

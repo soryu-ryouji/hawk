@@ -24,7 +24,7 @@ export function collectPage(targetId: string) {
     <header><strong>收集本页图片</strong><button class="close" aria-label="关闭">×</button></header>
     <div class="toolbar"><button class="all">全选</button>
       <label><input type="checkbox" class="large" /> 短边至少 200 px</label>
-      <span class="count"></span>
+      <span class="count" aria-live="polite"></span>
     </div>
     <div class="images"></div>
     <p role="status"></p>
@@ -74,7 +74,6 @@ export function collectPage(targetId: string) {
     all.disabled = total === 0;
     count.textContent = '已选 ' + n + ' / ' + total;
     save.disabled = !n || destination.disabled;
-    save.textContent = n ? '保存 ' + n + ' 张' : '保存';
   }
   function updateDestination() {
     const folder = folderData && folderPath ? findFolder(folderData.folders, folderPath) : undefined;
@@ -101,11 +100,12 @@ export function collectPage(targetId: string) {
   document.documentElement.append(host);
   dialog.showModal();
   activeDialog = dialog;
-  refresh();
   if (!entries.length) {
-    status.textContent = '本页没有已加载的可收集图片。请滚动页面加载图片后重试。';
+    dialog.classList.add('empty');
+    status.textContent = '本页暂无可收集的图片';
     return;
   }
+  refresh();
   status.textContent = '正在读取素材库…';
   void browser.runtime
     .sendMessage({ type: 'hawk:get-folders' })

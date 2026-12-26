@@ -28,7 +28,7 @@ public partial class SettingsDialog
         if (Channel.SelectedValue is not string channel) return;
         preferences.UpdateChannel = channel;
         ResetInstall();
-        UpdateStatus.Text = channel == "off" ? "已关闭更新检查" : "从 GitHub Releases 检查原生 Windows 安装包。";
+        UpdateStatus.Visibility = Visibility.Collapsed;
         CheckButton.IsEnabled = channel != "off";
     }
 
@@ -43,6 +43,7 @@ public partial class SettingsDialog
         ResetInstall();
         Channel.IsEnabled = CheckButton.IsEnabled = false;
         UpdateStatus.Text = "正在检查…";
+        UpdateStatus.Visibility = Visibility.Visible;
         try
         {
             update = await Updates.Check(preferences.UpdateChannel, session.Token);

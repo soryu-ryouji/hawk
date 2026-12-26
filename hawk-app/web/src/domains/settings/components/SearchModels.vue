@@ -40,7 +40,6 @@ async function add() {
           :options="options"
           :disabled="store.busy"
           :model-value="plugin.model ?? ''"
-          placeholder="选择搜索模型"
           @update:model-value="store.change({ op: 'selectModel', id: $event })"
         />
       </div>

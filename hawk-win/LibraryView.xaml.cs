@@ -166,11 +166,17 @@ public partial class LibraryView : UserControl
             if (!restoredView)
             {
                 restoredView = true;
-                if (settings.LastViews.TryGetValue(libraryKey, out var last) && last != view && entries.Any(n => n.Target == last))
+                if (settings.LastViews.TryGetValue(libraryKey, out var last) && last != view)
                 {
-                    browser.Go(last);
-                    Reload(false);
-                    return;
+                    // 目录树只保留锁入口，恢复视图时也不能展示其下的路径。
+                    if (last.Scope == Scope.Folder && catalog.Locks.Covering(last) is { } entry && !session.Api.Unlocked(entry))
+                        last = new(Scope.Folder, Path.GetFileName(entry.Name), entry.Name);
+                    if (entries.Any(n => n.Target == last))
+                    {
+                        browser.Go(last);
+                        Reload(false);
+                        return;
+                    }
                 }
             }
             settings.RememberView(libraryKey, view);
@@ -192,7 +198,7 @@ public partial class LibraryView : UserControl
             UnlockButton.Visibility = browser.Locked == null ? Visibility.Collapsed : Visibility.Visible;
             EmptyLabel.Visibility = data.Items.Length == 0 && browser.Locked == null ? Visibility.Visible : Visibility.Collapsed;
             EmptyLabel.Text = browser.Search != "" || HasFilters ? "没有匹配的素材" :
-                view.Trash ? "回收站为空" : session.CanImport ? "暂无素材，可将文件拖到这里导入" : "暂无素材";
+                view.Trash ? "回收站为空" : "暂无素材";
         }
         catch (Exception e) { if (!session.Token.IsCancellationRequested) ShowMessage(e.Message, true); }
         finally { if (!browser.Loading) Busy.Visibility = Visibility.Collapsed; }

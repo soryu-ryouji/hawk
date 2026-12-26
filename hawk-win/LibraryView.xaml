@@ -132,7 +132,7 @@
                 <TextBlock x:Name="Notice" DockPanel.Dock="Top" TextWrapping="Wrap" Foreground="{StaticResource Accent}" Margin="12,0" Visibility="Collapsed"/>
                 <Grid>
                     <local:Gallery x:Name="GridView" ContextMenuOpening="OpenGridMenu"/>
-                    <Button x:Name="UnlockButton" Content="已锁定 · 输入密码解锁" Click="UnlockView" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                    <Button x:Name="UnlockButton" Content="输入密码解锁" Click="UnlockView" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center"/>
                     <TextBlock x:Name="EmptyLabel" IsHitTestVisible="False" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{StaticResource Muted}" Visibility="Collapsed"/>
                 </Grid>
             </DockPanel>

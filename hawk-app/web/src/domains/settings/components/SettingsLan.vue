@@ -62,20 +62,15 @@ async function copy(value: string) {
     <p v-else-if="pendingEnabled !== undefined" class="hint" role="status">{{ pendingEnabled ? '正在开启…' : '正在关闭…' }}</p>
     <p v-if="changeError || (!lan.loaded && lan.error)" class="field-error" role="alert">{{ changeError || lan.error }}</p>
     <p v-else-if="lan.enabled && !lan.activePort" class="field-error" role="alert">{{ lan.webError || '网站尚未启动，请检查连接密钥和网站端口。' }}</p>
-    <div v-if="lan.enabled && lan.activePort" class="lan-detail">
-      <div class="field column">
-        <span class="field-label">访问地址列表</span>
-        <ul class="addrs">
-          <li v-for="ip in addresses" :key="ip">
-            <a :href="`http://${ip}:${lan.activePort}`" target="_blank" rel="noreferrer">http://{{ ip }}:{{ lan.activePort }}</a>
-            <button class="icon-btn" title="复制地址" @click="copy(`http://${ip}:${lan.activePort}`)">
-              <Icon name="copy" :size="13" />
-            </button>
-          </li>
-          <li v-if="addresses.length === 0" class="hint">{{ addressError || '未检测到局域网 IPv4 地址，请检查本机网络连接。' }}</li>
-        </ul>
-      </div>
-    </div>
+    <ul v-if="lan.enabled && lan.activePort" class="addrs" aria-label="访问地址">
+      <li v-for="ip in addresses" :key="ip">
+        <a :href="`http://${ip}:${lan.activePort}`" target="_blank" rel="noreferrer">http://{{ ip }}:{{ lan.activePort }}</a>
+        <button class="icon-btn" title="复制地址" @click="copy(`http://${ip}:${lan.activePort}`)">
+          <Icon name="copy" :size="13" />
+        </button>
+      </li>
+      <li v-if="addresses.length === 0" class="hint">{{ addressError || '未检测到局域网 IPv4 地址' }}</li>
+    </ul>
   </section>
 </template>
 
@@ -86,27 +81,12 @@ async function copy(value: string) {
   border-top: 1px solid var(--border);
   padding-top: 12px;
 }
-.switch-row {
-  align-items: center;
-}
-.switch-label,
-.switch {
-  cursor: pointer;
-}
 .switch input:disabled {
   cursor: default;
 }
-.lan-detail {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  margin-top: 4px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
 
 .addrs {
-  margin: 0;
+  margin: 6px 0 0;
   padding: 0;
   list-style: none;
   display: flex;

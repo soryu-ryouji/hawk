@@ -166,8 +166,8 @@ public partial class Inspector : UserControl
             Title.Text = single ? asset.FileName : $"已选择 {items.Length:N0} 项";
             PreviewButton.ToolTip = asset.IsVideo ? "播放视频 (空格)" : "查看原图 (空格)";
             RelativePath.Text = single ? asset.Path : "";
-            TagLabel.Text = single ? "标签" : "追加标签（逗号分隔）";
-            CategoryLabel.Text = single ? "分类" : "追加分类（逗号分隔）";
+            TagLabel.Text = single ? "标签" : "追加标签";
+            CategoryLabel.Text = single ? "分类" : "追加分类";
             if (single)
             {
                 var data = await current.Api.DetailAsync(asset.Key, request.Token, trash);

@@ -106,9 +106,7 @@ function unbindOutside(): void {
 }
 
 /** 触发器悬停提示：局域网浏览时给来源与设备名。 */
-const triggerTitle = computed(() =>
-  connection.isPeer.value ? `局域网直连：${connection.label.value} · 点击切换素材库` : `${store.library?.path ?? ''}（点击切换素材库）`,
-);
+const triggerTitle = computed(() => (connection.isPeer.value ? `局域网 · ${connection.label.value}` : store.library?.path));
 
 /** 断开远程会话回本地库：徽标取代了原顶栏标识，断开入口收进浮层顶部（同点当前本地库的效果） */
 async function disconnectRemote(): Promise<void> {

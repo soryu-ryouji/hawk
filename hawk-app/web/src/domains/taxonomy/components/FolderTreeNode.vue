@@ -44,7 +44,7 @@ const locked = computed(() => taxonomy.isLocked('folder', props.node.path));
 const unlocked = computed(() => taxonomy.isUnlocked('folder', props.node.path));
 const canExpand = computed(() => !props.shortcut && (!locked.value || unlocked.value));
 
-/** 覆盖本节点的锁条目（菜单改密/移除/锁定回去的定位；可能锁定的是祖先文件夹） */
+/** 覆盖本节点的锁条目（菜单改密/移除/重新锁定的定位；可能锁定的是祖先文件夹） */
 const lockEntry = computed(() => taxonomy.coveringLock('folder', props.node.path));
 
 function onClick() {
@@ -53,16 +53,15 @@ function onClick() {
   store.setView({ kind: 'folder', path: props.node.path });
 }
 
-/** 锁定菜单段（admin）：未锁→设锁；已锁→锁定回去/改密/移除 */
+/** 锁定菜单段（admin）：未锁→设锁；已锁→重新锁定/改密/移除 */
 function lockMenuItems() {
   const entry = lockEntry.value;
-  const relock = unlocked.value ? [{ label: '锁定回去', title: '重新隐藏本客户端的全部锁定内容（其他客户端不受影响）', action: () => taxonomy.relock() }] : [];
+  const relock = unlocked.value ? [{ label: '重新锁定', action: () => taxonomy.relock() }] : [];
   if (store.role !== 'admin') return relock;
   if (!entry) {
     return [
       {
         label: '锁定文件夹…',
-        title: '设置密码后，该文件夹（含子目录）的内容需要解锁才能查看',
         action: () => (taxonomy.lockDialog = { mode: 'set', dimension: 'folder', name: props.node.path }),
       },
     ];
@@ -75,7 +74,7 @@ function lockMenuItems() {
     },
     {
       label: '移除锁…',
-      title: `移除文件夹「${entry}」的锁，其他锁仍生效`,
+      title: entry,
       action: () => (taxonomy.lockDialog = { mode: 'remove', dimension: 'folder', name: entry }),
     },
   ];
@@ -153,24 +152,21 @@ function onContextMenu(e: MouseEvent) {
       { separator: true, label: '' },
       {
         label: hidden.value ? '恢复在全局列表显示' : '不在全局列表显示',
-        title: '隐藏后其中（含子目录）素材不再出现在全部素材/根目录/未分类/未标签列表，进入该文件夹仍可见',
         action: () => void taxonomy.setHidden('folder', props.node.path, !hidden.value),
       },
       {
         label: '重新扫描',
-        title: '重新遍历该文件夹（含子目录）的文件，拾取监听漏掉的新增/删除（不重建已有缓存）',
         action: () => void rescanFiles(props.node.path, props.node.name),
       },
       {
         label: '刷新缓存',
-        title: '修复该文件夹（含子目录）缺失的宽高/缩略图/调色板，并清除源文件已删除的残留条目',
         action: () => void refreshCache('folder', props.node.path, props.node.name),
       },
       { separator: true, label: '' },
       ...lockMenuItems(),
       { separator: true, label: '' },
       {
-        label: '删除（移入回收站）',
+        label: '移入回收站',
         danger: true,
         action: () => (deleteOpen.value = true),
       },
@@ -269,7 +265,7 @@ function onDrop(e: DragEvent) {
     <ConfirmDialog
       v-if="deleteOpen"
       :title="`删除文件夹「${node.name}」？`"
-      description="其中素材将一并移入回收站，之后仍可从回收站恢复。"
+      description="其中的素材也会移入回收站。"
       confirm-text="移入回收站"
       danger
       @confirm="confirmDelete"

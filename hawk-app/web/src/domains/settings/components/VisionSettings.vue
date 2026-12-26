@@ -50,7 +50,7 @@ async function apply() {
 </script>
 <template>
   <form ref="form" class="vision" @submit.prevent="apply">
-    <label>服务地址<input v-model="endpoint" type="url" required autocomplete="off" placeholder="http://127.0.0.1:11434/v1" :disabled="store.busy" /></label>
+    <label>服务地址<input v-model="endpoint" type="url" required autocomplete="off" :disabled="store.busy" /></label>
     <label
       >API 密钥<input v-model="key" type="password" autocomplete="new-password" :placeholder="keep ? '已保存，留空保持不变' : '可选'" :disabled="store.busy"
     /></label>
@@ -59,7 +59,7 @@ async function apply() {
     >
     <div class="picker" v-if="available.length">
       <span>模型 ID</span>
-      <SelectBox v-model="model" :options="available.map((value) => ({ value, label: value }))" :disabled="store.busy" placeholder="从服务选择模型" />
+      <SelectBox v-model="model" :options="available.map((value) => ({ value, label: value }))" :disabled="store.busy" />
       <button
         type="button"
         @click="
@@ -70,7 +70,7 @@ async function apply() {
         手动填写
       </button>
     </div>
-    <label v-else>模型 ID<input v-model="model" required maxlength="160" placeholder="qwen3-vl:4b" :disabled="store.busy" /></label>
+    <label v-else>模型 ID<input v-model="model" required maxlength="160" :disabled="store.busy" /></label>
     <p v-if="!local" class="field-error">将向指定的外部服务发送缩略图，可能会产生费用。更改地址会清除原密钥。</p>
     <div class="controls">
       <button type="button" :disabled="store.busy || !endpoint.trim()" @click="discover">读取模型</button>

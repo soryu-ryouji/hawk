@@ -44,7 +44,7 @@ function jumpTo(tag: string) {
       <button class="jump" :title="`查看标签「${tag}」`" @click="jumpTo(tag)">{{ tag }}</button>
       <button class="remove" title="移除标签" @click="emit('remove', tag)">×</button>
     </span>
-    <SuggestionInput v-if="editing" v-model="input" :options="options" placeholder="选择或输入标签" @confirm="commit" @cancel="cancel" @blur="commit" />
+    <SuggestionInput v-if="editing" v-model="input" :options="options" placeholder="标签名称" @confirm="commit" @cancel="cancel" @blur="commit" />
     <button v-else class="add" title="添加标签" @click="editing = true">＋</button>
   </div>
 </template>

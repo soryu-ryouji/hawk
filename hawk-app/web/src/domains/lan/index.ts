@@ -111,6 +111,7 @@ export const useLanStore = defineStore('lan', () => {
   }
 
   async function forget(peerId: string): Promise<void> {
+    error.value = null;
     try {
       await shell.lanForget(peerId);
       await refreshSaved();

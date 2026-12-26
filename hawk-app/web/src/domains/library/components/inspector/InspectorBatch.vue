@@ -114,7 +114,7 @@ function applyStarToAll(value: number) {
             <button class="jump" :title="`查看分类「${category}」`" @click="goView({ kind: 'category', name: category })">{{ category }}</button>
             <button class="remove" :title="`从全部选中项移除分类「${category}」`" @click="removeCategoryFromSelected(category)">×</button>
           </span>
-          <button class="add" title="添加到分类（应用到全部选中）" @click="showCategoryPicker = true">＋</button>
+          <button class="add" title="添加到分类" @click="showCategoryPicker = true">＋</button>
         </div>
       </section>
 
@@ -122,7 +122,7 @@ function applyStarToAll(value: number) {
         <div class="section-title">文件夹</div>
         <div class="folder-row">
           <!-- 混值（跨目录）显示「多个值」，点击仍可统一移动 -->
-          <button ref="folderValueEl" class="folder-value" title="选择所在文件夹（点击统一移动全部选中项）" @click="toggleFolderPicker">
+          <button ref="folderValueEl" class="folder-value" title="移动选中项" @click="toggleFolderPicker">
             {{ commonFolders.length ? commonFolders[0] || '（根目录）' : '多个值' }}
           </button>
         </div>
@@ -139,7 +139,7 @@ function applyStarToAll(value: number) {
         <div class="section-title">基本信息</div>
         <dl class="info">
           <dt>评分</dt>
-          <dd :title="commonStar === null ? '多个值：选中项评分不一，点选即统一' : '应用到全部选中'">
+          <dd :title="commonStar === null ? '评分不一' : undefined">
             <StarRating :model-value="commonStar ?? 0" @update:model-value="applyStarToAll" />
           </dd>
           <dt>文件大小</dt>

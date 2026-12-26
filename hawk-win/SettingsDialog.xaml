@@ -62,7 +62,6 @@
                                 </Button>
                                 <TextBlock Text="关闭行为" VerticalAlignment="Center"/>
                             </DockPanel>
-                            <TextBlock x:Name="CloseHint" Style="{StaticResource Hint}"/>
                         </StackPanel>
                     </Border>
                     <TextBlock Text="面板布局" Style="{StaticResource Subheading}" Margin="2,6,0,10"/>
@@ -143,18 +142,17 @@
                                 <DockPanel><Button Content="刷新" DockPanel.Dock="Right" Click="RefreshKeys"/><TextBlock Text="连接密钥" VerticalAlignment="Center"/></DockPanel>
                                 <StackPanel x:Name="Keys"/>
                                 <WrapPanel Margin="0,8,0,0">
-                                    <TextBox x:Name="KeyLabel" Width="125" Text="新设备" ToolTip="名称"/>
-                                    <PasswordBox x:Name="CustomKey" Width="152" Margin="6,0" ToolTip="留空自动生成，否则至少 12 个字符"/>
+                                    <TextBox x:Name="KeyLabel" Width="125" Text="新设备" ToolTip="名称" AutomationProperties.Name="设备名"/>
+                                    <PasswordBox x:Name="CustomKey" Width="152" Margin="6,0" ToolTip="留空自动生成，否则至少 12 个字符" AutomationProperties.Name="自定义密钥"/>
                                     <Button Content="创建密钥" Click="CreateKey"/>
                                 </WrapPanel>
-                                <TextBlock Style="{StaticResource Hint}" Text="密钥留空自动生成，或输入至少 12 个字符。"/>
-                                <StackPanel x:Name="KeyResult" Visibility="Collapsed">
+                                <StackPanel x:Name="KeyResult" Visibility="Collapsed" Margin="0,8,0,0">
                                     <TextBox x:Name="Secret" IsReadOnly="True" TextWrapping="Wrap"/>
                                     <Image x:Name="Qr" Height="205" Margin="0,8"/>
                                     <Button Content="收起密钥" Click="HideKey"/>
                                 </StackPanel>
                                 <Border Style="{StaticResource Rule}"/>
-                                <TextBlock Text="已授权的设备可使用访问密钥连接此素材库。请仅在可信网络中开启。" Style="{StaticResource Hint}" Margin="0"/>
+                                <TextBlock Text="仅在可信网络中开启局域网访问。" Style="{StaticResource Hint}" Margin="0"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -193,9 +191,6 @@
                                     </Style>
                                 </TextBlock.Style>
                             </TextBlock>
-                            <Border Style="{StaticResource Rule}"/>
-                            <TextBlock Text="使用 hawk 浏览器扩展右键保存、拖拽或批量收集网页图片。图片保存到当前打开的素材库，收起到托盘后仍可使用。"
-                                       Style="{StaticResource Hint}" Margin="0"/>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource Group}">
@@ -209,10 +204,21 @@
                     <Border Style="{StaticResource Group}">
                         <StackPanel>
                             <TextBlock Text="AI 整理 · OpenAI 兼容视觉模型"/>
-                            <TextBlock Text="执行整理命令时向下方服务发送缩略图。填写服务地址（含 /v1）、模型 ID 和可选密钥。" Style="{StaticResource Hint}"/>
-                            <TextBox x:Name="VisionUrl" Margin="0,6"/>
-                            <DockPanel><Button DockPanel.Dock="Right" Content="读取模型" Click="ReadModels"/><ComboBox x:Name="VisionModel" IsEditable="True" Margin="0,0,6,0"/></DockPanel>
-                            <DockPanel Margin="0,6,0,0"><Button DockPanel.Dock="Right" Content="保存模型设置" Click="SaveVision"/><PasswordBox x:Name="ModelKey" ToolTip="留空则保留同地址的密钥" Margin="0,0,6,0"/></DockPanel>
+                            <TextBlock Text="整理时会将缩略图发送给此服务。" Style="{StaticResource Hint}"/>
+                            <DockPanel Margin="0,8,0,0">
+                                <TextBlock Text="服务地址" Width="78" VerticalAlignment="Center"/>
+                                <TextBox x:Name="VisionUrl" ToolTip="包含 /v1 的服务地址" AutomationProperties.Name="服务地址"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,6,0,0">
+                                <TextBlock Text="模型 ID" Width="78" VerticalAlignment="Center"/>
+                                <Button DockPanel.Dock="Right" Content="读取模型" Click="ReadModels"/>
+                                <ComboBox x:Name="VisionModel" IsEditable="True" Margin="0,0,6,0" AutomationProperties.Name="模型 ID"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,6,0,0">
+                                <TextBlock Text="密钥（可选）" Width="78" VerticalAlignment="Center"/>
+                                <Button DockPanel.Dock="Right" Content="保存模型设置" Click="SaveVision"/>
+                                <PasswordBox x:Name="ModelKey" ToolTip="留空则保留同地址的密钥" Margin="0,0,6,0" AutomationProperties.Name="模型密钥"/>
+                            </DockPanel>
                         </StackPanel>
                     </Border>
                 </StackPanel>
@@ -262,12 +268,12 @@
                     <Border Style="{StaticResource Group}">
                         <StackPanel>
                             <TextBlock x:Name="CurrentBuild"/>
-                            <ComboBox x:Name="Channel" Margin="0,10" SelectedValuePath="Tag" SelectionChanged="ChangeChannel">
+                            <ComboBox x:Name="Channel" Margin="0,10,0,0" SelectedValuePath="Tag" SelectionChanged="ChangeChannel">
                                 <ComboBoxItem Tag="stable" Content="稳定版"/>
                                 <ComboBoxItem Tag="nightly" Content="Nightly 预发布版"/>
                                 <ComboBoxItem Tag="off" Content="关闭自动检查"/>
                             </ComboBox>
-                            <TextBlock x:Name="UpdateStatus" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="UpdateStatus" Visibility="Collapsed" Margin="0,10,0,0" TextWrapping="Wrap"/>
                             <WrapPanel Margin="0,12,0,0">
                                 <Button x:Name="CheckButton" Content="检查更新" Click="CheckUpdate"/>
                                 <Button x:Name="InstallButton" Content="下载并重启…" Click="InstallUpdate" Visibility="Collapsed" Margin="8,0"/>

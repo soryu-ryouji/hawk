@@ -61,7 +61,8 @@ try {
   await cards.filter({ hasText: '插图' }).click();
   await page.keyboard.press('m');
   await dialog.getByText('已上锁', { exact: true }).click();
-  await dialog.getByText('移入后需解锁才能查看').waitFor();
+  await dialog.getByRole('option', { selected: true, name: '作品' }).waitFor();
+  await dialog.getByRole('img', { name: '已锁定' }).waitFor();
   await dialog.getByText('移动', { exact: true }).click();
   await cards.filter({ hasText: '插图' }).waitFor({ state: 'hidden' });
   assert.ok(existsSync(path.join(server.library, '作品/插图.png')));

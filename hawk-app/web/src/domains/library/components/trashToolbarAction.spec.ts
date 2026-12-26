@@ -68,7 +68,7 @@ describe('回收站顶栏操作', () => {
     await wrapper.find('.trash-clear').trigger('click');
     dialogButton('确认清空').click();
     await vi.waitFor(() => expect(apiMocks.trashClear).toHaveBeenCalledTimes(1));
-    expect(store.toast).toBe('回收站已清空');
+    expect(store.toast).toBeNull();
     expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     wrapper.unmount();
   });

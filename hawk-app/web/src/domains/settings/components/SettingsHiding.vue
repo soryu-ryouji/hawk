@@ -39,23 +39,18 @@ const KIND_LABEL: Record<HiddenRow['kind'], string> = { folder: '文件夹', cat
 </script>
 
 <template>
-  <div class="pane">
-    <div class="field column">
-      <span class="field-label">全局列表隐藏项</span>
-      <p v-if="rows.length" class="hint">隐藏项仍可被搜索到。</p>
-    </div>
-
+  <section class="pane" aria-label="全局列表隐藏项">
     <div v-if="rows.length === 0" class="hint">暂无隐藏项</div>
 
     <div v-for="row in rows" :key="`${row.kind}:${row.name}`" class="hiding-row">
       <Icon :name="row.icon" :size="13" />
       <span class="hiding-kind">{{ KIND_LABEL[row.kind] }}</span>
-      <span class="hiding-name" :title="row.label">{{ row.label }}</span>
+      <span class="hiding-name">{{ row.label }}</span>
       <button v-if="!store.editLocked" class="icon-btn" title="恢复在全局列表显示" @click="void taxonomy.setHidden(row.kind, row.name, false)">
         <Icon name="close" :size="12" />
       </button>
     </div>
-  </div>
+  </section>
 </template>
 
 <style scoped>
@@ -77,9 +72,6 @@ const KIND_LABEL: Record<HiddenRow['kind'], string> = { folder: '文件夹', cat
 
 .hiding-name {
   flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 </style>

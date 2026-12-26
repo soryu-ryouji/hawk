@@ -30,7 +30,7 @@ public partial class SettingsDialog : UserControl
         preferences = settings;
         DataContext = settings;
         PluginStatus.DataContext = integration;
-        ShowCloseAction();
+        CloseLabel.Text = CloseTitle(preferences.CloseAction);
         this.session = session;
         this.plugins = plugins;
         VisionUrl.Text = settings.VisionEndpoint;
@@ -61,7 +61,7 @@ public partial class SettingsDialog : UserControl
         Unloaded += (_, _) => { HideKey(); pairing?.Cancel(); };
         CurrentBuild.Text = Version.Text = "Windows 版  ·  " + Updates.Current;
         Channel.SelectedValue = preferences.UpdateChannel;
-        HidingHint.Text = session.CanEdit ? "右键侧栏中的文件夹、分类或标签即可隐藏。隐藏项仍可被搜索到。" : "隐藏项仍可被搜索到。当前连接没有编辑权限。";
+        HidingHint.Text = session.CanEdit ? "隐藏项仍可被搜索到。" : "隐藏项仍可被搜索到。当前连接没有编辑权限。";
         if (catalog != null) ShowHidden(catalog.Hidden);
         if (session.Local)
         {
@@ -132,17 +132,6 @@ public partial class SettingsDialog : UserControl
         _ => "收起到托盘"
     };
 
-    private void ShowCloseAction()
-    {
-        CloseLabel.Text = CloseTitle(preferences.CloseAction);
-        CloseHint.Text = preferences.CloseAction switch
-        {
-            CloseAction.Taskbar => "关闭窗口后继续在后台运行，点击任务栏按钮恢复。",
-            CloseAction.Exit => "关闭窗口时退出应用。需要后台运行时，请点击最小化。",
-            _ => "关闭窗口后继续在后台运行，单击托盘图标打开，右键可退出。"
-        };
-    }
-
     private void ChooseClose(object sender, RoutedEventArgs e)
     {
         var menu = new ContextMenu { Placement = PlacementMode.Bottom, PlacementTarget = CloseChoice, MinWidth = CloseChoice.ActualWidth };
@@ -152,7 +141,7 @@ public partial class SettingsDialog : UserControl
             entry.Click += (_, _) =>
             {
                 preferences.CloseAction = action;
-                ShowCloseAction();
+                CloseLabel.Text = CloseTitle(action);
             };
             menu.Items.Add(entry);
         }
@@ -246,6 +235,7 @@ public partial class SettingsDialog : UserControl
     {
         if (lan == null) return;
         Sharing.IsEnabled = false;
+        Feedback.Visibility = Visibility.Collapsed;
         try
         {
             if (!int.TryParse(WebPort.Text, out var port) || !int.TryParse(PeerPort.Text, out var peerPort) ||
@@ -263,7 +253,8 @@ public partial class SettingsDialog : UserControl
             ShowLan(next);
             if (first != null) RevealKey(first);
             if (lan.PeerEnabled && !lan.PeerActive || lan.Enabled && !lan.Active) Notify("设置已保存，服务未启动。" + lan.PeerError + lan.Error, true);
-            else Notify(restart ? "本地 API 端口重新打开素材库后生效" : "网络设置已保存");
+            else if (restart) Notify("本地 API 端口重新打开素材库后生效");
+            else if (sender is Button) Notify("网络设置已保存");
         }
         catch (Exception error) { ShowLan(lan); Notify(error.Message, true); }
         finally { Sharing.IsEnabled = true; }
@@ -289,11 +280,8 @@ public partial class SettingsDialog : UserControl
     private async void ChangeScan(object sender, RoutedEventArgs e)
     {
         Scanning.IsEnabled = false;
-        try
-        {
-            ShowScan((await session.Api.SetPeriodic(Periodic.IsChecked == true, session.Token)).Scan);
-            Notify("扫描设置已保存");
-        }
+        Feedback.Visibility = Visibility.Collapsed;
+        try { ShowScan((await session.Api.SetPeriodic(Periodic.IsChecked == true, session.Token)).Scan); }
         catch (Exception error) { ShowScan(scan); Notify(error.Message, true); }
         finally { Scanning.IsEnabled = true; }
     }

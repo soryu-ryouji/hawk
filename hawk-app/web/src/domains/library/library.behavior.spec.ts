@@ -625,20 +625,31 @@ describe('写操作', () => {
     expect(mocks.itemSkeleton).toHaveBeenCalledTimes(1);
   });
 
-  it('批量评分：冲突前 3 截断与 missing 计数进 toast', async () => {
+  it('评分成功不弹提示', async () => {
     const store = useLibraryStore();
     store.skeleton = [skel('a', 'a.png')];
     store.selection = [itemKey('a', 'a.png')];
-    mocks.itemBatchUpdate.mockResolvedValueOnce({
-      updated: 1,
-      missing_ids: ['m1', 'm2'],
-      conflicts: ['a.png', 'b.png', 'c.png', 'd.png'],
-    });
+    mocks.itemBatchUpdate.mockResolvedValueOnce({ updated: 1, missing_ids: [], conflicts: [] });
 
     await setStarForSelected(5);
 
     expect(mocks.itemBatchUpdate).toHaveBeenCalledWith(['a'], { star: 5 });
-    expect(store.toast).toBe('已设置评分（a.png、b.png、c.png 等 4 个：目标文件夹已存在同名文件，2 个未处理）');
+    expect(store.toast).toBeNull();
+  });
+
+  it('部分移动失败只列出前 3 个同名冲突和未处理数量', async () => {
+    const store = useLibraryStore();
+    store.skeleton = Array.from('abcdefg', (id) => skel(id, id + '.png'));
+    store.selectAll();
+    mocks.itemBatchUpdate.mockResolvedValueOnce({
+      updated: 1,
+      missing_ids: ['e', 'f'],
+      conflicts: ['a.png', 'b.png', 'c.png', 'd.png'],
+    });
+
+    await moveSelectedToFolder('target');
+
+    expect(store.toast).toBe('a.png、b.png、c.png 等 4 个：目标文件夹已存在同名文件，2 个未处理');
   });
 
   it('拖入锁定文件夹：收不到 SSE 也会移除旧卡片和选中态，保留同名冲突的位置', async () => {
@@ -678,7 +689,7 @@ describe('写操作', () => {
     await moveSelectedToFolder('target');
 
     expect(mocks.itemBatchUpdate).toHaveBeenCalledWith(['a'], { paths: ['source/a.png'], folder_path: 'target' });
-    expect(store.toast).toBe('未移动（a.png：目标文件夹已存在同名文件）');
+    expect(store.toast).toBe('a.png：目标文件夹已存在同名文件');
     expect(refreshTaxonomySoon).toHaveBeenCalledTimes(1);
     expect(refreshFoldersSoon).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(200);

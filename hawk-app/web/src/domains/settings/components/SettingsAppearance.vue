@@ -48,19 +48,19 @@ function onHidePreviewClose(e: Event) {
 <template>
   <div class="pane">
     <div class="field">
-      <span class="field-label">缩略图尺寸</span>
+      <label class="field-label" for="settings-thumb-size">缩略图尺寸</label>
       <span class="slider-val">{{ store.thumbSize }}</span>
     </div>
     <div class="slider-row">
       <button title="缩小" @click="stepThumb(-8)">−</button>
-      <input :value="store.thumbSize" type="range" min="120" max="280" step="8" @input="onThumbInput" />
+      <input id="settings-thumb-size" :value="store.thumbSize" type="range" min="120" max="280" step="8" @input="onThumbInput" />
       <button title="放大" @click="stepThumb(8)">＋</button>
     </div>
 
     <div class="switch-row">
-      <div class="switch-label">预览模式隐藏关闭按钮</div>
-      <label class="switch" title="预览模式隐藏关闭按钮">
-        <input type="checkbox" :checked="preview.hidePreviewClose" @change="onHidePreviewClose" />
+      <label class="switch-label" for="settings-hide-close">预览时隐藏关闭按钮</label>
+      <label class="switch">
+        <input id="settings-hide-close" type="checkbox" :checked="preview.hidePreviewClose" @change="onHidePreviewClose" />
         <span class="track" />
       </label>
     </div>

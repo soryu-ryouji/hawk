@@ -271,7 +271,7 @@ function finishField(e: KeyboardEvent, reset?: 'name' | 'annotation' | 'url') {
         v-model="name"
         class="name-input"
         rows="1"
-        title="重命名文件（回车提交）"
+        title="重命名文件"
         @keydown.enter="finishField($event)"
         @keydown.esc.stop="finishField($event, 'name')"
         @blur="submitName"
@@ -314,7 +314,7 @@ function finishField(e: KeyboardEvent, reset?: 'name' | 'annotation' | 'url') {
         <div class="section-title">文件夹</div>
         <div class="folder-row">
           <!-- Eagle 式：点击当前值弹出可折叠文件夹树，选择即移动（FolderTreePicker） -->
-          <button ref="folderValueEl" class="folder-value" title="选择所在文件夹（点击移动）" @click="toggleFolderPicker">
+          <button ref="folderValueEl" class="folder-value" title="移动到文件夹" @click="toggleFolderPicker">
             {{ currentDir || '（根目录）' }}
           </button>
           <button class="finder" title="打开所在文件夹" @click="goView(folderViewOf(currentDir))">›</button>

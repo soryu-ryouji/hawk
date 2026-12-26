@@ -23,6 +23,14 @@ dialog[open] {
 dialog::backdrop {
   background: #101014aa;
 }
+dialog.empty {
+  width: min(360px, 91vw);
+}
+dialog.empty .toolbar,
+dialog.empty .images,
+dialog.empty footer {
+  display: none;
+}
 header,
 footer,
 .toolbar {

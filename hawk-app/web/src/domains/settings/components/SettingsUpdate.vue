@@ -49,17 +49,14 @@ onMounted(() => {
     </div>
 
     <div class="field column">
-      <span class="field-label">检查更新</span>
-      <div class="update-status">
+      <div v-if="updater.phase.value !== 'idle'" class="update-status" role="status">
         <template v-if="updater.phase.value === 'checking'">正在检查…</template>
         <template v-else-if="updater.update.value">
           发现新版本
           {{ updater.update.value.channel === 'nightly' ? `nightly ${updater.update.value.version}` : `v${updater.update.value.version}` }}
           <a :href="updater.update.value.url" target="_blank" rel="noreferrer">发布说明</a>
         </template>
-        <template v-else-if="updater.channel.value === 'off'">已关闭更新检查</template>
-        <template v-else-if="updater.phase.value === 'uptodate'">已是最新（{{ updater.channel.value === 'nightly' ? 'nightly' : '稳定版' }}）</template>
-        <template v-else>未检查</template>
+        <template v-else-if="updater.phase.value === 'uptodate'">已是最新版本</template>
         <p v-if="updater.error.value" class="field-error">{{ updater.error.value }}</p>
       </div>
 

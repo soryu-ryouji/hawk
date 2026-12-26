@@ -39,55 +39,35 @@ async function saveLan(field: 'port' | 'peer_port', port: number) {
 </script>
 
 <template>
-  <div class="advanced">
-    <section class="settings-section">
-      <h3 class="settings-section-title">本机服务</h3>
-      <div class="settings-group">
-        <SettingsPort id="settings-api-port" label="本地 API 端口（重启生效）" :min="1024" :value="apiPort" :busy="lan.saving" :save="saveApi" />
-        <p v-if="apiError" role="alert" class="settings-message error">{{ apiError }}</p>
-      </div>
-    </section>
-
-    <section class="settings-section">
-      <h3 class="settings-section-title">局域网</h3>
-      <div class="settings-group">
-        <SettingsPort
-          id="settings-web-port"
-          label="局域网网站端口"
-          :min="1"
-          :value="lan.port"
-          :busy="apiSaving || lan.saving"
-          :save="(port) => saveLan('port', port)"
-        />
-        <SettingsPort
-          id="settings-peer-port"
-          label="hawk-app 直连端口"
-          :min="1"
-          :value="lan.peerPort"
-          :busy="apiSaving || lan.saving"
-          :save="(port) => saveLan('peer_port', port)"
-        />
-        <p v-if="!lan.loaded && lan.error" class="settings-message error" role="alert">{{ lan.error }}</p>
-        <p v-if="lan.activePort && lan.activePort !== lan.port" class="settings-message" role="status">
-          网站端口 {{ lan.port }} 不可用，当前使用 {{ lan.activePort }}。
-        </p>
-        <p v-if="lan.activePeerPort && lan.activePeerPort !== lan.peerPort" class="settings-message" role="status">
-          直连端口 {{ lan.peerPort }} 不可用，当前使用 {{ lan.activePeerPort }}。
-        </p>
-        <p v-if="lan.enabled && lan.webError" class="settings-message error" role="alert">{{ lan.webError }}</p>
-        <p v-if="lan.peerError" class="settings-message error" role="alert">{{ lan.peerError }}</p>
-      </div>
-    </section>
+  <div class="advanced settings-group">
+    <SettingsPort id="settings-api-port" label="本地 API 端口（重启生效）" :min="1024" :value="apiPort" :busy="lan.saving" :save="saveApi" />
+    <p v-if="apiError" role="alert" class="settings-message error">{{ apiError }}</p>
+    <SettingsPort
+      id="settings-web-port"
+      label="局域网网站端口"
+      :min="1"
+      :value="lan.port"
+      :busy="apiSaving || lan.saving"
+      :save="(port) => saveLan('port', port)"
+    />
+    <SettingsPort
+      id="settings-peer-port"
+      label="hawk-app 直连端口"
+      :min="1"
+      :value="lan.peerPort"
+      :busy="apiSaving || lan.saving"
+      :save="(port) => saveLan('peer_port', port)"
+    />
+    <p v-if="!lan.loaded && lan.error" class="settings-message error" role="alert">{{ lan.error }}</p>
+    <p v-if="lan.activePort && lan.activePort !== lan.port" class="settings-message" role="status">
+      网站端口 {{ lan.port }} 不可用，当前使用 {{ lan.activePort }}。
+    </p>
+    <p v-if="lan.activePeerPort && lan.activePeerPort !== lan.peerPort" class="settings-message" role="status">
+      直连端口 {{ lan.peerPort }} 不可用，当前使用 {{ lan.activePeerPort }}。
+    </p>
+    <p v-if="lan.enabled && lan.webError" class="settings-message error" role="alert">{{ lan.webError }}</p>
+    <p v-if="lan.peerError" class="settings-message error" role="alert">{{ lan.peerError }}</p>
   </div>
 </template>
 
 <style src="./settings-shared.css"></style>
-
-<style scoped>
-.advanced {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  padding-top: 2px;
-}
-</style>

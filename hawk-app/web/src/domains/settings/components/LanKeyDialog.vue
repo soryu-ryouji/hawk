@@ -149,17 +149,7 @@ useEventListener(
         <div v-if="!result" class="key-body">
           <div class="key-field">
             <label class="key-label" for="lan-key-name">名称</label>
-            <input
-              id="lan-key-name"
-              ref="nameInput"
-              v-model="name"
-              type="text"
-              autocomplete="off"
-              spellcheck="false"
-              autofocus
-              placeholder="例如：我的手机"
-              @pointerdown.stop
-            />
+            <input id="lan-key-name" ref="nameInput" v-model="name" type="text" autocomplete="off" spellcheck="false" autofocus @pointerdown.stop />
           </div>
           <div class="key-field">
             <label class="key-label" for="lan-key-secret">密钥</label>
@@ -181,7 +171,7 @@ useEventListener(
               <Icon name="copy" :size="14" />
             </button>
           </div>
-          <p class="key-hint">{{ urls.length > 0 ? '目标地址：' + urls.join(' / ') : '未检测到局域网地址' }}</p>
+          <p class="key-hint">{{ urls.length > 0 ? urls.join(' / ') : '未检测到局域网地址' }}</p>
           <p v-if="copied" class="copied">{{ copied }}</p>
         </div>
 

@@ -576,7 +576,7 @@ export const useLibraryStore = defineStore('library', () => {
         return;
       }
       if (e instanceof ApiError && e.code === 'LOCKED') {
-        // 「锁定回去」等场景：当前视图重新被锁 → 回到锁占位界面
+        // 「重新锁定」等场景：当前视图重新被锁 → 回到锁占位界面
         skeleton.value = [];
         totalSize.value = 0;
         details.value = new Map();

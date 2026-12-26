@@ -102,7 +102,7 @@ public partial class LibraryView
         var entry = catalog.Locks.Covering(target);
         if (entry != null)
         {
-            if (session.Api.Unlocked(entry)) add("锁定回去", () =>
+            if (session.Api.Unlocked(entry)) add("重新锁定", () =>
             {
                 if (!ConfirmDiscard()) return;
                 session.Api.Relock(entry);

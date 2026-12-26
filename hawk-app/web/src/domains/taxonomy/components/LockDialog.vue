@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useTaxonomyStore } from '@/domains/taxonomy';
-import Icon from '@/shared/ui/Icon.vue';
 import PasswordInput from '@/shared/ui/PasswordInput.vue';
 
 const props = defineProps<{
@@ -28,7 +27,8 @@ const fields = computed<Field[]>(() => {
 const missing = computed(() => fields.value.find((field) => !values[field].trim()));
 const dimLabel = computed(() => ({ folder: '文件夹', category: '分类', tag: '标签' })[props.dimension]);
 const displayName = computed(() => (props.dimension === 'folder' ? props.name.split('/').pop() : props.name));
-const title = computed(() => ({ set: '锁定' + dimLabel.value, change: '修改内容锁密码', remove: '移除内容锁', unlock: '解锁全部内容' })[props.mode]);
+const title = computed(() => ({ set: '锁定' + dimLabel.value, change: '修改全库锁密码', remove: '移除内容锁', unlock: '解锁全部内容' })[props.mode]);
+const showTarget = computed(() => props.mode === 'set' || props.mode === 'remove');
 const primaryLabel = computed(() => ({ set: '锁定', change: '保存修改', remove: '移除锁', unlock: '解锁' })[props.mode]);
 
 function focus(field: Field, select = false) {
@@ -63,7 +63,7 @@ async function submit() {
     return;
   }
   if (fields.value.includes('confirm') && values.password !== values.confirm) {
-    showError('confirm', '两次输入的新密码不一致，请重新确认。');
+    showError('confirm', '两次密码不一致');
     return;
   }
   busy.value = true;
@@ -95,7 +95,7 @@ async function submit() {
       class="dialog"
       aria-modal="true"
       aria-labelledby="lock-title"
-      aria-describedby="lock-target lock-description"
+      :aria-describedby="showTarget ? 'lock-target' : undefined"
       @keydown.stop
       @keydown.esc.prevent="cancel"
       @cancel.prevent="cancel"
@@ -104,19 +104,9 @@ async function submit() {
     >
       <form novalidate :aria-busy="busy" @submit.prevent="submit">
         <header>
-          <span class="badge"><Icon :name="mode === 'remove' ? 'unlock' : mode === 'change' ? 'key' : 'lock'" :size="19" /></span>
-          <div>
-            <h2 id="lock-title">{{ title }}</h2>
-            <p v-if="mode === 'unlock'" id="lock-target">仅在当前窗口生效</p>
-            <p v-else id="lock-target" :title="name">{{ dimLabel }} · {{ displayName }}</p>
-          </div>
+          <h2 id="lock-title">{{ title }}</h2>
+          <span v-if="showTarget" id="lock-target" :title="name">{{ displayName }}</span>
         </header>
-        <p id="lock-description">
-          <template v-if="mode === 'unlock'">输入内容锁密码即可查看所有已上锁的文件夹、分类和标签。关闭窗口后需要重新解锁。</template>
-          <template v-else-if="mode === 'remove'">只移除此{{ dimLabel }}的内容锁，其他锁定位置不受影响。</template>
-          <template v-else-if="mode === 'change'">本库所有锁定位置将共用新密码。内容锁不会加密原文件。</template>
-          <template v-else>本库所有锁定位置共用一个密码。内容锁不会加密原文件。</template>
-        </p>
         <div v-for="(field, index) in fields" :key="field" class="field">
           <label :for="'lock-' + field">{{ labels[field] }}</label>
           <PasswordInput
@@ -173,34 +163,17 @@ header {
   gap: 12px;
 }
 
-.badge {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: 11px;
-  background: var(--bg-3);
-}
-
 h2 {
+  flex: none;
   font-size: 16px;
   font-weight: 600;
 }
 
-p {
-  color: var(--fg-1);
-  font-size: 12px;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
-
 #lock-target {
-  margin-top: 2px;
-}
-
-#lock-description {
-  text-wrap: balance;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-1);
 }
 
 .field {
@@ -209,6 +182,8 @@ p {
 }
 
 [role='alert'] {
+  font-size: 12px;
+  overflow-wrap: anywhere;
   color: color-mix(in srgb, var(--danger) 75%, white);
 }
 

@@ -40,15 +40,14 @@ function onClick() {
   store.setView(props.kind === 'category' ? { kind: 'category', name: props.name } : { kind: 'tag', name: props.name });
 }
 
-/** 锁定菜单段（admin）：未锁→设锁；已锁→锁定回去/改密/移除 */
+/** 锁定菜单段（admin）：未锁→设锁；已锁→重新锁定/改密/移除 */
 function lockMenuItems() {
-  const relock = unlocked.value ? [{ label: '锁定回去', title: '重新隐藏本客户端的全部锁定内容（其他客户端不受影响）', action: () => taxonomy.relock() }] : [];
+  const relock = unlocked.value ? [{ label: '重新锁定', action: () => taxonomy.relock() }] : [];
   if (store.role !== 'admin') return relock;
   if (!locked.value) {
     return [
       {
         label: `锁定${props.kind === 'category' ? '分类' : '标签'}…`,
-        title: '设置密码后，该维度下的素材需要解锁才能查看',
         action: () => (taxonomy.lockDialog = { mode: 'set', dimension: props.kind, name: props.name }),
       },
     ];
@@ -61,7 +60,6 @@ function lockMenuItems() {
     },
     {
       label: '移除锁…',
-      title: '只移除当前条目的锁，其他锁仍生效',
       action: () => (taxonomy.lockDialog = { mode: 'remove', dimension: props.kind, name: props.name }),
     },
   ];
@@ -84,12 +82,10 @@ function onContextMenu(e: MouseEvent) {
       { label: '重命名', action: () => emit('rename', props.name) },
       {
         label: hidden.value ? '恢复在全局列表显示' : '不在全局列表显示',
-        title: '隐藏后其下素材不再出现在全部素材/根目录/未分类/未标签列表，进入该维度视图仍可见',
         action: () => void taxonomy.setHidden(props.kind, props.name, !hidden.value),
       },
       {
         label: '刷新缓存',
-        title: `修复该${kindLabel.value}下素材缺失的宽高/缩略图/调色板，并清除源文件已删除的残留条目`,
         action: () => void refreshCache(props.kind, props.name),
       },
       { separator: true, label: '' },
@@ -149,7 +145,7 @@ function onDrop(e: DragEvent) {
     <ConfirmDialog
       v-if="deleteOpen"
       :title="`删除${kindLabel}「${name}」？`"
-      :description="`全部素材的该${kindLabel}将被清除，素材本身不会被删除。`"
+      :description="`从所有素材中移除此${kindLabel}。`"
       :confirm-text="`删除${kindLabel}`"
       danger
       @confirm="confirmDelete"

@@ -134,11 +134,11 @@ async function testSpeed(): Promise<void> {
     </div>
 
     <div class="connect-box">
-      <input v-model="url" placeholder="地址，例如 100.64.0.2（端口可省略）" autocomplete="off" spellcheck="false" />
-      <input v-model="accessKey" type="password" placeholder="目标设备的访问密钥" autocomplete="off" spellcheck="false" />
+      <input v-model="url" aria-label="设备地址" placeholder="设备地址" autocomplete="off" spellcheck="false" />
+      <input v-model="accessKey" type="password" aria-label="访问密钥" placeholder="访问密钥" autocomplete="off" spellcheck="false" />
       <div class="connect-actions">
         <button class="secondary" :disabled="!url.trim() || store.connectingId !== null" @click="requestPairByAddress">
-          {{ store.connectingId ? '处理中…' : '没有密钥，申请授权' }}
+          {{ store.connectingId ? '处理中…' : '申请授权' }}
         </button>
         <button class="primary" :disabled="!url.trim() || !accessKey.trim() || store.connectingId !== null" @click="connectWithKey">
           {{ store.connectingId === 'manual' ? '连接中…' : '连接' }}
@@ -290,11 +290,6 @@ async function testSpeed(): Promise<void> {
   font-family: inherit;
   font-size: 10px;
   font-weight: 400;
-}
-.row-actions {
-  display: flex;
-  gap: 5px;
-  flex: none;
 }
 .peer-row button {
   font-size: 12px;

@@ -201,7 +201,7 @@ function onDblClick(e: MouseEvent) {
         v-if="hasUnlockTicket()"
         class="bar-btn relock"
         aria-label="重新锁定全部内容"
-        :title="`当前窗口已解锁，点击重新锁定全部内容（${isMac ? '⌘' : 'Ctrl'} + Shift + L）`"
+        :title="`重新锁定（${isMac ? '⌘' : 'Ctrl'} + Shift + L）`"
         @click="taxonomy.relockAll()"
       >
         <Icon name="unlock" :size="15" />
@@ -246,7 +246,7 @@ function onDblClick(e: MouseEvent) {
       <input v-if="!hasShell && !store.viewerMode" ref="pickerInput" type="file" multiple class="file-picker" @change="onPicked" />
 
       <!-- 重新扫描：仅浏览器端显示——Electron 端走侧栏文件夹树右键菜单，只读查看不可写 -->
-      <button v-if="!hasShell && !store.viewerMode" class="bar-btn" title="重新扫描素材库（收敛监听漏事件）" @click="rescanFiles()">
+      <button v-if="!hasShell && !store.viewerMode" class="bar-btn" title="重新扫描素材库" @click="rescanFiles()">
         <Icon name="refresh" :size="14" />
       </button>
 

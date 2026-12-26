@@ -129,7 +129,7 @@ public partial class SettingsDialog
             var peer = await Pairing.Request(PeerAddress.Text, cts.Token, session);
             preferences.RememberPeer(peer, false);
             ShowDevices([]);
-            Notify("已配对，可在设备列表中连接。");
+            Notify("已配对");
             if (session.Local) LoadLan();
         }
         catch (OperationCanceledException) { Notify("配对已取消或超时"); }

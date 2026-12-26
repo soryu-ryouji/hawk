@@ -53,13 +53,14 @@
 /* ---- 开关行 ---- */
 .switch-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
 
 .switch-label {
   color: var(--fg-0);
+  cursor: pointer;
 }
 
 .hint {
@@ -141,7 +142,9 @@
 
 .actions-left {
   display: flex;
-  margin-top: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 /* ---- 分组表单：标签 / 保存状态 / 输入框 ---- */

@@ -21,7 +21,7 @@ const offset = ref(0);
 const scanned = ref(false);
 const loading = ref(false);
 const error = ref('');
-const result = ref('');
+const deleteError = ref('');
 const selected = ref(new Set<string>());
 const confirmOpen = ref(false);
 const deleting = ref(false);
@@ -113,7 +113,7 @@ async function startScan() {
   selected.value = new Set();
   groups.value = [];
   scanned.value = false;
-  result.value = '';
+  deleteError.value = '';
   await scan();
 }
 
@@ -164,17 +164,12 @@ function toggleEntry(id: string, path: string) {
   selected.value = next;
 }
 
-function folderOf(path: string): string {
-  const index = path.lastIndexOf('/');
-  return index < 0 ? '（根目录）' : path.slice(0, index);
-}
-
 async function deleteSelected() {
   if (selectedCount.value === 0 || deleting.value) {
     return;
   }
   deleting.value = true;
-  result.value = '';
+  deleteError.value = '';
   let succeeded = 0;
   let failed = 0;
   for (const key of [...selected.value]) {
@@ -191,8 +186,8 @@ async function deleteSelected() {
   }
   confirmOpen.value = false;
   deleting.value = false;
-  result.value = failed > 0 ? `已移入回收站 ${succeeded} 个位置，${failed} 个失败（仍保持选中，可重试）` : `已将 ${succeeded} 个文件位置移入回收站`;
-  store.showToast(result.value);
+  if (failed) deleteError.value = `已移入回收站 ${succeeded} 个位置，${failed} 个失败`;
+  else store.showToast(`已将 ${succeeded} 个文件位置移入回收站`);
   await scan();
 }
 </script>
@@ -210,8 +205,8 @@ async function deleteSelected() {
 
         <div class="toolbar">
           <button type="button" class="scan-button" :disabled="loading || deleting" @click="startScan">{{ actionText }}</button>
-          <span class="selection-count">已选择 {{ selectedCount }} 个文件位置</span>
-          <button type="button" class="delete-button" :disabled="selectedCount === 0 || deleting" @click="confirmOpen = true">
+          <span v-if="groups.length" class="selection-count">已选择 {{ selectedCount }} 个文件位置</span>
+          <button v-if="groups.length" type="button" class="delete-button" :disabled="selectedCount === 0 || deleting" @click="confirmOpen = true">
             <Icon name="trash" :size="14" />
             {{ deleting ? '正在移入回收站…' : '删除选中' }}
           </button>
@@ -219,16 +214,12 @@ async function deleteSelected() {
 
         <div class="dialog-body">
           <p v-if="error" class="settings-message error">{{ error }}</p>
-          <p v-if="result" class="settings-message" :class="{ error: result.includes('失败') }">{{ result }}</p>
-          <p v-if="loading && groups.length === 0" class="settings-message">正在扫描重复图片…</p>
-          <p v-else-if="scanned && total === 0" class="settings-message">未发现重复图片</p>
+          <p v-if="deleteError" class="settings-message error" role="alert">{{ deleteError }}</p>
+          <p v-if="!loading && !error && scanned && total === 0" class="settings-message">未发现重复图片</p>
 
           <div v-if="groups.length > 0" class="duplicate-results">
             <section v-for="group in groups" :key="group.id" class="duplicate-group">
-              <header class="group-head">
-                <span>相同内容 · {{ group.entries.length }} 个位置</span>
-                <span class="group-id">#{{ group.id.slice(0, 8) }}</span>
-              </header>
+              <header class="group-head">{{ group.entries.length }} 个位置</header>
               <label v-for="entry in group.entries" :key="itemKey(entry.item.id, entry.item.path)" class="duplicate-entry">
                 <input
                   type="checkbox"
@@ -249,17 +240,15 @@ async function deleteSelected() {
                   @load="onThumbLoad(entry.item)"
                 />
                 <span class="entry-copy">
-                  <span class="entry-name">{{ entry.item.name }}.{{ entry.item.ext }}</span>
+                  <span class="entry-path">{{ entry.item.path }}</span>
                   <span class="entry-meta"> {{ formatSize(Number(entry.item.size)) }} · {{ entry.item.width }} × {{ entry.item.height }} </span>
-                  <span class="entry-folder">文件夹：{{ folderOf(entry.item.path) }}</span>
-                  <span class="entry-path" :title="entry.item.path">{{ entry.item.path }}</span>
                 </span>
               </label>
             </section>
           </div>
         </div>
 
-        <footer v-if="total > 0" class="footer">
+        <footer v-if="totalPages > 1" class="footer">
           <button type="button" :disabled="offset === 0 || loading" @click="pageBy(-1)">上一页</button>
           <span>第 {{ currentPage }} / {{ totalPages }} 页，共 {{ total }} 组</span>
           <button type="button" :disabled="currentPage >= totalPages || loading" @click="pageBy(1)">下一页</button>
@@ -392,7 +381,6 @@ async function deleteSelected() {
 }
 
 .duplicate-results {
-  margin-top: 12px;
   border-top: 1px solid var(--border);
 }
 
@@ -404,16 +392,10 @@ async function deleteSelected() {
   position: sticky;
   top: 0;
   z-index: 1;
-  display: flex;
-  justify-content: space-between;
   padding: 7px 18px;
   background: var(--bg-2);
   color: var(--fg-1);
   font-size: 11px;
-}
-
-.group-id {
-  font-family: monospace;
 }
 
 .duplicate-entry {
@@ -453,25 +435,15 @@ async function deleteSelected() {
   gap: 3px;
 }
 
-.entry-name {
-  overflow: hidden;
+.entry-path {
+  overflow-wrap: anywhere;
   color: var(--fg-0);
   font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.entry-meta,
-.entry-folder,
-.entry-path {
+.entry-meta {
   color: var(--fg-1);
   font-size: 11px;
-}
-
-.entry-path {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .footer {

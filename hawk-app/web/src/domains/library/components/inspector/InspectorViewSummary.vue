@@ -10,9 +10,11 @@ const store = useLibraryStore();
 
 <template>
   <div class="section-status">
-    <div class="status-title">{{ store.viewTitle }}</div>
-    <div v-if="store.lockedView" class="locked"><Icon name="lock" :size="14" /> 已锁定，解锁后显示详情</div>
-    <section v-else>
+    <div class="status-title">
+      <Icon v-if="store.lockedView" name="lock" :size="14" />
+      {{ store.viewTitle }}
+    </div>
+    <section v-if="!store.lockedView">
       <div class="section-title">基本信息</div>
       <dl class="info">
         <dt>文件数</dt>
@@ -41,12 +43,8 @@ const store = useLibraryStore();
   background: var(--bg-3);
   font-weight: 600;
   overflow-wrap: anywhere;
-}
-.locked {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: var(--fg-1);
-  font-size: 12px;
 }
 </style>

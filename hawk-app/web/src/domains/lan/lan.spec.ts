@@ -9,6 +9,7 @@ const shellMock = vi.hoisted(() => ({
     Promise.resolve({ api_base: 'http://192.168.1.2:27375', credential: 't', label: '目标', remote: true, kind: 'lan', peer_id: 'peer' }),
   ),
   lanPeers: vi.fn(() => Promise.resolve({ peers: [] })),
+  lanForget: vi.fn(() => Promise.resolve()),
   lanDiscover: vi.fn((): Promise<{ peers: LanPeer[] }> => Promise.resolve({ peers: [] })),
   lanConnectWithKey: vi.fn(() =>
     Promise.resolve({ api_base: 'http://127.0.0.1:3000', credential: 't', label: '目标', remote: true, kind: 'lan', peer_id: 'peer' }),
@@ -26,6 +27,16 @@ describe('useLanStore', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
+  });
+
+  it('忘记设备时保留失败原因，重试成功后清除', async () => {
+    const store = useLanStore();
+    shellMock.lanForget.mockRejectedValueOnce(new Error('设备不可用'));
+    await store.forget('peer');
+    expect(store.error).toBe('设备不可用');
+    await store.forget('peer');
+    expect(store.error).toBeNull();
+    expect(shellMock.lanPeers).toHaveBeenCalledTimes(1);
   });
 
   it('connectWithKey 仅向 IPC 传地址与访问密钥', async () => {

@@ -355,7 +355,7 @@ function onMenu(item: CardItem, e: MouseEvent) {
     <PromptDialog
       v-if="showTagDialog"
       title="添加标签"
-      placeholder="输入标签，回车确认"
+      placeholder="标签名称"
       :suggestions="taxonomy.tagList.map((t) => t.name)"
       @confirm="
         addTagToSelected($event);

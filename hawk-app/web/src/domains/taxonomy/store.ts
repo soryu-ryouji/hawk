@@ -215,7 +215,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     }
   }
 
-  /** 锁定回去：仅丢弃本客户端全局票据（不影响其他已解锁的客户端） */
+  /** 重新锁定：仅丢弃本客户端全局票据（不影响其他已解锁的客户端） */
   function relock() {
     if (clearUnlockTicket()) resetVisibility();
   }

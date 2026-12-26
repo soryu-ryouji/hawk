@@ -84,16 +84,14 @@ describe('SizeMenu', () => {
     wrapper.unmount();
   });
 
-  it('档位填入提示：默认最小，聚焦最大框后变为最大', async () => {
+  it('高亮档位填入框，默认下限，聚焦后切换为上限', async () => {
     const wrapper = await openMenu({ size: { kind: 'side', min: 720 } });
     const p = panel();
-    expect(p.querySelector('.tier-hint')?.textContent).toBe('档位填入：最小');
-    expect(p.querySelector('.tier-hint')?.classList.contains('to-min')).toBe(true);
-    const [, max] = inputs('.range:not(.wh)');
+    const [min, max] = inputs('.range:not(.wh)');
+    expect(p.querySelector('input.target')).toBe(min);
     focus(max);
     await Promise.resolve();
-    expect(p.querySelector('.tier-hint')?.textContent).toBe('档位填入：最大');
-    expect(p.querySelector('.tier-hint')?.classList.contains('to-max')).toBe(true);
+    expect(p.querySelector('input.target')).toBe(max);
     wrapper.unmount();
   });
 
@@ -168,7 +166,7 @@ describe('SizeMenu', () => {
     expect(wrapper2.emitted('select')).toEqual([[{ kind: 'wh', minWidth: 1440, maxWidth: undefined, minHeight: undefined, maxHeight: undefined }]]);
     // 高轴无限制后「不限」勾选（父组件回写后）
     await wrapper2.setProps({ size: { kind: 'wh', minWidth: 1440 } });
-    expect(panel().querySelector('.item.checked-unlimited .label')?.textContent).toBe('不限');
+    expect(panel().querySelector('.item.checked-unlimited .label')?.textContent).toBe('高度不限');
     wrapper2.unmount();
   });
 

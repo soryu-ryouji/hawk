@@ -170,8 +170,13 @@ function domDriver(cdp, mouse) {
     const ids = new Set();
     for (const container of await containers()) {
       if (!container.nodeId) continue;
-      const { nodeIds } = await cdp.send('DOM.querySelectorAll', { nodeId: container.nodeId, selector });
-      for (const id of nodeIds) ids.add(id);
+      try {
+        const { nodeIds } = await cdp.send('DOM.querySelectorAll', { nodeId: container.nodeId, selector });
+        for (const id of nodeIds) ids.add(id);
+      } catch (error) {
+        // 面板可能在读取文档与查询 ShadowRoot 之间关闭。
+        if (!container.shadowRootType || !String(error).includes('Could not find node with given id')) throw error;
+      }
     }
     return [...ids];
   }
@@ -294,6 +299,7 @@ try {
 
   await dragTo('.hawk-drop-choose');
   await dom.wait('.folder-picker[data-ready="true"]');
+  assert.equal((await dom.all('.folder-picker footer')).length, 0, '文件夹列表不应预留快捷键说明栏');
   const poster = (await dom.wait('.folder-row[data-path="灵感/2026/海报"]'))[0];
   const posterDetails = await dom.details(poster);
   assert.equal(posterDetails.name, '海报');
@@ -355,11 +361,16 @@ try {
     return tabs.find((tab) => tab.url === url)?.id;
   }, `${fixtureOrigin}/`);
   assert(Number.isInteger(tabId), '未找到测试标签页');
-  await worker.evaluate(async ({ tabId: id, targetId: idTarget }) => {
-    await chrome.tabs.sendMessage(id, { type: 'hawk:collect-page', targetId: idTarget });
-  }, { tabId, targetId });
+  async function collectPage() {
+    await (await getWorker()).evaluate(async ({ tabId: id, targetId: idTarget }) => {
+      await chrome.tabs.sendMessage(id, { type: 'hawk:collect-page', targetId: idTarget });
+    }, { tabId, targetId });
+  }
+  await collectPage();
   await dom.wait('.destination:not([disabled])');
   await dom.click('.images button');
+  assert.equal((await dom.details((await dom.wait('.toolbar .count'))[0])).text, '已选 1 / 1');
+  assert.equal((await dom.details((await dom.wait('.save'))[0])).text, '保存');
   await dom.click('.destination');
   await dom.wait('.folder-picker[data-ready="true"]');
   await search('冬季');
@@ -456,6 +467,19 @@ try {
   assert.equal(uploads[uploads.length - 1].folderPath, '灵感/2026');
   assert.deepEqual(errors, []);
   console.log('PASS  鼠标折叠后可继续用方向键与 Enter 选择');
+
+  await page.locator('#source').evaluate((image) => image.remove());
+  await collectPage();
+  const emptyStatus = await dom.details((await dom.wait('dialog.empty [role="status"]'))[0]);
+  assert.equal(emptyStatus.text, '本页暂无可收集的图片');
+  for (const selector of ['.toolbar', 'footer']) {
+    const control = await dom.details((await dom.wait(`dialog.empty ${selector}`))[0]);
+    assert.equal(control.height, 0, '空页面不应保留批量操作栏');
+  }
+  await dom.click('dialog.empty .close');
+  await waitUntil(async () => (await dom.all('dialog.empty')).length === 0, '空面板关闭失败');
+  assert.deepEqual(errors, []);
+  console.log('PASS  空页面仅显示状态，隐藏选择和保存控件');
 } catch (error) {
   if (page) await page.screenshot({ path: path.join(artifactRoot, 'ui-smoke-failure.png') }).catch(() => {});
   throw error;

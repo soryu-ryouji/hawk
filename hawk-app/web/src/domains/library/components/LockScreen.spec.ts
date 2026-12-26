@@ -26,6 +26,7 @@ describe('LockScreen', () => {
     const { screen, input, library } = open();
     expect(document.activeElement).toBe(input.element);
     expect(screen.get('h2').text()).toBe('私人');
+    expect(screen.get('button[type="submit"]').text()).toBe('解锁全库');
     await input.setValue('secret');
     await screen.get('button[aria-label="显示内容锁密码"]').trigger('click');
     expect(input.element.type).toBe('text');

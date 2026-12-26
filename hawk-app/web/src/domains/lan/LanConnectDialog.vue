@@ -75,7 +75,7 @@ function onMaskUp(event: PointerEvent): void {
 
         <form class="form" @submit.prevent="submit">
           <label class="field">
-            <span>设备地址（端口可省略）</span>
+            <span>设备地址</span>
             <input
               ref="urlInput"
               v-model="url"

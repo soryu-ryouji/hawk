@@ -212,7 +212,7 @@ describe('FolderTreeNode', () => {
     expect(await labels()).toEqual(['解锁…', '固定到快速访问', '修改锁密码…', '移除锁…']);
     expect(wrapper.find('.count').exists()).toBe(false);
     setUnlockTicket('token');
-    expect(await labels()).toContain('锁定回去');
+    expect(await labels()).toContain('重新锁定');
     expect((await labels()).some((label) => label.includes('中打开'))).toBe(true);
     clearUnlockTicket();
     expect((await labels()).some((label) => label.includes('中打开'))).toBe(false);
@@ -245,7 +245,7 @@ describe('FolderTreeNode', () => {
 
   it('删除文件夹走应用内确认框：取消不删，确认后才调用 folderDelete', async () => {
     const wrapper = mountNode(makeNode());
-    (await openMenu(wrapper, '.node')).find((i) => i.label === '删除（移入回收站）')!.action!();
+    (await openMenu(wrapper, '.node')).find((i) => i.label === '移入回收站')!.action!();
     await nextTick();
 
     expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('删除文件夹「素材堆」？');
@@ -256,7 +256,7 @@ describe('FolderTreeNode', () => {
     expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     expect(mocks.folderDelete).not.toHaveBeenCalled();
 
-    (await openMenu(wrapper, '.node')).find((i) => i.label === '删除（移入回收站）')!.action!();
+    (await openMenu(wrapper, '.node')).find((i) => i.label === '移入回收站')!.action!();
     await nextTick();
     dialogButton('移入回收站').click();
     await vi.waitFor(() => expect(mocks.folderDelete).toHaveBeenCalledWith('素材堆'));

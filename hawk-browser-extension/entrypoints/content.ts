@@ -222,7 +222,7 @@ function showPanel(x: number, y: number) {
   panel.className = 'hawk-drop-panel';
   panel.style.visibility = 'hidden'; // 先渲染量尺寸，定位后再显示，避免闪烁
   panel.innerHTML = `
-    <div class="hawk-drop-zone" title="保存到根目录">
+    <div class="hawk-drop-zone">
       <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
       </svg>
@@ -234,12 +234,8 @@ function showPanel(x: number, y: number) {
       <div class="hawk-drop-rows">
         <div class="hawk-drop-hint">加载中…</div>
       </div>
-      <div class="hawk-drop-choose" title="拖入图片后选择任意文件夹">
-        <span class="hawk-drop-choose-label">选择文件夹…</span>
-      </div>
-      <div class="hawk-drop-create" title="拖入图片以新建文件夹并保存">
-        <span class="hawk-drop-create-label">＋ 新建文件夹</span>
-      </div>
+      <div class="hawk-drop-choose">选择文件夹…</div>
+      <div class="hawk-drop-create">＋ 新建文件夹</div>
     </div>`;
   makeDroppable(panel.querySelector('.hawk-drop-zone')!, { folderPath: '' }); // 空串 = 存根目录
   makeDroppable(panel.querySelector('.hawk-drop-choose')!, { action: 'choose' });
@@ -310,7 +306,7 @@ function renderRecentFolders(folders: TreeNode[]) {
   const rows = panel.querySelector<HTMLElement>('.hawk-drop-rows')!;
   rows.innerHTML = '';
   if (folders.length === 0) {
-    rows.innerHTML = '<div class="hawk-drop-hint">暂无最近使用<br>可拖到下方选择任意文件夹</div>';
+    rows.innerHTML = '<div class="hawk-drop-hint">暂无记录</div>';
     return;
   }
   const fragment = document.createDocumentFragment();
@@ -394,7 +390,10 @@ function enterNamingMode() {
   block.innerHTML = '';
   const input = document.createElement('input');
   input.className = 'hawk-drop-create-input';
-  input.placeholder = '输入文件夹名，回车保存';
+  input.placeholder = '文件夹名称';
+  input.setAttribute('aria-label', '文件夹名称');
+  input.setAttribute('aria-keyshortcuts', 'Enter');
+  input.enterKeyHint = 'done';
   input.addEventListener('blur', cancelPendingSave);
   block.appendChild(input);
   input.focus();
@@ -662,10 +661,6 @@ function injectStyles(root: ShadowRoot) {
 .hawk-drop-create {
   color: #4a7dff;
 }
-.hawk-drop-choose-label,
-.hawk-drop-create-label {
-  font-size: 14px;
-}
 .hawk-drop-choose:hover {
   color: #fff;
 }
@@ -689,9 +684,12 @@ function injectStyles(root: ShadowRoot) {
   outline: none;
 }
 .hawk-drop-hint {
+  margin-block: auto;
   padding: 10px 12px;
-  color: #6b7078;
+  color: #9198a3;
   font-size: 13px;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 .hawk-drop-over {
   border-color: #4a7dff !important;

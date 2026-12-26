@@ -31,7 +31,9 @@ public partial class SettingsDialog
                 DockPanel.SetDock(remove, Dock.Right);
                 row.Children.Insert(0, remove);
             }
-            PluginList.Children.Add(new TextBlock { Text = plugin.Error ?? plugin.Status ?? plugin.Description, TextWrapping = TextWrapping.Wrap, Style = (Style)FindResource("Hint") });
+            var detail = plugin.Error ?? plugin.Status ?? plugin.Description;
+            if (!string.IsNullOrWhiteSpace(detail) && detail != plugin.Name)
+                PluginList.Children.Add(new TextBlock { Text = detail, Style = (Style)FindResource("Hint") });
             if (!plugin.Enabled) continue;
             if (plugin.Id == "mcp") PluginList.Children.Add(Option("显示 / 隐藏连接配置", () =>
             {
@@ -51,7 +53,8 @@ public partial class SettingsDialog
     private async void ManagePlugin(string op, object data)
     {
         Plugins.IsEnabled = false;
-        try { await plugins.Manage(op, data); Notify("插件设置已保存"); }
+        Feedback.Visibility = Visibility.Collapsed;
+        try { await plugins.Manage(op, data); }
         catch (Exception error) { Notify(error.Message, true); }
         finally { Plugins.IsEnabled = true; ShowPlugins(); }
     }
