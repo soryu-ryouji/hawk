@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue';
 import Icon from '@/shared/ui/Icon.vue';
-import { useWindowSize } from '@vueuse/core';
+import { useFullscreen, useWindowSize } from '@vueuse/core';
 import { api } from '@/shared/api/endpoints';
 import { canCopyImageToClipboard, copyImageToClipboard } from '@/shared/lib/clipboard';
 import { useLibraryStore } from '@/domains/library';
@@ -27,7 +27,8 @@ const preview = usePreviewStore();
 const menu = useContextMenu();
 const { narrow, touch } = useLayout();
 const { isLan } = useConnectionLabel();
-const PREVIEW_FOOTER_HEIGHT = 56;
+const overlay = ref<HTMLElement>();
+const { isFullscreen, toggle: toggleFullscreen, exit: exitFullscreen } = useFullscreen(overlay);
 
 // 始终按目标 key 取图（当前页 1024 底图 + 原图、邻页 1024 缩略图），避免慢网络下旧详情与新序号错位。
 const loading = ref(true);
@@ -99,7 +100,8 @@ const showClose = computed(() => currentKind.value === 'video' || ((!touch.value
 // 拖动窗口尺寸时图片 100vw 已变而 transform 仍是旧值，当前帧会漂移不居中
 const { width: viewportW } = useWindowSize();
 
-// 底部中间序号：当前项在视图中的位置 / 视图总条目数（Eagle 式）
+// 手机图片可左右滑动。视频和其他无滑动手势的页面保留显式翻页。
+const showPager = computed(() => currentKind.value !== 'image' || !narrow.value || !touch.value);
 const indexText = computed(() => {
   const i = preview.previewIndex;
   return i >= 0 ? `${i + 1} / ${store.total}` : '';
@@ -116,6 +118,22 @@ function onSlotState(key: string | number | null | undefined, state: 'loading' |
 function onRemoteState(state: 'loading' | 'ready' | 'error', key: string | number | null) {
   if (state === 'ready' && key === current.value) releaseGridThumb();
   onSlotState(key, state);
+}
+
+// 全屏目标是整个浮层，切换视频时保留导航；切回图片恢复普通预览。
+watch(currentKind, (kind) => {
+  if (kind !== 'video' && isFullscreen.value) void exitFullscreen();
+});
+
+function onEscape(event: KeyboardEvent) {
+  if (event.defaultPrevented || menu.state.visible) return;
+  if (isFullscreen.value) {
+    event.preventDefault();
+    void exitFullscreen();
+  } else if (event.target instanceof HTMLInputElement) {
+    event.preventDefault();
+    emit('close');
+  }
 }
 
 function toggleMaximized() {
@@ -221,18 +239,12 @@ const trackStyle = computed(() => ({
   transform: `translate(${swipeX.value - viewportW.value}px, ${pullActive.value || pullAnim.value ? pullY.value : 0}px)`,
 }));
 
-// 下拉跟手时背景随位移渐亮（松手回弹/滑出后恢复默认遮罩）
-const overlayStyle = computed(() => {
-  const style: Record<string, string> = {
-    '--preview-footer-height': narrow.value ? '0px' : `${PREVIEW_FOOTER_HEIGHT}px`,
-  };
-  if (!pullActive.value && !pullAnim.value) {
-    return style;
-  }
-  const dim = Math.max(0, 1 - pullY.value / 420);
-  style.background = `rgba(12, 12, 14, ${(0.96 * dim).toFixed(3)})`;
-  return style;
-});
+// 图片边距对称，缩放、命中测试和 CSS contain 都以视口中心为基准。
+const inset = computed(() => (narrow.value ? 0 : 0.05));
+const overlayStyle = computed(() => ({
+  '--image-padding': `${inset.value * 100}vh ${inset.value * 100}vw`,
+  background: pullActive.value || pullAnim.value ? `rgba(12, 12, 14, ${Math.max(0, 1 - pullY.value / 420)})` : undefined,
+}));
 
 watch(current, () => {
   gestures.reset();
@@ -240,7 +252,7 @@ watch(current, () => {
   loading.value = true;
 });
 
-/** 平移模式图像显示区域命中测试：媒体区扣除底部导航，图片在其中按 CSS contain 基准显示。 */
+/** 平移模式只在实际图像外响应点击关闭。 */
 function pointInImage(px: number, py: number): boolean {
   const dimensions = props.item ?? store.skeleton[preview.previewIndex];
   const iw = Number(dimensions?.width);
@@ -248,14 +260,11 @@ function pointInImage(px: number, py: number): boolean {
   if (!iw || !ih) {
     return true;
   }
-  const stageHeight = window.innerHeight - (narrow.value ? 0 : PREVIEW_FOOTER_HEIGHT);
-  const maxWidth = window.innerWidth * (narrow.value ? 1 : 0.9);
-  const maxHeight = narrow.value ? stageHeight : stageHeight - window.innerHeight * 0.1;
-  const fit = Math.min(maxWidth / iw, maxHeight / ih);
+  const fit = Math.min(window.innerWidth / iw, window.innerHeight / ih) * (1 - 2 * inset.value);
   const w = iw * fit * scale.value;
   const h = ih * fit * scale.value;
   const cx = window.innerWidth / 2 + tx.value;
-  const cy = stageHeight / 2 + ty.value;
+  const cy = window.innerHeight / 2 + ty.value;
   return Math.abs(px - cx) <= w / 2 && Math.abs(py - cy) <= h / 2;
 }
 </script>
@@ -263,12 +272,15 @@ function pointInImage(px: number, py: number): boolean {
 <template>
   <Teleport to="body">
     <div
+      ref="overlay"
       class="overlay"
+      :class="{ 'video-mode': currentKind === 'video' }"
       role="dialog"
       :aria-label="currentKind === 'video' ? '视频预览' : currentKind === 'image' ? '图片预览' : '素材预览'"
       :style="overlayStyle"
       @wheel.prevent="currentKind === 'image' && onWheel($event)"
       @contextmenu.prevent="onMenu"
+      @keydown.esc="onEscape"
     >
       <!--
         手势层：全屏固定、两种缩放模式共用，承接全部 pointer 手势（单指拖拽/滑动/下拉、双指捏合、点击、双击复位）。
@@ -293,6 +305,8 @@ function pointInImage(px: number, py: number): boolean {
               :id="splitKey(key).id"
               :path="splitKey(key).path"
               :name="slotName(key, i)"
+              :fullscreen="isFullscreen"
+              @toggle-fullscreen="toggleFullscreen().catch(() => {})"
               @state="onSlotState(key, $event)"
             />
             <RemoteImage
@@ -341,14 +355,16 @@ function pointInImage(px: number, py: number): boolean {
               : '正在加载原图…'
         }}
       </div>
-      <div class="pager">
-        <button class="page-btn" :disabled="!slots[0]" title="上一个 (←)" @click.stop="emit('navigate', -1)"><Icon name="chevronLeft" :size="17" /></button>
-        <span class="page-index">{{ indexText }}</span>
-        <button class="page-btn" :disabled="!slots[2]" title="下一个 (→)" @click.stop="emit('navigate', 1)"><Icon name="chevronRight" :size="17" /></button>
-        <button v-if="scale > 1" class="reset" title="恢复适应窗口" @click="gestures.reset">{{ Math.round(scale * 100) }}%</button>
-      </div>
-      <!-- Chromium 按文档顺序叠加 app-region：拖动区必须在所有内容之后、关闭按钮之前。 -->
+      <!-- Electron 按文档顺序处理拖动区，顶栏按钮必须排在拖动区之后。 -->
       <div v-if="hasShell" class="preview-drag-region" aria-hidden="true" @dblclick="toggleMaximized"></div>
+      <nav v-if="showPager && (store.total > 1 || scale > 1)" class="pager" aria-label="预览导航">
+        <template v-if="store.total > 1">
+          <button class="page-btn" :disabled="!slots[0]" title="上一项" @click="emit('navigate', -1)"><Icon name="chevronLeft" :size="16" /></button>
+          <span class="page-index">{{ indexText }}</span>
+          <button class="page-btn" :disabled="!slots[2]" title="下一项" @click="emit('navigate', 1)"><Icon name="chevronRight" :size="16" /></button>
+        </template>
+        <button v-if="scale > 1" class="reset" title="恢复适应窗口" @click="gestures.reset">{{ Math.round(scale * 100) }}%</button>
+      </nav>
       <button v-if="showClose" class="close" title="关闭 (Esc)" @click="emit('close')"><Icon name="close" :size="20" /></button>
     </div>
   </Teleport>
@@ -363,7 +379,7 @@ function pointInImage(px: number, py: number): boolean {
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background: rgb(12 12 14 / 96%);
+  background: #0c0c0e;
   -webkit-app-region: no-drag;
 }
 
@@ -378,10 +394,10 @@ function pointInImage(px: number, py: number): boolean {
   user-select: none;
 }
 
-/* carousel：媒体区扣除底部导航高度，轨道和手势只覆盖媒体区，翻页条不压住内容。 */
+/* 轨道和手势层始终占满视口，控件显隐不会改变画面位置。 */
 .swipe-track {
   position: absolute;
-  inset: 0 0 var(--preview-footer-height);
+  inset: 0;
   pointer-events: none;
 }
 
@@ -389,7 +405,7 @@ function pointInImage(px: number, py: number): boolean {
    位移由视觉层承载（transform 会改变元素命中区域，不能放在手势层上） */
 .gesture {
   position: absolute;
-  inset: 0 0 var(--preview-footer-height);
+  inset: 0;
   /* 触屏手势由 pointer 事件接管（滑动切换/捏合/拖拽平移），禁止浏览器默认触摸行为 */
   touch-action: none;
   cursor: grab;
@@ -407,33 +423,23 @@ function pointInImage(px: number, py: number): boolean {
   will-change: transform;
 }
 
-.track-img {
+.track-img,
+.track-original {
   flex: none;
   width: 100vw;
   height: 100%;
   object-fit: contain;
   background: center / contain no-repeat content-box;
-  /* 桌面保留 90vw/90vh 观感（网格区内边距），移动端由全局规则清零占满全屏 */
-  padding: 5vh 5vw;
-  box-sizing: border-box;
+  padding: var(--image-padding);
   user-select: none;
-  pointer-events: none; /* 手势统一落在轨道上 */
+  pointer-events: none;
   touch-action: none;
 }
 
-/* 当前页原图：叠在中间槽位 1024 底图之上，不占 flex 槽位；与底图同一盒模型/变换基准。 */
 .track-original {
   position: absolute;
   top: 0;
   left: 100vw;
-  width: 100vw;
-  height: 100%;
-  object-fit: contain;
-  padding: 5vh 5vw;
-  box-sizing: border-box;
-  user-select: none;
-  pointer-events: none;
-  touch-action: none;
   z-index: 1;
 }
 
@@ -443,6 +449,7 @@ function pointInImage(px: number, py: number): boolean {
 }
 
 .track-video {
+  padding: 0;
   background: #000;
   pointer-events: auto;
   touch-action: auto;
@@ -463,10 +470,6 @@ function pointInImage(px: number, py: number): boolean {
   transition: transform 0.17s ease;
 }
 
-.image {
-  z-index: 1;
-}
-
 @keyframes show-progress {
   from {
     opacity: 0;
@@ -478,7 +481,7 @@ function pointInImage(px: number, py: number): boolean {
 .load-status {
   animation: show-progress 0.12s 0.25s both;
   position: absolute;
-  bottom: calc(var(--preview-footer-height) + 20px);
+  bottom: 56px;
   left: 50%;
   transform: translateX(-50%);
   padding: 6px 10px;
@@ -490,30 +493,62 @@ function pointInImage(px: number, py: number): boolean {
   pointer-events: none;
 }
 
+.video-mode .load-status {
+  top: 50%;
+  bottom: auto;
+  transform: translate(-50%, -50%);
+}
+
 .close,
+.pager {
+  position: absolute;
+  z-index: 3;
+  color: #eee;
+  background: rgb(20 20 24 / 76%);
+  border: none;
+  border-radius: 8px;
+  -webkit-app-region: no-drag;
+  transition: opacity 0.16s;
+}
+
+.close {
+  top: max(10px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
+.pager {
+  bottom: max(6px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+
+.page-index {
+  padding: 0 5px;
+  text-align: center;
+  white-space: nowrap;
+}
+
 .page-btn,
 .reset {
   display: grid;
   place-items: center;
-  height: 32px;
-  padding: 0 8px;
+  height: 28px;
+  min-width: 30px;
+  padding: 0 6px;
   border: none;
   background: transparent;
-  color: #eee;
-  border-radius: 6px;
-}
-.close {
-  position: absolute;
-  top: 14px;
-  right: 16px;
-  z-index: 3;
-  width: 32px;
-  background: rgb(20 20 24 / 72%);
-  -webkit-app-region: no-drag;
 }
 .page-btn:disabled {
   opacity: 0.3;
-  cursor: default;
 }
 @media (hover: hover) {
   .overlay button:enabled:hover {
@@ -521,24 +556,30 @@ function pointInImage(px: number, py: number): boolean {
     background: var(--bg-3);
   }
 }
-.pager {
-  position: absolute;
-  bottom: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  padding: 3px;
-  gap: 6px;
-  border-radius: 9px;
-  background: rgb(26 26 29 / 88%);
-  border: 1px solid rgb(255 255 255 / 12%);
-  color: #eee;
-  font-variant-numeric: tabular-nums;
+
+.video-mode .pager {
+  top: max(10px, env(safe-area-inset-top));
+  bottom: auto;
 }
-.page-index {
-  min-width: 64px;
-  text-align: center;
-  user-select: none;
+.video-mode .page-btn {
+  height: 32px;
+}
+@media (pointer: coarse) {
+  .video-mode .page-btn,
+  .close {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+.video-mode:has(.controls-hidden) :is(.pager, .close):not(:focus-visible, :has(:focus-visible)) {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (hover: hover) {
+  .video-mode:has(.controls-hidden) :is(.pager, .close):hover {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 </style>

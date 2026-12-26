@@ -64,9 +64,13 @@ Windows 原生端以一次素材库连接为生命周期边界。主窗口持有
 | [面板伸缩](../../hawk-app/web/src/app/panelResize.ts) | [面板控制](../../hawk-win/LibraryView.Panels.cs) 默认左栏 220、右栏 280，中栏至少 500。两侧通高，收起检查器时为窗口按钮预留位置 |
 | [网格布局](../../hawk-app/web/src/domains/library/logic/layout.ts)、[素材卡片](../../hawk-app/web/src/domains/library/components/ItemCard.vue) | [Gallery](../../hawk-win/Gallery.xaml) 按比例贪心装行，末行限制在目标高度以内。卡片元数据高 54，间距 10，选中不改变布局 |
 | [检查器](../../hawk-app/web/src/domains/library/components/inspector/Inspector.vue)、[预览](../../hawk-app/web/src/domains/preview/components/PreviewOverlay.vue) | [Inspector](../../hawk-win/Inspector.xaml) 按选择数切换视图概览、单项资料和批量操作。[PreviewOverlay](../../hawk-win/PreviewOverlay.xaml) 在主窗口内覆盖图片/视频预览 |
-
-视频使用短期播放会话和 WPF MediaElement，支持播放、暂停、seek、音量及全屏；切页、关闭和窗口失焦按状态暂停并释放。视频卡片与详情复用 daemon 海报和时长，图片缩放、复制、编辑只对图片生效。原文件导出由 HawkApi 流式复制到目标文件，不整读视频字节。
 | [设置弹窗](../../hawk-app/web/src/domains/settings/components/SettingsDialog.vue) 和 [分区样式](../../hawk-app/web/src/domains/settings/components/settings-shared.css) | [DialogHost](../../hawk-win/DialogHost.xaml) 提供遮罩、标题、关闭与键盘操作。[设置](../../hawk-win/SettingsDialog.xaml) 采用 720 × 570 上限、86% 窗高、158 宽导航及独立滚动区，[样式](../../hawk-win/SettingsStyles.xaml) 实现开关与选中态 |
+
+## 预览
+
+图片和视频在整个窗口内居中显示。图片底部的浮动工具条提供翻页、复制、编辑和缩放复位。视频的翻页按钮与序号位于顶部，播放、进度、音量和全屏控件在底部排列成一行。播放时空闲 2.5 秒自动隐藏控件，移动指针、触摸画面、按键或暂停时恢复。悬停、拖动或用键盘操作控件时保持显示。滑杆获得焦点后，左右键调节进度或音量，其他时候左右键翻页。
+
+视频通过短期播放会话和 WPF MediaElement 播放。窗口失焦时暂停，切页和关闭时释放会话。视频卡片与详情复用 daemon 海报和时长。原文件导出由 HawkApi 流式复制到目标文件。
 
 ## 设置与弹窗
 

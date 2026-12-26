@@ -5,6 +5,9 @@ import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -18,12 +21,16 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -31,6 +38,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Info
@@ -67,6 +76,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -92,6 +102,9 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlinx.coroutines.launch
 
+internal fun canSwipePreview(kind: ResourceKind?, scale: Float, showInfo: Boolean): Boolean =
+    !showInfo && kind != ResourceKind.Video && scale <= 1.01f
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PreviewScreen(store: LibraryStore, startIndex: Int, onClose: () -> Unit) {
@@ -113,14 +126,18 @@ fun PreviewScreen(store: LibraryStore, startIndex: Int, onClose: () -> Unit) {
     var saving by remember { mutableStateOf(false) }
     var liveScale by remember { mutableFloatStateOf(1f) }
 
-    val currentPage = pagerState.currentPage
+    // 图片滑到视频时，等吸附结束再接管手势和激活播放器，避免中途禁用横滑。
+    val currentPage = pagerState.settledPage
     val currentItem = items.getOrNull(currentPage)
     val currentDetail = detail?.takeIf { it.key == currentItem?.key }
+    val isVideo = currentItem?.resourceKind == ResourceKind.Video
+    val showVideoNavigation = isVideo && items.size > 1
+    var videoControlsVisible by remember(currentItem?.key) { mutableStateOf(true) }
 
     LaunchedEffect(currentPage, currentItem?.key) {
         detail = null
-        detail = store.detail(currentPage)
         liveScale = 1f
+        detail = store.detail(currentPage)
     }
 
     val saveCurrent: () -> Unit = {
@@ -173,7 +190,7 @@ fun PreviewScreen(store: LibraryStore, startIndex: Int, onClose: () -> Unit) {
         HorizontalPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize(),
-            userScrollEnabled = liveScale <= 1.01f,
+            userScrollEnabled = canSwipePreview(currentItem?.resourceKind, liveScale, showInfo),
             beyondViewportPageCount = 1,
         ) { page ->
             val item = items[page]
@@ -182,76 +199,104 @@ fun PreviewScreen(store: LibraryStore, startIndex: Int, onClose: () -> Unit) {
                 api = store.api,
                 isCurrent = page == currentPage,
                 onReleaseSession = store::releasePlaybackSession,
+                onVideoControlsChanged = { videoControlsVisible = it },
                 onScaleChanged = { liveScale = it },
                 onClose = onClose,
             )
         }
 
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.Black.copy(alpha = 0.78f),
-                        0.55f to Color.Black.copy(alpha = 0.62f),
-                        1.0f to Color.Transparent,
-                    )
-                )
-                .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        AnimatedVisibility(
+            visible = !isVideo || videoControlsVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
         ) {
-            RoundIconButton(onClick = onClose, description = "关闭预览") {
-                Icon(
-                    Icons.Outlined.Close,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = currentItem?.let { displayTitle(it, currentDetail) }.orEmpty(),
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                )
-                Text(
-                    text = subtitle(currentPage, items.size, currentItem, liveScale),
-                    color = HawkColors.Fg1,
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                )
-            }
-            RoundIconButton(onClick = onSave, description = "保存到相册", enabled = !saving) {
-                if (saving) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        color = Color.White,
-                        strokeWidth = 2.dp,
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.78f),
+                            0.55f to Color.Black.copy(alpha = 0.62f),
+                            1.0f to Color.Transparent,
+                        )
                     )
-                } else {
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RoundIconButton(onClick = onClose, description = "关闭预览") {
                     Icon(
-                        Icons.Outlined.Download,
+                        Icons.Outlined.Close,
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(18.dp),
                     )
                 }
-            }
-            Spacer(modifier = Modifier.width(10.dp))
-            RoundIconButton(onClick = { showInfo = true }, description = "素材信息") {
-                Icon(
-                    Icons.Outlined.Info,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (showVideoNavigation) {
+                    RoundIconButton(
+                        onClick = { pagerState.requestScrollToPage(currentPage - 1) },
+                        description = "上一项",
+                        enabled = !showInfo && currentPage > 0,
+                    ) {
+                        Icon(Icons.Outlined.ChevronLeft, contentDescription = null, tint = Color.White)
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f).padding(horizontal = if (isVideo) 0.dp else 8.dp),
+                    horizontalAlignment = if (isVideo) Alignment.CenterHorizontally else Alignment.Start,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = currentItem?.let { displayTitle(it, currentDetail) }.orEmpty(),
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.MiddleEllipsis,
+                    )
+                    val subtitle = previewSubtitle(currentPage, items.size, currentItem, liveScale)
+                    if (subtitle.isNotEmpty()) {
+                        Text(
+                            text = subtitle,
+                            color = HawkColors.Fg1,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                if (showVideoNavigation) {
+                    RoundIconButton(
+                        onClick = { pagerState.requestScrollToPage(currentPage + 1) },
+                        description = "下一项",
+                        enabled = !showInfo && currentPage < items.lastIndex,
+                    ) {
+                        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = Color.White)
+                    }
+                }
+                RoundIconButton(onClick = onSave, description = "保存到相册", enabled = !saving) {
+                    if (saving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            Icons.Outlined.Download,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                RoundIconButton(onClick = { showInfo = true }, description = "素材信息") {
+                    Icon(
+                        Icons.Outlined.Info,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
     }
@@ -274,14 +319,18 @@ private fun RoundIconButton(
     enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    Box(
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
         modifier = Modifier
-            .size(34.dp)
-            .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.35f))
-            .semantics { contentDescription = description }
+            .size(44.dp)
+            .alpha(if (enabled) 1f else 0.38f)
+            .semantics { contentDescription = description },
     ) {
-        IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier.size(34.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)),
+            contentAlignment = Alignment.Center,
+        ) {
             content()
         }
     }
@@ -294,6 +343,7 @@ private fun PreviewPage(
     api: ApiClient,
     isCurrent: Boolean,
     onReleaseSession: (String) -> Unit,
+    onVideoControlsChanged: (Boolean) -> Unit,
     onScaleChanged: (Float) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -315,6 +365,7 @@ private fun PreviewPage(
                 item = item,
                 api = api,
                 onReleaseSession = onReleaseSession,
+                onControlsChanged = onVideoControlsChanged,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -478,15 +529,15 @@ private fun fallbackName(item: SkeletonItem): String {
     return if (ext.isEmpty()) name else "$name.$ext"
 }
 
-private fun subtitle(index: Int, total: Int, item: SkeletonItem?, scale: Float): String {
+internal fun previewSubtitle(index: Int, total: Int, item: SkeletonItem?, scale: Float): String {
     val parts = mutableListOf<String>()
-    if (total > 0) parts.add("${index + 1} / $total")
-    if (item != null) {
+    if (total > 1) parts.add("${index + 1} / $total")
+    if (item != null && item.resourceKind != ResourceKind.Video) {
         parts.add(Format.dimensions(item.width, item.height))
         parts.add(Format.bytes(item.size))
         item.media?.durationMs?.takeIf { it > 0 }?.let { parts.add(Format.duration(it)) }
+        if (scale > 1.01f) parts.add(String.format(java.util.Locale.US, "%.1f×", scale))
     }
-    if (scale > 1.01f) parts.add(String.format(java.util.Locale.US, "%.1f×", scale))
     return parts.joinToString(" · ")
 }
 

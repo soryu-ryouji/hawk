@@ -13,6 +13,7 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
     private readonly LibrarySession session;
     private readonly Asset[] items;
     private readonly DispatcherTimer positionTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private readonly Stopwatch idle = new();
     private CancellationTokenSource? loading;
     private HawkApi.PlaybackSession? playback;
     private double zoom = 1;
@@ -20,7 +21,7 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
     private Point dragStart;
     private Vector scrollStart;
     private bool pinching;
-    private bool mediaReady, playRequested, playing, seeking, syncingSeek;
+    private bool mediaReady, playRequested, playing, syncingSeek;
     private Window? host;
     private bool fullScreen;
     private WindowState restoreState;
@@ -33,7 +34,7 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
         this.session = session;
         this.items = items;
         Index = index;
-        positionTimer.Tick += (_, _) => UpdateTimeline();
+        positionTimer.Tick += PlaybackTick;
     }
 
     internal bool InTrash { get; set; }
@@ -167,7 +168,6 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
         VideoPoster.Source = null;
         Viewport.Visibility = item.IsImage ? Visibility.Visible : Visibility.Collapsed;
         VideoSurface.Visibility = item.IsVideo ? Visibility.Visible : Visibility.Collapsed;
-        VideoControls.Visibility = item.IsVideo ? Visibility.Visible : Visibility.Collapsed;
         Scale.Visibility = Visibility.Collapsed;
         Status.Text = item.IsVideo ? "正在打开视频…" : item.IsImage ? "正在加载原图…" : "该类型暂不支持预览。";
         try
@@ -220,12 +220,11 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
 
     private void StopPlayback()
     {
-        positionTimer.Stop();
+        SetPlaying(false);
         var ended = playback;
         playback = null;
-        mediaReady = playRequested = playing = seeking = false;
+        mediaReady = false;
         PlayPause.IsEnabled = false;
-        PlayPause.Content = "播放";
         Seek.IsEnabled = false;
         syncingSeek = true;
         Seek.Value = 0;
@@ -277,9 +276,7 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
     {
         if (playback == null) return;
         Video.Stop();
-        playing = playRequested = false;
-        positionTimer.Stop();
-        PlayPause.Content = "播放";
+        SetPlaying(false);
         VideoPoster.Visibility = Visibility.Visible;
         UpdateTimeline();
     }
@@ -310,30 +307,55 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
 
     private void PlayVideo()
     {
-        if (playback == null) return;
-        playRequested = true;
-        PlayPause.Content = "暂停";
-        if (!mediaReady) return;
+        if (playback == null || !mediaReady) return;
         VideoPoster.Visibility = Visibility.Collapsed;
         Video.Play();
-        playing = true;
-        positionTimer.Start();
+        SetPlaying(true);
     }
 
     private void PauseVideo()
     {
-        playRequested = false;
         if (mediaReady) Video.Pause();
-        playing = false;
-        positionTimer.Stop();
-        PlayPause.Content = "播放";
+        SetPlaying(false);
         UpdateTimeline();
+    }
+
+    private void SetPlaying(bool active)
+    {
+        playing = playRequested = active;
+        PlayPause.Content = active ? "暂停" : "播放";
+        positionTimer.IsEnabled = active;
+        ShowControls();
+    }
+
+    private void ShowControls()
+    {
+        ControlsLayer.Visibility = Visibility.Visible;
+        idle.Restart();
+    }
+
+    private void OnActivity(object sender, InputEventArgs e)
+    {
+        if (playing) ShowControls();
+    }
+
+    private void PlaybackTick(object? sender, EventArgs e)
+    {
+        UpdateTimeline();
+        if (ControlsLayer.Visibility != Visibility.Visible || idle.ElapsedMilliseconds < 2500 ||
+            ControlsLayer.IsMouseOver || ControlsLayer.IsMouseCaptureWithin) return;
+        if (ControlsLayer.IsKeyboardFocusWithin)
+        {
+            if (InputManager.Current.MostRecentInputDevice is KeyboardDevice) return;
+            Focus();
+        }
+        ControlsLayer.Visibility = Visibility.Hidden;
     }
 
     private void UpdateTimeline()
     {
         if (!mediaReady || !Video.NaturalDuration.HasTimeSpan) return;
-        if (!seeking)
+        if (!Seek.IsMouseCaptureWithin)
         {
             syncingSeek = true;
             Seek.Value = Math.Clamp(Video.Position.TotalMilliseconds, 0, Seek.Maximum);
@@ -341,15 +363,6 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
         }
         Position.Text = Asset.FormatDuration((long)Video.Position.TotalMilliseconds);
         Duration.Text = Asset.FormatDuration((long)Video.NaturalDuration.TimeSpan.TotalMilliseconds);
-    }
-
-    private void SeekStarted(object sender, MouseButtonEventArgs e) => seeking = mediaReady;
-
-    private void SeekFinished(object sender, MouseButtonEventArgs e)
-    {
-        if (!seeking) return;
-        seeking = false;
-        SetPosition(Seek.Value);
     }
 
     private void SeekChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -476,6 +489,11 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
     {
         if (items.Length == 0) return;
         var video = IsCurrentVideo;
+        if (video)
+        {
+            ShowControls();
+            if (e.Key is Key.Left or Key.Right && (Seek.IsKeyboardFocusWithin || Volume.IsKeyboardFocusWithin)) return;
+        }
         switch (e.Key)
         {
             case Key.C when Keyboard.Modifiers == ModifierKeys.Control && IsCurrentImage: CopyClick(sender, e); break;

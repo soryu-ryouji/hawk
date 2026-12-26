@@ -40,6 +40,7 @@ npm run test:unit     # Vitest 单测：viewLogic（SSE 决策/排序继承/选�
 npm run test:mobile   # 移动端网页冒烟：Playwright 触屏模拟，验证会话、预览、上传、删除和 SSE
 npm run test:resources  # extraResources 平台隔离回归：update.ps1 只进 Windows 产物，mac/linux 只带 hawk-daemon
 node tools/ui-check.mjs   # UI 端到端自检：真实启动 electron，CDP 断言 DOM/交互/SSE 并截图
+node tools/preview-test.mjs  # 先构建前端和 build:server，验证触屏视频手势、进度条和全屏切换
 node tools/grid-test.mjs  # 先 npm run build，验证框选、预览、栏宽调整、偏好恢复和搜索建议
 node tools/dnd-test.mjs   # 先 npm run build，验证 Chrome 浏览器拖拽（多选素材拖入侧栏文件夹，断言移动与行高亮）
 ```

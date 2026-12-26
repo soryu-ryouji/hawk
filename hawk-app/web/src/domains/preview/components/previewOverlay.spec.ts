@@ -207,16 +207,17 @@ describe('局域网预览', () => {
     await resolvePendingImages();
     const { wrapper } = mountPreview();
     card.release();
-    const base = document.body.querySelector<HTMLImageElement>('.track-img:nth-child(2)')!;
-    expect(base.style.backgroundImage).toContain('blob:thumb-b-512');
+    const base = () => document.body.querySelector<HTMLElement>('.track-img:nth-child(2)')!;
+    expect(document.body.querySelector('.overlay img:not([src])')).toBeNull();
+    expect(base().style.backgroundImage).toContain('blob:thumb-b-512');
     expect(requests.filter((r) => r.url.endsWith('-512'))).toHaveLength(1);
     requestsFor(url)[0].resolve();
     await flushPromises();
     expect(revokeObjectURL).not.toHaveBeenCalled();
-    const decoded = url.startsWith('thumb') ? base : document.body.querySelector('.track-original')!;
+    const decoded = url.startsWith('thumb') ? base() : document.body.querySelector('img.track-original')!;
     decoded.dispatchEvent(new Event('load'));
     await nextTick();
-    expect(base.style.backgroundImage).toBe('');
+    expect(base().style.backgroundImage).toBe('');
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:thumb-b-512');
     wrapper.unmount();
   });
@@ -239,24 +240,29 @@ describe('局域网预览', () => {
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:thumb-c-512');
   });
 
-  it('底部导航使用独立预留区域，不覆盖媒体与手势层', () => {
+  it('翻页和关闭按钮独立于媒体轨道，排在 Electron 拖动区之后', async () => {
     const { wrapper } = mountPreview();
-    const overlay = document.body.querySelector<HTMLElement>('.overlay');
-    const pager = document.body.querySelector('.pager');
-    expect(overlay?.style.getPropertyValue('--preview-footer-height')).toBe('56px');
-    expect(pager?.parentElement).toBe(overlay);
-    expect(pager?.closest('.swipe-track')).toBeNull();
-    expect(document.body.querySelector('.gesture')?.parentElement).toBe(overlay);
+    const overlay = new DOMWrapper(document.body).get('.overlay');
+    const dragRegion = overlay.get('.preview-drag-region');
+    expect(dragRegion.attributes('aria-hidden')).toBe('true');
+    expect(overlay.find('.swipe-track .pager').exists()).toBe(false);
+    expect(dragRegion.element.nextElementSibling).toBe(overlay.get('.pager').element);
+    expect(overlay.element.lastElementChild).toBe(overlay.get('.close').element);
+    await overlay.get('[title="上一项"]').trigger('click');
+    await overlay.get('[title="下一项"]').trigger('click');
+    expect(wrapper.emitted('navigate')).toEqual([[-1], [1]]);
     wrapper.unmount();
   });
 
-  it('Electron 预览顶部保留窗口拖动区，位于内容之后、关闭按钮之前', () => {
+  it('只有一个素材时不显示冗余的序号与翻页按钮', async () => {
     const { wrapper } = mountPreview();
-    const overlay = document.body.querySelector('.overlay');
-    const dragRegion = overlay?.lastElementChild?.previousElementSibling;
-    expect(dragRegion?.classList.contains('preview-drag-region')).toBe(true);
-    expect(dragRegion?.getAttribute('aria-hidden')).toBe('true');
-    expect(overlay?.lastElementChild?.classList.contains('close')).toBe(true);
+    useLibraryStore().skeleton = [skeleton(fixture('b'))];
+    await nextTick();
+    expect(document.querySelector('.pager')).toBeNull();
+    const overlay = new DOMWrapper(document.body).get('.overlay');
+    await overlay.trigger('wheel', { deltaY: -100 });
+    expect(overlay.find('.reset').exists()).toBe(true);
+    expect(overlay.find('.page-btn').exists()).toBe(false);
     wrapper.unmount();
   });
 
@@ -442,8 +448,7 @@ describe('局域网预览', () => {
     await wrapper.setProps({ item: items[2] });
     await flushPromises();
     await nextTick();
-    const newOriginal = document.body.querySelector<HTMLImageElement>('.track-original')!;
-    expect(newOriginal).not.toBe(oldOriginal);
+    expect(document.body.querySelector('img.track-original')).toBeNull();
     expect(oldOriginal.isConnected).toBe(false);
     expect(document.body.querySelector('.load-status')?.textContent).toContain('正在加载原图');
 
@@ -458,7 +463,7 @@ describe('局域网预览', () => {
     expect(document.body.querySelector('.track-img:nth-child(2)')?.classList.contains('covered')).toBe(false);
 
     await resolvePendingImages();
-    newOriginal.dispatchEvent(new Event('load'));
+    document.body.querySelector('img.track-original')!.dispatchEvent(new Event('load'));
     await nextTick();
     expect(document.body.querySelector('.load-status')).toBeNull();
     expect(document.body.querySelector('.track-img:nth-child(2)')?.classList.contains('covered')).toBe(true);

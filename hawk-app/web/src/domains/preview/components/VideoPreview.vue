@@ -6,17 +6,15 @@ import { formatDuration } from '@/shared/lib/format';
 import { loadText, saveText, STORAGE_KEYS } from '@/shared/lib/persist';
 import { shell } from '@/shared/lib/platform';
 
-const props = defineProps<{ id: string; path: string; name?: string }>();
-const emit = defineEmits<{ state: [state: 'ready' | 'error'] }>();
+const props = defineProps<{ id: string; path: string; name?: string; fullscreen?: boolean }>();
+const emit = defineEmits<{ state: [state: 'ready' | 'error']; toggleFullscreen: [] }>();
 
-const root = ref<HTMLElement>();
 const video = ref<HTMLVideoElement>();
 const playing = ref(false);
 const currentMs = ref(0);
 const durationMs = ref(0);
 const volume = ref(1);
 const muted = ref(false);
-const fullscreen = ref(false);
 const loop = ref(loadText(STORAGE_KEYS.videoLoop) === '1');
 const controlsVisible = ref(true);
 const CONTROLS_HIDE_DELAY = 2500;
@@ -31,6 +29,8 @@ let released = false;
 let mutedByPolicy = false;
 let lastVolume = 1;
 let controlsHovered = false;
+let touchStart: { x: number; y: number } | null = null;
+let touchMoved = false;
 let hideTimer: ReturnType<typeof setTimeout> | undefined;
 
 function clearHideTimer() {
@@ -95,9 +95,6 @@ function release() {
   el.removeAttribute('src');
   // 通知浏览器取消当前媒体请求并释放解码器；仅 pause 仍可能保留连接与音频资源。
   el.load();
-  if (typeof document.exitFullscreen === 'function' && document.fullscreenElement === root.value) {
-    void document.exitFullscreen().catch(() => {});
-  }
 }
 
 function onDisconnect() {
@@ -214,17 +211,12 @@ function toggleMute() {
   syncVolume();
 }
 
-async function onKeyDown(event: KeyboardEvent) {
+function onKeyDown(event: KeyboardEvent) {
   const el = video.value;
   if (!el) return;
   onActivity();
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
   if (event.target instanceof HTMLInputElement) return;
-  if (event.key === 'Escape' && document.fullscreenElement === root.value) {
-    event.preventDefault();
-    await exitFullscreen();
-    return;
-  }
   switch (event.key) {
     case 'ArrowLeft':
     case 'ArrowRight': {
@@ -293,36 +285,38 @@ async function togglePlayback() {
   }
 }
 
+// 触屏点按画面只切换控件。拖动不触发跟随的 click，进度条由原生 range 独立处理。
+function onPointerDown(event: PointerEvent) {
+  touchStart = null;
+  touchMoved = false;
+  if (event.pointerType === 'touch' && event.target === video.value) {
+    touchStart = { x: event.clientX, y: event.clientY };
+    return;
+  }
+  onActivity();
+}
+
+function onPointerMove(event: PointerEvent) {
+  if (event.pointerType !== 'touch') onActivity();
+  else if (touchStart && Math.hypot(event.clientX - touchStart.x, event.clientY - touchStart.y) > 8) touchMoved = true;
+}
+
+function onPointerCancel() {
+  touchMoved = true;
+}
+
 function onVideoClick() {
+  if (touchStart) {
+    touchStart = null;
+    if (touchMoved) return;
+    if (controlsVisible.value) {
+      clearHideTimer();
+      controlsVisible.value = false;
+    } else onActivity();
+    return;
+  }
   video.value?.focus({ preventScroll: true });
   void togglePlayback();
-}
-
-async function toggleFullscreen() {
-  const el = root.value;
-  if (!el) return;
-  try {
-    if (document.fullscreenElement === el) {
-      await document.exitFullscreen();
-    } else {
-      await el.requestFullscreen();
-    }
-  } catch {
-    // 全屏被平台策略拒绝时保留当前内嵌播放。
-  }
-}
-
-async function exitFullscreen() {
-  try {
-    if (typeof document.exitFullscreen === 'function') await document.exitFullscreen();
-  } catch {
-    // 浏览器可能已自行退出全屏。
-  }
-}
-
-function onFullscreenChange() {
-  fullscreen.value = document.fullscreenElement === root.value;
-  onActivity();
 }
 
 const stopConnectionLost = shell.onConnectionLost(onDisconnect);
@@ -330,7 +324,6 @@ const stopServerRestarting = shell.onServerRestarting(onDisconnect);
 
 onMounted(() => {
   document.addEventListener('visibilitychange', onVisibilityChange);
-  document.addEventListener('fullscreenchange', onFullscreenChange);
   syncVolume();
   syncTime();
   void startPlayback();
@@ -338,7 +331,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearHideTimer();
   document.removeEventListener('visibilitychange', onVisibilityChange);
-  document.removeEventListener('fullscreenchange', onFullscreenChange);
   stopConnectionLost();
   stopServerRestarting();
   release();
@@ -346,7 +338,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="root" class="track-img track-video video-shell" @pointermove="onActivity" @pointerdown="onActivity" @keydown="onKeyDown">
+  <div
+    class="track-img track-video video-shell"
+    @pointermove="onPointerMove"
+    @pointerdown="onPointerDown"
+    @pointercancel="onPointerCancel"
+    @keydown="onKeyDown"
+  >
     <video
       ref="video"
       class="video-player"
@@ -375,13 +373,16 @@ onBeforeUnmount(() => {
       :class="{ 'controls-hidden': !controlsVisible }"
       role="group"
       aria-label="视频控制"
+      @focusin="onActivity"
       @pointerenter="onControlsEnter"
       @pointerleave="onControlsLeave"
     >
       <button class="video-btn" type="button" :title="playing ? '暂停' : '播放'" :aria-label="playing ? '暂停' : '播放'" @click="togglePlayback">
         <Icon :name="playing ? 'pause' : 'play'" :size="18" />
       </button>
-      <span class="video-time">{{ timeText }}</span>
+      <span class="video-time"
+        >{{ formatDuration(currentMs) }}<span class="duration"> / {{ formatDuration(durationMs) }}</span></span
+      >
       <input
         class="video-slider video-seek"
         type="range"
@@ -392,6 +393,7 @@ onBeforeUnmount(() => {
         :disabled="durationMs <= 0"
         :style="seekStyle"
         aria-label="播放进度"
+        :aria-valuetext="timeText"
         @input="onSeekInput"
       />
       <div class="video-volume">
@@ -432,7 +434,7 @@ onBeforeUnmount(() => {
         type="button"
         :title="fullscreen ? '退出全屏' : '全屏'"
         :aria-label="fullscreen ? '退出全屏' : '全屏'"
-        @click="toggleFullscreen"
+        @click="emit('toggleFullscreen')"
       >
         <Icon name="fullscreen" :size="17" />
       </button>
@@ -466,18 +468,18 @@ onBeforeUnmount(() => {
 
 .video-controls {
   position: absolute;
-  bottom: 16px;
+  bottom: max(12px, env(safe-area-inset-bottom));
   left: 50%;
   z-index: 3;
   display: flex;
   align-items: center;
-  gap: 8px;
-  width: min(760px, calc(100vw - 24px));
+  gap: 6px;
+  width: min(760px, calc(100% - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)));
   box-sizing: border-box;
-  padding: 8px 12px;
+  padding: 3px 8px;
   border: 1px solid rgb(255 255 255 / 10%);
-  border-radius: 12px;
-  background: rgb(18 18 20 / 88%);
+  border-radius: 10px;
+  background: rgb(18 18 20 / 76%);
   backdrop-filter: blur(10px);
   color: #eee;
   transform: translateX(-50%);
@@ -505,9 +507,11 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-.video-controls button:hover {
-  background: rgb(255 255 255 / 12%);
-  color: #fff;
+@media (hover: hover) {
+  .video-controls button:hover {
+    background: rgb(255 255 255 / 12%);
+    color: #fff;
+  }
 }
 
 .video-controls button.video-btn.active,
@@ -537,12 +541,13 @@ onBeforeUnmount(() => {
 .video-slider {
   appearance: none;
   -webkit-appearance: none;
-  height: 4px;
+  height: 32px;
+  touch-action: none;
   margin: 0;
   padding: 0;
   border: none;
   border-radius: 999px;
-  background: linear-gradient(to right, #f0f0f0 0 var(--video-fill), rgb(255 255 255 / 25%) var(--video-fill) 100%);
+  background: linear-gradient(to right, #f0f0f0 0 var(--video-fill), rgb(255 255 255 / 32%) var(--video-fill) 100%) center / 100% 3px no-repeat;
   cursor: pointer;
 }
 
@@ -581,31 +586,34 @@ onBeforeUnmount(() => {
   flex: none;
 }
 
-.video-shell:fullscreen {
-  width: 100vw;
-  height: 100vh;
-  padding: 0;
-}
-
-.video-shell:fullscreen .video-controls {
-  bottom: 28px;
-}
-
-@media (max-width: 560px) {
+@media (pointer: coarse), (max-width: 560px) {
   .video-controls {
-    bottom: 12px;
-    gap: 4px;
-    padding: 6px 8px;
+    gap: 2px;
+    padding: 0 4px;
   }
 
-  .video-btn {
-    width: 28px;
-    height: 28px;
+  .video-volume-slider {
+    display: none;
   }
-
   .video-time {
-    min-width: 72px;
-    font-size: 11px;
+    min-width: 0;
+    margin-right: 5px;
+  }
+}
+
+@media (pointer: coarse) {
+  .video-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .video-slider {
+    height: 44px;
+  }
+}
+
+@media (max-width: 480px) {
+  .duration {
+    display: none;
   }
 }
 </style>

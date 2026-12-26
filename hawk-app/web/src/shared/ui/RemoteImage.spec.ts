@@ -146,14 +146,15 @@ describe('RemoteImage', () => {
     wrapper.unmount();
   });
 
-  it('不传错误槽时保持 <img> 根节点（预览浮层自行展示失败状态）', async () => {
+  it.each(['请求失败', '解码失败'])('默认占位在等待期间及%s时不渲染缺图的 img', async (failure) => {
     const wrapper = mount(RemoteImage, { props: { src: 'plain-url', stateKey: 'plain', imageOptions: { retries: 0 } } });
-    await nextTick();
-    requests[0].resolve(404);
+    expect(wrapper.find('img').exists()).toBe(false);
+    expect(wrapper.attributes('aria-hidden')).toBe('true');
+    requests[0].resolve(failure === '请求失败' ? 404 : 200);
     await flushPromises();
-    await nextTick();
-    expect(wrapper.find('img').exists()).toBe(true);
-    expect(wrapper.find('img').attributes('src')).toBeUndefined();
+    if (failure === '解码失败') await wrapper.get('img').trigger('error');
+    expect(wrapper.find('img').exists()).toBe(false);
+    expect(wrapper.attributes('aria-hidden')).toBe('true');
     expect(wrapper.emitted('state')?.at(-1)).toEqual(['error', 'plain']);
     wrapper.unmount();
   });

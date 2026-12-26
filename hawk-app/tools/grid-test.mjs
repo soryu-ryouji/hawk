@@ -37,8 +37,31 @@ try {
   assert.equal(await selected.count(), 0);
   console.log('✓ Shift 收缩选区、跨卡片框选、空白点击和 Esc 清空');
 
+  // 强制停在只借到网格小图的首帧，Chromium 会给无 src 的 img 画出白框。
+  const previewFiles = /\/item\/(file\?|thumbnail\?.*size=1024)/;
+  await cards.first().locator('img').waitFor();
+  const gate = Promise.withResolvers();
+  await page.route(previewFiles, async (route) => {
+    await gate.promise;
+    await route.continue();
+  });
   await cards.first().dblclick();
-  const image = await page.locator('.track-original').elementHandle();
+  try {
+    await page.locator('.overlay .track-original').waitFor();
+    assert.equal(await page.locator('.overlay img:not([src])').count(), 0);
+    assert.ok(
+      await page
+        .locator('.track-img')
+        .nth(1)
+        .evaluate((el) => el.style.backgroundImage.includes('blob:')),
+    );
+  } finally {
+    gate.resolve();
+    await page.unrouteAll({ behavior: 'wait' });
+  }
+  const image = await page.locator('img.track-original').elementHandle();
+  assert.deepEqual(await image.boundingBox(), { x: 0, y: 0, width: 1440, height: 880 });
+  assert.deepEqual(await page.locator('.gesture').boundingBox(), await image.boundingBox());
   await page.mouse.move(720, 440);
   await page.mouse.wheel(0, -120);
   await page.locator('.pager .reset').waitFor();

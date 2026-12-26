@@ -1,11 +1,12 @@
 <UserControl x:Class="Hawk.Win.PreviewOverlay"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Background="#F5111111" WindowChrome.IsHitTestVisibleInChrome="True" Focusable="True"
+    Background="#F5111111" WindowChrome.IsHitTestVisibleInChrome="True" Focusable="True" FocusVisualStyle="{x:Null}"
     Loaded="BeginPreview" Unloaded="EndPreview" PreviewKeyDown="Navigate" MouseRightButtonUp="OnMenu"
+    PreviewMouseMove="OnActivity" PreviewMouseDown="OnActivity" PreviewTouchDown="OnActivity"
     IsManipulationEnabled="True" ManipulationStarting="StartTouch" ManipulationDelta="TouchDelta" ManipulationCompleted="EndTouch">
     <Grid>
-        <ScrollViewer x:Name="Viewport" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"
+        <ScrollViewer x:Name="Viewport" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" Focusable="False"
                       PreviewMouseWheel="Wheel" SizeChanged="ViewportChanged" Background="Transparent"
                       PreviewMouseLeftButtonDown="Grab" PreviewMouseMove="Pan" PreviewMouseLeftButtonUp="Release">
             <Image x:Name="Photo" Stretch="Fill" HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -18,43 +19,51 @@
         </Grid>
         <TextBlock x:Name="Status" TextWrapping="Wrap" TextAlignment="Center" Margin="40" IsHitTestVisible="False"
                    VerticalAlignment="Center" HorizontalAlignment="Center"/>
-        <Border x:Name="VideoControls" Background="#D0151515" CornerRadius="8" Padding="10,8" MaxWidth="680" Margin="24,0,24,66"
-                HorizontalAlignment="Stretch" VerticalAlignment="Bottom" Visibility="Collapsed">
-            <StackPanel>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="Position" Text="00:00" VerticalAlignment="Center" FontSize="12" Foreground="#DDDDDD"/>
-                    <Slider x:Name="Seek" Grid.Column="1" Minimum="0" Maximum="1000" Value="0" Margin="10,0" VerticalAlignment="Center"
-                            ValueChanged="SeekChanged" PreviewMouseLeftButtonDown="SeekStarted" PreviewMouseLeftButtonUp="SeekFinished"
-                            IsEnabled="False" ToolTip="播放进度"/>
-                    <TextBlock x:Name="Duration" Grid.Column="2" Text="00:00" VerticalAlignment="Center" FontSize="12" Foreground="#DDDDDD"/>
-                </Grid>
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,4,0,0">
-                    <Button x:Name="PlayPause" Content="播放" Padding="12,2" Click="TogglePlay"/>
-                    <StackPanel Orientation="Horizontal" Margin="16,0" VerticalAlignment="Center">
-                        <TextBlock Text="音量" VerticalAlignment="Center" FontSize="12" Foreground="#DDDDDD"/>
-                        <Slider x:Name="Volume" Minimum="0" Maximum="1" Value="0.8" Width="110" Margin="8,0,0,0"
-                                VerticalAlignment="Center" ValueChanged="VolumeChanged" ToolTip="音量"/>
-                    </StackPanel>
-                    <Button x:Name="FullScreen" Content="全屏" Padding="12,2" Click="ToggleFullScreen" ToolTip="全屏 (F)"/>
+        <Grid x:Name="ControlsLayer" TextElement.FontSize="12" Typography.NumeralAlignment="Tabular">
+            <Grid.Resources>
+                <Style TargetType="Button" BasedOn="{StaticResource Flat}">
+                    <Setter Property="Height" Value="28"/>
+                    <Setter Property="Padding" Value="7,0"/>
+                    <Setter Property="BorderBrush" Value="Transparent"/>
+                    <Setter Property="Background" Value="Transparent"/>
+                </Style>
+            </Grid.Resources>
+            <Border x:Name="VideoControls" Visibility="{Binding Visibility, ElementName=VideoSurface}"
+                    Background="#D0151517" CornerRadius="8" Padding="6,4" MaxWidth="720" Margin="24,12" VerticalAlignment="Bottom">
+                <DockPanel>
+                    <Button x:Name="PlayPause" Content="播放" Click="TogglePlay"/>
+                    <TextBlock x:Name="Position" Text="00:00" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                    <Button x:Name="FullScreen" DockPanel.Dock="Right" Content="全屏" Click="ToggleFullScreen" ToolTip="全屏 (F)"/>
+                    <Slider x:Name="Volume" DockPanel.Dock="Right" Minimum="0" Maximum="1" SmallChange="0.05" LargeChange="0.1"
+                            Value="0.8" Width="84" Height="28" Margin="8,0,12,0" ValueChanged="VolumeChanged" ToolTip="音量"/>
+                    <TextBlock DockPanel.Dock="Right" Text="音量" Margin="18,0,0,0" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="Duration" DockPanel.Dock="Right" Text="00:00" VerticalAlignment="Center"/>
+                    <Slider x:Name="Seek" Minimum="0" Maximum="1000" SmallChange="5000" LargeChange="10000"
+                            Height="28" Margin="10,0" ValueChanged="SeekChanged" IsEnabled="False" ToolTip="播放进度"/>
+                </DockPanel>
+            </Border>
+            <Border x:Name="NavigationBar" Background="#C0151517" CornerRadius="8" Padding="3,2" HorizontalAlignment="Center" Margin="0,12">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="VerticalAlignment" Value="Bottom"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Visibility, ElementName=VideoSurface}" Value="Visible">
+                                <Setter Property="VerticalAlignment" Value="Top"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="Previous" Style="{StaticResource Tool}" Content="{StaticResource chevronLeft}" Click="GoBack" ToolTip="上一张"/>
+                    <TextBlock x:Name="Counter" VerticalAlignment="Center" Margin="6,0"/>
+                    <Button x:Name="Next" Style="{StaticResource Tool}" Content="{StaticResource chevronRight}" Click="GoNext" ToolTip="下一张"/>
+                    <Button x:Name="Edit" Content="编辑" Click="EditClick" Visibility="Collapsed"/>
+                    <Button x:Name="Copy" Content="复制" Click="CopyClick" ToolTip="Ctrl+C"/>
+                    <Button x:Name="Scale" Visibility="Collapsed" Content="100%" Click="Fit" ToolTip="恢复适应窗口"/>
                 </StackPanel>
-            </StackPanel>
-        </Border>
-        <Border x:Name="NavigationBar" Background="#B5151515" CornerRadius="18" Padding="6,3" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,18">
-            <StackPanel Orientation="Horizontal">
-                <Button x:Name="Previous" Style="{StaticResource Tool}" Content="{StaticResource chevronLeft}" Click="GoBack" ToolTip="上一张"/>
-                <TextBlock x:Name="Counter" VerticalAlignment="Center" Margin="9,0"/>
-                <Button x:Name="Next" Style="{StaticResource Tool}" Content="{StaticResource chevronRight}" Click="GoNext" ToolTip="下一张"/>
-                <Button x:Name="Edit" Content="编辑" Padding="6,1" Click="EditClick" Visibility="Collapsed"/>
-                <Button x:Name="Copy" Content="复制" Padding="6,1" Click="CopyClick" ToolTip="Ctrl+C"/>
-                <Button x:Name="Scale" Visibility="Collapsed" Content="100%" Padding="6,1" Click="Fit" ToolTip="恢复适应窗口"/>
-            </StackPanel>
-        </Border>
-        <Button x:Name="CloseButton" Style="{StaticResource Tool}" Content="{StaticResource close}" Width="36" Height="36" Margin="12"
-                HorizontalAlignment="Right" VerticalAlignment="Top" Background="#B5151515" Click="Dismiss" ToolTip="关闭 (Esc)"/>
+            </Border>
+            <Button x:Name="CloseButton" Style="{StaticResource Tool}" Content="{StaticResource close}" Width="32" Height="32" Margin="12"
+                    HorizontalAlignment="Right" VerticalAlignment="Top" Background="#C0151517" Click="Dismiss" ToolTip="关闭 (Esc)"/>
+        </Grid>
     </Grid>
 </UserControl>

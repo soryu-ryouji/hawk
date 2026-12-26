@@ -68,7 +68,7 @@ public class PresentationTests
                 VerifySettings(peer);
                 VerifyPrompt();
                 VerifyBackgroundWindow();
-                Assert.True(WindowChrome.GetIsHitTestVisibleInChrome(new PreviewOverlay(peer, [], 0)));
+                VerifyPreview(peer);
                 var check = app.Dispatcher.InvokeAsync(async () =>
                 {
                     await VerifyStartupConnection();
@@ -93,6 +93,33 @@ public class PresentationTests
         element.Measure(new Size(width, height));
         element.Arrange(new Rect(0, 0, width, height));
         element.UpdateLayout();
+    }
+
+    private static void VerifyPreview(LibrarySession peer)
+    {
+        var preview = new PreviewOverlay(peer, [], 0);
+        Assert.True(WindowChrome.GetIsHitTestVisibleInChrome(preview));
+        Assert.Null(preview.FocusVisualStyle);
+        preview.Counter.Text = "123 / 10000";
+        preview.Position.Text = preview.Duration.Text = "1:02:03";
+        foreach (var (width, height) in new[] { (960, 600), (1440, 900) })
+        {
+            preview.Viewport.Visibility = Visibility.Visible;
+            preview.VideoSurface.Visibility = Visibility.Collapsed;
+            Layout(preview, width, height);
+            Assert.Equal(height, preview.Viewport.ActualHeight);
+            Assert.Equal(Visibility.Collapsed, preview.VideoControls.Visibility);
+            Assert.InRange(preview.NavigationBar.TranslatePoint(new Point(), preview).Y, height - 48, height - 32);
+
+            preview.Viewport.Visibility = Visibility.Collapsed;
+            preview.VideoSurface.Visibility = Visibility.Visible;
+            Layout(preview, width, height);
+            Assert.Equal(height, preview.VideoSurface.ActualHeight);
+            Assert.InRange(preview.NavigationBar.TranslatePoint(new Point(), preview).Y, 0, 16);
+            Assert.InRange(preview.VideoControls.ActualHeight, 28, 40);
+            Assert.InRange(preview.VideoControls.TranslatePoint(new Point(), preview).Y, height - 56, height - 28);
+            Assert.True(preview.Seek.ActualWidth > 240);
+        }
     }
 
     private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject

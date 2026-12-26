@@ -1,9 +1,6 @@
 package com.ryouji.hawk.ui.library
 
-import android.content.Context
 import android.graphics.Color as AndroidColor
-import android.view.MotionEvent
-import android.view.ViewConfiguration
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -28,6 +25,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.children
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -39,6 +39,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerControlView
 import androidx.media3.ui.PlayerView
 import com.ryouji.hawk.data.model.SkeletonItem
 import com.ryouji.hawk.data.net.ApiClient
@@ -46,7 +47,6 @@ import com.ryouji.hawk.data.net.PlaybackSession
 import com.ryouji.hawk.data.net.thumbnailSpec
 import com.ryouji.hawk.ui.theme.HawkColors
 import com.ryouji.hawk.util.ThumbnailSize
-import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 
 @OptIn(UnstableApi::class)
@@ -55,6 +55,7 @@ fun ActiveVideoPlayer(
     item: SkeletonItem,
     api: ApiClient,
     onReleaseSession: (String) -> Unit,
+    onControlsChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var session by remember(item.key) { mutableStateOf<PlaybackSession?>(null) }
@@ -84,6 +85,7 @@ fun ActiveVideoPlayer(
             SessionVideoPlayer(
                 session = activeSession,
                 api = api,
+                onControlsChanged = onControlsChanged,
                 modifier = Modifier.fillMaxSize(),
             )
         } else if (sessionError == null) {
@@ -106,6 +108,7 @@ fun ActiveVideoPlayer(
 private fun SessionVideoPlayer(
     session: PlaybackSession,
     api: ApiClient,
+    onControlsChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -137,6 +140,7 @@ private fun SessionVideoPlayer(
             override fun onPlayerError(error: PlaybackException) {
                 buffering = false
                 playbackError = playbackErrorMessage(error)
+                onControlsChanged(true)
             }
         }
         player.addListener(listener)
@@ -171,14 +175,33 @@ private fun SessionVideoPlayer(
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         AndroidView(
             factory = { viewContext ->
-                PagerPlayerView(viewContext).apply {
-                    this.player = player
-                    useController = true
+                PlayerView(viewContext).apply {
+                    // 单素材会话没有播放队列，切换素材统一由预览顶栏处理。
+                    setShowPreviousButton(false)
+                    setShowNextButton(false)
+                    // 只让控制栏避开系统导航和横屏刘海，视频始终用完整视口。
+                    children.filterIsInstance<PlayerControlView>().firstOrNull()?.let { controls ->
+                        ViewCompat.setOnApplyWindowInsetsListener(controls) { view, insets ->
+                            val safe = insets.getInsets(
+                                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                            )
+                            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+                            insets
+                        }
+                    }
+                    setControllerVisibilityListener(
+                        PlayerView.ControllerVisibilityListener {
+                            onControlsChanged(isControllerFullyVisible || playbackError != null)
+                        }
+                    )
                     controllerShowTimeoutMs = 3_000
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                    setEnableComposeSurfaceSyncWorkaround(true)
+                    setShutterBackgroundColor(AndroidColor.BLACK)
                     setBackgroundColor(AndroidColor.BLACK)
                     keepScreenOn = true
+                    this.player = player
+                    showController()
                 }
             },
             update = { it.player = player },
@@ -220,39 +243,3 @@ private fun playbackErrorMessage(error: PlaybackException): String = when (error
     -> "无法播放此视频：设备不支持其编码或容器格式"
     else -> "视频播放失败（${error.errorCodeName}）"
 }
-
-/** 横向拖动交还 pager；控制器内部进度条仍由自身处理。 */
-@OptIn(UnstableApi::class)
-private class PagerPlayerView(context: Context) : PlayerView(context) {
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-    private var downX = 0f
-    private var downY = 0f
-    private var pagerDrag = false
-
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                downX = event.x
-                downY = event.y
-                pagerDrag = false
-                parent?.requestDisallowInterceptTouchEvent(false)
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (!pagerDrag && isPagerDrag(event.x - downX, event.y - downY, touchSlop)) {
-                    pagerDrag = true
-                    parent?.requestDisallowInterceptTouchEvent(false)
-                }
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                val wasPagerDrag = pagerDrag
-                pagerDrag = false
-                if (wasPagerDrag) return false
-            }
-        }
-        if (pagerDrag) return false
-        return super.onTouchEvent(event)
-    }
-}
-
-internal fun isPagerDrag(deltaX: Float, deltaY: Float, touchSlop: Int): Boolean =
-    abs(deltaX) > touchSlop && abs(deltaX) > abs(deltaY)

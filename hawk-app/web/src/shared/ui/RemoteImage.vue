@@ -1,10 +1,7 @@
 <script setup lang="ts">
 // 共享远程图片：经有界优先级加载器取图（fetch + AbortController + ObjectURL）。
-// 根节点默认是 <img>，加载期间无 src（保留布局占位），loader 就绪后写入 ObjectURL；
-// 组件卸载 / URL 变化时释放订阅并取消在途请求，失败按加载器策略退避重试。
-// 可选 #error 插槽：加载或解码失败时渲染自定义错误占位（slot prop retry/error），
-// 不传时保持 <img> 根节点（预览浮层自行展示失败状态）；state 事件携带发出时的 stateKey，
-// 避免旧组件滞后事件被调用方误归到新的当前项。
+// 加载中或失败时用 span 保留布局和背景图，避免 Chromium 给缺图的 img 绘制白框。
+// 可选 #placeholder 和 #error 自定义占位。stateKey 区分切页后迟到的旧图事件。
 import { computed, ref, watch } from 'vue';
 import { useImageSource } from '@/shared/composables/useImageSource';
 import type { ImageLoadOptions } from '@/shared/lib/imageLoader';
@@ -75,5 +72,6 @@ function retryImage() {
 <template>
   <slot v-if="showError && $slots.error" name="error" :retry="retryImage" :error="error" />
   <slot v-else-if="!loaded && $slots.placeholder" name="placeholder" :loading="loading" />
-  <img v-else v-bind="$attrs" :src="loaded ?? undefined" :alt="loaded ? alt : ''" @load="onLoad" @error="onError" />
+  <img v-else-if="loaded && !showError" v-bind="$attrs" :src="loaded" :alt="alt" @load="onLoad" @error="onError" />
+  <span v-else v-bind="$attrs" aria-hidden="true" />
 </template>

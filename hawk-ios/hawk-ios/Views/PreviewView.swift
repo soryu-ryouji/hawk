@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// 同一拖动手势按主轴区分翻页和下拉关闭，避免与分页 ScrollView 的 pan 冲突。
-/// 图片放大后，平移手势交给 ZoomableImage。
+/// 图片按拖动主轴区分翻页和下拉关闭，放大后交给 ZoomableImage 平移。
+/// 视频页的拖动全部由系统播放器处理。
 struct PreviewView: View {
     @Environment(PreviewCoordinator.self) private var coordinator
     let session: PreviewCoordinator.Session
@@ -53,6 +53,7 @@ struct PreviewView: View {
 
     private var items: [SkeletonItem] { store.displayItems }
     private var currentItem: SkeletonItem? { store.item(at: index) }
+    private var isVideo: Bool { currentItem?.resourceKind == .video }
     private var isImageZoomed: Bool { zoomed && currentItem?.resourceKind == .image }
     private var title: String {
         guard let item = currentItem else { return "" }
@@ -91,6 +92,7 @@ struct PreviewView: View {
             let offset = dismissOffset(in: size)
             let drag = dragGesture(size: size)
             let isImage = currentItem?.resourceKind == .image
+            let canDrag = !isVideo && !showsInfo && !isClosing
             ZStack {
                 // 背后的网格是真实视图（预览在根层 overlay，不是 modal）：scrim 渐隐即可露出
                 Color.black
@@ -111,9 +113,9 @@ struct PreviewView: View {
                         y: hero.offset.height + offset.height
                     )
 
-                if showsChrome {
+                if showsChrome || isVideo {
                     VStack(spacing: 0) {
-                        topBar
+                        topBar(size: size)
                         Spacer(minLength: 0)
                     }
                     .opacity(chromeOpacity)
@@ -121,16 +123,15 @@ struct PreviewView: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                if showsChrome {
+                if showsChrome && !isVideo {
                     bottomBar
                         .opacity(chromeOpacity)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .contentShape(Rectangle())
-            // 图片不能等 UIScrollView 的手势失败才开始跟手；视频仍优先响应播放器控件。
-            .simultaneousGesture(drag, isEnabled: isImage && !isImageZoomed && !isClosing)
-            .gesture(drag, isEnabled: !isImage && !isClosing)
+            .simultaneousGesture(drag, isEnabled: canDrag && isImage && !isImageZoomed)
+            .gesture(drag, isEnabled: canDrag && !isImage)
         }
         .onAppear {
             coordinator.setActiveKey(store.item(at: index)?.key)
@@ -153,7 +154,7 @@ struct PreviewView: View {
         .onDisappear {
             videoPlayback.stop()
         }
-        .statusBarHidden(!showsChrome)
+        .statusBarHidden(!showsChrome && !isVideo)
         .onGeometryChange(for: CGRect.self) {
             $0.frame(in: .global)
         } action: { frame in
@@ -182,9 +183,7 @@ struct PreviewView: View {
         ) {
             ShareSheet(url: $0.url)
         }
-        .hawkToast(
-            $exporter.toast, bottomPadding: currentItem?.resourceKind == .video ? 180 : 104
-        )
+        .hawkToast($exporter.toast, bottomPadding: 104)
         .alert(
             "操作失败",
             isPresented: Binding(
@@ -299,9 +298,8 @@ struct PreviewView: View {
             switch item.resourceKind {
             case .image:
                 ZStack {
-                    // 与旧版缩放层一致的占位底色，hero 转场缩放的是同一块图片区域。
                     Rectangle()
-                        .fill(HawkTheme.bg2)
+                        .fill(.black)
                         .frame(width: fitted.width, height: fitted.height)
                     // 相邻页只用 1024 缩略图；当前页再叠一层原图，原图未到或失败时仍有缩略图兜底。
                     NetworkImage(
@@ -456,9 +454,9 @@ struct PreviewView: View {
     }
 
     /// 完成翻页：轮播动画滑到位后切页并归零缩放（新页从原始比例开始）
-    private func commitPageChange(by direction: Int, size: CGSize, predicted: CGFloat) {
+    private func commitPageChange(by direction: Int, size: CGSize, predicted: CGFloat = 0) {
         let target = index + direction
-        guard items.indices.contains(target) else { return }
+        guard !pageAnimating, !isClosing, !showsInfo, items.indices.contains(target) else { return }
         pageAnimating = true
         videoPlayback.stop()
         let destination = -CGFloat(direction) * (size.width + Self.pageGap)
@@ -499,30 +497,60 @@ struct PreviewView: View {
 
     // MARK: - 工具栏
 
-    private var topBar: some View {
-        HStack(spacing: 12) {
+    private func topBar(size: CGSize) -> some View {
+        HStack(spacing: 8) {
             Button("关闭预览", systemImage: "xmark") { close() }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
                 .controlSize(.large)
-                .disabled(pageAnimating || isClosing)
-            Text(title)
-                .font(.subheadline.weight(.medium))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if items.count > 1 {
-                Text("\(index + 1) / \(items.count)")
-                    .font(.footnote.monospacedDigit())
-                    .lineLimit(1)
-                    .layoutPriority(1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .truncationMode(.middle)
+                if items.count > 1 {
+                    Text("\(index + 1) / \(items.count)")
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.8))
+                        .minimumScaleFactor(0.75)
+                }
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if isVideo {
+                if items.count > 1 {
+                    HStack(spacing: 0) {
+                        toolButton(title: "上一项", systemImage: "chevron.backward") {
+                            commitPageChange(by: -1, size: size)
+                        }
+                        .disabled(index == 0)
+                        toolButton(title: "下一项", systemImage: "chevron.forward") {
+                            commitPageChange(by: 1, size: size)
+                        }
+                        .disabled(index >= items.count - 1)
+                    }
+                    .glassEffect()
+                }
+                Menu {
+                    Button("素材信息", systemImage: "info.circle") { showsInfo = true }
+                    Button("保存到相册", systemImage: "square.and.arrow.down", action: save)
+                        .disabled(exporter.isBusy)
+                    Button("分享原文件", systemImage: "square.and.arrow.up", action: share)
+                        .disabled(exporter.isBusy)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .glassEffect()
+                .accessibilityLabel("更多操作")
             }
         }
+        .disabled(pageAnimating || isClosing || showsInfo)
         .foregroundStyle(.white)
         .padding(.horizontal, 16)
         .padding(.top, 6)
-        .padding(.bottom, 24)
+        .padding(.bottom, isVideo ? 8 : 24)
         .background {
             LinearGradient(
                 colors: [.black.opacity(0.75), .black.opacity(0.55), .clear],
@@ -537,30 +565,31 @@ struct PreviewView: View {
         HStack(spacing: 12) {
             toolButton(
                 title: "保存到相册", systemImage: "square.and.arrow.down",
-                busy: exporter.busyItemID == currentItem?.id
-            ) {
-                guard let item = currentItem else { return }
-                Task { await exporter.save(item, api: context.api) }
-            }
-            .disabled(
-                currentItem.map { $0.resourceKind != .image && $0.resourceKind != .video } ?? true)
-            toolButton(title: "分享原文件", systemImage: "square.and.arrow.up") {
-                guard let item = currentItem else { return }
-                Task {
-                    await exporter.share(
-                        item,
-                        name: ItemKey.displayName(item: item, detail: detail),
-                        api: context.api)
-                }
-            }
+                busy: exporter.busyItemID == currentItem?.id, action: save
+            )
+            .disabled(currentItem?.resourceKind != .image || exporter.isBusy)
+            toolButton(title: "分享原文件", systemImage: "square.and.arrow.up", action: share)
+                .disabled(exporter.isBusy)
             toolButton(title: "素材信息", systemImage: "info.circle") {
                 showsInfo = true
             }
         }
+        .disabled(pageAnimating || isClosing || showsInfo)
         .padding(.vertical, 4)
         .padding(.horizontal, 10)
         .glassEffect()
-        .padding(.bottom, currentItem?.resourceKind == .video ? 92 : 18)
+        .padding(.bottom, 18)
+    }
+
+    private func save() {
+        guard let item = currentItem else { return }
+        Task { await exporter.save(item, api: context.api) }
+    }
+
+    private func share() {
+        guard let item = currentItem else { return }
+        let name = ItemKey.displayName(item: item, detail: detail)
+        Task { await exporter.share(item, name: name, api: context.api) }
     }
 
     private func toolButton(
