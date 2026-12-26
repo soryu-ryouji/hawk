@@ -129,6 +129,7 @@ function pick(path: string) {
         </span>
         <span v-else class="arrow-placeholder" />
         <span class="name">{{ row.name }}</span>
+        <Icon v-if="taxonomy.isLocked('folder', row.path)" :name="canExpand(row.path) ? 'unlock' : 'lock'" :size="12" />
       </div>
       <div v-if="rows.length === 0" class="empty">暂无文件夹</div>
     </div>

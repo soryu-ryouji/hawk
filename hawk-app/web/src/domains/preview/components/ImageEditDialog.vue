@@ -62,6 +62,7 @@ async function saveAndClose() {
 
 // 关闭请求:有修改先进确认态,放弃修改才直接关
 function requestClose() {
+  if (saving.value) return;
   if (dirty.value) {
     confirming.value = true;
   } else {
@@ -110,7 +111,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown));
         </button>
       </div>
 
-      <button class="close" title="关闭" @click="requestClose">×</button>
+      <button class="close" title="关闭" :disabled="saving" @click="requestClose">×</button>
 
       <!-- 带修改退出:保存 / 不保存 / 取消 -->
       <div v-if="confirming" class="confirm-mask" @click.self="confirming = false">

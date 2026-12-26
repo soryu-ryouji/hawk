@@ -95,6 +95,7 @@ const hooks = {
   onGlobalFilterChanged: vi.fn(),
   onLocksChanged: vi.fn(),
   onLockedView: vi.fn(),
+  currentLock: () => null,
 };
 
 beforeEach(() => {
@@ -263,7 +264,7 @@ describe('SSE hooks 转发', () => {
     });
     mocks.itemSkeleton.mockResolvedValueOnce({ items: [skel('a', 'other/a.png'), skel('b', 'source/b.png')], total_size: 200 });
 
-    store.applyEvent('item.invalidated', { id: 'a' });
+    store.invalidateItems(['a', 'c']);
     await vi.advanceTimersByTimeAsync(200);
 
     expect(store.skeleton.map((item) => item.path)).toEqual(['other/a.png', 'source/b.png']);
@@ -344,6 +345,18 @@ describe('applyUpdatedItems 编排', () => {
 
     expect(refreshTaxonomySoon).toHaveBeenCalledTimes(1);
     expect(refreshFoldersSoon).toHaveBeenCalledTimes(1);
+  });
+
+  it('单条移入锁内后不把服务端回显的目标位置合并到公开卡片', async () => {
+    const store = useLibraryStore();
+    const taxonomy = useTaxonomyStore();
+    taxonomy.locks.folders = ['private'];
+    const apply = vi.spyOn(store, 'applyEvent');
+    const invalidate = vi.spyOn(store, 'invalidateItems');
+    mocks.itemUpdate.mockResolvedValueOnce(detail('a', 'private/a.png', { paths: ['private/a.png'], folders: ['private'] }));
+    await updateItem('a', { folder_path: 'private' }, 'a.png');
+    expect(apply).not.toHaveBeenCalled();
+    expect(invalidate).toHaveBeenCalledWith(['a']);
   });
 
   it('多位置变更时只重拉仍存在且事件未覆盖的位置', () => {

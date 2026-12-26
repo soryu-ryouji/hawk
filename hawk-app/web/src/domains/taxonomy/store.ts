@@ -8,10 +8,12 @@ import { api } from '@/shared/api/endpoints';
 import { clearUnlockTicket, hasUnlockTicket, setUnlockTicket, unlockGeneration } from '@/shared/api/client';
 import { errorText } from '@/shared/lib/storeUtil';
 import { registerTaxonomyHooks, useLibraryStore } from '@/domains/library';
+import { useQuickAccessStore } from './quickAccess';
 import type { CategoryInfo, FolderNode, GlobalFilter, Locks, TagInfo } from '@/shared/types';
 
 export const useTaxonomyStore = defineStore('taxonomy', () => {
   const library = useLibraryStore();
+  const quick = useQuickAccessStore();
 
   // ---- state ----
   const folders = ref<FolderNode | null>(null);
@@ -52,8 +54,10 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   }
 
   async function refreshGlobalFilter() {
+    const generation = unlockGeneration;
     try {
-      applyGlobalFilter(await api.globalFilterList());
+      const filter = await api.globalFilterList();
+      if (generation === unlockGeneration) applyGlobalFilter(filter);
     } catch (e) {
       library.showToast(errorText(e));
     }
@@ -76,21 +80,25 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   const lockCategorySet = computed(() => new Set(locks.value.categories));
   const lockTagSet = computed(() => new Set(locks.value.tags));
 
-  /** 锁管理对话框状态（右键菜单发起：设锁/改密/移除，admin）；解锁不走对话框——
-   *  进入锁定视图时内容区由主 store 的 lockedView 驱动锁占位界面（密码输入） */
-  const lockDialog = ref<{ mode: 'set' | 'change' | 'remove'; dimension: 'folder' | 'category' | 'tag'; name: string } | null>(null);
+  /** 顶栏可在任意视图解锁全库（包括仅回收站里有锁时），服务端接受任一有效锁入口。 */
+  const unlockTarget = computed(() => {
+    const { folders, categories, tags } = locks.value;
+    if (folders.length) return { dimension: 'folder' as const, name: folders[0] };
+    if (categories.length) return { dimension: 'category' as const, name: categories[0] };
+    if (tags.length) return { dimension: 'tag' as const, name: tags[0] };
+    return null;
+  });
+  const lockDialog = ref<{ mode: 'set' | 'change' | 'remove' | 'unlock'; dimension: 'folder' | 'category' | 'tag'; name: string } | null>(null);
 
-  /** 覆盖该维度的锁条目：文件夹取自身或最近锁定祖先（锁条目名）；分类/标签为自身。无锁返回 null */
+  /** 上锁时只显示最外层入口，解锁后可直接管理嵌套的锁。 */
   function coveringLock(kind: 'folder' | 'category' | 'tag', name: string): string | null {
     if (kind === 'folder') {
-      let cur: string | null = name;
-      while (cur !== null) {
-        if (lockFolderSet.value.has(cur)) {
-          return cur;
-        }
-        cur = cur.includes('/') ? cur.slice(0, cur.lastIndexOf('/')) : null;
+      if (hasUnlockTicket() && lockFolderSet.value.has(name)) return name;
+      for (let slash = name.indexOf('/'); slash >= 0; slash = name.indexOf('/', slash + 1)) {
+        const ancestor = name.slice(0, slash);
+        if (lockFolderSet.value.has(ancestor)) return ancestor;
       }
-      return null;
+      return lockFolderSet.value.has(name) ? name : null;
     }
     const set = kind === 'category' ? lockCategorySet.value : lockTagSet.value;
     return set.has(name) ? name : null;
@@ -110,10 +118,33 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   /** 权限收紧时不能用保留旧卡片的后台刷新。同步清空内容、作废旧请求，并通知界面撤掉浮层。 */
   const visibilityRevision = ref(0);
   function resetVisibility() {
+    lockDialog.value = null;
     visibilityRevision.value++;
     library.clearTaskResources();
-    void library.resetList();
-    refreshTaxonomySoon();
+    library.cancelRankedSearch();
+    library.searchText = '';
+    library.query.keywords = [];
+    const visible = (path: string) => {
+      const entry = coveringLock('folder', path);
+      return !entry || entry === path;
+    };
+    locks.value.folders = locks.value.folders.filter(visible);
+    applyGlobalFilter({ ...globalFilter.value, folders: globalFilter.value.folders.filter(visible) });
+    for (const scope of Object.keys(library.viewPrefs)) {
+      if (scope.startsWith('folder:') && !visible(scope.slice(7))) delete library.viewPrefs[scope];
+    }
+    // 在第一次 await 前撤下旧的路径和计数，并使在途的解锁态请求失效。
+    folders.value = null;
+    categories.value = [];
+    tagList.value = [];
+    trashTotal.value = allCount.value = rootCount.value = uncategorizedCount.value = untaggedCount.value = 0;
+    void refreshFolders();
+    void refreshTaxonomy();
+    const path = library.currentFolderPath;
+    const entry = path && coveringLock('folder', path);
+    if (entry && entry !== path) library.correctView({ kind: 'folder', path: entry });
+    else void library.resetList();
+    library.resetHistory();
   }
 
   function relockAll(): boolean {
@@ -130,31 +161,57 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     // 事件只带锁名称，不能区分改密与其他变更，和原生端一样重新验证。
     clearUnlockTicket();
     resetVisibility();
+    void refreshGlobalFilter();
   }
 
-  async function refreshLocks() {
+  async function refreshLocks(reconnect = false) {
+    const generation = unlockGeneration;
     try {
-      locks.value = await api.lockList();
+      const { unlocked, ...next } = await api.lockList();
+      if (generation !== unlockGeneration) return;
+      if ((hasUnlockTicket() && !unlocked) || (reconnect && !unlocked && JSON.stringify(next) !== JSON.stringify(locks.value))) {
+        onLocksUpdated(next);
+      } else locks.value = next;
     } catch (e) {
+      if (reconnect && generation === unlockGeneration) relockAll();
       library.showToast(errorText(e));
     }
   }
 
   /** 解锁（任何 token 可用）：登记票据 + 退锁占位界面 + 原地重查当前视图（导航早已发生，
    *  密码正确即从锁界面替换为实际内容） */
-  async function unlock(kind: 'folder' | 'category' | 'tag', name: string, password: string): Promise<boolean> {
+  async function unlock(kind: 'folder' | 'category' | 'tag', name: string, password: string, onError?: (message: string) => void): Promise<boolean> {
+    const generation = unlockGeneration;
     try {
-      const generation = unlockGeneration;
       const res = await api.lockUnlock(kind, name, password);
       if (generation !== unlockGeneration) return false;
       setUnlockTicket(res.unlock_token);
+      const wasLocked = !!library.lockedView;
       library.setLockedView(null);
-      void library.reloadSkeleton();
-      refreshTaxonomySoon();
+      void refreshFolders();
+      void refreshTaxonomy();
+      void refreshLocks();
+      const active = unlockGeneration;
+      if (wasLocked) void library.resetList();
+      // 解锁后的全局浏览需先补齐之前被省略的隐藏子目录。
+      void refreshGlobalFilter().then(() => {
+        if (!wasLocked && active === unlockGeneration) void library.reloadSkeleton();
+      });
+      void refreshUnlockedPreferences();
       return true;
     } catch (e) {
-      library.showToast(errorText(e));
+      if (generation === unlockGeneration) (onError ?? library.showToast)(errorText(e));
       return false;
+    }
+  }
+
+  async function refreshUnlockedPreferences() {
+    const generation = unlockGeneration;
+    try {
+      const prefs = await api.viewPreferences();
+      if (generation === unlockGeneration) library.viewPrefs = prefs;
+    } catch {
+      // 与启动时一致，读取偏好失败仍可继续浏览。
     }
   }
 
@@ -164,27 +221,35 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   }
 
   /** 设锁/改密（admin）：成功后刷新锁集（locks.changed 事件也会到达，幂等） */
-  async function lockSet(kind: 'folder' | 'category' | 'tag', name: string, password: string, oldPassword?: string): Promise<boolean> {
+  async function lockSet(
+    kind: 'folder' | 'category' | 'tag',
+    name: string,
+    password: string,
+    oldPassword?: string,
+    onError?: (message: string) => void,
+  ): Promise<boolean> {
+    const revision = visibilityRevision.value;
     try {
       await api.lockSet(kind, name, password, oldPassword);
-      await refreshLocks();
-      onLocksUpdated(locks.value);
+      if (revision === visibilityRevision.value) await refreshLocks();
+      if (revision === visibilityRevision.value) onLocksUpdated(locks.value);
       return true;
     } catch (e) {
-      library.showToast(errorText(e));
+      (onError ?? library.showToast)(errorText(e));
       return false;
     }
   }
 
-  /** 解除锁（admin，需密码）：全部内容即刻无需解锁可见 */
-  async function lockRemove(kind: 'folder' | 'category' | 'tag', name: string, password: string): Promise<boolean> {
+  /** 移除指定入口的锁，其他锁继续生效。 */
+  async function lockRemove(kind: 'folder' | 'category' | 'tag', name: string, password: string, onError?: (message: string) => void): Promise<boolean> {
+    const revision = visibilityRevision.value;
     try {
       await api.lockRemove(kind, name, password);
-      await refreshLocks();
-      onLocksUpdated(locks.value);
+      if (revision === visibilityRevision.value) await refreshLocks();
+      if (revision === visibilityRevision.value) onLocksUpdated(locks.value);
       return true;
     } catch (e) {
-      library.showToast(errorText(e));
+      (onError ?? library.showToast)(errorText(e));
       return false;
     }
   }
@@ -196,7 +261,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     const walk = (node: FolderNode, depth: number) => {
       for (const child of node.children) {
         list.push({ path: child.path, label: '　'.repeat(depth) + child.name });
-        walk(child, depth + 1);
+        if (hasUnlockTicket() || !isLocked('folder', child.path)) walk(child, depth + 1);
       }
     };
     if (folders.value) {
@@ -276,7 +341,12 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
 
   async function folderRename(path: string, name: string) {
     try {
-      await api.folderUpdate(path, { name });
+      const updated = await api.folderUpdate(path, { name });
+      quick.rename('folder', path, updated.path);
+      const current = library.currentFolderPath;
+      if (current && (current === path || current.startsWith(path + '/'))) {
+        library.correctView({ kind: 'folder', path: updated.path + current.slice(path.length) });
+      }
       await refreshFolders();
     } catch (e) {
       library.showToast(errorText(e));
@@ -286,6 +356,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   async function folderDelete(path: string) {
     try {
       await api.folderDelete(path);
+      quick.remove('folder', path);
       await refreshFolders();
       if (library.currentFolderPath === path || library.currentFolderPath?.startsWith(path + '/')) {
         library.correctView({ kind: 'all' });
@@ -308,6 +379,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   async function categoryRename(name: string, newName: string) {
     try {
       await api.categoryUpdate(name, newName);
+      quick.rename('category', name, newName);
       await refreshTaxonomy();
       // 当前视图正在该分类下 → 跟随新名字（局部变量收窄判别联合）
       const v = library.view;
@@ -322,6 +394,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   async function categoryDelete(name: string) {
     try {
       await api.categoryDelete(name);
+      quick.remove('category', name);
       await refreshTaxonomy();
       const v = library.view;
       if (v.kind === 'category' && v.name === name) {
@@ -344,6 +417,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   async function tagRename(name: string, newName: string) {
     try {
       await api.tagUpdate(name, newName);
+      quick.rename('tag', name, newName);
       await refreshTaxonomy();
       if (library.view.kind === 'tag' && library.view.name === name) {
         library.correctView({ kind: 'tag', name: newName });
@@ -356,6 +430,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   async function tagDelete(name: string) {
     try {
       await api.tagDelete(name);
+      quick.remove('tag', name);
       await refreshTaxonomy();
       const v = library.view;
       if (v.kind === 'tag' && v.name === name) {
@@ -431,18 +506,18 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     refreshFoldersForStructure: () => queueFolderRefresh(FOLDER_STRUCTURE_REFRESH_MS),
     onGlobalFilterChanged: (filter) => onGlobalFilterUpdated(filter),
     onLocksChanged: (next) => onLocksUpdated(next),
-    onLockedView: () => {
-      // 查询 403（进入未解锁的锁定维度视图 / 锁定回去 / 被其他客户端刚上锁）：
-      // 解析覆盖锁条目（文件夹可能是祖先）→ 主 store 置 lockedView，内容区切锁占位界面
+    currentLock: () => {
+      if (hasUnlockTicket()) return null;
       const v = library.view;
       if (v.kind === 'folder') {
         const entry = coveringLock('folder', v.path);
-        if (entry) library.setLockedView({ dimension: 'folder', name: entry });
-      } else if (v.kind === 'category' || v.kind === 'tag') {
-        const dim = v.kind === 'category' ? 'category' : 'tag';
-        if (coveringLock(dim, v.name)) library.setLockedView({ dimension: dim, name: v.name });
+        if (entry) return { dimension: 'folder', name: entry };
+      } else if ((v.kind === 'category' || v.kind === 'tag') && isLocked(v.kind, v.name)) {
+        return { dimension: v.kind, name: v.name };
       }
+      return null;
     },
+    onLockedView: () => void refreshLocks(true),
   });
 
   return {
@@ -467,6 +542,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     isUnlocked,
     coveringLock,
     lockDialog,
+    unlockTarget,
     visibilityRevision,
     unlock,
     relock,

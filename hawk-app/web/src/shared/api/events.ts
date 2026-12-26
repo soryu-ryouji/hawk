@@ -13,7 +13,7 @@ export interface EventHandlers {
   onItemsAdded(ids: string[]): void;
   onUpdated(item: Item): void;
   /** 完整更新不能向本连接公开时的安全降级：只含 id，重查列表并使详情缓存失效 */
-  onInvalidated(id: string): void;
+  onInvalidated(ids: string[]): void;
   /** item.updated 的批量变体（调色板批量回写等）；负载为 Item 数组，就地替换缓存 */
   onItemsUpdated(items: Item[]): void;
   onTrashed(id: string): void;
@@ -90,8 +90,11 @@ export function connectEvents(handlers: EventHandlers): () => void {
       if (updates.length === 1) updateTimer = setTimeout(flushUpdates, 16);
       if (updates.length >= 1000) flushUpdates(); // 后台标签页的计时器可能被浏览器限频。
     });
-    listen<{ id: string }>('item.invalidated', (d) => handlers.onInvalidated(d.id));
-    listen<{ items: Item[] }>('items.updated', (d) => handlers.onItemsUpdated(d.items));
+    listen<{ id: string }>('item.invalidated', (d) => handlers.onInvalidated([d.id]));
+    listen<components['schemas']['ItemsUpdatedPayload']>('items.updated', (d) => {
+      if (d.items.length) handlers.onItemsUpdated(d.items);
+      if (d.invalidated_ids?.length) handlers.onInvalidated(d.invalidated_ids);
+    });
     listen<{ id: string }>('item.trashed', (d) => handlers.onTrashed(d.id));
     listen<Item>('item.restored', handlers.onRestored);
     listen<{ id: string }>('item.removed', (d) => handlers.onRemoved(d.id));

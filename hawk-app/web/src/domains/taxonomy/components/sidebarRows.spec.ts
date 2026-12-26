@@ -23,6 +23,7 @@ window.matchMedia =
     }) as MediaQueryList);
 
 const mocks = vi.hoisted(() => ({
+  itemBatchUpdate: vi.fn(() => Promise.resolve({ updated: 1, conflicts: [], missing_ids: [] })),
   globalFilterSet: vi.fn(() => Promise.resolve()),
   globalFilterList: vi.fn(() => Promise.resolve({ folders: [], categories: [], tags: [] })),
   openFolder: vi.fn(() => Promise.resolve()),
@@ -44,10 +45,14 @@ const { globalFilterSet } = mocks;
 
 import FolderTreeNode from './FolderTreeNode.vue';
 import FolderTreePicker from './FolderTreePicker.vue';
+import Sidebar from './Sidebar.vue';
 import TaxonomyRow from './TaxonomyRow.vue';
+import { useQuickAccessStore } from '../quickAccess';
 import { useContextMenu } from '@/shared/composables/useContextMenu';
 import { clearUnlockTicket, setUnlockTicket } from '@/shared/api/client';
-import { useLibraryStore } from '@/domains/library';
+import { ITEMS_MIME } from '@/shared/lib/dnd';
+import { STORAGE_KEYS } from '@/shared/lib/persist';
+import { itemKey, useLibraryStore } from '@/domains/library';
 import { useTaxonomyStore } from '@/domains/taxonomy';
 import type { FolderNode } from '@/shared/types';
 
@@ -96,7 +101,7 @@ afterEach(() => {
 describe('TaxonomyRow', () => {
   function mountRow(props: { kind: 'category' | 'tag'; name: string }) {
     return mount(TaxonomyRow, {
-      props: { count: 5, active: false, dropTarget: false, ...props },
+      props: { count: 5, ...props },
     });
   }
 
@@ -131,14 +136,15 @@ describe('TaxonomyRow', () => {
     useTaxonomyStore().locks = { folders: [], categories: ['海报'], tags: ['海报'] };
     const wrapper = mountRow({ kind, name: '海报' });
     const items = await openMenu(wrapper, '.tax-row');
-    expect(items.map((i) => i.label)).toEqual(['解锁…', '修改锁密码…', '移除锁…']);
+    expect(items.map((i) => i.label)).toEqual(['解锁…', '固定到快速访问', '修改锁密码…', '移除锁…']);
+    expect(wrapper.find('.tax-count').exists()).toBe(false);
   });
 
-  it('只读 viewer 不出右键菜单', async () => {
+  it('只读 viewer 只有本机固定操作', async () => {
     useLibraryStore().viewerMode = true;
     const wrapper = mountRow({ kind: 'category', name: '海报' });
     const items = await openMenu(wrapper, '.tax-row');
-    expect(items).toEqual([]);
+    expect(items.map((i) => i.label)).toEqual(['固定到快速访问']);
   });
 
   it('删除分类走应用内确认框：取消不删，确认后才调用 categoryDelete', async () => {
@@ -203,7 +209,8 @@ describe('FolderTreeNode', () => {
     useTaxonomyStore().locks.folders = ['私密'];
     const wrapper = mountNode(makeNode({ path: '私密/子目录' }));
     const labels = async () => (await openMenu(wrapper, '.node')).map((i) => i.label);
-    expect(await labels()).toEqual(['解锁…', '修改锁密码…', '移除锁…']);
+    expect(await labels()).toEqual(['解锁…', '固定到快速访问', '修改锁密码…', '移除锁…']);
+    expect(wrapper.find('.count').exists()).toBe(false);
     setUnlockTicket('token');
     expect(await labels()).toContain('锁定回去');
     expect((await labels()).some((label) => label.includes('中打开'))).toBe(true);
@@ -276,5 +283,107 @@ describe('FolderTreePicker', () => {
     expect(document.body.querySelector('.folder-picker .arrow')).toBeNull();
     wrapper.unmount();
     trigger.remove();
+  });
+});
+
+describe('快速访问', () => {
+  function openLibrary(path: string) {
+    useLibraryStore().library = { name: path, path, modification_time: 0, application_version: '', scan: { periodic: false, interval: 60 } };
+  }
+
+  function mountSidebar() {
+    return mount(Sidebar, { global: { stubs: { LibraryDropdown: true } } });
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+    mocks.itemBatchUpdate.mockClear();
+    openLibrary('A');
+  });
+
+  it('各库独立恢复，过滤损坏、重复的条目', () => {
+    const quick = useQuickAccessStore();
+    quick.pinMenuItem('folder', '素材堆').action();
+    localStorage.setItem(STORAGE_KEYS.quickAccess('B'), JSON.stringify([null, {}, { kind: 'tag', name: '海报' }, { kind: 'tag', name: '海报' }]));
+    openLibrary('B');
+    expect(quick.pins).toEqual([{ kind: 'tag', name: '海报' }]);
+    openLibrary('A');
+    expect(quick.pins).toEqual([{ kind: 'folder', name: '素材堆' }]);
+  });
+
+  it('取消固定只移除本项，移动或删除父目录会更新子路径，同时保留同名标签、分类和近似路径', () => {
+    const quick = useQuickAccessStore();
+    quick.pinMenuItem('folder', 'A').action();
+    quick.pinMenuItem('folder', 'A/B').action();
+    quick.pinMenuItem('folder', 'AB').action();
+    quick.pinMenuItem('tag', 'A').action();
+    quick.pinMenuItem('category', 'A').action();
+    quick.pinMenuItem('folder', 'A').action();
+    quick.rename('folder', 'A', 'C');
+    expect(quick.pins[0]).toEqual({ kind: 'folder', name: 'C/B' });
+    quick.remove('folder', 'C');
+    quick.rename('category', 'A', 'D');
+    expect(quick.pins).toEqual([
+      { kind: 'folder', name: 'AB' },
+      { kind: 'tag', name: 'A' },
+      { kind: 'category', name: 'D' },
+    ]);
+  });
+
+  it('固定文件夹只展示一行，父锁关闭后连同搜索结果一起隐藏子路径', async () => {
+    const taxonomy = useTaxonomyStore();
+    const child = makeNode({ name: '子目录', path: '素材堆/子目录' });
+    taxonomy.folders = makeNode({ path: '', name: '', children: [makeNode({ children: [child] })] });
+    taxonomy.locks.folders = ['素材堆', child.path];
+    setUnlockTicket('global');
+    const sidebar = mountSidebar();
+    const quick = useQuickAccessStore();
+    expect(sidebar.find('.quick-access').exists()).toBe(false);
+    (await openMenu(sidebar, '.folder-tree .node')).find((item) => item.label === '固定到快速访问')!.action!();
+    await nextTick();
+    expect(sidebar.findAll('.quick-access .node')).toHaveLength(1);
+    quick.pinMenuItem('folder', child.path).action();
+    await nextTick();
+    expect(sidebar.findAll('.quick-access .node')).toHaveLength(2);
+    clearUnlockTicket();
+    await nextTick();
+    expect(sidebar.findAll('.quick-access .node')).toHaveLength(1);
+    expect(sidebar.html()).not.toContain('子目录');
+    // 锁定文件夹仍可接收移入，不能借此查看其子目录。
+    useLibraryStore().select(itemKey('a', 'a.png'));
+    await sidebar.get('.quick-access .node').trigger('drop', { dataTransfer: { getData: () => '["a"]' } });
+    expect(mocks.itemBatchUpdate).toHaveBeenCalledWith(['a'], { folder_path: '素材堆', paths: ['a.png'] });
+    const input = sidebar.get<HTMLInputElement>('.nav-filter input');
+    await input.setValue('子目录');
+    expect(sidebar.text()).toContain('无匹配项');
+    taxonomy.visibilityRevision++;
+    await nextTick();
+    expect(input.element.value).toBe('');
+    sidebar.unmount();
+  });
+
+  it.each(['tag', 'category'] as const)('可在快速访问跳转和移除 %s，拖入仅高亮当前行', async (kind) => {
+    const taxonomy = useTaxonomyStore();
+    taxonomy[kind === 'tag' ? 'tagList' : 'categories'] = [{ name: '海报', count: 2 }];
+    const setView = vi.spyOn(useLibraryStore(), 'setView').mockImplementation(() => {});
+    const sidebar = mountSidebar();
+    (await openMenu(sidebar, '.tax-row')).find((item) => item.label === '固定到快速访问')!.action!();
+    await nextTick();
+    const row = sidebar.get('.quick-access .tax-row');
+    await row.trigger('click');
+    expect(setView).toHaveBeenCalledWith({ kind, name: '海报' });
+    await row.trigger('dragenter', { dataTransfer: { types: [ITEMS_MIME] } });
+    expect(row.classes()).toContain('drop-target');
+    expect(sidebar.findAll('.drop-target')).toHaveLength(1);
+    useLibraryStore().select(itemKey('a', 'a.png'));
+    await row.trigger('drop', { dataTransfer: { getData: () => '["a"]' } });
+    expect(row.classes()).not.toContain('drop-target');
+    expect(mocks.itemBatchUpdate).toHaveBeenCalledWith(['a'], kind === 'tag' ? { add_tags: ['海报'] } : { add_categories: ['海报'] });
+    expect(mocks.itemBatchUpdate).toHaveBeenCalledTimes(1);
+    (await openMenu(sidebar, '.quick-access .tax-row')).find((item) => item.label === '从快速访问移除')!.action!();
+    await nextTick();
+    expect(sidebar.find('.quick-access').exists()).toBe(false);
+    expect(sidebar.findAll('.tax-row')).toHaveLength(1);
+    sidebar.unmount();
   });
 });

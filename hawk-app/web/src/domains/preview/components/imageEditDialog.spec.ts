@@ -13,6 +13,7 @@ const apiMocks = vi.hoisted(() => ({
 vi.mock('@/shared/api/endpoints', () => ({ api: apiMocks }));
 
 import ImageEditDialog from './ImageEditDialog.vue';
+import { clearUnlockTicket } from '@/shared/api/client';
 import { itemKey, useLibraryStore } from '@/domains/library';
 import { usePreviewStore } from '../store';
 import * as imageEdit from '@/shared/lib/imageEdit';
@@ -102,6 +103,53 @@ afterEach(() => {
 });
 
 describe('ImageEditDialog', () => {
+  it('读取原图时重新上锁，停止后续编码与写入', async () => {
+    const preview = usePreviewStore();
+    preview.openEditor(item);
+    const rotate = vi.spyOn(imageEdit, 'rotateImage');
+    const saving = preview.saveImageEdit(item, 90);
+    clearUnlockTicket();
+    preview.closeEditor();
+    requests[0].resolve();
+    expect(await saving).toBe(false);
+    expect(rotate).not.toHaveBeenCalled();
+    expect(apiMocks.itemReplace).not.toHaveBeenCalled();
+  });
+
+  it('替换响应晚于上锁，旧结果不能重新填充详情或关闭新打开的编辑器', async () => {
+    const preview = usePreviewStore();
+    const library = useLibraryStore();
+    preview.openEditor(item);
+    vi.spyOn(imageEdit, 'rotateImage').mockResolvedValue(new Blob(['rotated']));
+    let finish!: (result: Item) => void;
+    apiMocks.itemReplace.mockReturnValueOnce(
+      new Promise<Item>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const wrapper = mount(ImageEditDialog, { props: { item }, attachTo: document.body });
+    requests[0].resolve();
+    await flushPromises();
+    document.body.querySelector<HTMLButtonElement>('[title="顺时针旋转 90°"]')!.click();
+    await nextTick();
+    document.body.querySelector<HTMLButtonElement>('.save-btn')!.click();
+    requests[1].resolve();
+    await flushPromises();
+    expect(apiMocks.itemReplace).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await nextTick();
+    expect(document.querySelector('.confirm-mask')).toBeNull();
+    clearUnlockTicket();
+    preview.closeEditor();
+    preview.openEditor(item);
+    finish({ ...item, id: 'rotated-id' });
+    await flushPromises();
+    expect(wrapper.emitted('close')).toBeUndefined();
+    expect(library.details.size).toBe(0);
+    expect(library.toast).toBeNull();
+    wrapper.unmount();
+  });
+
   it('详情未到达也能旋转保存，只替换指定位置并保留同内容的其他文件', async () => {
     const library = useLibraryStore();
     const preview = usePreviewStore();

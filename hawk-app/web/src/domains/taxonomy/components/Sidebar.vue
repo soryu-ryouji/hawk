@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import { useLibraryStore } from '@/domains/library';
-import { addCategoryToSelected, addTagToSelected, refreshCache, rescanFiles } from '@/domains/library';
+import { refreshCache, rescanFiles } from '@/domains/library';
 import { useTaxonomyStore } from '@/domains/taxonomy';
 import { useContextMenu } from '@/shared/composables/useContextMenu';
 import { loadJSON, saveJSON, STORAGE_KEYS } from '@/shared/lib/persist';
 import { hasShell, isMac, shell } from '@/shared/lib/platform';
-import { isItemsDrag, itemsDragOver, readItemsDrop, filesDragOver, droppedEntries } from '@/shared/lib/dnd';
+import { filesDragOver, droppedEntries } from '@/shared/lib/dnd';
+import { useQuickAccessStore } from '../quickAccess';
 import Icon from '@/shared/ui/Icon.vue';
 import FolderTreeNode from './FolderTreeNode.vue';
 import LibraryDropdown from './LibraryDropdown.vue';
@@ -18,6 +19,7 @@ import type { FolderNode } from '@/shared/types';
 
 const store = useLibraryStore();
 const taxonomy = useTaxonomyStore();
+const quick = useQuickAccessStore();
 const importer = useImporterStore();
 const menu = useContextMenu();
 
@@ -25,9 +27,35 @@ const menu = useContextMenu();
  *  其余平台（Windows/Linux/浏览器）顶条没有窗口控件，库名占住左上角空位，正文整体上移 */
 const libInHead = !hasShell || !isMac;
 
-// 三个分区的折叠态（点分区标题收起/展开，v-show 保留树节点内部的展开/编辑状态）
-const collapsed = reactive({ folder: false, category: false, tag: false, ...loadJSON(STORAGE_KEYS.sidebarCollapsed, {}) });
+// 分区折叠态（点分区标题收起/展开，v-show 保留树节点内部的展开/编辑状态）
+const collapsed = reactive({ quick: false, folder: false, category: false, tag: false, ...loadJSON(STORAGE_KEYS.sidebarCollapsed, {}) });
 watch(collapsed, (value) => saveJSON(STORAGE_KEYS.sidebarCollapsed, value));
+
+// 固定项只沿当前可见的路径查找。父目录重新上锁时，即使旧树还在内存里也不展示其子目录。
+function findVisibleFolder(path: string) {
+  let node = taxonomy.folders;
+  for (const part of path.split('/')) {
+    if (!node || (taxonomy.isLocked('folder', node.path) && !taxonomy.isUnlocked('folder', node.path))) return;
+    node = node.children.find((child) => child.name === part) ?? null;
+  }
+  return node;
+}
+
+type Shortcut = { kind: 'folder'; name: string; node: FolderNode } | { kind: 'category' | 'tag'; name: string; count: number };
+const shortcuts = computed(() => {
+  const result: Shortcut[] = [];
+  for (const { kind, name } of quick.pins) {
+    if (kind === 'folder') {
+      const node = findVisibleFolder(name);
+      if (node) result.push({ kind, name, node });
+    } else {
+      const list = kind === 'category' ? taxonomy.categories : taxonomy.tagList;
+      const item = list.find((entry) => entry.name === name);
+      if (item) result.push({ kind, name, count: item.count });
+    }
+  }
+  return result;
+});
 
 // ---- 底栏筛选框（Eagle 式）：按小写子串过滤文件夹树/分类/标签；树侧的祖先链处理在 FolderTreeNode ----
 const navFilter = ref('');
@@ -38,12 +66,8 @@ const filteredCategories = computed(() =>
 );
 const filteredTags = computed(() => (navKeyword.value ? taxonomy.tagList.filter((t) => t.name.toLowerCase().includes(navKeyword.value)) : taxonomy.tagList));
 
-/** 文件夹树是否存在匹配（空态提示用；树节点的可见性判断在 FolderTreeNode 内） */
-const hasFolderMatch = computed(() => {
-  const walk = (nodes: FolderNode[]): boolean => nodes.some((n) => n.name.toLowerCase().includes(navKeyword.value) || walk(n.children));
-  return walk(taxonomy.folders?.children ?? []);
-});
-const noNavMatch = computed(() => !!navKeyword.value && !hasFolderMatch.value && !filteredCategories.value.length && !filteredTags.value.length);
+const folderMatches = computed(() => taxonomy.flatFolders.filter((f) => f.path && f.label.toLowerCase().includes(navKeyword.value)).length);
+const noNavMatch = computed(() => !!navKeyword.value && !folderMatches.value && !filteredCategories.value.length && !filteredTags.value.length);
 
 /** 顶部拖拽条双击切换最大化（与 TitleBar 一致；条内无交互控件，无需排除判断） */
 function onHeadDblClick() {
@@ -56,6 +80,17 @@ const showCreateTag = ref(false);
 const showRenameTag = ref(false);
 const renameTarget = ref('');
 const showRenameCategory = ref(false);
+
+watch(
+  () => taxonomy.visibilityRevision,
+  () => {
+    navFilter.value = '';
+    showRenameTag.value = false;
+    showRenameCategory.value = false;
+    renameTarget.value = '';
+  },
+  { flush: 'sync' },
+);
 
 function createRootFolder(name: string) {
   showCreateFolder.value = false;
@@ -117,69 +152,6 @@ function onTreeContextMenu(e: MouseEvent) {
     ],
     e,
   );
-}
-
-// ---- 素材拖入（网格 → 分类/标签行）：容器级委托 + 单高亮键，enter/leave 计数防子元素间闪烁 ----
-const dropDepth = reactive<Record<string, number>>({});
-const dropKey = ref<string | null>(null);
-
-type DropKind = 'category' | 'tag';
-
-function rowKey(kind: DropKind, name: string) {
-  return `${kind}:${name}`;
-}
-
-function onTreeDragEnter(kind: DropKind, e: DragEvent) {
-  if (store.editLocked || !isItemsDrag(e)) {
-    return;
-  }
-  const row = (e.target as HTMLElement).closest('.tax-row');
-  if (!row) {
-    return;
-  }
-  const key = rowKey(kind, row.getAttribute('data-name') ?? '');
-  dropDepth[key] = (dropDepth[key] ?? 0) + 1;
-  dropKey.value = key;
-}
-
-function onTreeDragLeave(kind: DropKind, e: DragEvent) {
-  const row = (e.target as HTMLElement).closest('.tax-row');
-  if (!row) {
-    return;
-  }
-  const key = rowKey(kind, row.getAttribute('data-name') ?? '');
-  dropDepth[key] = Math.max(0, (dropDepth[key] ?? 0) - 1);
-  if ((dropDepth[key] ?? 0) === 0 && dropKey.value === key) {
-    dropKey.value = null;
-  }
-}
-
-function onTreeDragOver(e: DragEvent) {
-  // 只读查看（局域网 viewer）：拖拽移动素材即写操作,不允许放置
-  if (store.editLocked) {
-    return;
-  }
-  itemsDragOver(e);
-}
-
-function onTreeDrop(kind: DropKind, e: DragEvent) {
-  dropKey.value = null;
-  for (const k of Object.keys(dropDepth)) {
-    dropDepth[k] = 0;
-  }
-  const row = (e.target as HTMLElement).closest('.tax-row');
-  if (store.editLocked || !row || !readItemsDrop(e)) {
-    return;
-  }
-  const name = row.getAttribute('data-name');
-  if (!name) {
-    return;
-  }
-  if (kind === 'category') {
-    void addCategoryToSelected(name);
-  } else {
-    void addTagToSelected(name);
-  }
 }
 
 function onCategoryContextMenu(e: MouseEvent) {
@@ -260,16 +232,37 @@ function onFolderTreeDrop(e: DragEvent) {
         <span class="count">{{ taxonomy.trashTotal }}</span>
       </button>
 
-      <div v-show="!navKeyword || hasFolderMatch" class="section" @click="!navKeyword && (collapsed.folder = !collapsed.folder)">
+      <template v-if="!navKeyword && shortcuts.length">
+        <div class="section" @click="collapsed.quick = !collapsed.quick">
+          <button class="section-title" :aria-expanded="!collapsed.quick">
+            <Icon name="chevronRight" :size="12" class="chev" :class="{ open: !collapsed.quick }" />
+            快速访问
+          </button>
+        </div>
+        <div v-show="!collapsed.quick" class="tree quick-access">
+          <template v-for="item in shortcuts" :key="item.kind + ':' + item.name">
+            <FolderTreeNode v-if="item.kind === 'folder'" :node="item.node" :depth="0" shortcut />
+            <TaxonomyRow
+              v-else
+              :kind="item.kind"
+              :name="item.name"
+              :count="item.count"
+              @rename="item.kind === 'tag' ? startRenameTag($event) : startRenameCategory($event)"
+            />
+          </template>
+        </div>
+      </template>
+
+      <div v-show="!navKeyword || folderMatches" class="section" @click="!navKeyword && (collapsed.folder = !collapsed.folder)">
         <button class="section-title" :aria-expanded="!!navKeyword || !collapsed.folder">
           <Icon v-if="!navKeyword" name="chevronRight" :size="12" class="chev" :class="{ open: !collapsed.folder }" />
           文件夹
-          <span v-if="navKeyword" class="count">{{ taxonomy.flatFolders.filter((f) => f.label.toLowerCase().includes(navKeyword)).length }}</span>
+          <span v-if="navKeyword" class="count">{{ folderMatches }}</span>
         </button>
         <button v-if="!store.viewerMode" class="add" title="新建文件夹" @click.stop="showCreateFolder = true"><Icon name="plus" :size="14" /></button>
       </div>
       <div
-        v-show="navKeyword ? !!hasFolderMatch : !collapsed.folder"
+        v-show="navKeyword ? !!folderMatches : !collapsed.folder"
         class="tree folder-tree"
         @contextmenu.prevent="onTreeContextMenu"
         @dragover="onFolderTreeDragOver"
@@ -286,23 +279,13 @@ function onFolderTreeDrop(e: DragEvent) {
         </button>
         <button v-if="!store.editLocked" class="add" title="新建分类" @click.stop="showCreateCategory = true"><Icon name="plus" :size="14" /></button>
       </div>
-      <div
-        v-show="navKeyword ? !!filteredCategories.length : !collapsed.category"
-        class="tree"
-        @contextmenu.prevent="onCategoryContextMenu"
-        @dragenter="onTreeDragEnter('category', $event)"
-        @dragleave="onTreeDragLeave('category', $event)"
-        @dragover="onTreeDragOver"
-        @drop="onTreeDrop('category', $event)"
-      >
+      <div v-show="navKeyword ? !!filteredCategories.length : !collapsed.category" class="tree" @contextmenu.prevent="onCategoryContextMenu">
         <TaxonomyRow
           v-for="category in filteredCategories"
           :key="category.name"
           kind="category"
           :name="category.name"
           :count="category.count"
-          :active="store.view.kind === 'category' && store.view.name === category.name"
-          :drop-target="dropKey === rowKey('category', category.name)"
           @rename="startRenameCategory"
         />
       </div>
@@ -315,24 +298,8 @@ function onFolderTreeDrop(e: DragEvent) {
         </button>
         <button v-if="!store.editLocked" class="add" title="新建标签" @click.stop="showCreateTag = true"><Icon name="plus" :size="14" /></button>
       </div>
-      <div
-        v-show="navKeyword ? !!filteredTags.length : !collapsed.tag"
-        class="tags"
-        @dragenter="onTreeDragEnter('tag', $event)"
-        @dragleave="onTreeDragLeave('tag', $event)"
-        @dragover="onTreeDragOver"
-        @drop="onTreeDrop('tag', $event)"
-      >
-        <TaxonomyRow
-          v-for="tag in filteredTags"
-          :key="tag.name"
-          kind="tag"
-          :name="tag.name"
-          :count="tag.count"
-          :active="store.view.kind === 'tag' && store.view.name === tag.name"
-          :drop-target="dropKey === rowKey('tag', tag.name)"
-          @rename="startRenameTag"
-        />
+      <div v-show="navKeyword ? !!filteredTags.length : !collapsed.tag" class="tags">
+        <TaxonomyRow v-for="tag in filteredTags" :key="tag.name" kind="tag" :name="tag.name" :count="tag.count" @rename="startRenameTag" />
       </div>
 
       <div v-if="noNavMatch" class="nav-filter-empty">无匹配项</div>

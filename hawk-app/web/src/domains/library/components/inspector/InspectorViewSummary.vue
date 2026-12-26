@@ -3,6 +3,7 @@
 // 与单选 InspectorItem / 多选 InspectorBatch 同级的第三种形态，由壳按选中数分发。
 import { useLibraryStore } from '../../store';
 import { formatSize } from '@/shared/lib/format';
+import Icon from '@/shared/ui/Icon.vue';
 
 const store = useLibraryStore();
 </script>
@@ -10,7 +11,8 @@ const store = useLibraryStore();
 <template>
   <div class="section-status">
     <div class="status-title">{{ store.viewTitle }}</div>
-    <section>
+    <div v-if="store.lockedView" class="locked"><Icon name="lock" :size="14" /> 已锁定，解锁后显示详情</div>
+    <section v-else>
       <div class="section-title">基本信息</div>
       <dl class="info">
         <dt>文件数</dt>
@@ -38,5 +40,13 @@ const store = useLibraryStore();
   border-radius: 5px;
   background: var(--bg-3);
   font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.locked {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-1);
+  font-size: 12px;
 }
 </style>

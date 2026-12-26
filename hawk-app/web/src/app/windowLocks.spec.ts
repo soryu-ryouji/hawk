@@ -8,7 +8,7 @@ import { useLibraryStore, itemKey } from '@/domains/library';
 import { useTaxonomyStore } from '@/domains/taxonomy';
 import { usePreviewStore } from '@/domains/preview';
 import { api } from '@/shared/api/endpoints';
-import { ApiError, clearUnlockTicket, setUnlockTicket, unlockHeaderValue, unlockQueryValue } from '@/shared/api/client';
+import { clearUnlockTicket, setUnlockTicket, unlockHeaderValue, unlockQueryValue } from '@/shared/api/client';
 import { useContextMenu } from '@/shared/composables/useContextMenu';
 import { shell } from '@/shared/lib/platform';
 import type { Item } from '@/shared/types';
@@ -46,7 +46,7 @@ it('关窗到托盘后清空全局票据、旧列表和预览，原视图重新�
   menu.open([{ label: '编辑图片' }], new MouseEvent('contextmenu'));
   taxonomy.locks = { folders: ['私密'], categories: ['参考'], tags: ['风景'] };
   setUnlockTicket('global');
-  const reload = vi.spyOn(api, 'itemSkeleton').mockRejectedValueOnce(new ApiError('LOCKED', '已锁定', 403));
+  const reload = vi.spyOn(api, 'itemSkeleton');
 
   const closing = close();
   expect(unlockHeaderValue()).toBeNull();
@@ -58,7 +58,8 @@ it('关窗到托盘后清空全局票据、旧列表和预览，原视图重新�
   expect(preview.previewId).toBeNull();
   expect(preview.editorTarget).toBeNull();
   expect(menu.state.visible).toBe(false);
-  expect(reload).toHaveBeenCalledWith(expect.objectContaining({ folders: ['私密/内部'] }));
+  expect(reload).not.toHaveBeenCalled();
+  expect(library.view).toEqual({ kind: 'folder', path: '私密' });
   expect(library.lockedView).toEqual({ dimension: 'folder', name: '私密' });
   await vi.advanceTimersByTimeAsync(50);
   await closing;

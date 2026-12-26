@@ -194,7 +194,7 @@ try {
   check(`drop 后 sub 文件夹内 item 数 = ${list.data.total}（期望 2）`, list.data.total === 2);
 
   // 锁住已移入两张图片的 sub，再把最后一张拖进去。未解锁客户端收不到完整 item.updated，只收到 id 失效通知。
-  await server.lockFolder('sub', 'smoke');
+  await server.setLock('folder', 'sub', 'smoke');
   await page.waitForFunction(() => document.querySelectorAll('.card').length === 1);
   // 另一个独立登录会话没有发起端的 HTTP 响应，只能依赖 SSE 失效通知清理旧卡片。
   const observer = await browser.newPage({ viewport: { width: 1440, height: 900 } });

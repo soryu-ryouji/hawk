@@ -20,7 +20,13 @@ window.matchMedia =
     }) as MediaQueryList);
 
 const mocks = vi.hoisted(() => ({
-  lockList: vi.fn(() => Promise.resolve({ folders: [], categories: [], tags: [] })),
+  lockList: vi.fn(() => Promise.resolve({ folders: ['private'], categories: [] as string[], tags: [] as string[], unlocked: false })),
+  folderList: vi.fn(() => Promise.resolve({ path: '', name: '', children: [], count: 0, modification_time: 0 })),
+  categoryList: vi.fn(async () => []),
+  tagList: vi.fn(async () => []),
+  libraryCounts: vi.fn(async () => ({ all: 0, root: 0, trash: 0, uncategorized: 0, untagged: 0 })),
+  globalFilterList: vi.fn(async () => ({ folders: [], categories: [], tags: [] })),
+  viewPreferences: vi.fn(async () => ({})),
   lockUnlock: vi.fn(() => Promise.resolve({ unlock_token: 't-test' })),
   itemSkeleton: vi.fn(() => Promise.resolve({ items: [], total_size: 0 })),
   appStatus: vi.fn(),
@@ -33,13 +39,13 @@ vi.mock('@/shared/lib/platform', async (importOriginal) => {
 
 import { useTaxonomyStore } from '@/domains/taxonomy';
 import { useLibraryStore } from '@/domains/library';
-import { registerTaxonomyHooks } from '@/domains/library';
 import { clearUnlockTicket, setUnlockTicket } from '@/shared/api/client';
 import { ApiError } from '@/shared/api/client';
 
 describe('taxonomy 锁判定', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    vi.clearAllMocks();
     clearUnlockTicket(); // 票据是模块级状态，跨用例隔离
   });
 
@@ -85,37 +91,68 @@ describe('taxonomy 锁判定', () => {
     expect(taxonomy.isUnlocked('category', 'secret')).toBe(false);
   });
 
-  it('进入锁定文件夹视图：查询 403 → lockedView 锁占位（不弹框、不导航回退），覆盖锁为祖先', async () => {
+  it('进入已知锁入口时同步显示解锁页，后台刷新也无需发起注定拒绝的请求', async () => {
     const library = useLibraryStore();
     const taxonomy = useTaxonomyStore();
-    // 装配主 store 的 hooks（App 层 boot 时由 taxonomy store 注册，测试内手动等效）
-    registerTaxonomyHooks({
-      refreshTaxonomy: () => {},
-      refreshFolders: () => {},
-      refreshFoldersForStructure: () => {},
-      onGlobalFilterChanged: () => {},
-      onLocksChanged: () => {},
-      onLockedView: () => {
-        const v = library.view;
-        if (v.kind === 'folder') {
-          const entry = taxonomy.coveringLock('folder', v.path);
-          if (entry) library.setLockedView({ dimension: 'folder', name: entry });
-        }
-      },
-    });
-
     taxonomy.locks.folders = ['private'];
-    // 骨架查询被服务端以 403 LOCKED 拒绝
-    mocks.itemSkeleton.mockRejectedValueOnce(new ApiError('LOCKED', '已锁定', 403));
+    library.setView({ kind: 'folder', path: 'private' });
+    expect(library.lockedView).toEqual({ dimension: 'folder', name: 'private' });
+    expect(library.loading).toBe(false);
+    await library.reloadSkeleton();
+    expect(mocks.itemSkeleton).not.toHaveBeenCalled();
+  });
 
-    // 点击锁定文件夹：导航照常发生（可见性 A），不弹任何框
+  it('服务端先收紧访问范围，查询 403 时重新取锁并回到最外层入口', async () => {
+    const library = useLibraryStore();
+    useTaxonomyStore();
+    mocks.itemSkeleton.mockRejectedValueOnce(new ApiError('LOCKED', '已锁定', 403));
     library.setView({ kind: 'folder', path: 'private/photos' });
-    await vi.waitFor(() => {
-      // 内容区切锁占位：lockedView 指向覆盖的锁条目（祖先 private）
-      expect(library.lockedView).toEqual({ dimension: 'folder', name: 'private' });
-    });
-    expect(library.view).toEqual({ kind: 'folder', path: 'private/photos' }); // 导航不回退
-    expect(library.skeleton).toEqual([]); // 残留内容已清空
+    await vi.waitFor(() => expect(library.lockedView).toEqual({ dimension: 'folder', name: 'private' }));
+    expect(library.view).toEqual({ kind: 'folder', path: 'private' });
+    expect(library.skeleton).toEqual([]);
+  });
+
+  it('断线期间密码变更导致票据失效，即使入口未改名也须收回可见内容', async () => {
+    const library = useLibraryStore();
+    const taxonomy = useTaxonomyStore();
+    taxonomy.locks.folders = ['private'];
+    setUnlockTicket('still-valid');
+    mocks.lockList.mockResolvedValueOnce({ folders: ['private'], categories: [], tags: [], unlocked: true });
+    await taxonomy.refreshLocks(true);
+    expect(taxonomy.isUnlocked('folder', 'private')).toBe(true);
+    library.searchText = 'private title';
+    library.query.keywords = ['private'];
+    taxonomy.lockDialog = { mode: 'set', dimension: 'folder', name: 'private/photos' };
+    taxonomy.globalFilter.folders = ['private/photos', 'public'];
+    library.viewPrefs['folder:private/photos'] = { order_by: 'name', order: 'asc' };
+    await taxonomy.refreshLocks(true);
+    expect(taxonomy.isUnlocked('folder', 'private')).toBe(false);
+    expect(taxonomy.lockDialog).toBeNull();
+    expect(library.searchText).toBe('');
+    expect(library.query.keywords).toEqual([]);
+    expect(library.viewPrefs).toEqual({});
+    expect(taxonomy.globalFilter.folders).not.toContain('private/photos');
+  });
+
+  it('重新锁定时旧文件夹树与计数立即消失，延迟返回的旧树失效', async () => {
+    const taxonomy = useTaxonomyStore();
+    const oldTree = { path: '', name: '', children: [], count: 99, modification_time: 1 };
+    let finish!: (value: typeof oldTree) => void;
+    setUnlockTicket('valid');
+    taxonomy.folders = oldTree;
+    taxonomy.allCount = 99;
+    mocks.folderList.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const pending = taxonomy.refreshFolders();
+    taxonomy.relockAll();
+    expect(taxonomy.folders).toBeNull();
+    expect(taxonomy.allCount).toBe(0);
+    finish(oldTree);
+    await pending;
+    expect(taxonomy.folders?.count).toBe(0);
   });
 
   it('解锁成功：lockedView 退场并原地重查当前视图', async () => {
@@ -124,6 +161,7 @@ describe('taxonomy 锁判定', () => {
     taxonomy.locks.folders = ['private'];
     library.setLockedView({ dimension: 'folder', name: 'private' });
 
+    mocks.lockList.mockResolvedValueOnce({ folders: ['private'], categories: [], tags: [], unlocked: true });
     const ok = await taxonomy.unlock('folder', 'private', 'pw');
     expect(ok).toBe(true);
     // 解锁后锁占位立即退场；票据已登记

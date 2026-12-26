@@ -90,8 +90,8 @@ async function enableTestWeb(base, adminToken) {
   while (peerPort === port) peerPort = await probeFreePort();
   const settings = await call('PUT', 'app/lan', { enabled: true, port, peer_enabled: false, peer_port: peerPort });
   if (!settings.active) throw new Error(settings.error || 'Web 服务未启动');
-  const lockFolder = (name, password) => call('POST', 'lock/set', { dimension: 'folder', name, password });
-  return { url: 'http://127.0.0.1:' + settings.port + '/', accessKey: key.access_key, lockFolder };
+  const setLock = (dimension, name, password) => call('POST', 'lock/set', { dimension, name, password });
+  return { url: 'http://127.0.0.1:' + settings.port + '/', accessKey: key.access_key, setLock };
 }
 
 export async function startTestWeb(images, folders = []) {
@@ -142,14 +142,14 @@ export async function startTestWeb(images, folders = []) {
       if (server.exitCode !== null) throw new Error('daemon 启动失败');
       const response = await fetch(base + '/health').catch(() => null);
       if (response?.ok) {
-        const { url, accessKey, lockFolder } = await enableTestWeb(base, token);
+        const { url, accessKey, setLock } = await enableTestWeb(base, token);
         async function login(page) {
           await page.goto(url);
           await page.locator('.connect-card input').fill(accessKey);
           await page.locator('.connect-card button').click();
           await page.locator('.app').waitFor();
         }
-        return { login, close, accessKey, lockFolder, library };
+        return { login, close, accessKey, setLock, library };
       }
       await delay(200);
     }

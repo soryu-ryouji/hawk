@@ -1,29 +1,29 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { useLibraryStore } from '@/domains/library';
-import { refreshCache } from '@/domains/library';
+import { useLibraryStore, addCategoryToSelected, addTagToSelected, refreshCache } from '@/domains/library';
 import { useTaxonomyStore } from '@/domains/taxonomy';
 import { useContextMenu } from '@/shared/composables/useContextMenu';
+import { isItemsDrag, itemsDragOver, readItemsDrop } from '@/shared/lib/dnd';
 import Icon from '@/shared/ui/Icon.vue';
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue';
+import { useQuickAccessStore } from '../quickAccess';
 
 // 侧栏分类/标签共用的行组件：两者结构完全相同（图标/名称/计数/右键菜单/拖入高亮），
-// 仅 kind 相关的图标、菜单文案与 API 不同。拖拽 enter/leave/drop 由 Sidebar 容器级委托
-// 处理（见 Sidebar.vue），本组件只提供 .tax-row 根与 data-name。
+// 仅 kind 相关的图标、菜单文案与 API 不同。
 const props = defineProps<{
   kind: 'category' | 'tag';
   name: string;
   /** 条目计数（schema int64 为 number|string，原样透传展示） */
   count: number | string;
-  active: boolean;
-  dropTarget: boolean;
 }>();
 const emit = defineEmits<{ rename: [name: string] }>();
 
 const store = useLibraryStore();
 const taxonomy = useTaxonomyStore();
+const quick = useQuickAccessStore();
 const menu = useContextMenu();
 
+const active = computed(() => store.view.kind === props.kind && store.view.name === props.name);
 const kindLabel = computed(() => (props.kind === 'category' ? '分类' : '标签'));
 /** 删除确认（应用内对话框，与清空回收站/重复图片等一致；不用原生 confirm） */
 const deleteOpen = ref(false);
@@ -61,23 +61,26 @@ function lockMenuItems() {
     },
     {
       label: '移除锁…',
-      title: '移除后全部素材无需密码即可查看',
+      title: '只移除当前条目的锁，其他锁仍生效',
       action: () => (taxonomy.lockDialog = { mode: 'remove', dimension: props.kind, name: props.name }),
     },
   ];
 }
 
-/** 右键：重命名/刷新缓存/删除（只读查看 viewer 无写操作菜单，整体不出） */
+/** 快速访问是本机偏好，只读客户端也可以使用。 */
 function onContextMenu(e: MouseEvent) {
+  const pin = quick.pinMenuItem(props.kind, props.name);
   if (store.editLocked) {
+    menu.open([pin], e);
     return;
   }
   if (locked.value && !unlocked.value) {
-    menu.open([{ label: '解锁…', action: onClick }, ...lockMenuItems()], e);
+    menu.open([{ label: '解锁…', action: onClick }, pin, ...lockMenuItems()], e);
     return;
   }
   menu.open(
     [
+      pin,
       { label: '重命名', action: () => emit('rename', props.name) },
       {
         label: hidden.value ? '恢复在全局列表显示' : '不在全局列表显示',
@@ -107,6 +110,16 @@ function confirmDelete() {
   deleteOpen.value = false;
   void (props.kind === 'category' ? taxonomy.categoryDelete(props.name) : taxonomy.tagDelete(props.name));
 }
+
+// 同一条目可以同时出现在快速访问和原分区，拖入时只高亮命中的行。
+const dropDepth = ref(0);
+
+function onDrop(e: DragEvent) {
+  dropDepth.value = 0;
+  if (store.editLocked || !readItemsDrop(e)) return;
+  if (props.kind === 'category') void addCategoryToSelected(props.name);
+  else void addTagToSelected(props.name);
+}
 </script>
 
 <template>
@@ -117,17 +130,21 @@ function confirmDelete() {
     role="button"
     @keydown.enter.prevent="onClick"
     @keydown.space.prevent="onClick"
-    :class="{ active, 'drop-target': dropTarget }"
+    :class="{ active, 'drop-target': dropDepth > 0 }"
     :data-name="name"
     @click="onClick"
     @contextmenu.prevent.stop="onContextMenu"
+    @dragenter="!store.editLocked && isItemsDrag($event) && dropDepth++"
+    @dragleave="dropDepth = Math.max(0, dropDepth - 1)"
+    @dragover="!store.editLocked && itemsDragOver($event)"
+    @drop="onDrop"
   >
     <Icon :name="kind === 'category' ? 'category' : 'tag'" :size="13" />
     <span class="tax-name">{{ name }}</span>
     <Icon v-if="locked && !unlocked" name="lock" :size="12" class="tax-hidden" />
     <Icon v-else-if="locked" name="unlock" :size="12" class="tax-hidden" />
     <Icon v-if="hidden" name="eyeOff" :size="12" class="tax-hidden" />
-    <span class="tax-count">{{ count }}</span>
+    <span v-if="!locked || unlocked" class="tax-count">{{ count }}</span>
 
     <ConfirmDialog
       v-if="deleteOpen"

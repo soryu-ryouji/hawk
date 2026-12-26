@@ -131,7 +131,11 @@ const layout = computed<LayoutRow[]>(() =>
 );
 const { navigate, reveal } = useGridNav(gridRef, layout, scrollTop, viewportHeight);
 const { rect, highlighted, selecting, cancelMarquee } = useMarquee(gridRef, contentRef, layout);
-defineExpose({ navigate, selecting, cancelMarquee });
+function openMoveDialog() {
+  if (!store.editLocked && !store.isTrash && store.selection.length) showFolderDialog.value = true;
+}
+
+defineExpose({ navigate, selecting, cancelMarquee, openMoveDialog });
 
 watch(
   () => preview.previewId,
@@ -288,7 +292,7 @@ function onMenu(item: CardItem, e: MouseEvent) {
                 : []),
               { label: '添加标签…', action: () => (showTagDialog.value = true) },
               { label: '添加到分类…', action: () => (showCategoryDialog.value = true) },
-              { label: '移动到文件夹…', action: () => (showFolderDialog.value = true) },
+              { label: '移动到文件夹…', title: '移动到文件夹（M）', action: openMoveDialog },
               // 编辑仅支持 canvas 可重编码的格式(见 imageEdit.ts 白名单),其余不出现该入口
               ...(isImage && isRotatableImage(item.ext) ? [{ label: '编辑图片…', action: () => preview.openEditor(item) }] : []),
               // 远程路径不属于本机文件系统，不能定位；由上面的「另存为」代替。
@@ -371,6 +375,7 @@ function onMenu(item: CardItem, e: MouseEvent) {
     <FolderPickerDialog
       v-if="showFolderDialog"
       title="移动到文件夹"
+      :count="store.selection.length"
       @confirm="
         moveSelectedToFolder($event);
         showFolderDialog = false;

@@ -1,112 +1,145 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import type { Directive } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useLibraryStore } from '@/domains/library';
 import { useTaxonomyStore } from '@/domains/taxonomy';
 import Icon from '@/shared/ui/Icon.vue';
+import PasswordInput from '@/shared/ui/PasswordInput.vue';
 
-// 内容区锁占位界面：进入未解锁的锁定维度视图时替代网格（主 store lockedView 驱动）。
-// 非模态：侧栏/标题栏照常可用，点别处即可离开；密码正确后解锁 → 原地重查 → 替换为实际内容
+// 保留侧栏导航。解锁成功后，store 原地重查并将此表单替换为网格。
 const store = useLibraryStore();
 const taxonomy = useTaxonomyStore();
-
+const input = ref<InstanceType<typeof PasswordInput>>();
 const password = ref('');
+const error = ref('');
 const busy = ref(false);
+const target = computed(() => store.lockedView);
+const targetKey = computed(() => target.value?.dimension + ':' + target.value?.name);
+const dimLabel = computed(() => target.value && { folder: '文件夹', category: '分类', tag: '标签' }[target.value.dimension]);
+const displayName = computed(() => (target.value?.dimension === 'folder' ? target.value.name.split('/').pop() : target.value?.name));
 
-const dimLabel = computed(() => {
-  const dim = store.lockedView?.dimension;
-  return dim === 'folder' ? '文件夹' : dim === 'category' ? '分类' : '标签';
-});
-/** 锁条目名（文件夹可能是覆盖的祖先；显示最后一段即可辨识） */
-const displayName = computed(() => store.lockedView?.name.split('/').pop() ?? '');
-
-const vFocus: Directive<HTMLInputElement> = {
-  mounted: (el) => el.focus(),
-};
+onMounted(() => input.value?.focus());
+watch(
+  targetKey,
+  () => {
+    password.value = '';
+    error.value = '';
+    input.value?.focus();
+  },
+  { flush: 'post' },
+);
 
 async function submit() {
-  const target = store.lockedView;
-  if (busy.value || !target || !password.value) {
-    return;
-  }
+  if (busy.value || !target.value || !password.value.trim()) return;
+  const { dimension, name } = target.value;
   busy.value = true;
+  error.value = '';
   try {
-    if (await taxonomy.unlock(target.dimension, target.name, password.value)) {
-      password.value = ''; // 成功后界面整体退场，此处防御性清空
-    }
+    const unlocked = await taxonomy.unlock(dimension, name, password.value, (message) => {
+      if (target.value?.name !== name || target.value.dimension !== dimension) return;
+      error.value = message;
+      input.value?.focus(true);
+    });
+    if (unlocked) password.value = '';
   } finally {
-    busy.value = false; // 失败保持输入（toast 已提示原因），可修改重试
+    busy.value = false;
   }
 }
 </script>
 
 <template>
   <div class="lock-screen">
-    <div class="panel">
-      <Icon name="lock" :size="40" class="lock-icon" />
-      <div class="title">此{{ dimLabel }}已锁定</div>
-      <div class="target">{{ displayName }}</div>
-      <div class="input-row">
-        <input v-model="password" v-focus type="password" placeholder="输入密码" autocomplete="off" @keydown.enter="submit" />
-        <button class="primary" :disabled="busy || !password" @click="submit">解锁</button>
-      </div>
-    </div>
+    <form class="panel" aria-labelledby="unlock-title" aria-describedby="unlock-note" :aria-busy="busy" @submit.prevent="submit">
+      <span class="badge"><Icon name="lock" :size="25" /></span>
+      <h2 id="unlock-title" :title="target?.name">{{ displayName }}</h2>
+      <p id="unlock-note">此{{ dimLabel }}已锁定。输入密码可解锁全库。<br />关闭窗口后需重新解锁。</p>
+      <PasswordInput
+        :key="targetKey"
+        ref="input"
+        v-model="password"
+        :busy="busy"
+        label="内容锁密码"
+        placeholder="输入内容锁密码"
+        autocomplete="current-password"
+        enterkeyhint="go"
+        :aria-invalid="!!error"
+        :aria-describedby="error ? 'unlock-error' : undefined"
+        @input="error = ''"
+        @keydown.enter.prevent="submit"
+      />
+      <p v-if="error" id="unlock-error" role="alert">{{ error }}</p>
+      <button class="primary" type="submit" :disabled="busy || !password.trim()">{{ busy ? '正在解锁…' : '解锁' }}</button>
+    </form>
   </div>
 </template>
 
 <style scoped>
 .lock-screen {
-  height: 100%;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  min-height: 100%;
+  padding-block: 20px;
 }
 
 .panel {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 36px 44px;
-  max-width: 420px;
-}
-
-.lock-icon {
-  color: var(--fg-1);
-  margin-bottom: 4px;
-}
-
-.title {
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.target {
-  color: var(--fg-1);
-  font-size: 13px;
-  word-break: break-all;
+  width: min(304px, 100%);
+  min-width: 0;
+  margin: auto;
   text-align: center;
 }
 
-.input-row {
-  display: flex;
-  gap: 8px;
-  margin-top: 10px;
-  width: 100%;
+.badge {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 16px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg-2);
 }
 
-.input-row input {
-  flex: 1;
-  padding: 7px 10px;
+h2 {
+  font-size: 17px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+p {
+  margin: 8px 0 20px;
+  color: var(--fg-1);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+[role='alert'] {
+  margin: 8px 0 0;
+  font-size: 12px;
+  text-align: left;
+  color: color-mix(in srgb, var(--danger) 75%, white);
 }
 
 .primary {
+  width: 100%;
+  margin-top: 12px;
+  padding: 9px;
+  border-radius: 8px;
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
+  font-weight: 500;
 }
 
 .primary:disabled {
   opacity: 0.5;
+}
+
+.primary:hover:enabled {
+  filter: brightness(1.1);
+}
+
+@media (pointer: coarse) {
+  .primary {
+    min-height: 44px;
+  }
 }
 </style>

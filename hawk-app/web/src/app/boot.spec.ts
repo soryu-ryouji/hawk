@@ -38,6 +38,7 @@ const apiMocks = vi.hoisted(() => ({
   categoryList: vi.fn(() => Promise.resolve([])),
   tagList: vi.fn(() => Promise.resolve([])),
   globalFilterList: vi.fn(() => Promise.resolve({ folders: [], categories: [], tags: [] })),
+  lockList: vi.fn(() => Promise.resolve({ folders: [], categories: [], tags: [], unlocked: false })),
 }));
 vi.mock('@/shared/api/endpoints', () => ({ api: apiMocks }));
 

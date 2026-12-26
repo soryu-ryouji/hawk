@@ -1,152 +1,228 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import type { Directive } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useTaxonomyStore } from '@/domains/taxonomy';
+import Icon from '@/shared/ui/Icon.vue';
+import PasswordInput from '@/shared/ui/PasswordInput.vue';
 
-// 锁管理对话框（右键菜单发起，admin）：set/change/remove 三模式。
-// 解锁不走此组件——进入锁定视图时由内容区 LockScreen（主 store lockedView）承接。
 const props = defineProps<{
-  mode: 'set' | 'change' | 'remove';
+  mode: 'set' | 'change' | 'remove' | 'unlock';
   dimension: 'folder' | 'category' | 'tag';
   name: string;
 }>();
 const emit = defineEmits<{ close: [] }>();
 
 const taxonomy = useTaxonomyStore();
-const hasLocks = computed(() => taxonomy.locks.folders.length + taxonomy.locks.categories.length + taxonomy.locks.tags.length > 0);
-
-const dimLabel = computed(() => (props.dimension === 'folder' ? '文件夹' : props.dimension === 'category' ? '分类' : '标签'));
-const displayName = computed(() => (props.dimension === 'folder' ? (props.name.split('/').pop() ?? props.name) : props.name));
-
-const title = computed(() => {
-  switch (props.mode) {
-    case 'set':
-      return `锁定${dimLabel.value}`;
-    case 'change':
-      return `修改锁密码`;
-    default:
-      return `移除锁`;
-  }
-});
-const primaryLabel = computed(() => {
-  switch (props.mode) {
-    case 'set':
-      return '锁定';
-    case 'change':
-      return '修改';
-    default:
-      return '移除';
-  }
-});
-
-const password = ref('');
-const oldPassword = ref('');
+const dialog = ref<HTMLDialogElement>();
 const busy = ref(false);
-const vFocus: Directive<HTMLInputElement> = {
-  mounted: (el) => el.focus(),
-};
+const pressedBackdrop = ref(false);
+const labels = { current: '当前密码', password: '新密码', confirm: '确认新密码' };
+type Field = keyof typeof labels;
+const values = reactive({ current: '', password: '', confirm: '' });
+const error = ref<{ field: Field; message: string }>();
+const hasLocks = computed(() => !!taxonomy.unlockTarget);
+const fields = computed<Field[]>(() => {
+  if (props.mode === 'change') return ['current', 'password', 'confirm'];
+  if (props.mode === 'set' && !hasLocks.value) return ['password', 'confirm'];
+  return ['current'];
+});
+const missing = computed(() => fields.value.find((field) => !values[field].trim()));
+const dimLabel = computed(() => ({ folder: '文件夹', category: '分类', tag: '标签' })[props.dimension]);
+const displayName = computed(() => (props.dimension === 'folder' ? props.name.split('/').pop() : props.name));
+const title = computed(() => ({ set: '锁定' + dimLabel.value, change: '修改内容锁密码', remove: '移除内容锁', unlock: '解锁全部内容' })[props.mode]);
+const primaryLabel = computed(() => ({ set: '锁定', change: '保存修改', remove: '移除锁', unlock: '解锁' })[props.mode]);
+
+function focus(field: Field, select = false) {
+  const input = dialog.value?.querySelector<HTMLInputElement>('#lock-' + field);
+  input?.focus();
+  if (select) input?.select();
+}
+
+onMounted(() => {
+  document.body.classList.add('dialog-open');
+  dialog.value?.showModal();
+  focus(fields.value[0]);
+});
+onBeforeUnmount(() => {
+  dialog.value?.close();
+  document.body.classList.remove('dialog-open');
+});
+
+function cancel() {
+  if (!busy.value) emit('close');
+}
+
+function showError(field: Field, message: string) {
+  error.value = { field, message };
+  focus(field, true);
+}
 
 async function submit() {
-  if (busy.value || !password.value) {
+  if (busy.value) return;
+  if (missing.value) {
+    focus(missing.value);
+    return;
+  }
+  if (fields.value.includes('confirm') && values.password !== values.confirm) {
+    showError('confirm', '两次输入的新密码不一致，请重新确认。');
     return;
   }
   busy.value = true;
+  error.value = undefined;
+  const { dimension, name, mode } = props;
+  const onError = (message: string) => showError(fields.value[0], message);
   try {
-    switch (props.mode) {
-      case 'set':
-        if (await taxonomy.lockSet(props.dimension, props.name, password.value)) {
-          emit('close');
-        }
-        break;
-      case 'change':
-        if (await taxonomy.lockSet(props.dimension, props.name, password.value, oldPassword.value)) {
-          emit('close');
-        }
-        break;
-      case 'remove':
-        if (await taxonomy.lockRemove(props.dimension, props.name, password.value)) {
-          emit('close');
-        }
-        break;
+    let saved: boolean;
+    if (mode === 'unlock') {
+      saved = await taxonomy.unlock(dimension, name, values.current, onError);
+    } else if (mode === 'remove') {
+      saved = await taxonomy.lockRemove(dimension, name, values.current, onError);
+    } else if (mode === 'change') {
+      saved = await taxonomy.lockSet(dimension, name, values.password, values.current, onError);
+    } else {
+      saved = await taxonomy.lockSet(dimension, name, hasLocks.value ? values.current : values.password, undefined, onError);
     }
+    if (saved) emit('close');
   } finally {
-    busy.value = false; // 失败保持对话框打开（toast 已提示原因），可改密重试
+    busy.value = false;
   }
 }
 </script>
 
 <template>
   <Teleport to="body">
-    <div class="mask" @click.self="emit('close')">
-      <div class="dialog">
-        <div class="title">{{ title }}</div>
-        <div class="target">{{ dimLabel }}「{{ displayName }}」</div>
-        <div v-if="mode === 'set'" class="target">
-          {{ hasLocks ? '所有锁定位置共用一套密码，请输入当前内容锁密码。' : '首次设锁将确定全局内容锁密码。' }}关闭窗口后需重新解锁；密码锁不加密原文件。
+    <dialog
+      ref="dialog"
+      class="dialog"
+      aria-modal="true"
+      aria-labelledby="lock-title"
+      aria-describedby="lock-target lock-description"
+      @keydown.stop
+      @keydown.esc.prevent="cancel"
+      @cancel.prevent="cancel"
+      @pointerdown="pressedBackdrop = $event.target === $event.currentTarget"
+      @click.self="pressedBackdrop && cancel()"
+    >
+      <form novalidate :aria-busy="busy" @submit.prevent="submit">
+        <header>
+          <span class="badge"><Icon :name="mode === 'remove' ? 'unlock' : mode === 'change' ? 'key' : 'lock'" :size="19" /></span>
+          <div>
+            <h2 id="lock-title">{{ title }}</h2>
+            <p v-if="mode === 'unlock'" id="lock-target">仅在当前窗口生效</p>
+            <p v-else id="lock-target" :title="name">{{ dimLabel }} · {{ displayName }}</p>
+          </div>
+        </header>
+        <p id="lock-description">
+          <template v-if="mode === 'unlock'">输入内容锁密码即可查看所有已上锁的文件夹、分类和标签。关闭窗口后需要重新解锁。</template>
+          <template v-else-if="mode === 'remove'">只移除此{{ dimLabel }}的内容锁，其他锁定位置不受影响。</template>
+          <template v-else-if="mode === 'change'">本库所有锁定位置将共用新密码。内容锁不会加密原文件。</template>
+          <template v-else>本库所有锁定位置共用一个密码。内容锁不会加密原文件。</template>
+        </p>
+        <div v-for="(field, index) in fields" :key="field" class="field">
+          <label :for="'lock-' + field">{{ labels[field] }}</label>
+          <PasswordInput
+            :id="'lock-' + field"
+            v-model="values[field]"
+            :label="labels[field]"
+            :busy="busy"
+            :autocomplete="field === 'current' ? 'current-password' : 'new-password'"
+            :enterkeyhint="index === fields.length - 1 ? 'done' : 'next'"
+            :aria-invalid="error?.field === field"
+            :aria-describedby="error?.field === field ? 'lock-error' : undefined"
+            @input="error = undefined"
+            @keydown.enter.prevent="submit"
+          />
+          <p v-if="error?.field === field" id="lock-error" role="alert">{{ error.message }}</p>
         </div>
-        <div v-else-if="mode === 'change'" class="target">修改后，所有锁定的文件夹、分类和标签同步使用新密码。</div>
-        <input v-if="mode === 'change'" v-model="oldPassword" class="text-input" type="password" placeholder="当前全局密码" autocomplete="off" />
-        <input
-          v-model="password"
-          v-focus
-          class="text-input"
-          type="password"
-          :placeholder="mode === 'remove' ? '内容锁密码' : mode === 'change' ? '新的全局密码' : hasLocks ? '当前内容锁密码' : '设置全局密码（请牢记）'"
-          autocomplete="off"
-          @keydown.enter="submit"
-          @keydown.esc="emit('close')"
-        />
-        <div class="actions">
-          <button @click="emit('close')">取消</button>
-          <button class="primary" :disabled="busy || !password || (mode === 'change' && !oldPassword)" @click="submit">
-            {{ primaryLabel }}
+        <footer>
+          <button type="button" :disabled="busy" @click="cancel">取消</button>
+          <button type="submit" :class="mode === 'remove' ? 'danger' : 'primary'" :disabled="busy || !!missing">
+            {{ busy ? '处理中…' : primaryLabel }}
           </button>
-        </div>
-      </div>
-    </div>
+        </footer>
+      </form>
+    </dialog>
   </Teleport>
 </template>
 
 <style scoped>
-.mask {
-  position: fixed;
-  inset: 0;
-  z-index: 150;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.5);
+.dialog {
+  width: min(380px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  color: var(--fg-0);
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 20px 60px #0006;
 }
 
-.dialog {
-  width: 340px;
-  padding: 16px;
-  border-radius: 8px;
-  background: var(--bg-2);
-  border: 1px solid var(--border);
+.dialog::backdrop {
+  background: #0008;
+}
+
+form {
+  display: grid;
+  gap: 16px;
+  padding: clamp(16px, 5vw, 22px);
+}
+
+header {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 12px;
 }
 
-.title {
+.badge {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: var(--bg-3);
+}
+
+h2 {
+  font-size: 16px;
   font-weight: 600;
 }
 
-.target {
+p {
   color: var(--fg-1);
-  font-size: 13px;
-  word-break: break-all;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
-.text-input {
-  padding: 6px 8px;
+#lock-target {
+  margin-top: 2px;
 }
 
-.actions {
+#lock-description {
+  text-wrap: balance;
+}
+
+.field {
+  display: grid;
+  gap: 7px;
+}
+
+[role='alert'] {
+  color: color-mix(in srgb, var(--danger) 75%, white);
+}
+
+footer {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+  margin-top: 4px;
+}
+
+button {
+  min-width: 76px;
+  padding: 8px 15px;
+  border-radius: 8px;
 }
 
 .primary {
@@ -155,7 +231,17 @@ async function submit() {
   color: #fff;
 }
 
-.primary:disabled {
+button:disabled {
   opacity: 0.5;
+}
+
+footer button:hover:enabled {
+  filter: brightness(1.1);
+}
+
+@media (pointer: coarse) {
+  button {
+    min-height: 44px;
+  }
 }
 </style>

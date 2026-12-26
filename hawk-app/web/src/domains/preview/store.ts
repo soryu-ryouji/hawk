@@ -4,7 +4,7 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import { api } from '@/shared/api/endpoints';
-import { ApiError } from '@/shared/api/client';
+import { ApiError, unlockGeneration } from '@/shared/api/client';
 import { rotateImage, type RotateAngle } from '@/shared/lib/imageEdit';
 import { loadText, saveText, STORAGE_KEYS } from '@/shared/lib/persist';
 import { itemKey, restoreSelected, trashSelected, useLibraryStore } from '@/domains/library';
@@ -62,10 +62,13 @@ export const usePreviewStore = defineStore('preview', () => {
     if (!key) {
       return;
     }
+    const generation = unlockGeneration;
     const fallback = previewNavId(1) ?? previewNavId(-1);
     library.select(key);
     await (library.isTrash ? restoreSelected() : trashSelected());
-    if (fallback && fallback !== key) {
+    // 等待写入时可能已关掉预览、翻页或重新上锁。
+    if (generation !== unlockGeneration || previewId.value !== key) return;
+    if (fallback && fallback !== key && library.indexOfKey(fallback) >= 0) {
       openPreview(fallback);
     } else {
       closePreview();
@@ -86,6 +89,9 @@ export const usePreviewStore = defineStore('preview', () => {
   /** 旋转重编码后只替换当前路径的详情，预览跟随新的内容 id。 */
   async function saveImageEdit(item: CardItem, angle: RotateAngle): Promise<boolean> {
     const key = itemKey(item.id, item.path);
+    const generation = unlockGeneration;
+    const target = editorTarget.value;
+    const active = () => generation === unlockGeneration && target === editorTarget.value;
     try {
       // no-store:item/file 带 Cache-Control immutable,<img> 加载会把无 ACAO 的响应存进磁盘缓存,
       // 默认 cache 模式的 fetch 复用该缓存条目会被 CORS 拒绝(浏览器对 <img> 请求不携 Origin,服务端不返回 ACAO)
@@ -93,9 +99,14 @@ export const usePreviewStore = defineStore('preview', () => {
       if (!res.ok) {
         throw new Error('原图获取失败');
       }
-      const rotated = await rotateImage(await res.blob(), angle, item.ext);
+      const original = await res.blob();
+      if (!active()) return false;
+      const rotated = await rotateImage(original, angle, item.ext);
+      if (!active()) return false;
       // replace 按 id+path 定位写回该位置（同内容多位置时只改当前条目对应的文件）
       const updated = await api.itemReplace(item.id, rotated, item.path);
+      // 已发送的写入可能成功，旧会话的响应不能恢复敏感详情或关闭新编辑器。
+      if (!active()) return false;
       const updatedKey = itemKey(updated.id, updated.path);
       if (key !== updatedKey) library.details.delete(key);
       library.details.set(updatedKey, updated);
@@ -105,6 +116,7 @@ export const usePreviewStore = defineStore('preview', () => {
       library.showToast('已保存');
       return true;
     } catch (e) {
+      if (!active()) return false;
       // ApiError 走错误码翻译(如 UNSUPPORTED_FORMAT),本地 Error 直接取 message
       library.showToast(e instanceof ApiError ? errorText(e) : e instanceof Error ? e.message : String(e));
       return false;

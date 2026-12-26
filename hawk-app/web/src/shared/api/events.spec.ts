@@ -76,6 +76,10 @@ describe('connectEvents 解锁票据', () => {
     source.emit('item.updated', { id: 'c' });
     source.emit('item.invalidated', { id: 'c' });
     expect(callbacks.onUpdated).toHaveBeenCalledBefore(vi.mocked(callbacks.onInvalidated));
+    expect(callbacks.onInvalidated).toHaveBeenCalledWith(['c']);
+    source.emit('items.updated', { items: [], invalidated_ids: ['x', 'y'] });
+    expect(callbacks.onInvalidated).toHaveBeenLastCalledWith(['x', 'y']);
+    expect(callbacks.onItemsUpdated).toHaveBeenCalledTimes(1);
     vi.runAllTimers();
     expect(callbacks.onUpdated).toHaveBeenCalledExactlyOnceWith({ id: 'c' });
     disconnect();

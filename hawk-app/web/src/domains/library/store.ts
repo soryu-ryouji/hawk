@@ -42,7 +42,9 @@ export interface TaxonomyHooks {
   onGlobalFilterChanged(filter: GlobalFilter): void;
   /** 锁集变更（SSE 负载为名称快照）→ 更新锁集并重查列表 */
   onLocksChanged(locks: Locks): void;
-  /** 当前视图查询被服务端以 403 LOCKED 拒绝（其他客户端刚上锁的竞态）→ 弹解锁框 */
+  /** 已知为锁定视图时直接显示解锁表单，无需等服务端拒绝一次查询。 */
+  currentLock(): { dimension: 'folder' | 'category' | 'tag'; name: string } | null;
+  /** 未预期的 403 LOCKED，需要重新校验权限。 */
   onLockedView(): void;
 }
 let taxonomyHooks: TaxonomyHooks | null = null;
@@ -435,7 +437,11 @@ export const useLibraryStore = defineStore('library', () => {
     skeleton.value = [];
     totalSize.value = 0;
     details.value = new Map();
-    lockedView.value = null;
+    lockedView.value = taxonomyHooks?.currentLock() ?? null;
+    if (lockedView.value) {
+      loading.value = false;
+      return;
+    }
     try {
       const res = await api.itemSkeleton(listParams());
       if (version !== skeletonVersion) {
@@ -541,6 +547,7 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   async function reloadSkeletonOnce() {
+    if (lockedView.value) return;
     const version = beginSkeletonRequest();
     const invalidated = new Set(invalidatedDetailIds);
     try {
@@ -707,6 +714,17 @@ export const useLibraryStore = defineStore('library', () => {
     void fetchSelectionAggregate();
   }
 
+  // 单条和批量失效共用一次刷新，批量操作按帧处理。
+  function invalidateItems(ids: string[]) {
+    for (const id of ids) {
+      removeTaskResource(id);
+      invalidatedDetailIds.add(id);
+    }
+    void debouncedSkeletonReload();
+    taxonomyHooks?.refreshTaxonomy();
+    taxonomyHooks?.refreshFolders();
+  }
+
   // ---- SSE ----
   // 事件与副作用的对应关系（不无条件全刷，后台事件爆发期不制造请求风暴）：
   // - item.updated / items.updated：详情/骨架就地更新；位置集变化同时刷新文件夹树与侧栏计数
@@ -723,15 +741,6 @@ export const useLibraryStore = defineStore('library', () => {
       }
       case 'items.updated': {
         applyUpdatedItems(payload as Item[], false);
-        break;
-      }
-      case 'item.invalidated': {
-        const id = (payload as { id: string }).id;
-        removeTaskResource(id);
-        invalidatedDetailIds.add(id);
-        void debouncedSkeletonReload();
-        taxonomyHooks?.refreshTaxonomy();
-        taxonomyHooks?.refreshFolders();
         break;
       }
       case 'items.added':
@@ -838,6 +847,7 @@ export const useLibraryStore = defineStore('library', () => {
     primarySelected,
     hasActiveFilters,
     init,
+    resetHistory: nav.resetHistory,
     setView,
     correctView,
     goBack,
@@ -859,6 +869,7 @@ export const useLibraryStore = defineStore('library', () => {
     refreshSelectionAggregate,
     showToast,
     applyEvent,
+    invalidateItems,
     setGlobalFilter,
   };
 });

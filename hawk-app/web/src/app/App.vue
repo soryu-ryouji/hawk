@@ -72,6 +72,7 @@ watch(
     menu.setItems([]);
     store.toast = null;
   },
+  { flush: 'sync' },
 );
 
 function openSettings(): void {

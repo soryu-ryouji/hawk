@@ -12,6 +12,7 @@ import { useConnectionLabel } from '@/shared/connection';
 import Icon from '@/shared/ui/Icon.vue';
 import ConfirmDialog from '@/shared/ui/ConfirmDialog.vue';
 import type { FolderNode } from '@/shared/types';
+import { useQuickAccessStore } from '../quickAccess';
 
 // 输入框自动聚焦指令（<script setup> 中以 vFocus 局部变量形式注册）
 const vFocus: Directive<HTMLElement> = {
@@ -20,10 +21,11 @@ const vFocus: Directive<HTMLElement> = {
   },
 };
 
-const props = defineProps<{ node: FolderNode; depth: number; filter?: string }>();
+const props = defineProps<{ node: FolderNode; depth: number; filter?: string; shortcut?: boolean }>();
 
 const store = useLibraryStore();
 const taxonomy = useTaxonomyStore();
+const quick = useQuickAccessStore();
 const importer = useImporterStore();
 const menu = useContextMenu();
 const { isLan } = useConnectionLabel();
@@ -40,7 +42,7 @@ const hidden = computed(() => taxonomy.isHidden('folder', props.node.path));
 /** 锁（服务端强制）：被覆盖的文件夹点击时要求解锁；已解锁显示解锁图标 */
 const locked = computed(() => taxonomy.isLocked('folder', props.node.path));
 const unlocked = computed(() => taxonomy.isUnlocked('folder', props.node.path));
-const canExpand = computed(() => !locked.value || unlocked.value);
+const canExpand = computed(() => !props.shortcut && (!locked.value || unlocked.value));
 
 /** 覆盖本节点的锁条目（菜单改密/移除/锁定回去的定位；可能锁定的是祖先文件夹） */
 const lockEntry = computed(() => taxonomy.coveringLock('folder', props.node.path));
@@ -73,7 +75,7 @@ function lockMenuItems() {
     },
     {
       label: '移除锁…',
-      title: '移除后全部内容无需密码即可查看',
+      title: `移除文件夹「${entry}」的锁，其他锁仍生效`,
       action: () => (taxonomy.lockDialog = { mode: 'remove', dimension: 'folder', name: entry }),
     },
   ];
@@ -83,7 +85,10 @@ function lockMenuItems() {
 // 匹配节点与其祖先可见（祖先仅作上下文）；含匹配后代的节点强制展开，保证匹配链可达
 function subtreeMatches(node: FolderNode): boolean {
   const kw = props.filter ?? '';
-  return node.name.toLowerCase().includes(kw) || node.children.some(subtreeMatches);
+  return (
+    node.name.toLowerCase().includes(kw) ||
+    ((!taxonomy.isLocked('folder', node.path) || taxonomy.isUnlocked('folder', node.path)) && node.children.some(subtreeMatches))
+  );
 }
 
 const visible = computed(() => !props.filter || subtreeMatches(props.node));
@@ -121,23 +126,26 @@ async function submitEdit() {
 }
 
 function onContextMenu(e: MouseEvent) {
-  // 只读查看（局域网 viewer）：文件夹写操作入口整体隐藏
+  const pin = quick.pinMenuItem('folder', props.node.path);
+  // 快速访问是本机偏好，只读客户端也可以使用。
   if (store.viewerMode) {
+    menu.open([pin], e);
     return;
   }
   // 继承父锁的子目录也不能通过「在资源管理器中打开」直接查看。
   if (locked.value && !unlocked.value) {
-    menu.open([{ label: '解锁…', action: onClick }, ...lockMenuItems()], e);
+    menu.open([{ label: '解锁…', action: onClick }, pin, ...lockMenuItems()], e);
     return;
   }
   // 远端 importer：只留新建子文件夹（folder/create 属于 Import）；
   // 重命名/删除/隐藏/重扫/刷新缓存/锁都是编辑类写，远程一律 403
   if (store.limitedWrite) {
-    menu.open([{ label: '新建子文件夹', action: () => startEdit('create') }], e);
+    menu.open([pin, { label: '新建子文件夹', action: () => startEdit('create') }], e);
     return;
   }
   menu.open(
     [
+      pin,
       { label: '新建子文件夹', action: () => startEdit('create') },
       { label: '重命名', action: () => startEdit('rename') },
       // 「在文件管理器中打开」依赖 Electron 主进程，浏览器（局域网查看）不出现
@@ -246,7 +254,7 @@ function onDrop(e: DragEvent) {
         <Icon v-if="hidden" name="eyeOff" :size="12" class="node-hidden" />
       </template>
       <input v-else v-model="editText" v-focus class="edit" @keydown.enter="submitEdit" @keydown.esc="editing = false" @blur="submitEdit" @click.stop />
-      <span v-if="editing !== 'rename'" class="count">{{ node.count || '' }}</span>
+      <span v-if="editing !== 'rename' && (!locked || unlocked)" class="count">{{ node.count || '' }}</span>
     </div>
 
     <div v-if="editing === 'create'" class="node" :style="{ paddingLeft: 12 + (depth + 1) * 14 + 'px' }">

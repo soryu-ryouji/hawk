@@ -18,7 +18,7 @@ function rate(i: number) {
 </script>
 
 <template>
-  <span class="rating" @mouseleave="hover = -1">
+  <span class="rating" title="在网格或预览中按 1–5 评分，按 0 清除评分" @mouseleave="hover = -1">
     <button
       v-for="i in 5"
       :aria-label="modelValue === i ? '清除评分' : i + ' 星'"

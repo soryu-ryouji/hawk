@@ -7,7 +7,7 @@ import { api } from '@/shared/api/endpoints';
 import { connectEvents } from '@/shared/api/events';
 import { hasShell, shell } from '@/shared/lib/platform';
 import { useStartup, type ServerFailure } from './startup';
-import { useLibraryStore } from '@/domains/library';
+import { splitKey, useLibraryStore } from '@/domains/library';
 import { useTaxonomyStore } from '@/domains/taxonomy';
 import { usePreviewStore } from '@/domains/preview';
 import { useLanSettingsStore } from '@/domains/settings';
@@ -56,6 +56,7 @@ export function useBoot() {
     bootError.value = null;
     const store = useLibraryStore();
     const taxonomy = useTaxonomyStore();
+    taxonomy.lockDialog = null;
     const preview = usePreviewStore();
     const lanSettings = useLanSettingsStore();
     lanSettings.invalidate();
@@ -83,7 +84,11 @@ export function useBoot() {
       }
       store.init(
         {
-          folderExists: (path) => !taxonomy.folders || taxonomy.folderExists(path),
+          folderExists: (path) => {
+            const entry = taxonomy.coveringLock('folder', path);
+            if (entry && entry !== path && !taxonomy.isUnlocked('folder', path)) return false;
+            return !taxonomy.folders || taxonomy.folderExists(path);
+          },
           categoryExists: taxonomy.categoryExists,
           tagExists: taxonomy.tagExists,
         },
@@ -97,7 +102,12 @@ export function useBoot() {
         onAdded: (item) => store.applyEvent('item.added', item),
         onItemsAdded: () => store.applyEvent('items.added', null),
         onUpdated: (item) => store.applyEvent('item.updated', item),
-        onInvalidated: (id) => store.applyEvent('item.invalidated', { id }),
+        onInvalidated: (ids) => {
+          // 移入上锁位置或批量追加锁定标签时，预览中的原图有独立生命周期。
+          if (preview.previewId && ids.includes(splitKey(preview.previewId).id)) preview.closePreview();
+          if (preview.editorTarget && ids.includes(preview.editorTarget.id)) preview.closeEditor();
+          store.invalidateItems(ids);
+        },
         onItemsUpdated: (items) => store.applyEvent('items.updated', items),
         onTrashed: (id) => store.applyEvent('item.trashed', { id }),
         onRestored: (item) => store.applyEvent('item.restored', item),
@@ -114,7 +124,10 @@ export function useBoot() {
           }
         },
         onOpen: () => void store.syncTaskStatus(),
-        onReconnect: () => {
+        onReconnect: async () => {
+          const revision = taxonomy.visibilityRevision;
+          await taxonomy.refreshLocks(true);
+          if (seq !== bootSeq || revision !== taxonomy.visibilityRevision) return;
           void taxonomy.refreshFolders();
           void taxonomy.refreshTaxonomy();
           void taxonomy.refreshGlobalFilter().then(() => {

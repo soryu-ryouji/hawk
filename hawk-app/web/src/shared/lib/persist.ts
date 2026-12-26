@@ -8,6 +8,8 @@ export const STORAGE_KEYS = {
   panelWidths: 'hawk:panelWidths',
   /** 侧栏文件夹、分类与标签的分区折叠状态 */
   sidebarCollapsed: 'hawk:sidebar-collapsed',
+  /** 每个素材库固定的快速访问条目，按添加顺序存放维度与名称或相对路径。 */
+  quickAccess: (libPath: string) => `hawk:quick-access:${libPath}`,
   /** 宽屏右侧检查器是否收起（'1' 为收起） */
   inspectorHidden: 'hawk:inspector-hidden',
   /** 缩略图尺寸偏好（纯数字字符串，合法范围 120–280）；越界/非数字回退 null（跟随动态默认） */

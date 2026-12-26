@@ -12,7 +12,6 @@ import type {
   ItemListResult,
   ItemSkeletonResult,
   LibraryInfo,
-  Locks,
   TagInfo,
   ViewPrefs,
 } from '@/shared/types';
@@ -139,7 +138,7 @@ export const api = {
     request<void>('PUT', '/api/v1/global_filter', { body: { kind, name, hidden } }),
 
   /** 锁（.hawk/locks.toml，服务端强制）：设锁/解除需 admin；解锁对任何有效 token 开放 */
-  lockList: () => request<Locks>('GET', '/api/v1/lock/list'),
+  lockList: () => request<NonNullable<Schema['Envelope_LocksSnapshot']['data']>>('GET', '/api/v1/lock/list'),
   lockSet: (dimension: 'folder' | 'category' | 'tag', name: string, password: string, oldPassword?: string) =>
     request<void>('POST', '/api/v1/lock/set', { body: { dimension, name, password, old_password: oldPassword } }),
   lockRemove: (dimension: 'folder' | 'category' | 'tag', name: string, password: string) =>

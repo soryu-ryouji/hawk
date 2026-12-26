@@ -4,6 +4,7 @@
 // updateItem 响应与 SSE 事件走同一 applyEvent 入口）；taxonomy 刷新走其防抖公共入口，
 // 与 SSE hooks 是同一个函数——防抖行为与拆分前零漂移。
 import { api } from '@/shared/api/endpoints';
+import { hasUnlockTicket, unlockGeneration } from '@/shared/api/client';
 import { errorText } from '@/shared/lib/storeUtil';
 import { splitKey, selectionUniqueIds } from './logic/viewLogic';
 import { useLibraryStore } from './store';
@@ -12,17 +13,29 @@ import { useTaxonomyStore } from '@/domains/taxonomy';
 /** 更新素材参数（名称/标签/评分/备注/URL/移动）：响应经 applyEvent 就地应用 */
 export async function updateItem(id: string, patch: Parameters<typeof api.itemUpdate>[1], path?: string) {
   const store = useLibraryStore();
+  const generation = unlockGeneration;
   try {
     const updated = await api.itemUpdate(id, patch, path);
+    if (generation !== unlockGeneration) return;
+    const taxonomy = useTaxonomyStore();
+    // 写入成功可能回显刚移入的锁内目标。不能将它作为公开详情合并到旧卡片。
+    if (
+      !hasUnlockTicket() &&
+      ((patch.folder_path && taxonomy.isLocked('folder', patch.folder_path)) ||
+        updated.tags.some((tag) => taxonomy.isLocked('tag', tag)) ||
+        updated.categories.some((category) => taxonomy.isLocked('category', category)))
+    ) {
+      store.invalidateItems([id]);
+      return;
+    }
     store.applyEvent('item.updated', updated);
     if (patch.folder_path !== undefined) {
       // 单条移动不经过批量入口，显式刷新文件夹树与根目录等智能计数
-      const taxonomy = useTaxonomyStore();
       taxonomy.refreshFoldersSoon();
       taxonomy.refreshTaxonomySoon();
     }
   } catch (e) {
-    store.showToast(errorText(e));
+    if (generation === unlockGeneration) store.showToast(errorText(e));
   }
 }
 

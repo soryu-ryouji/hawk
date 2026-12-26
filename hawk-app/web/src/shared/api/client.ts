@@ -46,6 +46,7 @@ export function hasUnlockTicket(): boolean {
 
 /** 解锁成功后登记票据：后续请求自动附带（header + img/SSE 查询参数） */
 export function setUnlockTicket(ticket: string): void {
+  unlockGeneration++;
   unlockTicket.value = ticket;
 }
 

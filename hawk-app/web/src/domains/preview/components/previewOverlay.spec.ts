@@ -8,6 +8,7 @@ import { nextTick } from 'vue';
 const apiMocks = vi.hoisted(() => ({
   fileUrl: vi.fn((id: string, path: string) => `original-${id}-${path}`),
   thumbnailUrl: vi.fn((id: string, size: number) => `thumb-${id}-${size}`),
+  itemDelete: vi.fn(),
 }));
 vi.mock('@/shared/api/endpoints', () => ({ api: apiMocks }));
 vi.mock('@/shared/composables/useLayout', async () => {
@@ -20,6 +21,7 @@ vi.mock('@/shared/lib/platform', async (importOriginal) => {
 });
 
 import PreviewOverlay from './PreviewOverlay.vue';
+import { clearUnlockTicket } from '@/shared/api/client';
 import { imageLoader } from '@/shared/lib/imageLoader';
 import { useLibraryStore } from '@/domains/library';
 import { usePreviewStore } from '@/domains/preview';
@@ -176,6 +178,30 @@ afterEach(() => {
 });
 
 describe('局域网预览', () => {
+  it('删除完成前重新锁定，旧请求不会重新打开下一张', async () => {
+    const { wrapper } = mountPreview();
+    const preview = usePreviewStore();
+    vi.spyOn(useLibraryStore(), 'requestSkeletonReload').mockImplementation(() => {});
+    const removing = preview.removePreview();
+    expect(apiMocks.itemDelete).toHaveBeenCalledWith('b', 'b.jpg');
+    clearUnlockTicket();
+    preview.closePreview();
+    wrapper.unmount();
+    await removing;
+    expect(preview.previewId).toBeNull();
+  });
+
+  it('删除完成前主动翻页，保留用户已切换到的预览', async () => {
+    const { wrapper } = mountPreview();
+    const preview = usePreviewStore();
+    vi.spyOn(useLibraryStore(), 'requestSkeletonReload').mockImplementation(() => {});
+    const removing = preview.removePreview();
+    preview.navigatePreview(-1);
+    await removing;
+    expect(preview.previewId).toBe(itemKey('a', 'a.jpg'));
+    wrapper.unmount();
+  });
+
   it.each(['thumb-b-1024', 'original-b-b.jpg'])('打开时复用网格小图，%s 解码后立即撤下，透明区域不透底', async (url) => {
     const card = imageLoader.acquire('thumb-b-512');
     await resolvePendingImages();

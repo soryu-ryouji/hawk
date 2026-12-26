@@ -5,7 +5,13 @@ import { writeFileSync, utimesSync } from 'node:fs';
 import path from 'node:path';
 import { solidPng, startTestWeb } from '../scripts/test-web-server.mjs';
 
-const images = Array.from({ length: 24 }, (_, index) => [`photo-${index}.png`, 2400, 1800, [index * 10, 80, 160]]);
+// 预先编码两批不同的图片。逐张编码再落盘会让快速机器在下一张到达前完成任务，
+// 无法稳定触发仅在连续积压超过 800 ms 时出现的进度卡片。
+function batch(green) {
+  return Array.from({ length: 64 }, (_, i) => [`photo-${i}.png`, solidPng(2400, 1800, [i * 4, green, 160])]);
+}
+const images = batch(80);
+const retryImages = batch(100);
 const server = await startTestWeb([]);
 const results = [];
 const check = (name, ok) => {
@@ -20,9 +26,9 @@ try {
   await server.login(page);
   // SSE 连接建立后再入库，避免任务在首屏加载前完成。
   const mtime = new Date(Date.now() - 5000);
-  for (const [name, width, height, rgb] of images) {
+  for (const [name, png] of images) {
     const filename = path.join(server.library, name);
-    writeFileSync(filename, solidPng(width, height, rgb));
+    writeFileSync(filename, png);
     utimesSync(filename, mtime, mtime);
   }
   await page.evaluate(async () => {
@@ -50,9 +56,9 @@ try {
   check('主界面顶部不再显示任何后台任务条', (await page.locator('.app > .task-bar').count()) === 0);
 
   // 断线期间错过归零帧：重连后的 app/status 对齐必须撤掉旧卡片。
-  for (const [name, width, height, rgb] of images) {
+  for (const [name, png] of retryImages) {
     const filename = path.join(server.library, `retry-${name}`);
-    writeFileSync(filename, solidPng(width, height, [rgb[0], rgb[1] + 20, rgb[2]]));
+    writeFileSync(filename, png);
     utimesSync(filename, mtime, mtime);
   }
   await page.evaluate(async () => {

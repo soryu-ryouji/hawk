@@ -10,10 +10,13 @@ import { useLayout } from '@/shared/composables/useLayout';
 import Icon from '@/shared/ui/Icon.vue';
 import { hasShell, isMac, shell } from '@/shared/lib/platform';
 import { useImporterStore } from '@/domains/import';
+import { useTaxonomyStore } from '@/domains/taxonomy';
+import { hasUnlockTicket } from '@/shared/api/client';
 import { useConnectionLabel } from '@/shared/connection';
 import type { MenuItem, QueryState } from '@/shared/types';
 
 const store = useLibraryStore();
+const taxonomy = useTaxonomyStore();
 const importer = useImporterStore();
 const connection = useConnectionLabel();
 const { open: openMenu } = useContextMenu();
@@ -194,6 +197,25 @@ function onDblClick(e: MouseEvent) {
     <div class="spacer" />
 
     <div class="group right">
+      <button
+        v-if="hasUnlockTicket()"
+        class="bar-btn relock"
+        aria-label="重新锁定全部内容"
+        :title="`当前窗口已解锁，点击重新锁定全部内容（${isMac ? '⌘' : 'Ctrl'} + Shift + L）`"
+        @click="taxonomy.relockAll()"
+      >
+        <Icon name="unlock" :size="15" />
+        <span>重新锁定</span>
+      </button>
+      <button
+        v-else-if="taxonomy.unlockTarget && !store.lockedView"
+        class="bar-btn"
+        title="解锁全部内容"
+        aria-label="解锁全部内容"
+        @click="taxonomy.lockDialog = { mode: 'unlock', ...taxonomy.unlockTarget }"
+      >
+        <Icon name="lock" :size="15" />
+      </button>
       <div v-if="!narrow" class="view-tools">
         <button
           class="bar-btn layout-toggle"
@@ -441,6 +463,30 @@ function onDblClick(e: MouseEvent) {
 
 .bar-btn.active {
   color: var(--accent);
+}
+
+.bar-btn.relock {
+  color: #efbd72;
+  background: #efbd7212;
+}
+.relock span {
+  display: none;
+}
+@container (min-width: 840px) {
+  .bar-btn.relock {
+    width: auto;
+    padding: 0 8px;
+    gap: 5px;
+    font-size: 12px;
+  }
+  .relock span {
+    display: inline;
+  }
+}
+@media (hover: hover) {
+  .bar-btn.relock:hover {
+    background: #efbd7226;
+  }
 }
 
 .location {

@@ -1,10 +1,11 @@
 // 全局快捷键：焦点在输入框时跳过。
 // 空格 展开/关闭预览（视频相同）；方向键 网格中移动选中框；
-// Delete 回收/恢复、Esc 关浮层、Cmd/Ctrl+A 全选、Cmd/Ctrl+C 复制图片。
+// 数字 1–5 评分、0 清除、Delete 回收/恢复、Esc 关浮层、Cmd/Ctrl+A 全选、Cmd/Ctrl+C 复制图片。
 import { useEventListener } from '@vueuse/core';
-import { useLibraryStore } from '@/domains/library';
-import { restoreSelected, trashSelected } from '@/domains/library';
+import { useLibraryStore, restoreSelected, setStarForSelected, trashSelected } from '@/domains/library';
 import { usePreviewStore } from '@/domains/preview';
+import { useTaxonomyStore } from '@/domains/taxonomy';
+import { hasUnlockTicket } from '@/shared/api/client';
 import { useContextMenu } from '@/shared/composables/useContextMenu';
 import type { Ref } from 'vue';
 import type { ItemGrid } from '@/domains/library';
@@ -12,11 +13,17 @@ import { copyImageToClipboard } from '@/shared/lib/clipboard';
 
 export function useShortcuts(grid: Readonly<Ref<InstanceType<typeof ItemGrid> | null>>) {
   const store = useLibraryStore();
+  const taxonomy = useTaxonomyStore();
   const preview = usePreviewStore();
   const menu = useContextMenu();
 
   useEventListener(window, 'keydown', (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.isComposing || preview.editorTarget) return;
+    if (hasUnlockTicket() && (e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'l') {
+      e.preventDefault();
+      if (!e.repeat) taxonomy.relockAll();
+      return;
+    }
     if (menu.state.visible) {
       if (e.key === 'Escape') menu.close();
       return;
@@ -47,6 +54,37 @@ export function useShortcuts(grid: Readonly<Ref<InstanceType<typeof ItemGrid> | 
     if (e.key === 'Escape') {
       if (preview.previewId) preview.closePreview();
       else store.clearSelection();
+      return;
+    }
+
+    if (
+      e.key.toLowerCase() === 'm' &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      !e.shiftKey &&
+      !preview.previewId &&
+      !e.repeat &&
+      store.selection.length &&
+      !store.editLocked &&
+      !store.isTrash
+    ) {
+      e.preventDefault();
+      grid.value?.openMoveDialog();
+      return;
+    }
+
+    if (/^[0-5]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+      if (e.repeat || store.editLocked || store.lockedView || store.isTrash) return;
+      if (e.target instanceof Element && e.target.closest('button, [role="button"], [role="menu"], [contenteditable="true"]')) return;
+      // 预览期间即使后台选区变化，也只给当前这一张评分。
+      if (preview.previewId) {
+        if (preview.previewIndex < 0) return;
+        store.select(preview.previewId);
+      }
+      if (!store.selection.length) return;
+      e.preventDefault();
+      void setStarForSelected(Number(e.key));
       return;
     }
 

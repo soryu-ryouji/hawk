@@ -5,6 +5,8 @@ import { mount } from '@vue/test-utils';
 import { defineComponent, h, useTemplateRef } from 'vue';
 
 const apiMocks = vi.hoisted(() => ({
+  itemBatchUpdate: vi.fn(() => Promise.resolve({ updated: 1, conflicts: [], missing_ids: [] })),
+  itemAggregate: vi.fn(() => Promise.resolve({ tags: [], categories: [] })),
   itemDelete: vi.fn((_id: string, _path?: string): Promise<void> => Promise.resolve()),
   itemRestore: vi.fn((_id: string, _path?: string): Promise<void> => Promise.resolve()),
 }));
@@ -60,19 +62,99 @@ function skeleton(item: Item): SkeletonItem {
   };
 }
 
-function press(key: string) {
-  window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+function press(key: string, options: KeyboardEventInit = {}, target: EventTarget = window) {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options });
+  target.dispatchEvent(event);
+  return event;
 }
 
 beforeEach(() => {
   setActivePinia(createPinia());
+  apiMocks.itemBatchUpdate.mockClear();
   apiMocks.itemDelete.mockClear();
   apiMocks.itemRestore.mockClear();
   clipboardMocks.copyImageToClipboard.mockClear();
 });
 
 afterEach(() => {
+  useContextMenu().close();
   document.body.innerHTML = '';
+});
+
+describe('评分快捷键', () => {
+  it('网格多选按内容去重，数字 1–5 评分，0 清除', () => {
+    const store = useLibraryStore();
+    const wrapper = mount(ShortcutHost, { attachTo: document.body });
+    expect(press('1').defaultPrevented).toBe(false);
+    store.selection = [itemKey('a', 'a.jpg'), itemKey('a', '副本/a.jpg'), itemKey('b', 'b.jpg')];
+    for (const star of [1, 2, 3, 4, 5, 0]) {
+      expect(press(String(star)).defaultPrevented).toBe(true);
+      expect(apiMocks.itemBatchUpdate).toHaveBeenLastCalledWith(['a', 'b'], { star });
+    }
+    expect(apiMocks.itemBatchUpdate).toHaveBeenCalledTimes(6);
+    store.clearSelection();
+    wrapper.unmount();
+  });
+
+  it('预览只对当前项生效，过期预览不会修改网格选区', () => {
+    const store = useLibraryStore();
+    const item = fixture('a');
+    const key = itemKey(item.id, item.path);
+    store.skeleton = [skeleton(item)];
+    store.details.set(key, item);
+    const wrapper = mount(ShortcutHost, { attachTo: document.body });
+    usePreviewStore().openPreview(key);
+    store.selection = [itemKey('b', 'b.jpg')];
+    press('4');
+    expect(apiMocks.itemBatchUpdate).toHaveBeenCalledWith(['a'], { star: 4 });
+    store.skeleton = [];
+    expect(press('3').defaultPrevented).toBe(false);
+    expect(apiMocks.itemBatchUpdate).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it('不截获修饰键、长按重复、输入法、输入控件或浮层内按键', () => {
+    const store = useLibraryStore();
+    store.select(itemKey('a', 'a.jpg'));
+    const wrapper = mount(ShortcutHost, { attachTo: document.body });
+    for (const key of ['shiftKey', 'metaKey', 'altKey', 'ctrlKey', 'repeat', 'isComposing']) {
+      expect(press('2', { [key]: true }).defaultPrevented).toBe(false);
+    }
+    expect(press('6').defaultPrevented).toBe(false);
+    const controls = document.createElement('div');
+    controls.innerHTML =
+      '<textarea></textarea><input><select></select><button><span></span></button><div role="button"></div><div contenteditable="true"></div>';
+    document.body.append(controls);
+    for (const control of controls.querySelectorAll('*')) {
+      expect(press('0', {}, control).defaultPrevented).toBe(false);
+    }
+    controls.setAttribute('aria-modal', 'true');
+    press('4');
+    controls.remove();
+    useContextMenu().open([], new MouseEvent('contextmenu'));
+    press('3');
+    expect(apiMocks.itemBatchUpdate).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('只读、受限写、锁定及回收站不允许评分', () => {
+    const store = useLibraryStore();
+    store.select(itemKey('a', 'a.jpg'));
+    const wrapper = mount(ShortcutHost, { attachTo: document.body });
+    store.viewerMode = true;
+    press('1');
+    store.viewerMode = false;
+    store.limitedWrite = true;
+    press('2');
+    store.limitedWrite = false;
+    store.lockedView = { dimension: 'folder', name: '私密' };
+    press('3');
+    store.lockedView = null;
+    store.view = { kind: 'trash' };
+    press('4');
+    expect(apiMocks.itemBatchUpdate).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
 });
 
 describe('预览快捷键', () => {
