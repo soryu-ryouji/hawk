@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -78,6 +79,97 @@ func TestLocalImportAndReplaceHTTP(t *testing.T) {
 		t.Fatalf("stale id must not replace=%d %v", status, reply)
 	}
 	checkFile(path, edited)
+}
+
+func TestReplaceReturnsRequestedLocation(t *testing.T) {
+	server, lib, token := setupAPI(t)
+	httpServer := httptest.NewServer(server.Handler())
+	defer httpServer.Close()
+
+	add := func(path string, data []byte, mtime time.Time) string {
+		t.Helper()
+		hash, err := library.HashReader(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := lib.ImportFile(bytes.NewReader(data), hash, path, mtime); err != nil {
+			t.Fatal(err)
+		}
+		return hash
+	}
+	original, edited := makePNG(t, color.White), makePNG(t, color.Black)
+	targetTime := time.Unix(1700000000, 0)
+	const target = "public/target.png"
+	// 两种内容的主位置都在锁内，但各自也有可见位置。
+	add("locked/original.png", original, time.Time{})
+	id := add(target, original, targetTime)
+	add("locked/edited.png", edited, time.Time{})
+	editedID := add("other/result.png", edited, time.Time{})
+	if outcome := lib.Locks.Set(library.LockFolder, "locked", "pw", nil); outcome != library.ManageOK {
+		t.Fatal(outcome)
+	}
+	status, reply := sendFile(t, httpServer.URL, "replace", token, "blob", original, url.Values{"id": {id}, "path": {"locked/original.png"}})
+	if status != http.StatusForbidden || reply["error"].(map[string]any)["code"] != CodeLocked {
+		t.Fatalf("replace locked location = %d %v", status, reply)
+	}
+	status, reply = request(t, httpServer.URL, http.MethodGet, "/api/v1/item/detail?id="+id+"&path="+url.QueryEscape(target), token, nil)
+	if status != http.StatusOK {
+		t.Fatalf("detail = %d %v", status, reply)
+	}
+	detail := reply["data"].(map[string]any)
+	status, reply = request(t, httpServer.URL, http.MethodPost, "/api/v1/item/list", token, map[string]any{"ids": []string{id}})
+	if status != http.StatusOK {
+		t.Fatalf("list = %d %v", status, reply)
+	}
+	list := reply["data"].(map[string]any)["items"].([]any)
+	if len(list) != 1 {
+		t.Fatalf("unexpected visible rows: %v", list)
+	}
+	for _, dto := range []map[string]any{detail, list[0].(map[string]any)} {
+		if !slices.Equal(dto["paths"].([]any), []any{target}) || !slices.Equal(dto["folders"].([]any), []any{"public"}) {
+			t.Fatalf("unexpected visible locations: %v", dto)
+		}
+	}
+
+	for _, tc := range []struct {
+		name, wantID string
+		data         []byte
+		paths, dirs  []any
+	}{
+		{"unchanged", id, original, []any{target}, []any{"public"}},
+		{"existing hash", editedID, edited, []any{"other/result.png", target}, []any{"other", "public"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, reply := sendFile(t, httpServer.URL, "replace", token, "blob", tc.data, url.Values{"id": {id}, "path": {target}})
+			if status != http.StatusOK {
+				t.Fatalf("replace = %d %v", status, reply)
+			}
+			item := reply["data"].(map[string]any)
+			if item["id"] != tc.wantID || item["path"] != target || item["name"] != "target" || item["modification_time"] != float64(targetTime.UnixMilli()) {
+				t.Fatalf("wrong replacement location: %v", item)
+			}
+			if !slices.Equal(item["paths"].([]any), tc.paths) || !slices.Equal(item["folders"].([]any), tc.dirs) {
+				t.Fatalf("wrong visible paths: %v", item)
+			}
+		})
+	}
+}
+
+func TestFilterItemLocationsInTrash(t *testing.T) {
+	_, lib, _ := setupAPI(t)
+	if lib.Locks.Set(library.LockFolder, "private", "pw", nil) != library.ManageOK ||
+		!lib.Locks.RenameFolderPrefix("private", library.TrashPrefix+"private") {
+		t.Fatal("failed to move locked folder")
+	}
+	dto := library.ItemDTO{
+		Path:    library.TrashPrefix + "public/test.png",
+		Paths:   []string{"public/test.png", "private/sub/test.png"},
+		Folders: []string{"public", "private/sub"},
+	}
+	filterItemLocations(lib.Locks.ZeroGuard(), &dto)
+	if !slices.Equal(dto.Paths, []string{"public/test.png"}) || !slices.Equal(dto.Folders, []string{"public"}) {
+		t.Fatalf("unexpected trash locations: %v", dto)
+	}
 }
 
 func TestInvalidImportHTTP(t *testing.T) {

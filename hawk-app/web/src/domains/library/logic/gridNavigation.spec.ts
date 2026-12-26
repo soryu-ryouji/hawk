@@ -5,7 +5,7 @@ import { moveGridSelection } from './useGridNav';
 import { itemsInRect } from './useMarquee';
 
 describe('网格行定位', () => {
-  const cells = Array.from({ length: 600 }, (_, i) => ({ id: String(i), width: 100, height: 100, star: 0 }));
+  const cells = Array.from({ length: 600 }, (_, i) => ({ id: String(i), width: 100, height: 100 }));
   const rows = layoutRows(cells, 320, 100);
   const y = rows[150].y;
   it('未选中时从可见行开始，左右键跨行，上下键保留视觉列', () => {

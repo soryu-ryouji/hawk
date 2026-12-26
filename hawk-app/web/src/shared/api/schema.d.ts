@@ -696,7 +696,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 上传编辑后的二进制图像，按 id 和可选 path 替换单个位置，保留修改时间。内容变化时返回新 id。请求体上限 256 MiB。 */
+        /** 上传编辑后的二进制图像，按 id 和可选 path 替换单个位置，保留修改时间。响应始终对应目标位置，内容变化时返回新 id。请求体上限 256 MiB。 */
         post: operations["item_replace"];
         delete?: never;
         options?: never;
@@ -1780,7 +1780,7 @@ export interface components {
             missing_ids: string[];
             updated: number;
         };
-        /** @description API 的 Item 对象（snake_case） */
+        /** @description API 的 Item 对象（snake_case）。item/list、item/detail 和 item/replace 返回的 paths 与 folders 只包含当前请求可见的位置。 */
         ItemDto: {
             annotation?: string | null;
             categories: string[];

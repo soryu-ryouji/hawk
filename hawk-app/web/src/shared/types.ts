@@ -34,6 +34,8 @@ export type ItemListRequest = components['schemas']['ItemListRequest'];
 export type ItemListResult = components['schemas']['ItemListResponse'];
 /** 虚拟网格骨架：全量 dim（与 item/list 同查询同排序、不分页） */
 export type SkeletonItem = components['schemas']['ItemSkeletonDto'];
+/** 网格可以直接从骨架路径取得文件名，无需等待标签、调色板等完整详情。 */
+export type CardItem = SkeletonItem & Pick<Item, 'name' | 'ext'>;
 export type ItemSkeletonResult = components['schemas']['ItemSkeletonResponse'];
 export type DuplicateScanRequest = components['schemas']['DuplicateScanRequest'];
 export type DuplicateEntry = components['schemas']['DuplicateEntryDto'];

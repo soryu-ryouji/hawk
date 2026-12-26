@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { useDevicePixelRatio } from '@vueuse/core';
 import { api } from '@/shared/api/endpoints';
 import { useImageSource } from '@/shared/composables/useImageSource';
-import { useInViewport } from '@/shared/composables/useInViewport';
 import { THUMBNAIL_LOAD_OPTIONS } from '@/shared/lib/imageLoader';
 import { thumbnailSizeFor } from '@/shared/lib/thumbnailSize';
 import { startItemsDrag } from '@/shared/lib/dnd';
@@ -11,52 +9,59 @@ import { useLibraryStore } from '../store';
 import { itemKey } from '../logic/viewLogic';
 import { useLongPress } from '@/shared/composables/useLongPress';
 import { CARD_META_H } from '../logic/layout';
-import type { Item } from '@/shared/types';
+import type { CardItem, Item, SkeletonItem } from '@/shared/types';
 import VideoBadges from './VideoBadges.vue';
 
-const props = withDefaults(defineProps<{ item: Item; selected: boolean; width?: number; height?: number; viewportRoot?: HTMLElement | null }>(), {
-  width: 0,
-  height: 0,
-  viewportRoot: null,
-});
+const props = withDefaults(
+  defineProps<{ item: SkeletonItem | Item; selected: boolean; width?: number; height?: number; pixelRatio: number; priority: 'normal' | 'low' | null }>(),
+  {
+    width: 0,
+    height: 0,
+  },
+);
 const emit = defineEmits<{
-  select: [item: Item, e: MouseEvent];
-  open: [item: Item];
-  menu: [item: Item, e: MouseEvent];
+  select: [item: CardItem, e: MouseEvent];
+  open: [item: CardItem];
+  menu: [item: CardItem, e: MouseEvent];
 }>();
 
 const store = useLibraryStore();
-const { pixelRatio } = useDevicePixelRatio();
+const filename = computed(() => props.item.path.slice(props.item.path.lastIndexOf('/') + 1));
+const item = computed<CardItem>(() => {
+  if ('name' in props.item) return props.item;
+  const base = filename.value;
+  const dot = base.lastIndexOf('.');
+  return { ...props.item, name: dot > 0 ? base.slice(0, dot) : base, ext: dot > 0 ? base.slice(dot + 1).toLowerCase() : '' };
+});
 const canThumbnail = computed(() => props.item.resource_kind === 'image' || props.item.resource_kind === 'video');
 // 网格按卡片实际显示像素（CSS px × DPR）在 512/1024 两档间选择；其余类型没有缩略图，直接显示扩展名占位。
-const thumbUrl = computed(() => (canThumbnail.value ? api.thumbnailUrl(props.item.id, thumbnailSizeFor(props.width, props.height, pixelRatio.value)) : null));
-// 只在卡片接近网格滚动容器视口（含 200px 预热区）时取图；root 必须是 .grid-scroll，
-// 否则 rootMargin 无法扩展内部滚动容器的 scrollport。离屏（但仍在 overscan 挂载）取消并释放 ObjectURL。
-const cardEl = ref<HTMLElement | null>(null);
-const inViewport = useInViewport(cardEl, { root: () => props.viewportRoot, rootMargin: '200px 0px' });
+const thumbUrl = computed(() => (canThumbnail.value ? api.thumbnailUrl(props.item.id, thumbnailSizeFor(props.width, props.height, props.pixelRatio)) : null));
 const {
   src: thumbSrc,
   failed: thumbFailed,
   retry: retryThumb,
+  wakeNotFound,
 } = useImageSource(thumbUrl, {
   ...THUMBNAIL_LOAD_OPTIONS,
-  enabled: inViewport,
+  enabled: () => props.priority !== null,
+  priority: () => props.priority ?? 'low',
 });
 // ObjectURL 取回成功但浏览器解码失败（损坏文件等）时也退回占位，不留破图。
 const decodeFailed = ref(false);
 
-// 缩略图就绪后后端补发 item.updated：只有 404（重试耗尽）或解码失败时才立即重试。
-// 仍在加载中的普通元数据更新不取消/重启在途下载；已成功显示的图也不重新请求（沿用既有行为：
-// 成功图的 src 不变、不因 item.updated 强制重新拉取）。
+// 生成完成的更新可以唤醒正在等待的 404 重试。普通详情到达不会重启成功或在途的图片。
 watch(
   () => props.item,
-  () => {
-    if (!thumbFailed.value && !decodeFailed.value) return;
+  (next, prev) => {
+    if (!thumbFailed.value && !decodeFailed.value) {
+      if ('name' in prev || next.width !== prev.width || next.height !== prev.height) wakeNotFound();
+      return;
+    }
     decodeFailed.value = false;
     retryThumb();
   },
 );
-watch([thumbUrl, inViewport], () => {
+watch([thumbUrl, () => props.priority !== null], () => {
   decodeFailed.value = false;
 });
 
@@ -86,19 +91,18 @@ function onDragStart(e: DragEvent) {
 // 长按（触屏/笔）→ 菜单：iOS 长按不派发 contextmenu，这里是移动端条目菜单的入口；
 // 发与右键同款 menu 事件（菜单逻辑在 ItemGrid.onMenu）。长按后松手的首个 click 吞掉，
 // 防触屏单击语义（选中/开预览）在菜单背后再触发。
-const longPress = useLongPress((e) => emit('menu', props.item, e));
+const longPress = useLongPress((e) => emit('menu', item.value, e));
 
 function onClick(e: MouseEvent) {
   if (longPress.consumeClick()) {
     return;
   }
-  emit('select', props.item, e);
+  emit('select', item.value, e);
 }
 </script>
 
 <template>
   <div
-    ref="cardEl"
     class="card"
     :class="{ selected }"
     :style="cardStyle"
@@ -119,7 +123,7 @@ function onClick(e: MouseEvent) {
       <span v-if="Number(item.star) > 0" class="star">★{{ item.star }}</span>
     </div>
     <div class="meta">
-      <div class="name" :title="`${item.name}.${item.ext}`">{{ item.name }}.{{ item.ext }}</div>
+      <div class="name" :title="filename">{{ filename }}</div>
       <div v-if="item.width && item.height" class="dims">{{ item.width }} × {{ item.height }}</div>
     </div>
   </div>

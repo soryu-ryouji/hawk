@@ -1,7 +1,6 @@
 // 网格布局的共享常量与算法（ItemGrid 的行布局数学 + ItemCard 的卡片样式共同消费）。
 // 单一来源：改这里即全局生效，ItemCard 通过根元素 CSS 变量接收（避免「两处必须一致」的隐式耦合）。
 // 齐行布局纯函数（layoutRows）与本文件同处，避免文件碎片化。
-import type { SkeletonItem } from '@/shared/types';
 
 /** 行间距（ItemGrid .row 的 gap 与行推进共用） */
 export const GRID_GAP = 10;
@@ -21,24 +20,11 @@ export function firstRowAt(rows: LayoutRow[], y: number): number {
   return lo;
 }
 
-/** 布局输入的骨架最小形状（store 骨架经 Number 强转后传入） */
-export interface SkeletonLike {
-  id: string;
-  width: number;
-  height: number;
-  star: number;
-  /** 不参与布局计算，仅透传给视频卡片/占位角标。 */
-  resourceKind?: SkeletonItem['resource_kind'];
-  durationMs?: number | null;
-}
-
+/** 布局只使用位置键与尺寸，卡片直接读取骨架上的文件属性。 */
 export interface LayoutCell {
   id: string;
   width: number;
   height: number;
-  star: number;
-  resourceKind?: SkeletonItem['resource_kind'];
-  durationMs?: number | null;
 }
 
 export interface LayoutRow {
@@ -60,7 +46,7 @@ export interface LayoutRow {
  * 0 × 0 骨架（宽高未就绪）按 1:1 兜底。
  */
 export function layoutRows(
-  sk: readonly SkeletonLike[],
+  sk: readonly LayoutCell[],
   containerWidth: number,
   targetH: number,
   opts: { gap?: number; metaH?: number; square?: boolean } = {},
@@ -74,13 +60,13 @@ export function layoutRows(
     const columns = Math.max(1, Math.round((width + gap) / (targetH + gap)));
     const size = Math.max(1, Math.floor((width + gap) / columns - gap));
     for (let i = 0; i < sk.length; i += columns) {
-      const cells = sk.slice(i, i + columns).map((s) => ({ ...s, width: size, height: size }));
+      const cells = sk.slice(i, i + columns).map((s) => ({ id: s.id, width: size, height: size }));
       rows.push({ key: cells[0].id, cells, y, height: size + metaH, startIdx: i, endIdx: i + cells.length });
       y += size + metaH + gap;
     }
     return rows;
   }
-  let row: { idx: number; id: string; ratio: number; star: number; resourceKind?: SkeletonItem['resource_kind']; durationMs?: number | null }[] = [];
+  let row: { idx: number; id: string; ratio: number }[] = [];
   let ratiosSum = 0;
 
   const flush = (isLast: boolean) => {
@@ -107,7 +93,7 @@ export function layoutRows(
     const rowH = h + metaH;
     rows.push({
       key: row[0].id,
-      cells: row.map((r, i) => ({ id: r.id, width: widths[i], height: h, star: r.star, resourceKind: r.resourceKind, durationMs: r.durationMs })),
+      cells: row.map((r, i) => ({ id: r.id, width: widths[i], height: h })),
       y,
       height: rowH,
       startIdx: row[0].idx,
@@ -126,7 +112,7 @@ export function layoutRows(
       const after = (width - row.length * gap) / (ratiosSum + ratio);
       if (before <= targetH * 1.25 || after < targetH * 0.75) flush(false);
     }
-    row.push({ idx, id: s.id, ratio, star: s.star, resourceKind: s.resourceKind, durationMs: s.durationMs });
+    row.push({ idx, id: s.id, ratio });
     ratiosSum += ratio;
   }
   flush(true);

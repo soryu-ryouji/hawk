@@ -8,11 +8,15 @@ import { nextTick } from 'vue';
 const apiMocks = vi.hoisted(() => ({
   fileUrl: vi.fn((id: string, path: string) => `original-${id}-${path}`),
   thumbnailUrl: vi.fn((id: string, size: number) => `thumb-${id}-${size}`),
+  itemReplace: vi.fn(),
 }));
 vi.mock('@/shared/api/endpoints', () => ({ api: apiMocks }));
 
 import ImageEditDialog from './ImageEditDialog.vue';
-import type { Item } from '@/shared/types';
+import { itemKey, useLibraryStore } from '@/domains/library';
+import { usePreviewStore } from '../store';
+import * as imageEdit from '@/shared/lib/imageEdit';
+import type { CardItem, Item } from '@/shared/types';
 
 interface PendingRequest {
   url: string;
@@ -77,6 +81,7 @@ const item: Item = {
 beforeEach(() => {
   setActivePinia(createPinia());
   apiMocks.fileUrl.mockClear();
+  apiMocks.itemReplace.mockClear();
   installFetch();
   Object.defineProperty(URL, 'createObjectURL', {
     configurable: true,
@@ -96,7 +101,44 @@ afterEach(() => {
   else delete (URL as unknown as Record<string, unknown>).revokeObjectURL;
 });
 
-describe('ImageEditDialog 原图加载', () => {
+describe('ImageEditDialog', () => {
+  it('详情未到达也能旋转保存，只替换指定位置并保留同内容的其他文件', async () => {
+    const library = useLibraryStore();
+    const preview = usePreviewStore();
+    const card: CardItem = { id: item.id, path: item.path, name: item.name, ext: 'png', width: 800, height: 600, star: 0, size: 1024, resource_kind: 'image' };
+    const copy = { ...item, path: 'another/edit.png', paths: ['another/edit.png', item.path] };
+    const copyKey = itemKey(copy.id, copy.path);
+    const oldKey = itemKey(card.id, card.path);
+    library.details.set(copyKey, copy);
+    preview.previewId = oldKey;
+    preview.openEditor(card);
+
+    const rotated = new Blob(['rotated'], { type: 'image/png' });
+    const rotate = vi.spyOn(imageEdit, 'rotateImage').mockResolvedValueOnce(rotated);
+    const updated = { ...item, id: 'rotated-id', width: 600, height: 800 };
+    apiMocks.itemReplace.mockResolvedValueOnce(updated);
+    const wrapper = mount(ImageEditDialog, { props: { item: preview.editorTarget! }, attachTo: document.body });
+    requests[0].resolve();
+    await flushPromises();
+    document.body.querySelector<HTMLButtonElement>('[title="顺时针旋转 90°"]')!.click();
+    await nextTick();
+    document.body.querySelector<HTMLButtonElement>('.save-btn')!.click();
+    expect(requests[1].url).toBe('original-edit-id-folder/edit.png');
+    // 先发出保存请求，旧详情才返回。替换完成后应移除该位置的旧键。
+    library.details.set(oldKey, item);
+    requests[1].resolve();
+    await flushPromises();
+
+    expect(rotate).toHaveBeenCalledWith(expect.any(Blob), 90, 'png');
+    expect(apiMocks.itemReplace).toHaveBeenCalledExactlyOnceWith(card.id, rotated, card.path);
+    expect(library.details.get(copyKey)).toEqual(copy);
+    expect(library.details.has(oldKey)).toBe(false);
+    expect(preview.previewId).toBe(itemKey(updated.id, updated.path));
+    expect(preview.previewItem).toEqual(updated);
+    expect(wrapper.emitted('close')).toHaveLength(1);
+    wrapper.unmount();
+  });
+
   it('失败时显示明确错误与重试，重试成功后展示图片并带 alt', async () => {
     const wrapper = mount(ImageEditDialog, { props: { item }, attachTo: document.body });
     await nextTick();

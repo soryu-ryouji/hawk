@@ -1,9 +1,9 @@
 // layoutRows 齐行布局算法的单元测试：正常装行、fitH 硬顶（全景宽行）、末行规则、
 // 行高夹紧上限、0×0 骨架兜底、空骨架。数学必须与 ItemGrid 虚拟渲染的槽位逐位一致。
 import { describe, expect, it } from 'vitest';
-import { CARD_META_H, GRID_GAP, layoutRows, type SkeletonLike } from './layout';
+import { CARD_META_H, GRID_GAP, layoutRows, type LayoutCell } from './layout';
 
-const sk = (items: Array<[string, number, number]>): SkeletonLike[] => items.map(([id, width, height]) => ({ id, width, height, star: 0 }));
+const sk = (items: Array<[string, number, number]>): LayoutCell[] => items.map(([id, width, height]) => ({ id, width, height }));
 
 /** 行内图片总宽 + 间隙（行宽占用校验用） */
 const rowWidth = (row: ReturnType<typeof layoutRows>[number]) => row.cells.reduce((sum, c) => sum + c.width, 0) + (row.cells.length - 1) * GRID_GAP;
@@ -16,7 +16,7 @@ describe('layoutRows', () => {
   it('单行单图：末行保持目标高，行高含 meta', () => {
     const rows = layoutRows(sk([['a', 400, 300]]), 800, 160);
     expect(rows).toHaveLength(1);
-    expect(rows[0].cells[0]).toEqual({ id: 'a', width: 213, height: 160, star: 0 });
+    expect(rows[0].cells[0]).toEqual({ id: 'a', width: 213, height: 160 });
     expect(rows[0].height).toBe(160 + CARD_META_H);
     expect(rows[0].startIdx).toBe(0);
     expect(rows[0].endIdx).toBe(1);
@@ -146,16 +146,5 @@ describe('layoutRows', () => {
     // 容器极窄：fitH 夹紧后仍为正，但 h 至少 1
     const rows = layoutRows(sk([['a', 1, 100]]), 5, 160);
     expect(rows[0].cells[0].height).toBeGreaterThanOrEqual(1);
-  });
-
-  it('star 透传到单元格（★ 角标）', () => {
-    const rows = layoutRows([{ id: 'a', width: 400, height: 300, star: 3 }], 800, 160);
-    expect(rows[0].cells[0].star).toBe(3);
-  });
-
-  it('视频类型与骨架时长透传到占位单元格', () => {
-    const rows = layoutRows([{ id: 'v', width: 400, height: 300, star: 0, resourceKind: 'video', durationMs: 65_000 }], 800, 160);
-    expect(rows[0].cells[0].resourceKind).toBe('video');
-    expect(rows[0].cells[0].durationMs).toBe(65_000);
   });
 });

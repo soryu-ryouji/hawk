@@ -212,15 +212,23 @@ func (s *Server) handleItemReplace(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
 		return
 	}
-	if upload.hash == id {
-		dto, _ := s.Lib.Index.GetDTO(id)
-		writeOK(w, dto)
+	if upload.hash != id {
+		if _, err := s.Lib.ReplaceFile(upload.file, upload.hash, loc.Path); err != nil {
+			writeError(w, http.StatusInternalServerError, CodeInternal, err.Error())
+			return
+		}
+	}
+	// 内容未变或命中已有哈希时，主位置可能是另一份文件，甚至位于锁内。
+	dto, ok := s.Lib.Index.GetDTOAt(upload.hash, &loc.Path)
+	if !ok || dto.Path != loc.Path {
+		writeError(w, http.StatusBadRequest, CodeInvalidParam, "目标位置不在库内")
 		return
 	}
-	result, err := s.Lib.ReplaceFile(upload.file, upload.hash, loc.Path)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, CodeInternal, err.Error())
+	guard := s.lockGuard(r)
+	if !guard.EntryVisible(dto.Path, dto.Categories, dto.Tags) {
+		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
 		return
 	}
-	writeOK(w, result.DTO)
+	filterItemLocations(guard, &dto)
+	writeOK(w, dto)
 }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
-import { useIntervalFn, useResizeObserver } from '@vueuse/core';
+import { useDevicePixelRatio, useIntervalFn, useResizeObserver } from '@vueuse/core';
 import { useLibraryStore } from '../store';
 import { usePluginStore } from '@/shared/lib/plugins';
 import { addCategoryToSelected, addTagToSelected, moveSelectedToFolder, restoreSelected, trashSelected } from '../actions';
@@ -10,7 +10,7 @@ import { useContextMenu } from '@/shared/composables/useContextMenu';
 import { useGridNav } from '../logic/useGridNav';
 import { useMarquee } from '../logic/useMarquee';
 import { showInFileManagerLabel, hasShell, shell } from '@/shared/lib/platform';
-import type { Item } from '@/shared/types';
+import type { CardItem } from '@/shared/types';
 import ItemCard from './ItemCard.vue';
 import EmptyState from '@/shared/ui/EmptyState.vue';
 import LockScreen from './LockScreen.vue';
@@ -23,7 +23,6 @@ import { itemKey, selectionUniqueIds } from '../logic/viewLogic';
 import { useLayout } from '@/shared/composables/useLayout';
 import { firstRowAt, GRID_GAP, layoutRows, type LayoutRow } from '../logic/layout';
 import { FolderPickerDialog, CategoryPickerDialog } from '@/domains/taxonomy';
-import VideoBadges from './VideoBadges.vue';
 
 const store = useLibraryStore();
 const plugins = usePluginStore();
@@ -47,16 +46,19 @@ const showCategoryDialog = ref(false);
 
 // ---------- 齐行布局（justified layout）+ 虚拟渲染 ----------
 // Eagle 式：骨架（全量 id/宽/高）一次性算出完整布局，滚动条总高即时确定、可自由拖动；
-// 只渲染视口 ± overscan 的行，行内详情未拉取的单元格只保留宽高的占位块（不渲染图片）。
+// 卡片先用骨架显示文件名、评分和缩略图，详情请求与取图并行。
 // 布局算法本体在 layout.layoutRows（纯函数，可单测），这里只做骨架类型适配。
 
 /** 视口外行缓存：上下各多渲染的行数，吸收快速滚动的渲染延迟 */
 const OVERSCAN_ROWS = 4;
+const PRELOAD_PX = 200;
 
+const { pixelRatio } = useDevicePixelRatio();
 const gridRef = ref<HTMLElement | null>(null);
 const contentRef = ref<HTMLElement | null>(null);
 const containerWidth = ref(0);
 const viewportHeight = ref(0);
+const verticalPadding = ref(0);
 const scrollTop = ref(0);
 
 useResizeObserver(gridRef, (entries) => {
@@ -68,6 +70,7 @@ useResizeObserver(gridRef, (entries) => {
   }
   if (entry.contentRect.height > 0) {
     viewportHeight.value = entry.contentRect.height;
+    verticalPadding.value = entry.contentRect.top;
   }
 });
 
@@ -79,12 +82,14 @@ function measureGrid() {
   }
   const style = getComputedStyle(el);
   const w = el.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
-  const h = el.clientHeight - Number.parseFloat(style.paddingTop) - Number.parseFloat(style.paddingBottom);
+  const padding = Number.parseFloat(style.paddingTop) || 0;
+  const h = el.clientHeight - padding - (Number.parseFloat(style.paddingBottom) || 0);
   if (w > 0) {
     containerWidth.value = w;
   }
   if (h > 0) {
     viewportHeight.value = h;
+    verticalPadding.value = padding;
   }
 }
 
@@ -119,9 +124,6 @@ const cells = computed(() =>
     id: itemKey(s.id, s.path),
     width: Number(s.width),
     height: Number(s.height),
-    star: Number(s.star),
-    resourceKind: s.resource_kind,
-    durationMs: s.media?.duration_ms,
   })),
 );
 const layout = computed<LayoutRow[]>(() =>
@@ -145,30 +147,43 @@ const totalHeight = computed(() => {
   return rows.length > 0 ? rows[rows.length - 1].y + rows[rows.length - 1].height : 0;
 });
 
-/** 可见行区间（按 y 二分），上下各扩 OVERSCAN_ROWS 行 */
-const visibleRange = computed<[number, number]>((previous) => {
-  const rows = layout.value;
-  if (!rows.length) return [0, -1];
-  const top = scrollTop.value;
-  const bottom = top + viewportHeight.value;
-  const first = firstRowAt(rows, top);
-  let end = first;
-  while (end + 1 < rows.length && rows[end + 1].y <= bottom) end++;
+// 直接复用虚拟行坐标。只有跨过某一行边界才会重新分配取图优先级。
+function rowsInViewport(margin: number) {
+  return computed<[number, number]>((previous) => {
+    const rows = layout.value;
+    if (!rows.length) return [0, -1];
+    // 网格上下等距留白，滚动时留白区域也能显示图片。
+    const extra = verticalPadding.value + margin;
+    const first = firstRowAt(rows, scrollTop.value - extra);
+    const bottom = scrollTop.value + viewportHeight.value + extra;
+    let end = first;
+    while (end + 1 < rows.length && rows[end + 1].y < bottom) end++;
+    return previous && previous[0] === first && previous[1] === end ? previous : [first, end];
+  });
+}
+const visibleRange = rowsInViewport(0);
+const warmRange = rowsInViewport(PRELOAD_PX);
+
+const renderRange = computed<[number, number]>((previous) => {
+  const [first, end] = visibleRange.value;
   const a = Math.max(0, first - OVERSCAN_ROWS);
-  const b = Math.min(rows.length - 1, end + OVERSCAN_ROWS);
+  const b = Math.min(layout.value.length - 1, end + OVERSCAN_ROWS);
   return previous && previous[0] === a && previous[1] === b ? previous : [a, b];
 });
 
 const renderedRows = computed(() => {
-  const [a, b] = visibleRange.value;
-  return layout.value.slice(a, b + 1).map((row) => ({
-    ...row,
-    cells: row.cells.map((cell) => ({ ...cell, item: store.details.get(cell.id) })),
-  }));
+  const [a, b] = renderRange.value;
+  const [first, end] = visibleRange.value;
+  const [warmFirst, warmEnd] = warmRange.value;
+  return layout.value.slice(a, b + 1).map((row, i) => {
+    const index = a + i;
+    const priority = index >= first && index <= end ? 'normal' : index >= warmFirst && index <= warmEnd ? 'low' : null;
+    return { ...row, priority } as const;
+  });
 });
 
 // 仅窗口或布局变化时请求详情。避免响应写入缓存时再次请求尚未返回的重叠区间。
-watch([visibleRange, layout], ([[a, b], rows]) => {
+watch([renderRange, layout], ([[a, b], rows]) => {
   if (a <= b) void store.ensureWindow(rows[a].startIdx, rows[b].endIdx);
 });
 
@@ -186,7 +201,7 @@ function onCardPointerDown(e: PointerEvent) {
   lastPointerType = e.pointerType;
 }
 
-function onSelect(item: Item, e: MouseEvent) {
+function onSelect(item: CardItem, e: MouseEvent) {
   const key = itemKey(item.id, item.path);
   if (lastPointerType !== 'mouse') {
     store.select(key);
@@ -229,7 +244,7 @@ async function runPlugin(plugin: string, command: string, reviewTitle?: string) 
   }
 }
 
-function onMenu(item: Item, e: MouseEvent) {
+function onMenu(item: CardItem, e: MouseEvent) {
   // 右键未选中项时先选中它
   const key = itemKey(item.id, item.path);
   if (!store.selectionSet.has(key)) {
@@ -304,32 +319,21 @@ function onMenu(item: Item, e: MouseEvent) {
 
     <div v-if="totalHeight > 0" ref="contentRef" class="grid" :class="{ selecting }" :style="{ height: `${totalHeight}px`, '--grid-gap': `${GRID_GAP}px` }">
       <div v-for="row in renderedRows" :key="row.key" class="row" :style="{ transform: `translateY(${row.y}px)` }">
-        <template v-for="cell in row.cells" :key="cell.id">
-          <ItemCard
-            v-if="cell.item"
-            :item="cell.item"
-            :data-item-id="cell.id"
-            :selected="highlighted.has(cell.id)"
-            :width="cell.width"
-            :height="cell.height"
-            :viewport-root="gridRef"
-            @select="onSelect"
-            @pointerdown="onCardPointerDown"
-            @open="(item) => preview.openPreview(itemKey(item.id, item.path))"
-            @menu="onMenu"
-          />
-          <!-- 详情未拉取：只保留宽高的占位块，不进视口渲染（ Eagle 式） -->
-          <div
-            v-else
-            class="cell-placeholder"
-            :class="{ selected: highlighted.has(cell.id) }"
-            :style="{ width: `${cell.width}px`, height: `${row.height}px` }"
-            :data-item-id="cell.id"
-          >
-            <span v-if="cell.star > 0" class="star">★{{ cell.star }}</span>
-            <VideoBadges v-if="cell.resourceKind === 'video'" :duration="cell.durationMs" />
-          </div>
-        </template>
+        <ItemCard
+          v-for="(cell, i) in row.cells"
+          :key="cell.id"
+          :item="store.details.get(cell.id) ?? store.skeleton[row.startIdx + i]"
+          :data-item-id="cell.id"
+          :selected="highlighted.has(cell.id)"
+          :width="cell.width"
+          :height="cell.height"
+          :pixel-ratio="pixelRatio"
+          :priority="row.priority"
+          @select="onSelect"
+          @pointerdown="onCardPointerDown"
+          @open="(item) => preview.openPreview(itemKey(item.id, item.path))"
+          @menu="onMenu"
+        />
       </div>
       <div
         v-if="rect"
@@ -404,27 +408,6 @@ function onMenu(item: Item, e: MouseEvent) {
   right: 0;
   display: flex;
   gap: var(--grid-gap, 10px);
-}
-
-.cell-placeholder {
-  position: relative;
-  flex: none;
-  border-radius: 4px;
-  background: var(--bg-2);
-  outline: 2px solid transparent;
-}
-
-.cell-placeholder.selected {
-  outline-color: var(--accent);
-}
-
-.cell-placeholder .star {
-  position: absolute;
-  right: 5px;
-  top: 4px;
-  color: #f5c518;
-  font-size: 11px;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
 }
 
 .selecting {

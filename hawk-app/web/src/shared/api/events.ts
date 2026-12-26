@@ -37,28 +37,59 @@ export interface EventHandlers {
 
 export function connectEvents(handlers: EventHandlers): () => void {
   const { api } = apiConfig();
-  let source: EventSource;
+  let source: EventSource | null = null;
   let hadError = false;
+  // 缩略图生成器会逐张推送更新。用固定时间窗合并，连续导入也能定期显示。
+  let updates: Item[] = [];
+  let updateTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function flushUpdates() {
+    if (!updates.length) return;
+    clearTimeout(updateTimer);
+    const batch = updates;
+    updates = [];
+    if (batch.length === 1) handlers.onUpdated(batch[0]);
+    else handlers.onItemsUpdated(batch);
+  }
+
+  function disconnect() {
+    source?.close();
+    source = null;
+    clearTimeout(updateTimer);
+    updates = [];
+  }
 
   const connect = () => {
     const unlock = unlockQueryValue();
-    source = new EventSource(`${api}/api/v1/events${unlock ? `?unlock=${encodeURIComponent(unlock)}` : ''}`);
-    source.onopen = () => {
+    const connection = new EventSource(`${api}/api/v1/events${unlock ? `?unlock=${encodeURIComponent(unlock)}` : ''}`);
+    source = connection;
+    connection.onopen = () => {
+      if (connection !== source) return;
       handlers.onOpen();
       if (hadError) {
         handlers.onReconnect();
       }
       hadError = false;
     };
-    source.onerror = () => {
-      hadError = true;
+    connection.onerror = () => {
+      if (connection === source) hadError = true;
     };
 
-    const listen = <T>(type: string, fn: (data: T) => void) => source.addEventListener(type, (e) => fn(JSON.parse((e as MessageEvent).data as string) as T));
+    const listen = <T>(type: string, fn: (data: T) => void) =>
+      connection.addEventListener(type, (e) => {
+        if (connection !== source) return;
+        // 保留更新与删除、失效、锁定等事件的顺序。进度帧不打断同批更新。
+        if (type !== 'item.updated' && type !== 'task.progress') flushUpdates();
+        fn(JSON.parse((e as MessageEvent).data as string) as T);
+      });
 
     listen<Item>('item.added', handlers.onAdded);
     listen<{ ids: string[] }>('items.added', (d) => handlers.onItemsAdded(d.ids));
-    listen<Item>('item.updated', handlers.onUpdated);
+    listen<Item>('item.updated', (item) => {
+      updates.push(item);
+      if (updates.length === 1) updateTimer = setTimeout(flushUpdates, 16);
+      if (updates.length >= 1000) flushUpdates(); // 后台标签页的计时器可能被浏览器限频。
+    });
     listen<{ id: string }>('item.invalidated', (d) => handlers.onInvalidated(d.id));
     listen<{ items: Item[] }>('items.updated', (d) => handlers.onItemsUpdated(d.items));
     listen<{ id: string }>('item.trashed', (d) => handlers.onTrashed(d.id));
@@ -75,11 +106,11 @@ export function connectEvents(handlers: EventHandlers): () => void {
   connect();
   // 解锁票据决定 SSE 可见范围；票据变化后必须重连，不能继续沿用旧权限过滤。
   const stopWatch = watch(unlockQueryValue, () => {
-    source.close();
+    disconnect();
     connect();
   });
   return () => {
     stopWatch();
-    source.close();
+    disconnect();
   };
 }

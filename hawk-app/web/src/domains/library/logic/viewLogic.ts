@@ -1,5 +1,5 @@
 // 视图/查询相关的纯决策逻辑（从 stores/library.ts 抽出以便单测；store 内只做状态接线）。
-// 全部为纯函数：不触碰响应式状态，调用方传入当前 state 并消化返回值。
+// 不触碰响应式状态。调用方按批传入骨架快照和补丁副本，统一发布变更。
 import type { Item, QueryState, SkeletonItem, ViewPrefs, ViewState } from '@/shared/types';
 
 /** 全局默认排序（无任何记忆时的回落） */
@@ -164,25 +164,27 @@ export function mergeDetailOnUpdate(prev: Item, updated: Item, isEventLocation: 
   };
 }
 
-/** item.updated 的骨架就地补丁：按索引（indexSkeletonById 取出）同步 star/宽高（★ 角标与布局比例）；
- *  任一变化才克隆数组（changed=true），未变化返回原数组引用，调用方据此跳过重渲染 */
+/** 按位置同步评分和尺寸。首次变化才复制骨架，同批后续补丁只写入这份尚未发布的副本。
+ *  changed 表示当前这条更新有变化，重复 id 必须基于前一条补丁判断。 */
 export function patchSkeletonOnUpdate(
-  skeleton: readonly SkeletonItem[],
+  skeleton: SkeletonItem[],
   indices: readonly number[],
   updated: Item,
+  next = skeleton,
 ): { next: SkeletonItem[]; changed: boolean } {
-  let next: SkeletonItem[] | null = null;
+  let changed = false;
   for (const idx of indices) {
-    const s = skeleton[idx];
+    const s = next[idx];
     if (!skeletonNeedsPatch(s, updated)) {
       continue;
     }
-    if (!next) {
+    if (next === skeleton) {
       next = skeleton.slice();
     }
     next[idx] = { ...s, star: updated.star, width: updated.width, height: updated.height };
+    changed = true;
   }
-  return { next: next ?? (skeleton as SkeletonItem[]), changed: next !== null };
+  return { next, changed };
 }
 
 /** item.updated 后是否需要重载骨架（成员/次序以服务端查询为准的兜底时机）。

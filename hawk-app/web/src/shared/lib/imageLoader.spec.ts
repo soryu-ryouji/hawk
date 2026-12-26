@@ -50,6 +50,27 @@ afterEach(() => {
 });
 
 describe('createImageLoader', () => {
+  it('仅借用相同 URL 已完成且仍被持有的资源，借用期间保留原 ObjectURL', async () => {
+    const { fetch, requests } = fakeFetch();
+    const { loader, revokeObjectURL } = loaderFrom(fetch);
+    const url = 'thumb?size=512&unlock=one';
+    const card = loader.acquire(url);
+    expect(loader.acquireReady(url)).toBeNull();
+    requests[0].resolve(okResponse());
+    await card.promise;
+    expect(loader.isReady(url)).toBe(true);
+    expect(loader.acquireReady('thumb?size=512&unlock=two')).toBeNull();
+    expect(loader.acquireReady('thumb?size=512')).toBeNull();
+    const preview = loader.acquireReady(url)!;
+    expect(preview.src).toBe('blob:test-1');
+    card.release();
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    preview.release();
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:test-1');
+    expect(loader.acquireReady(url)).toBeNull();
+    expect(requests).toHaveLength(1);
+  });
+
   it('合并同一 URL 的在途请求，最后一个订阅者释放时才撤销 ObjectURL', async () => {
     const { fetch, requests } = fakeFetch();
     const { loader, revokeObjectURL } = loaderFrom(fetch);
@@ -127,6 +148,47 @@ describe('createImageLoader', () => {
     await flush();
     await running.promise;
     expect(requests.map((request) => request.url)).toEqual(['a']);
+  });
+
+  it('预热等同一轮可见请求先入队，取消的预热不会发出，保留原图槽位', async () => {
+    const { fetch, requests } = fakeFetch();
+    const { loader } = loaderFrom(fetch, { maxConcurrent: 4 });
+    const removed = loader.acquire('removed', { priority: 'low' });
+    const warm = loader.acquire('warm', { priority: 'low' });
+    const waiting = loader.acquire('waiting', { priority: 'low' });
+    expect(requests).toHaveLength(0);
+    const first = loader.acquire('first');
+    const second = loader.acquire('second');
+    removed.release();
+    expect(requests.map((r) => r.url)).toEqual(['first', 'second']);
+    await flush();
+    expect(requests.map((r) => r.url)).toEqual(['first', 'second', 'warm']);
+    const original = loader.acquire('original', ORIGINAL_LOAD_OPTIONS);
+    expect(requests.map((r) => r.url)).toEqual(['first', 'second', 'warm', 'original']);
+    for (const handle of [first, second, warm, waiting, original]) handle.release();
+  });
+
+  it('共享预热的优先级跟随最高订阅者，进入视口提前出队，下载中降级不重启', async () => {
+    const { fetch, requests } = fakeFetch();
+    const { loader } = loaderFrom(fetch, { maxConcurrent: 1 });
+    const blocker = loader.acquire('blocker');
+    const other = loader.acquire('other', { priority: 'low' });
+    const released = loader.acquire('other', { priority: 'high' });
+    const warm = loader.acquire('warm', { priority: 'low' });
+    const visible = loader.acquire('warm', { priority: 'low' });
+    released.release();
+    released.setPriority('critical');
+    visible.setPriority('normal');
+    requests[0].resolve(okResponse());
+    await flush();
+    expect(requests.map((r) => r.url)).toEqual(['blocker', 'warm']);
+    visible.setPriority('low');
+    expect(requests[1].init?.signal?.aborted).toBe(false);
+    requests[1].resolve(okResponse());
+    await flush();
+    expect(await visible.promise).toEqual(await warm.promise);
+    expect(requests.map((r) => r.url)).toEqual(['blocker', 'warm', 'other']);
+    for (const handle of [blocker, warm, visible, other]) handle.release();
   });
 
   it('普通/预览缩略图不能占满为原图保留的槽位，原图插入后立即出图', async () => {
@@ -251,6 +313,53 @@ describe('createImageLoader', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(requests).toHaveLength(1);
     expect(revokeObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('共享的 404 退避可被更新提前唤醒一次，旧计时器不重发，重试预算保持不变', async () => {
+    vi.useFakeTimers();
+    const { fetch, requests } = fakeFetch();
+    const { loader } = loaderFrom(fetch);
+    const options = { retryNotFound: true, retries: 2, retryDelayMs: 100 };
+    const first = loader.acquire('thumb', options);
+    const second = loader.acquire('thumb', options);
+    requests[0].resolve(statusResponse(404));
+    await flush();
+    first.wakeNotFound();
+    second.wakeNotFound();
+    expect(requests).toHaveLength(2);
+    requests[1].resolve(statusResponse(404));
+    await flush();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(requests).toHaveLength(2);
+    first.release();
+    first.wakeNotFound();
+    expect(requests).toHaveLength(2);
+    second.wakeNotFound();
+    expect(requests).toHaveLength(3);
+    requests[2].resolve(statusResponse(404));
+    await expect(second.promise).rejects.toMatchObject({ status: 404 });
+    second.wakeNotFound();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(requests).toHaveLength(3);
+  });
+
+  it('非 404 的退避不受素材更新影响，取消后也不能提前重试', async () => {
+    vi.useFakeTimers();
+    const { fetch, requests } = fakeFetch();
+    const { loader } = loaderFrom(fetch);
+    const handle = loader.acquire('thumb', THUMBNAIL_LOAD_OPTIONS);
+    requests[0].resolve(statusResponse(503));
+    await flush();
+    handle.wakeNotFound();
+    expect(requests).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(500);
+    requests[1].resolve(statusResponse(404));
+    await flush();
+    handle.release();
+    handle.wakeNotFound();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(requests).toHaveLength(2);
+    expect(await handle.promise).toEqual({ status: 'cancelled' });
   });
 
   it('不可重试错误直接失败：403 不重试，原图 404 也不重试', async () => {

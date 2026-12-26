@@ -4,7 +4,7 @@ import { nextTick } from 'vue';
 import { clearUnlockTicket, configureApi, setUnlockTicket } from './client';
 import { connectEvents, type EventHandlers } from './events';
 
-class MockEventSource {
+class MockEventSource extends EventTarget {
   static instances: MockEventSource[] = [];
   readonly url: string;
   closed = false;
@@ -12,11 +12,14 @@ class MockEventSource {
   onerror: (() => void) | null = null;
 
   constructor(url: string) {
+    super();
     this.url = url;
     MockEventSource.instances.push(this);
   }
 
-  addEventListener = vi.fn();
+  emit(type: string, data: unknown) {
+    this.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data) }));
+  }
 
   close() {
     this.closed = true;
@@ -52,8 +55,48 @@ describe('connectEvents 解锁票据', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     clearUnlockTicket();
     vi.unstubAllGlobals();
+  });
+
+  it('连续的单条更新合并提交，进度帧不打断，位置失效前先处理旧更新', () => {
+    vi.useFakeTimers();
+    const callbacks = handlers();
+    const disconnect = connectEvents(callbacks);
+    const source = MockEventSource.instances[0];
+    source.emit('item.updated', { id: 'a' });
+    source.emit('task.progress', { task: 'thumbnail' });
+    vi.advanceTimersByTime(10);
+    source.emit('item.updated', { id: 'b' });
+    expect(callbacks.onUpdated).not.toHaveBeenCalled();
+    expect(callbacks.onTaskProgress).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(6);
+    expect(callbacks.onItemsUpdated).toHaveBeenCalledExactlyOnceWith([{ id: 'a' }, { id: 'b' }]);
+    source.emit('item.updated', { id: 'c' });
+    source.emit('item.invalidated', { id: 'c' });
+    expect(callbacks.onUpdated).toHaveBeenCalledBefore(vi.mocked(callbacks.onInvalidated));
+    vi.runAllTimers();
+    expect(callbacks.onUpdated).toHaveBeenCalledExactlyOnceWith({ id: 'c' });
+    disconnect();
+  });
+
+  it('切换解锁票据和离开当前库会丢弃旧连接的待处理更新', async () => {
+    vi.useFakeTimers();
+    const callbacks = handlers();
+    const disconnect = connectEvents(callbacks);
+    const old = MockEventSource.instances[0];
+    old.emit('item.updated', { id: 'old' });
+    setUnlockTicket('new');
+    await nextTick();
+    old.emit('item.updated', { id: 'stale' });
+    vi.advanceTimersByTime(16);
+    MockEventSource.instances[1].emit('item.updated', { id: 'current' });
+    disconnect();
+    MockEventSource.instances[1].emit('item.updated', { id: 'late' });
+    vi.runAllTimers();
+    expect(callbacks.onUpdated).not.toHaveBeenCalled();
+    expect(callbacks.onItemsUpdated).not.toHaveBeenCalled();
   });
 
   it('票据变化时重连并更新 unlock 查询参数', async () => {

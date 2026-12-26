@@ -7,8 +7,8 @@ import type { Item } from '@/shared/types';
 
 export type SaveItemResult = 'saved' | 'cancelled';
 
-export async function saveItemToDisk(item: Item): Promise<SaveItemResult> {
-  const filename = `${item.name}.${item.ext}`;
+export async function saveItemToDisk(item: Pick<Item, 'id' | 'path'>): Promise<SaveItemResult> {
+  const filename = item.path.slice(item.path.lastIndexOf('/') + 1);
   if (hasShell) {
     return shell.saveFile({ id: item.id, path: item.path, filename, unlock: unlockQueryValue() ?? undefined });
   }

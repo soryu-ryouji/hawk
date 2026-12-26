@@ -4,6 +4,7 @@
 // 与后续域迁移以本组测试为行为等价依据：SSE/竞争部分不改一字，写操作部分仅改调用来源。
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
+import { watch } from 'vue';
 
 const mocks = vi.hoisted(() => ({
   itemSkeleton: vi.fn((): Promise<{ items: import('@/shared/types').SkeletonItem[]; total_size: number }> => Promise.resolve({ items: [], total_size: 0 })),
@@ -274,9 +275,44 @@ describe('SSE hooks 转发', () => {
   });
 });
 
-// ---- applyUpdatedItem 编排（详情合并 / 位置重拉 / 重载判定） ----
+// ---- applyUpdatedItems 编排（详情合并 / 位置重拉 / 重载判定） ----
 
-describe('applyUpdatedItem 编排', () => {
+describe('applyUpdatedItems 编排', () => {
+  it('一批更新只发布一次骨架，重复 id 按事件顺序同步所有位置', () => {
+    const store = useLibraryStore();
+    const original = [skel('a', 'a.png'), skel('b', 'b.png'), skel('a', 'copy.png'), skel('c', 'c.png')];
+    store.skeleton = original;
+    const paths = ['a.png', 'copy.png'];
+    const copyKey = itemKey('a', 'copy.png');
+    store.details.set(copyKey, detail('a', 'copy.png', { paths }));
+    const publish = vi.fn();
+    const stop = watch(() => store.skeleton, publish, { flush: 'sync' });
+    store.applyEvent('items.updated', [
+      detail('a', 'a.png', { paths, star: 3 }),
+      detail('b', 'b.png', { width: 500, star: 5 }),
+      detail('a', 'a.png', { paths, star: 0 }),
+    ]);
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(store.skeleton.map((s) => s.star)).toEqual([0, 5, 0, 0]);
+    expect(store.details.get(copyKey)?.star).toBe(0);
+    expect(store.skeleton[1].width).toBe(500);
+    expect(original[1].width).toBe(100);
+    expect(store.skeleton[3]).toBe(original[3]);
+    store.applyEvent('items.updated', [detail('a', 'a.png', { paths }), detail('b', 'b.png', { width: 500, star: 5 })]);
+    expect(publish).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('批量移动合并侧栏计数、文件夹与列表刷新', async () => {
+    const store = useLibraryStore();
+    store.skeleton = [skel('a', 'a.png'), skel('b', 'b.png')];
+    store.applyEvent('items.updated', [detail('a', 'sub/a.png'), detail('b', 'sub/b.png')]);
+    expect(hooks.refreshTaxonomy).toHaveBeenCalledTimes(1);
+    expect(hooks.refreshFolders).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(mocks.itemSkeleton).toHaveBeenCalledTimes(1);
+  });
+
   it('移动后不再向旧路径请求详情，防抖重载骨架', async () => {
     const store = useLibraryStore();
     const kA = itemKey('a', 'a.png');

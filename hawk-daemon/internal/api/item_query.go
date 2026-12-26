@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/library"
@@ -124,6 +125,20 @@ func (s *Server) buildItemQuery(req itemListRequest, r *http.Request) (library.I
 	return q, nil
 }
 
+// 当前行可读时，同内容的其他位置仍可能位于锁内。只裁剪本次请求独有的 DTO。
+func filterItemLocations(guard library.LockGuard, dto *library.ItemDTO) {
+	if guard.IsEmpty() {
+		return
+	}
+	// paths/folders 是展示路径，而随目录移入回收站的锁保留实际路径前缀。
+	prefix := ""
+	if library.IsInTrash(dto.Path) {
+		prefix = library.TrashPrefix
+	}
+	dto.Paths = slices.DeleteFunc(dto.Paths, func(path string) bool { return !guard.EntryVisible(prefix+path, nil, nil) })
+	dto.Folders = slices.DeleteFunc(dto.Folders, func(dir string) bool { return guard.FolderViewLocked(prefix + dir) })
+}
+
 func (s *Server) handleItemList(w http.ResponseWriter, r *http.Request) {
 	var req itemListRequest
 	if err := decodeJSON(r, &req); err != nil {
@@ -136,6 +151,9 @@ func (s *Server) handleItemList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result := s.Lib.Index.Query(q)
+	for i := range result.Items {
+		filterItemLocations(q.LockGuard, &result.Items[i])
+	}
 	writeOK(w, map[string]any{
 		"items":      result.Items,
 		"total":      result.Total,
@@ -178,10 +196,12 @@ func (s *Server) handleItemDetail(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, CodeItemNotFound, "item 不存在")
 		return
 	}
-	if !s.lockGuard(r).EntryVisible(dto.Path, dto.Categories, dto.Tags) {
+	guard := s.lockGuard(r)
+	if !guard.EntryVisible(dto.Path, dto.Categories, dto.Tags) {
 		writeError(w, http.StatusForbidden, CodeLocked, "内容已锁定")
 		return
 	}
+	filterItemLocations(guard, &dto)
 	writeOK(w, dto)
 }
 

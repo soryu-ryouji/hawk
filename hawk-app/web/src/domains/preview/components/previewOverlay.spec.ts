@@ -20,6 +20,7 @@ vi.mock('@/shared/lib/platform', async (importOriginal) => {
 });
 
 import PreviewOverlay from './PreviewOverlay.vue';
+import { imageLoader } from '@/shared/lib/imageLoader';
 import { useLibraryStore } from '@/domains/library';
 import { usePreviewStore } from '@/domains/preview';
 import { itemKey } from '@/domains/library';
@@ -175,6 +176,43 @@ afterEach(() => {
 });
 
 describe('局域网预览', () => {
+  it.each(['thumb-b-1024', 'original-b-b.jpg'])('打开时复用网格小图，%s 解码后立即撤下，透明区域不透底', async (url) => {
+    const card = imageLoader.acquire('thumb-b-512');
+    await resolvePendingImages();
+    const { wrapper } = mountPreview();
+    card.release();
+    const base = document.body.querySelector<HTMLImageElement>('.track-img:nth-child(2)')!;
+    expect(base.style.backgroundImage).toContain('blob:thumb-b-512');
+    expect(requests.filter((r) => r.url.endsWith('-512'))).toHaveLength(1);
+    requestsFor(url)[0].resolve();
+    await flushPromises();
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    const decoded = url.startsWith('thumb') ? base : document.body.querySelector('.track-original')!;
+    decoded.dispatchEvent(new Event('load'));
+    await nextTick();
+    expect(base.style.backgroundImage).toBe('');
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:thumb-b-512');
+    wrapper.unmount();
+  });
+
+  it('快速切页后释放旧小图，上一页延迟到达的底图不会清除当前小图', async () => {
+    const cards = ['b', 'c'].map((id) => imageLoader.acquire(`thumb-${id}-512`));
+    await resolvePendingImages();
+    const { wrapper } = mountPreview();
+    cards[0].release();
+    usePreviewStore().openPreview(itemKey('c', 'c.jpg'));
+    await wrapper.setProps({ item: fixture('c') });
+    cards[1].release();
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:thumb-b-512');
+    requestsFor('thumb-b-1024')[0].resolve();
+    await flushPromises();
+    document.body.querySelector('.track-img')!.dispatchEvent(new Event('load'));
+    await nextTick();
+    expect(document.body.querySelector<HTMLElement>('.track-img:nth-child(2)')!.style.backgroundImage).toContain('blob:thumb-c-512');
+    wrapper.unmount();
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:thumb-c-512');
+  });
+
   it('底部导航使用独立预留区域，不覆盖媒体与手势层', () => {
     const { wrapper } = mountPreview();
     const overlay = document.body.querySelector<HTMLElement>('.overlay');

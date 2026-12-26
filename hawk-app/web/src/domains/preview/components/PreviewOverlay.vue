@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import Icon from '@/shared/ui/Icon.vue';
 import { useWindowSize } from '@vueuse/core';
 import { api } from '@/shared/api/endpoints';
@@ -14,7 +14,7 @@ import { isRotatableImage } from '@/shared/lib/imageEdit';
 import { saveItemToDisk } from '@/shared/lib/saveItem';
 import { showInFileManagerLabel, hasShell, shell } from '@/shared/lib/platform';
 import { useConnectionLabel } from '@/shared/connection';
-import { ORIGINAL_LOAD_OPTIONS, PREVIEW_THUMBNAIL_LOAD_OPTIONS } from '@/shared/lib/imageLoader';
+import { imageLoader, ORIGINAL_LOAD_OPTIONS, PREVIEW_THUMBNAIL_LOAD_OPTIONS } from '@/shared/lib/imageLoader';
 import RemoteImage from '@/shared/ui/RemoteImage.vue';
 import type { Item } from '@/shared/types';
 import VideoPreview from './VideoPreview.vue';
@@ -69,6 +69,26 @@ function slotThumbUrl(key: string): string {
   return thumbUrls.value.get(key) ?? '';
 }
 
+// 只借用网格已有的小图。翻到已预取的邻页时直接使用 1024 底图。
+const gridThumb = shallowRef<ReturnType<typeof imageLoader.acquireReady>>(null);
+function releaseGridThumb() {
+  gridThumb.value?.release();
+  gridThumb.value = null;
+}
+watch(
+  currentImageUrl,
+  (url, _, onCleanup) => {
+    if (!url || imageLoader.isReady(slotThumbUrl(current.value))) return;
+    gridThumb.value = imageLoader.acquireReady(api.thumbnailUrl(splitKey(current.value).id, 512));
+    onCleanup(releaseGridThumb);
+  },
+  { immediate: true },
+);
+
+function onThumbState(state: 'loading' | 'ready' | 'error', key: string | number | null) {
+  if (state === 'ready' && key === slotThumbUrl(current.value)) releaseGridThumb();
+}
+
 // 右上角关闭 ×：仅「触屏且窄屏」（手机）隐藏——下拉关闭替代；触屏宽屏（iPad 横屏/触屏笔记本）
 // 鼠标没有下拉手势，且 touch 判定含 maxTouchPoints>0，混合设备不能没有关闭按钮。
 // 设置面板「预览模式隐藏关闭按钮」开启时全端隐藏（Esc/双击/触屏下拉仍可关闭）。
@@ -94,6 +114,7 @@ function onSlotState(key: string | number | null | undefined, state: 'loading' |
 // RemoteImage 的 state 事件携带发出时的 stateKey；不要用回调时的 current 归属，
 // 否则旧原图组件滞后派发的 ready/error 会落到刚切换的新 current 上。
 function onRemoteState(state: 'loading' | 'ready' | 'error', key: string | number | null) {
+  if (state === 'ready' && key === current.value) releaseGridThumb();
   onSlotState(key, state);
 }
 
@@ -189,6 +210,10 @@ const {
 const imageStyle = computed(() => ({
   transform: `translate(${tx.value}px, ${ty.value}px) scale(${scale.value})`,
 }));
+const thumbStyle = computed(() => ({
+  ...imageStyle.value,
+  backgroundImage: gridThumb.value ? `url("${gridThumb.value.src}")` : undefined,
+}));
 
 // carousel 轨道：三张并排（前|当前|后），基准 translateX=-100vw 使当前图居中，swipeX 为跟手偏移
 // （基准取响应式 viewportW：拖动窗口时轨道随视口重算，当前帧保持居中）
@@ -276,17 +301,19 @@ function pointInImage(px: number, py: number): boolean {
               :class="{ covered: i === 1 && currentOriginalReady }"
               :src="slotThumbUrl(key)"
               alt=""
-              :style="i === 1 ? imageStyle : undefined"
+              :style="i === 1 ? thumbStyle : undefined"
               :image-options="PREVIEW_THUMBNAIL_LOAD_OPTIONS"
+              :state-key="slotThumbUrl(key)"
               draggable="false"
+              @state="onThumbState"
             />
             <div v-else-if="key" class="track-img track-slot unsupported">{{ i === 1 ? '暂不支持预览此类型' : '' }}</div>
             <div v-else class="track-img track-slot" />
           </template>
           <!--
             当前页原图：绝对定位在中间槽位（left: 100vw），叠在 1024 底图之上；不参与 flex 三槽布局。
-            原图就绪前底图可见；就绪后底图隐藏（避免透明图透出底图）。底图不绑定 state，
-            当前页 loading/error 只由原图层的事件驱动。原图与底图共用同一 imageStyle，缩放/平移逐帧对齐。
+            原图就绪前底图可见，原图就绪后隐藏底图。底图就绪只释放借用的小图，
+            当前页 loading/error 只由原图层的事件驱动。原图与底图共用缩放和平移。
           -->
           <RemoteImage
             v-if="currentImageUrl"
@@ -385,6 +412,7 @@ function pointInImage(px: number, py: number): boolean {
   width: 100vw;
   height: 100%;
   object-fit: contain;
+  background: center / contain no-repeat content-box;
   /* 桌面保留 90vw/90vh 观感（网格区内边距），移动端由全局规则清零占满全屏 */
   padding: 5vh 5vw;
   box-sizing: border-box;

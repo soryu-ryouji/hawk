@@ -606,15 +606,8 @@ export const useLibraryStore = defineStore('library', () => {
     replaceSelection([]);
   }
 
-  /**
-   * item.updated 的统一入口（updateItem 响应与 SSE 共用）。本函数只做状态接线，
-   * 全部判定（位置集/分类维度变化、详情合并、骨架补丁、重载时机）为 viewLogic.ts 纯函数。
-   * 位置变化时，仅重拉仍存在且事件未提供完整详情的缓存位置。
-   */
-  function applyUpdatedItem(updated: Item, single: boolean) {
-    const indices = skeletonIndexMap.value.get(updated.id) ?? [];
-    const skelPaths = indices.map((i) => skeleton.value[i].path);
-    const locationSetChanged = locationSetChangedOf(skelPaths, updated);
+  /** 同步已有详情。位置变化时，仅重拉仍存在且事件未提供完整详情的缓存位置。 */
+  function mergeUpdatedDetails(updated: Item, skelPaths: string[], locationSetChanged: boolean) {
     const updatedKey = itemKey(updated.id, updated.path);
     const keysOfHash = skelPaths.map((path) => itemKey(updated.id, path)).filter((key) => details.value.has(key));
     // 详情仍在路上时，优先采用服务端推送的更新，旧的列表响应只填补缺失项。
@@ -645,37 +638,49 @@ export const useLibraryStore = defineStore('library', () => {
         }
       }
     }
-    const { next, changed: skeletonChanged } = patchSkeletonOnUpdate(skeleton.value, indices, updated);
-    if (skeletonChanged) {
-      skeleton.value = next;
-    }
-    if (
-      shouldReloadOnUpdate({
+    const aggregateChanged = taxChanged && selection.value.length > 1 && keysOfHash.some((key) => selectionSet.value.has(key));
+    return { taxChanged, orderKeyChanged, aggregateChanged };
+  }
+
+  /** 一批更新不改变行序或路径，整批共用同一份 id 索引，避免逐条复制骨架和重建索引。 */
+  function applyUpdatedItems(items: Item[], single: boolean) {
+    if (!items.length) return;
+    const original = skeleton.value;
+    const index = skeletonIndexMap.value;
+    let next = original;
+    let reload = false;
+    let refreshAggregate = false;
+    let refreshTaxonomy = false;
+    let refreshFolders = false;
+    for (const updated of items) {
+      const indices = index.get(updated.id) ?? [];
+      const skelPaths = indices.map((i) => original[i].path);
+      const locationSetChanged = locationSetChangedOf(skelPaths, updated);
+      const { taxChanged, orderKeyChanged, aggregateChanged } = mergeUpdatedDetails(updated, skelPaths, locationSetChanged);
+      const patch = patchSkeletonOnUpdate(original, indices, updated, next);
+      next = patch.next;
+      reload ||= shouldReloadOnUpdate({
         locationSetChanged,
         inSkeleton: indices.length > 0,
-        skeletonChanged,
+        skeletonChanged: patch.changed,
         taxonomyChanged: taxChanged,
         orderKeyChanged,
         unfiltered: isUnfilteredView(view.value, query.value),
         exclusionActive: exclusionActive(),
         single,
-      })
-    ) {
-      void debouncedSkeletonReload();
+      });
+      refreshAggregate ||= aggregateChanged;
+      refreshTaxonomy ||= taxChanged || locationSetChanged;
+      refreshFolders ||= locationSetChanged;
     }
-    if (taxChanged && selection.value.length > 1 && keysOfHash.some((key) => selectionSet.value.has(key))) {
-      invalidateAggregate();
-    }
-    if (taxChanged || locationSetChanged) {
-      taxonomyHooks?.refreshTaxonomy();
-    }
-    if (locationSetChanged) {
-      // 位置变化改变根目录/文件夹口径的计数（文件本身未增删，目录结构事件不会到达）
-      taxonomyHooks?.refreshFolders();
-    }
+    if (next !== original) skeleton.value = next;
+    if (reload) void debouncedSkeletonReload();
+    if (refreshAggregate) invalidateAggregate();
+    if (refreshTaxonomy) taxonomyHooks?.refreshTaxonomy();
+    if (refreshFolders) taxonomyHooks?.refreshFolders();
   }
 
-  /** 按条目 key 重拉位置级详情（applyUpdatedItem 检测到位置集变化后调用） */
+  /** 按条目 key 重拉位置级详情（检测到位置集变化后调用） */
   async function refetchLocation(key: string) {
     const { id, path } = splitKey(key);
     try {
@@ -708,13 +713,11 @@ export const useLibraryStore = defineStore('library', () => {
   function applyEvent(type: string, payload: unknown) {
     switch (type) {
       case 'item.updated': {
-        applyUpdatedItem(payload as Item, true);
+        applyUpdatedItems([payload as Item], true);
         break;
       }
       case 'items.updated': {
-        for (const item of payload as Item[]) {
-          applyUpdatedItem(item, false);
-        }
+        applyUpdatedItems(payload as Item[], false);
         break;
       }
       case 'item.invalidated': {

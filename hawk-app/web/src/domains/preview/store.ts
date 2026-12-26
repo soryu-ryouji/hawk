@@ -9,7 +9,7 @@ import { rotateImage, type RotateAngle } from '@/shared/lib/imageEdit';
 import { loadText, saveText, STORAGE_KEYS } from '@/shared/lib/persist';
 import { itemKey, restoreSelected, trashSelected, useLibraryStore } from '@/domains/library';
 import { errorText } from '@/shared/lib/storeUtil';
-import type { Item } from '@/shared/types';
+import type { CardItem } from '@/shared/types';
 
 export const usePreviewStore = defineStore('preview', () => {
   const library = useLibraryStore();
@@ -72,10 +72,10 @@ export const usePreviewStore = defineStore('preview', () => {
     }
   }
 
-  /** 图片编辑窗口的目标 item(全局单例):网格/预览浮层右键「编辑图片…」均可打开 */
-  const editorTarget = ref<Item | null>(null);
+  /** 网格拿到骨架即可打开编辑器。编辑始终绑定所选文件的内容与路径。 */
+  const editorTarget = ref<CardItem | null>(null);
 
-  function openEditor(item: Item) {
+  function openEditor(item: CardItem) {
     editorTarget.value = item;
   }
 
@@ -83,16 +83,9 @@ export const usePreviewStore = defineStore('preview', () => {
     editorTarget.value = null;
   }
 
-  /**
-   * 编辑窗口保存:解码/旋转/重编码在客户端完成(编辑计算归客户端),经 item/replace 提交存储层。
-   * 内容哈希变化导致 id 漂移:新条目就地替换详情;预览若正打开该条目则跟随新 key;
-   * 骨架/选择的旧条目由 SSE item.removed 清理。返回是否成功,调用方据此关闭编辑窗口。
-   */
-  async function saveImageEdit(key: string, angle: RotateAngle): Promise<boolean> {
-    const item = library.details.get(key);
-    if (!item) {
-      return false;
-    }
+  /** 旋转重编码后只替换当前路径的详情，预览跟随新的内容 id。 */
+  async function saveImageEdit(item: CardItem, angle: RotateAngle): Promise<boolean> {
+    const key = itemKey(item.id, item.path);
     try {
       // no-store:item/file 带 Cache-Control immutable,<img> 加载会把无 ACAO 的响应存进磁盘缓存,
       // 默认 cache 模式的 fetch 复用该缓存条目会被 CORS 拒绝(浏览器对 <img> 请求不携 Origin,服务端不返回 ACAO)
@@ -103,12 +96,11 @@ export const usePreviewStore = defineStore('preview', () => {
       const rotated = await rotateImage(await res.blob(), angle, item.ext);
       // replace 按 id+path 定位写回该位置（同内容多位置时只改当前条目对应的文件）
       const updated = await api.itemReplace(item.id, rotated, item.path);
-      const map = new Map(library.details);
-      map.delete(key);
-      map.set(itemKey(updated.id, updated.path), updated);
-      library.details = map;
+      const updatedKey = itemKey(updated.id, updated.path);
+      if (key !== updatedKey) library.details.delete(key);
+      library.details.set(updatedKey, updated);
       if (previewId.value === key) {
-        previewId.value = itemKey(updated.id, updated.path);
+        previewId.value = updatedKey;
       }
       library.showToast('已保存');
       return true;

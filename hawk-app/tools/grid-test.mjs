@@ -92,7 +92,35 @@ try {
   assert.equal(await layout.getAttribute('aria-pressed'), 'false');
   console.log('✓ 等大网格切换、布局记忆与 Alt + 滚轮缩放');
 
-  // ---- 缩略图预热/离屏取消：IntersectionObserver 以 .grid-scroll 为 root，200px rootMargin 才有效 ----
+  // 阻塞详情请求。骨架到达后，文件名、选择、缩略图和预览都应可用。
+  const detailPath = '**/api/v1/item/list';
+  let releaseDetails;
+  const blocked = new Promise((resolve) => {
+    releaseDetails = resolve;
+  });
+  await page.route(detailPath, async (route) => {
+    await blocked;
+    await route.continue();
+  });
+  const pending = page.waitForRequest(detailPath);
+  await page.reload();
+  await pending;
+  await page.waitForFunction(() => document.querySelector('.card .thumb img')?.naturalWidth > 0);
+  const thumb = await cards.first().locator('.thumb img').elementHandle();
+  const thumbnailUrl = await thumb.getAttribute('src');
+  assert.match(await cards.first().locator('.name').innerText(), /^素材-\d+\.png$/);
+  assert.equal(await grid.getAttribute('aria-busy'), 'true');
+  await cards.first().dblclick();
+  await page.waitForFunction(() => document.querySelector('.track-original')?.naturalWidth > 0);
+  await page.keyboard.press('Escape');
+  assert.equal(await selected.count(), 1);
+  releaseDetails();
+  await page.waitForFunction(() => document.querySelector('.grid-scroll')?.getAttribute('aria-busy') === 'false');
+  await page.unroute(detailPath);
+  assert.ok(await thumb.evaluate((img, url) => img.isConnected && img.src === url, thumbnailUrl));
+  console.log('✓ 详情挂起时先显示缩略图并支持选择和预览，详情返回复用缩略图节点');
+
+  // ---- 复用虚拟行坐标，预热上下 200px，释放更远的缩略图 ----
   const prewarm = await page
     .waitForFunction(
       () => {
@@ -111,7 +139,7 @@ try {
       { timeout: 20_000 },
     )
     .catch(() => null);
-  assert.ok(prewarm, '滚动容器 rootMargin 200px 预热区内应加载缩略图，更远的 overscan 卡片不应加载');
+  assert.ok(prewarm, '滚动容器 200px 预热区内应加载缩略图，更远的 overscan 卡片不应加载');
 
   await grid.evaluate((el) => {
     el.scrollTop = 700;

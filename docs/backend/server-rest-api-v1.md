@@ -715,7 +715,7 @@ palette 项：`{ "color": "#344441", "percentage": 3.1 }`——color 为 # 前�
 
 `GET /api/v1/item/detail?id=<hash>&path=<位置路径>`
 
-返回单个 Item 对象；`path` 可选，用于同内容多位置时返回指定位置的详情，缺省取主位置。`id` 不存在或指定 `path` 不属于该内容时返回 `ITEM_NOT_FOUND`；锁可见性按最终返回位置的请求级解锁票据判定。
+返回单个 Item 对象。`path` 可选，用于同内容多位置时返回指定位置的详情，缺省取主位置。`id` 不存在或指定 `path` 不属于该内容时返回 `ITEM_NOT_FOUND`。锁可见性按最终返回位置的请求级解锁票据判定。`item/list`、`item/detail` 和 `item/replace` 返回的 `paths` 与 `folders` 只包含当前请求可见的位置。
 
 ### count
 
@@ -1010,7 +1010,7 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 
 #### 响应
 
-新 Item 对象（内容未变化时为当前 Item 对象）。
+响应中的 Item 对应实际替换的文件位置。即使内容未变，或编辑结果与库内另一份素材相同，返回的路径、文件名和修改时间仍属于本次指定的目标文件。
 
 ## category
 

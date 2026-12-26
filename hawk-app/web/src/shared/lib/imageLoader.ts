@@ -1,7 +1,7 @@
 // 共享图片加载器：fetch + AbortController + ObjectURL，替代 <img src> 直链。
 // - 同一 URL 的在途请求合并；最后一个订阅者释放时确定性取消（abort / 清退避计时器）。
 // - 有界并发 + 优先级队列：当前预览原图（critical）优先，并保留独立槽位，不被缩略图队列占满；
-//   预览邻页缩略图（high）优先于网格缩略图（normal）。
+//   预览邻页缩略图（high）优先于可见网格（normal）和视口外预热（low）。
 // - 失败按指数退避重试，退避等待不占并发槽；主动取消解析为 cancelled，不报错、不重试。
 // - 请求始终复用同一 URL 与默认缓存模式，不拼接 cache-bust 参数，继续使用 Chromium HTTP 缓存
 //   （缩略图/原图带 immutable，错误响应 no-store）。
@@ -25,6 +25,10 @@ export type ImageLoadResult = { status: 'loaded'; url: string } | { status: 'can
 export interface ImageHandle {
   readonly url: string;
   readonly promise: Promise<ImageLoadResult>;
+  /** 更新本订阅的优先级，共享请求取所有订阅的最高优先级。 */
+  setPriority(priority: ImagePriority): void;
+  /** 收到素材更新时提前结束缩略图 404 退避，沿用剩余重试次数。 */
+  wakeNotFound(): void;
   /** 幂等；最后一个订阅者释放时取消在途请求或回收 ObjectURL */
   release(): void;
 }
@@ -88,12 +92,11 @@ interface Subscriber {
   reject: (error: Error) => void;
 }
 
-type EntryState = 'queued' | 'loading' | 'waiting' | 'done' | 'failed' | 'cancelled';
+type EntryState = 'queued' | 'loading' | 'waiting' | 'waiting-not-found' | 'done' | 'failed' | 'cancelled';
 
 interface Entry {
   url: string;
   state: EntryState;
-  queueSeq: number;
   subscribers: Set<Subscriber>;
   controller: AbortController | null;
   retryTimer: ReturnType<typeof setTimeout> | null;
@@ -116,7 +119,7 @@ export function createImageLoader(deps: ImageLoaderDeps = {}) {
   const entries = new Map<string, Entry>();
   const queue: Entry[] = [];
   const active = new Set<Entry>();
-  let seq = 0;
+  let lowScheduled = false;
 
   function syncEntryOptions(entry: Entry): void {
     let priority: ImagePriority = 'low';
@@ -137,17 +140,33 @@ export function createImageLoader(deps: ImageLoaderDeps = {}) {
     }
   }
 
-  function pump(): void {
+  function pump(allowLow = false): void {
     while (active.size < maxConcurrent && queue.length > 0) {
-      queue.sort((a, b) => PRIORITY_RANK[b.priority] - PRIORITY_RANK[a.priority] || a.queueSeq - b.queueSeq);
-      let nonCriticalActive = 0;
-      for (const running of active) {
-        if (running.priority !== 'critical') nonCriticalActive++;
+      // 优先级会随滚动变化。保留入队顺序，每次只找最早的最高优先级请求。
+      let next = 0;
+      for (let i = 1; i < queue.length; i++) {
+        if (PRIORITY_RANK[queue[i].priority] > PRIORITY_RANK[queue[next].priority]) next = i;
       }
-      const index = queue.findIndex((entry) => entry.priority === 'critical' || nonCriticalActive < nonCriticalCapacity);
-      if (index < 0) return;
-      const [entry] = queue.splice(index, 1);
-      if (entry.state !== 'queued') continue;
+      const entry = queue[next];
+      if (entry.priority !== 'critical') {
+        let nonCriticalActive = 0;
+        for (const running of active) {
+          if (running.priority !== 'critical') nonCriticalActive++;
+        }
+        if (nonCriticalActive >= nonCriticalCapacity) return;
+      }
+      // 网格按行挂载，首行可能在视口上方。等本轮可见卡片入队后再用空闲槽预热。
+      if (entry.priority === 'low' && !allowLow) {
+        if (!lowScheduled) {
+          lowScheduled = true;
+          queueMicrotask(() => {
+            lowScheduled = false;
+            pump(true);
+          });
+        }
+        return;
+      }
+      queue.splice(next, 1);
       void run(entry);
     }
   }
@@ -184,21 +203,23 @@ export function createImageLoader(deps: ImageLoaderDeps = {}) {
     cancelEntry(entry);
   }
 
+  function requeue(entry: Entry): void {
+    if (entry.retryTimer === null) return;
+    clearTimeout(entry.retryTimer);
+    entry.retryTimer = null;
+    entry.state = 'queued';
+    queue.push(entry);
+    pump();
+  }
+
   function handleFailure(entry: Entry, error: unknown): void {
     const status = error instanceof ImageLoadError ? error.status : 0;
     const retryable = status === 0 || status === 408 || status === 429 || status >= 500 || (status === 404 && entry.retryNotFound);
     if (retryable && entry.attempts < entry.retries) {
       entry.attempts++;
       const delay = Math.min(entry.retryDelayMs * 2 ** (entry.attempts - 1), MAX_RETRY_DELAY_MS);
-      entry.state = 'waiting';
-      entry.retryTimer = setTimeout(() => {
-        entry.retryTimer = null;
-        if (entries.get(entry.url) !== entry || entry.state !== 'waiting') return;
-        entry.state = 'queued';
-        entry.queueSeq = ++seq;
-        queue.push(entry);
-        pump();
-      }, delay);
+      entry.state = status === 404 ? 'waiting-not-found' : 'waiting';
+      entry.retryTimer = setTimeout(() => requeue(entry), delay);
       return;
     }
     entry.state = 'failed';
@@ -250,7 +271,6 @@ export function createImageLoader(deps: ImageLoaderDeps = {}) {
       entry = {
         url,
         state: 'queued',
-        queueSeq: ++seq,
         subscribers: new Set(),
         controller: null,
         retryTimer: null,
@@ -296,11 +316,31 @@ export function createImageLoader(deps: ImageLoaderDeps = {}) {
     return {
       url,
       promise,
+      setPriority(priority) {
+        if (sub.released || sub.settled || sub.priority === priority) return;
+        sub.priority = priority;
+        syncEntryOptions(target);
+        if (target.state === 'queued') pump();
+      },
+      wakeNotFound() {
+        if (!sub.released && target.state === 'waiting-not-found') requeue(target);
+      },
       release: () => releaseSubscriber(target, sub),
     };
   }
 
-  return { acquire };
+  function isReady(url: string): boolean {
+    return entries.get(url)?.state === 'done';
+  }
+
+  /** 只借用同一完整 URL 尚未释放的图片。未命中时不排队、不发请求。 */
+  function acquireReady(url: string) {
+    const entry = entries.get(url);
+    if (!entry?.objectUrl || !entry.subscribers.size) return null;
+    return { src: entry.objectUrl, release: acquire(url).release };
+  }
+
+  return { acquire, isReady, acquireReady };
 }
 
 export type ImageLoader = ReturnType<typeof createImageLoader>;

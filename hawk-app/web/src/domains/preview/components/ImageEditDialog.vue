@@ -8,9 +8,9 @@ import { api } from '@/shared/api/endpoints';
 import { usePreviewStore } from '@/domains/preview';
 import { ORIGINAL_LOAD_OPTIONS } from '@/shared/lib/imageLoader';
 import RemoteImage from '@/shared/ui/RemoteImage.vue';
-import type { Item } from '@/shared/types';
+import type { CardItem } from '@/shared/types';
 
-const props = defineProps<{ item: Item }>();
+const props = defineProps<{ item: CardItem }>();
 const emit = defineEmits<{ close: [] }>();
 
 const preview = usePreviewStore();
@@ -43,7 +43,7 @@ async function save(): Promise<boolean> {
   }
   saving.value = true;
   try {
-    return await preview.saveImageEdit(props.item.id, angle.value as 90 | 180 | 270);
+    return await preview.saveImageEdit(props.item, angle.value as 90 | 180 | 270);
   } finally {
     saving.value = false;
   }

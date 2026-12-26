@@ -53,8 +53,8 @@ function pointer(type: string, pointerType: string, x = 0, y = 0): PointerEvent 
 
 const wrappers: VueWrapper[] = [];
 
-function mountCard(value = item, props: { width?: number; height?: number; viewportRoot?: HTMLElement | null } = {}) {
-  const wrapper = mount(ItemCard, { props: { item: value, selected: false, ...props } });
+function mountCard(value = item, props: { width?: number; height?: number; pixelRatio?: number; priority?: 'normal' | 'low' | null } = {}) {
+  const wrapper = mount(ItemCard, { props: { item: value, selected: false, priority: 'normal', pixelRatio: 1, ...props } });
   wrappers.push(wrapper);
   return wrapper;
 }
@@ -82,16 +82,12 @@ async function pressAndHold(wrapper: ReturnType<typeof mountCard>, pointerType =
 describe('ItemCard 缩略图', () => {
   it('网格按最长边实际显示像素与 DPR 选择 512/1024 档', () => {
     setActivePinia(createPinia());
-    const originalDpr = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
-    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 1 });
     mountCard();
     expect(api.thumbnailUrl).toHaveBeenLastCalledWith(item.id, 512);
 
-    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 2 });
-    mountCard(item, { width: 300, height: 160 });
+    mountCard(item, { width: 300, height: 160, pixelRatio: 2 });
     // 300 CSS px × 2 DPR = 600 设备像素 > 512，改用 1024 档。
     expect(api.thumbnailUrl).toHaveBeenLastCalledWith(item.id, 1024);
-    if (originalDpr) Object.defineProperty(window, 'devicePixelRatio', originalDpr);
   });
 
   it('非图片/视频不请求缩略图，直接显示扩展名占位', () => {
@@ -113,50 +109,39 @@ describe('ItemCard 缩略图', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('以滚动容器为 IntersectionObserver root 预热：接近视口才加载，离屏后取消在途请求', async () => {
+  it('从预热进入可见区复用在途请求，滚出预热区立刻取消', async () => {
     setActivePinia(createPinia());
-    const observer = {
-      notify: undefined as undefined | ((entries: IntersectionObserverEntry[]) => void),
-      options: undefined as IntersectionObserverInit | undefined,
-    };
-    const observe = vi.fn();
-    const disconnect = vi.fn();
-    const root = document.createElement('div');
-    class FakeIntersectionObserver {
-      root = null;
-      rootMargin = '';
-      thresholds: number[] = [];
-      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
-        observer.notify = (entries) => callback(entries, {} as IntersectionObserver);
-        observer.options = options;
-      }
-      observe = observe;
-      unobserve() {}
-      disconnect = disconnect;
-      takeRecords(): IntersectionObserverEntry[] {
-        return [];
-      }
-    }
-    vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
-
-    const wrapper = mountCard(item, { viewportRoot: root });
-    await nextTick();
-    expect(observer.options?.root).toBe(root);
-    expect(observer.options?.rootMargin).toBe('200px 0px');
+    const wrapper = mountCard(item, { priority: null });
     const fetchMock = vi.mocked(fetch);
     expect(fetchMock).not.toHaveBeenCalled();
-    observer.notify!([{ isIntersecting: true } as IntersectionObserverEntry]);
-    await nextTick();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await wrapper.setProps({ priority: 'low' });
+    await drainMicrotasks();
     const signal = fetchMock.mock.calls[0]?.[1]?.signal;
     expect(signal?.aborted).toBe(false);
-
-    observer.notify!([{ isIntersecting: false } as IntersectionObserverEntry]);
-    await nextTick();
+    await wrapper.setProps({ priority: 'normal' });
+    expect(signal?.aborted).toBe(false);
+    await wrapper.setProps({ priority: null });
     expect(signal?.aborted).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    unmountCard(wrapper);
-    expect(disconnect).toHaveBeenCalled();
+  });
+
+  it('404 退避期间收到生成完成通知会立即取图，保留原有重试上限', async () => {
+    vi.useFakeTimers();
+    try {
+      setActivePinia(createPinia());
+      vi.mocked(fetch).mockResolvedValue({ ok: false, status: 404 } as Response);
+      const wrapper = mountCard();
+      await drainMicrotasks();
+      expect(fetch).toHaveBeenCalledTimes(1);
+      await wrapper.setProps({ item: { ...item } });
+      await drainMicrotasks();
+      expect(fetch).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      unmountCard(wrapper);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('缩略图重试耗尽后显示占位，item.updated 到达时立即重新加载', async () => {
