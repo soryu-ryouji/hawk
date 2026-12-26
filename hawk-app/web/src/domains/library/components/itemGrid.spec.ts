@@ -19,7 +19,7 @@ vi.mock('@/shared/composables/useLayout', async () => {
 });
 
 import ItemGrid from './ItemGrid.vue';
-import { CARD_META_H, GRID_GAP } from '../logic/layout';
+import * as layout from '../logic/layout';
 import { itemKey, useLibraryStore } from '@/domains/library';
 import { usePreviewStore } from '@/domains/preview';
 import { api } from '@/shared/api/endpoints';
@@ -149,9 +149,9 @@ describe('ItemGrid 整表加载', () => {
   });
 });
 
-describe('ItemGrid 目录浏览位置', () => {
+describe('ItemGrid 布局和目录浏览位置', () => {
   // 单列方图，滚到第九行内 23px。
-  const rowStep = 120 + CARD_META_H + GRID_GAP;
+  const rowStep = 120 + layout.CARD_META_H + layout.GRID_GAP;
   const position = 8 * rowStep + 23;
   const folderA = { kind: 'folder', path: 'A' } as const;
   const folderB = { kind: 'folder', path: 'B' } as const;
@@ -185,10 +185,44 @@ describe('ItemGrid 目录浏览位置', () => {
     return { store, grid: grid.element, scroll, items };
   }
 
+  it('评分只更新卡片，尺寸变化才重新排版，两者都复用位置索引', async () => {
+    const { store, grid, items } = await openGrid();
+    await flushPromises();
+    const index = store.skeletonIndexMap;
+    const reflow = vi.spyOn(layout, 'layoutRows');
+    const details = vi.mocked(api.itemList).mockClear();
+    const rated: Item = {
+      ...items[8],
+      star: 5,
+      paths: [items[8].path],
+      name: '8',
+      ext: 'jpg',
+      modification_time: 1,
+      folders: ['A'],
+      categories: [],
+      tags: [],
+      palette: [],
+    };
+    store.events.onUpdated(rated);
+    await nextTick();
+    expect(grid.querySelector('.card .star')?.textContent).toBe('5');
+    expect(reflow).not.toHaveBeenCalled();
+    expect(details).not.toHaveBeenCalled();
+    expect(store.skeletonIndexMap).toBe(index);
+
+    store.events.onUpdated({ ...rated, width: 240 });
+    await nextTick();
+    expect(reflow).toHaveBeenCalledTimes(1);
+    expect(reflow.mock.calls[0][0][8].width).toBe(240);
+    expect(store.skeletonIndexMap).toBe(index);
+  });
+
   it('后退按原路径和行内偏移定位，前进或直接点目录各自恢复', async () => {
     const { store, grid, scroll, items } = await openGrid();
+    const oldKey = itemKey(items[8].id, items[8].path);
     store.setView(folderB);
     await flushPromises();
+    expect(store.indexOfKey(oldKey)).toBe(-1);
     expect(grid.scrollTop).toBe(0);
     await scroll(327);
 
@@ -198,6 +232,8 @@ describe('ItemGrid 目录浏览位置', () => {
     const details = vi.mocked(api.itemList).mockClear();
     store.goBack();
     await flushPromises();
+    expect(store.skeletonIndexMap.get(items[8].id)).toEqual([0, 9]);
+    expect(store.indexOfKey(oldKey)).toBe(9);
     expect(grid.scrollTop).toBe(position + rowStep);
     // 第一批详情应直接覆盖恢复后的视口，避免先拉顶部的文件。
     expect(details.mock.calls[0][0].ids).toContain(items[8].id);

@@ -43,14 +43,18 @@ export function selectionUniqueIds(selection: readonly string[]): string[] {
   return [...new Set(selection.map((key) => splitKey(key).id))];
 }
 
-/** 选择集总字节数：按选择集条目 key 查表累加。数据源是骨架（含 size，全量）而非详情
- * （详情只覆盖视口窗口：全选数万条目时仅百来条有详情，按详情聚合必然偏小） */
-export function selectionTotalSize(selection: readonly string[], skeleton: ReadonlyMap<string, Pick<SkeletonItem, 'size'>>): number {
-  let sum = 0;
+// 只查选中的位置，详情尚未加载的条目也参与统计。
+export function selectionStats(selection: readonly string[], read: (key: string) => Pick<SkeletonItem, 'star' | 'size'> | undefined) {
+  let size = 0;
+  let star: number | null | undefined;
   for (const key of selection) {
-    sum += skeleton.get(key)?.size ?? 0;
+    const row = read(key);
+    if (!row) continue;
+    size += row.size;
+    if (star === undefined) star = row.star;
+    else if (star !== row.star) star = null;
   }
-  return sum;
+  return { size, star: star ?? null };
 }
 
 /** 选择集共有文件夹：全部选中条目位于同一目录时返回该目录（"" 为库根），跨目录返回空数组。
@@ -66,19 +70,6 @@ export function commonFoldersOf(selection: readonly string[]): string[] {
 function dirOfKey(key: string): string {
   const path = splitKey(key).path;
   return path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
-}
-
-/** 选择集的共同评分：全部选中条目同分返回该分，混分/空选返回 null（多选面板评分回显用）
- *  数据源为骨架（star 字段，全量） */
-export function commonStarOf(selection: readonly string[], skeleton: ReadonlyMap<string, Pick<SkeletonItem, 'star'>>): number | null {
-  let common: number | null = null;
-  for (const key of selection) {
-    const star = skeleton.get(key)?.star;
-    if (star === undefined) continue;
-    if (common === null) common = star;
-    else if (common !== star) return null;
-  }
-  return common;
 }
 
 /**
@@ -165,17 +156,28 @@ export function mergeDetailOnUpdate(prev: Item, updated: Item, isEventLocation: 
   };
 }
 
-/** 按位置同步评分和尺寸。首次变化才复制骨架，同批后续补丁只写入这份尚未发布的副本。 */
-export function patchSkeletonOnUpdate(skeleton: SkeletonItem[], indices: readonly number[], updated: Item, next = skeleton): SkeletonItem[] {
+export function createSkeletonSnapshot(rows: SkeletonItem[]) {
+  return {
+    rows,
+    byId: indexSkeletonById(rows),
+    cells: rows.map(({ id, path, width, height }) => ({ id: itemKey(id, path), width, height })),
+  };
+}
+
+type SkeletonSnapshot = ReturnType<typeof createSkeletonSnapshot>;
+
+// 事件不改变顺序和路径。整批共用原索引，只在首次改尺寸时复制布局输入。
+export function patchSkeletonOnUpdate(snapshot: SkeletonSnapshot, indices: readonly number[], updated: Item, next = snapshot): SkeletonSnapshot {
   for (const idx of indices) {
-    const s = next[idx];
-    if (!skeletonNeedsPatch(s, updated)) {
-      continue;
+    const s = next.rows[idx];
+    if (!skeletonNeedsPatch(s, updated)) continue;
+    if (next === snapshot) next = { ...snapshot, rows: snapshot.rows.slice() };
+    const { star, width, height } = updated;
+    next.rows[idx] = { ...s, star, width, height };
+    if (s.width !== width || s.height !== height) {
+      if (next.cells === snapshot.cells) next.cells = snapshot.cells.slice();
+      next.cells[idx] = { id: next.cells[idx].id, width, height };
     }
-    if (next === skeleton) {
-      next = skeleton.slice();
-    }
-    next[idx] = { ...s, star: updated.star, width: updated.width, height: updated.height };
   }
   return next;
 }

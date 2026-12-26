@@ -20,7 +20,7 @@ import {
 import { formatSize } from '@/shared/lib/format';
 import { THUMBNAIL_LOAD_OPTIONS } from '@/shared/lib/imageLoader';
 import RemoteImage from '@/shared/ui/RemoteImage.vue';
-import { itemKey, selectionTotalSize, commonFoldersOf, commonStarOf } from '../../logic/viewLogic';
+import { itemKey, selectionStats, commonFoldersOf } from '../../logic/viewLogic';
 import StarRating from './StarRating.vue';
 import { CategoryPickerDialog, FolderTreePicker, TagEditor } from '@/domains/taxonomy';
 
@@ -31,8 +31,7 @@ const commonTags = computed(() => store.selectionAggregate?.tags ?? []);
 const commonCategories = computed(() => store.selectionAggregate?.categories ?? []);
 /** 共有文件夹：全部选中项同目录 → [目录]；跨目录 → []（混值） */
 const commonFolders = computed(() => commonFoldersOf(store.selection));
-const commonStar = computed(() => commonStarOf(store.selection, store.skeletonByKey));
-const totalSelectedSize = computed(() => selectionTotalSize(store.selection, store.skeletonByKey));
+const stats = computed(() => selectionStats(store.selection, (key) => store.skeleton[store.indexOfKey(key)]));
 
 // 只取叠图用的三张，避免全选时跟踪整个详情缓存。
 const thumbnails = computed(() => {
@@ -139,11 +138,11 @@ function applyStarToAll(value: number) {
         <div class="section-title">基本信息</div>
         <dl class="info">
           <dt>评分</dt>
-          <dd :title="commonStar === null ? '评分不一' : undefined">
-            <StarRating :model-value="commonStar ?? 0" @update:model-value="applyStarToAll" />
+          <dd :title="stats.star === null ? '评分不一' : undefined">
+            <StarRating :model-value="stats.star ?? 0" @update:model-value="applyStarToAll" />
           </dd>
           <dt>总大小</dt>
-          <dd>{{ formatSize(totalSelectedSize) }}</dd>
+          <dd>{{ formatSize(stats.size) }}</dd>
         </dl>
       </section>
 
@@ -182,9 +181,9 @@ function applyStarToAll(value: number) {
         <div class="section-title">基本信息</div>
         <dl class="info">
           <dt>评分</dt>
-          <dd>{{ commonStar !== null && commonStar > 0 ? '★'.repeat(commonStar) : '—' }}</dd>
+          <dd>{{ stats.star !== null && stats.star > 0 ? '★'.repeat(stats.star) : '—' }}</dd>
           <dt>总大小</dt>
-          <dd>{{ formatSize(totalSelectedSize) }}</dd>
+          <dd>{{ formatSize(stats.size) }}</dd>
         </dl>
       </section>
     </template>

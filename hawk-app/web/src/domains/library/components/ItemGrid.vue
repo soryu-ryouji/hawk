@@ -47,7 +47,6 @@ const showCategoryDialog = ref(false);
 // ---------- 齐行布局（justified layout）+ 虚拟渲染 ----------
 // Eagle 式：骨架（全量 id/宽/高）一次性算出完整布局，滚动条总高即时确定、可自由拖动；
 // 卡片先用骨架显示文件名、评分和缩略图，详情请求与取图并行。
-// 布局算法本体在 layout.layoutRows（纯函数，可单测），这里只做骨架类型适配。
 
 /** 视口外行缓存：上下各多渲染的行数，吸收快速滚动的渲染延迟 */
 const OVERSCAN_ROWS = 4;
@@ -100,7 +99,7 @@ onMounted(() => {
 // 自愈兑底：骨架到达/变化时若尺寸仍缺失（RO 首帧 0 值且容器尺寸未再变），就地重测。
 // 骨架经网络返回时布局必然已就绪，此次测量可靠
 watch(
-  () => store.skeleton,
+  () => store.gridCells,
   () => {
     if (containerWidth.value <= 0 || viewportHeight.value <= 0) {
       measureGrid();
@@ -118,16 +117,9 @@ function onWheel(e: WheelEvent) {
   store.setUserThumbSize(store.thumbSize - Math.sign(e.deltaY) * THUMB_SIZE_STEP);
 }
 
-// 调整栏宽不重复拼接整库 key，详情到达也不重算行。
-const cells = computed(() =>
-  store.skeleton.map((s) => ({
-    id: itemKey(s.id, s.path),
-    width: Number(s.width),
-    height: Number(s.height),
-  })),
-);
+// 评分和详情更新不改变网格位置或尺寸。
 const layout = computed<LayoutRow[]>(() =>
-  containerWidth.value > 0 ? layoutRows(cells.value, containerWidth.value, store.thumbSize, { square: store.squareGrid }) : [],
+  containerWidth.value > 0 ? layoutRows(store.gridCells, containerWidth.value, store.thumbSize, { square: store.squareGrid }) : [],
 );
 const { navigate, reveal } = useGridNav(gridRef, layout, scrollTop, viewportHeight);
 const { rect, highlighted, selecting, cancelMarquee } = useMarquee(gridRef, contentRef, layout);

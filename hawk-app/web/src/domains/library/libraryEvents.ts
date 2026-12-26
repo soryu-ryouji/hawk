@@ -33,14 +33,13 @@ export function createLibraryEvents(
   taxonomy: ShallowRef<TaxonomyHooks | null>,
 ): Omit<EventHandlers, 'onOpen' | 'onReconnect' | 'onLanAccessChanged'> {
   const { view, query, ranked } = search.bindings;
-  const { skeleton, skeletonIndexMap, selection, selectionSet, requestSkeletonReload } = list.bindings;
+  const { selection, selectionSet, requestSkeletonReload } = list.bindings;
 
   /** 一批更新不改变行序或路径，整批共用同一份 id 索引，避免逐条复制骨架和重建索引。 */
   function applyUpdatedItems(items: Item[], single: boolean) {
     if (!items.length) return;
     list.recordUpdates(items);
-    const original = skeleton.value;
-    const index = skeletonIndexMap.value;
+    const original = list.snapshot.value;
     let next = original;
     let reload = false;
     let refreshAggregate = false;
@@ -49,9 +48,9 @@ export function createLibraryEvents(
     const sortByStar = !ranked.value && query.value.orderBy === 'star';
     const sortByMtime = !ranked.value && query.value.orderBy === 'modification_time';
     for (const updated of items) {
-      const indices = index.get(updated.id) ?? [];
-      const previous = indices.length ? next[indices[0]] : undefined;
-      const skelPaths = indices.map((i) => original[i].path);
+      const indices = original.byId.get(updated.id) ?? [];
+      const previous = indices.length ? next.rows[indices[0]] : undefined;
+      const skelPaths = indices.map((i) => original.rows[i].path);
       const locationSetChanged = locationSetChangedOf(skelPaths, updated);
       const { taxChanged, mtimeChanged, previousDetail } = list.cache.mergeUpdatedDetails(updated, skelPaths, locationSetChanged);
       next = patchSkeletonOnUpdate(original, indices, updated, next);
@@ -71,7 +70,7 @@ export function createLibraryEvents(
       refreshTaxonomy ||= taxChanged || locationSetChanged;
       refreshFolders ||= locationSetChanged;
     }
-    if (next !== original) skeleton.value = next;
+    if (next !== original) list.snapshot.value = next;
     if (reload) requestSkeletonReload();
     if (refreshAggregate) list.invalidateAggregate();
     if (refreshTaxonomy) taxonomy.value?.refreshTaxonomy();

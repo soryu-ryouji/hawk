@@ -7,7 +7,7 @@ import {
   indexSkeletonById,
   isUnfilteredView,
   commonFoldersOf,
-  commonStarOf,
+  createSkeletonSnapshot,
   itemKey,
   locationSetChangedOf,
   mergeDetailOnUpdate,
@@ -16,7 +16,7 @@ import {
   resolveSort,
   sameNameSet,
   shouldReloadOnUpdate,
-  selectionTotalSize,
+  selectionStats,
   skeletonNeedsPatch,
   splitKey,
   taxonomyChanged,
@@ -217,28 +217,20 @@ describe('commonFoldersOf', () => {
   });
 });
 
-describe('commonStarOf', () => {
-  it('全同分返回该分；混分/空选/无骨架返回 null', () => {
-    const skeleton = new Map([
-      [itemKey('a', '1.png'), { star: 3 }],
-      [itemKey('b', '2.png'), { star: 3 }],
-      [itemKey('c', '3.png'), { star: 5 }],
+describe('selectionStats', () => {
+  it('按选中的位置累计大小和共同评分，忽略失效位置', () => {
+    const a = itemKey('x', 'a.png');
+    const b = itemKey('x', 'b.png');
+    const c = itemKey('y', 'c.png');
+    const rows = new Map([
+      [a, { size: 100, star: 3 }],
+      [b, { size: 100, star: 3 }],
+      [c, { size: 200, star: 5 }],
     ]);
-    expect(commonStarOf([itemKey('a', '1.png'), itemKey('b', '2.png')], skeleton)).toBe(3);
-    expect(commonStarOf([itemKey('a', '1.png'), itemKey('c', '3.png')], skeleton)).toBeNull();
-    expect(commonStarOf([], skeleton)).toBeNull();
-  });
-});
-
-describe('selectionTotalSize', () => {
-  it('按条目 key 累加骨架 size；未命中按 0', () => {
-    const sizes = new Map([
-      [itemKey('x', 'a.png'), { size: 100 }],
-      [itemKey('x', 'b.png'), { size: 200 }],
-    ]);
-    expect(selectionTotalSize([itemKey('x', 'a.png'), itemKey('x', 'b.png')], sizes)).toBe(300);
-    expect(selectionTotalSize([itemKey('x', 'a.png'), itemKey('ghost', 'g.png')], sizes)).toBe(100);
-    expect(selectionTotalSize([], sizes)).toBe(0);
+    const read = (key: string) => rows.get(key);
+    expect(selectionStats([a, b, 'missing'], read)).toEqual({ size: 200, star: 3 });
+    expect(selectionStats([a, c, b], read)).toEqual({ size: 400, star: null });
+    expect(selectionStats([], read)).toEqual({ size: 0, star: null });
   });
 });
 
@@ -312,16 +304,31 @@ describe('mergeDetailOnUpdate', () => {
 
 describe('patchSkeletonOnUpdate', () => {
   it('按索引补丁 star/宽高，不动其他条目', () => {
-    const skeleton = [skel('x', 'a.png'), skel('x', 'b.png'), skel('y', 'c.png')];
+    const skeleton = createSkeletonSnapshot([skel('x', 'a.png'), skel('x', 'b.png'), skel('y', 'c.png')]);
     const next = patchSkeletonOnUpdate(skeleton, [0, 1], item({ id: 'x', star: 3, width: 16, height: 16 }));
     expect(next).not.toBe(skeleton);
-    expect(next[0]).toMatchObject({ star: 3, width: 16 });
-    expect(next[1]).toMatchObject({ star: 3, width: 16 });
-    expect(next[2]).toMatchObject({ star: 0 });
+    expect(next.rows[0]).toMatchObject({ star: 3, width: 16 });
+    expect(next.rows[1]).toMatchObject({ star: 3, width: 16 });
+    expect(next.rows[2]).toMatchObject({ star: 0 });
+    expect(next.byId).toBe(skeleton.byId);
+    expect(next.cells[1]).toMatchObject({ width: 16, height: 16 });
+    expect(next.cells[2]).toBe(skeleton.cells[2]);
+  });
+
+  it('同批尺寸和评分变化复用布局副本，原快照保持不变', () => {
+    const original = createSkeletonSnapshot([skel('x', 'a.png'), skel('y', 'b.png')]);
+    const rated = patchSkeletonOnUpdate(original, [0], item({ id: 'x', star: 4 }));
+    expect(rated.cells).toBe(original.cells);
+    const resized = patchSkeletonOnUpdate(original, [1], item({ id: 'y', width: 90 }), rated);
+    const cells = resized.cells;
+    const next = patchSkeletonOnUpdate(original, [0], item({ id: 'x', width: 40 }), resized);
+    expect(next.cells).toBe(cells);
+    expect(next.cells.map((cell) => cell.width)).toEqual([40, 90]);
+    expect(original.cells.map((cell) => cell.width)).toEqual(original.rows.map((row) => row.width));
   });
 
   it('无变化返回原数组引用', () => {
-    const skeleton = [skel('x', 'a.png')];
+    const skeleton = createSkeletonSnapshot([skel('x', 'a.png')]);
     const next = patchSkeletonOnUpdate(skeleton, [0], item({ id: 'x' }));
     expect(next).toBe(skeleton);
   });

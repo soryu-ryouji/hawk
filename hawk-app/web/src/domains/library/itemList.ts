@@ -5,7 +5,7 @@ import { ApiError } from '@/shared/api/client';
 import type { Item, ItemSkeletonResult, SkeletonItem } from '@/shared/types';
 import { errorText } from '@/shared/lib/storeUtil';
 import { countOptions } from './logic/filters';
-import { indexSkeletonById, itemKey, splitKey } from './logic/viewLogic';
+import { createSkeletonSnapshot, splitKey } from './logic/viewLogic';
 import { createDetailCache } from './detailCache';
 import { createSelection } from './selection';
 import type { LibraryQuery } from './query';
@@ -21,7 +21,15 @@ interface SkeletonRequest {
 export function createItemList(listParams: LibraryQuery['listParams'], taxonomy: ShallowRef<TaxonomyHooks | null>, showToast: (message: string) => void) {
   /** 当前视图全量骨架（id/path/width/height/star，与 item/list 同查询同排序）：布局与滚动条总高的唯一依据。
    *  同内容（同 hash）多位置各自成条，条目唯一标识为 itemKey(id, path)，selection/details 均以它为键 */
-  const skeleton = shallowRef<SkeletonItem[]>([]);
+  const snapshot = shallowRef(createSkeletonSnapshot([]));
+  const skeleton = computed({
+    get: () => snapshot.value.rows,
+    set: (rows: SkeletonItem[]) => {
+      snapshot.value = createSkeletonSnapshot(rows);
+    },
+  });
+  const skeletonIndexMap = computed(() => snapshot.value.byId);
+  const gridCells = computed(() => snapshot.value.cells);
   /** 当前视图（含筛选）未分页的全量字节数合计，检查器「分区状态」用 */
   const totalSize = ref(0);
   /** 整表（骨架）加载中 */
@@ -30,11 +38,6 @@ export function createItemList(listParams: LibraryQuery['listParams'], taxonomy:
   const filterCounts = computed(() => serverCounts.value ?? countOptions(skeleton.value));
   const lockedView = ref<ReturnType<TaxonomyHooks['currentLock']>>(null);
   const total = computed(() => skeleton.value.length);
-
-  /** 多选评分和大小共用索引，改变选区时只遍历选中项。 */
-  const skeletonByKey = computed(() => new Map(skeleton.value.map((s) => [itemKey(s.id, s.path), s])));
-  /** 骨架按内容 id 的索引（item.updated 事件处理 O(1) 定位；随骨架替换重建） */
-  const skeletonIndexMap = computed(() => indexSkeletonById(skeleton.value));
 
   function indexOfKey(key: string | undefined) {
     if (!key) return -1;
@@ -134,7 +137,9 @@ export function createItemList(listParams: LibraryQuery['listParams'], taxonomy:
     }
     replaceSkeleton(result);
     if (!request.background) return;
-    const keys = skeletonByKey.value;
+    const keys = new Map<string, SkeletonItem>();
+    const cells = gridCells.value;
+    for (let i = 0; i < result.items.length; i++) keys.set(cells[i].id, result.items[i]);
     reconcileSelection(keys);
     cache.reconcile(keys);
     // 检查器可能仍显示已滚出视口的单选项。
@@ -173,6 +178,7 @@ export function createItemList(listParams: LibraryQuery['listParams'], taxonomy:
   }
 
   return {
+    snapshot,
     invalidate,
     recordUpdates,
     clearList,
@@ -185,7 +191,7 @@ export function createItemList(listParams: LibraryQuery['listParams'], taxonomy:
       windowLoading: cache.windowLoading,
       ensureWindow: cache.ensureWindow,
       skeleton,
-      skeletonByKey,
+      gridCells,
       skeletonIndexMap,
       indexOfKey,
       total,
