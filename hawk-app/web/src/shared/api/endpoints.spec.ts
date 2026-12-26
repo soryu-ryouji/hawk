@@ -15,6 +15,58 @@ describe('HTTP 请求', () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
+  it('素材读取把取消信号交给 fetch，不写入查询串或请求体', async () => {
+    const { signal } = new AbortController();
+    await api.itemSkeleton({ star: 0 }, signal);
+    await api.itemList({ ids: ['a'], limit: 1 }, signal);
+    await api.itemDetail('a', 'album/a.png', signal);
+    await api.itemAggregate(['a', 'b'], signal);
+    for (const [, init] of send.mock.calls) expect(init?.signal).toBe(signal);
+    expect(send.mock.calls.map(([url, init]) => [new URL(String(url)).search, init?.body])).toEqual([
+      ['', JSON.stringify({ star: 0 })],
+      ['', JSON.stringify({ ids: ['a'], limit: 1 })],
+      ['?id=a&path=album%2Fa.png', undefined],
+      ['', JSON.stringify({ ids: ['a', 'b'] })],
+    ]);
+  });
+
+  it('在途取消保留原始原因，已取消的信号不会发起新请求', async () => {
+    const controller = new AbortController();
+    send.mockImplementationOnce((_, init) => {
+      const signal = init!.signal!;
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    });
+    const pending = api.itemSkeleton({}, controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toBe(controller.signal.reason);
+    await expect(api.itemList({}, controller.signal)).rejects.toBe(controller.signal.reason);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('浏览器主动取消 fetch 时保留 AbortError', async () => {
+    const abort = new DOMException('Aborted', 'AbortError');
+    send.mockRejectedValueOnce(abort);
+    await expect(api.itemDetail('a')).rejects.toBe(abort);
+  });
+
+  it('读取响应正文时被取消，不会被包装为 HTTP 错误', async () => {
+    const controller = new AbortController();
+    const response = Response.json({});
+    vi.spyOn(response, 'json').mockImplementationOnce(async () => {
+      controller.abort(new DOMException('切换视图', 'AbortError'));
+      throw new DOMException('Aborted', 'AbortError');
+    });
+    send.mockResolvedValueOnce(response);
+    const pending = api.itemAggregate(['a'], controller.signal);
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError', message: '切换视图' });
+  });
+
+  it('普通断网和无效响应仍按请求阶段报告错误', async () => {
+    send.mockRejectedValueOnce(new TypeError('offline')).mockResolvedValueOnce(new Response('invalid', { status: 502 }));
+    await expect(api.itemDetail('a')).rejects.toMatchObject({ code: 'NETWORK', httpStatus: 0 });
+    await expect(api.itemDetail('a')).rejects.toMatchObject({ code: 'INTERNAL', httpStatus: 502 });
+  });
+
   it('浏览器只向同源登录接口提交一次密钥，后续请求与退出使用 Cookie', async () => {
     vi.stubGlobal('location', { origin: 'http://localhost', search: '?token=unused', hash: '#api=http://other&token=ignored' });
     initApi();

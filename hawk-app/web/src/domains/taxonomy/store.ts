@@ -1,13 +1,13 @@
 // 分类维度 store：文件夹树 / 分类 / 标签 / 侧栏计数，及其 CRUD 与 SSE 刷新。
 // 引用方向（DAG）：本 store 可读主 store（view/correctView/showToast）；主 store 不得反向引用——
 // init/SSE 的跨 store 编排由组件层（App.vue）负责，restoreView 的校验经 validators 参数注入。
-import { computed, ref } from 'vue';
+import { computed, onScopeDispose, ref, toRef } from 'vue';
 import { useDebounceFn } from '@vueuse/core';
 import { defineStore } from 'pinia';
 import { api } from '@/shared/api/endpoints';
 import { clearUnlockTicket, hasUnlockTicket, setUnlockTicket, unlockGeneration } from '@/shared/api/client';
 import { errorText } from '@/shared/lib/storeUtil';
-import { registerTaxonomyHooks, useLibraryStore } from '@/domains/library';
+import { useLibraryStore } from '@/domains/library';
 import { useQuickAccessStore } from './quickAccess';
 import type { CategoryInfo, FolderNode, GlobalFilter, Locks, TagInfo } from '@/shared/types';
 
@@ -26,8 +26,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   const rootCount = ref(0);
   const uncategorizedCount = ref(0);
   const untaggedCount = ref(0);
-  /** 全局列表隐藏集（与主 store 共用同一份：变更经 applyGlobalFilter 同步两侧） */
-  const globalFilter = ref<GlobalFilter>({ folders: [], categories: [], tags: [] });
+  const globalFilter = toRef(library, 'globalFilter');
 
   // ---- 隐藏集 ----
   const hiddenFolderSet = computed(() => new Set(globalFilter.value.folders));
@@ -40,38 +39,32 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     return set.has(name);
   }
 
-  /** 隐藏集落位：本 store 与主 store 同步同一份（纯状态，无后续动作；首屏加载不应触发重查） */
-  function applyGlobalFilter(gf: GlobalFilter) {
-    globalFilter.value = gf;
-    library.setGlobalFilter(gf);
-  }
-
-  /** 隐藏集变更的联动收尾：成员与计数均已变化 → 重查骨架 + 防抖刷新计数 */
+  let filterVersion = 0;
   function onGlobalFilterUpdated(gf: GlobalFilter) {
-    applyGlobalFilter(gf);
+    if (!library.setGlobalFilter(gf)) return;
+    filterVersion++;
     refreshTaxonomySoon();
-    void library.reloadSkeleton();
+    if (library.usesGlobalFilter) void library.reloadSkeleton();
   }
 
-  async function refreshGlobalFilter() {
+  async function refreshGlobalFilter(afterWrite = false) {
     const generation = unlockGeneration;
+    const version = ++filterVersion;
     try {
       const filter = await api.globalFilterList();
-      if (generation === unlockGeneration) applyGlobalFilter(filter);
+      if (generation !== unlockGeneration || version !== filterVersion) return;
+      if (afterWrite) onGlobalFilterUpdated(filter);
+      else library.setGlobalFilter(filter);
     } catch (e) {
-      library.showToast(errorText(e));
+      if (generation === unlockGeneration && version === filterVersion) library.showToast(errorText(e));
     }
   }
 
   /** 标记/取消隐藏（右键菜单与设置面板共用）：本地先行对齐（SSE 回声到达后幂等重放） */
-  async function setHidden(kind: 'folder' | 'category' | 'tag', name: string, hidden: boolean) {
-    try {
-      await api.globalFilterSet(kind, name, hidden);
-      await refreshGlobalFilter();
-      onGlobalFilterUpdated(globalFilter.value);
-    } catch (e) {
-      library.showToast(errorText(e));
-    }
+  function setHidden(kind: 'folder' | 'category' | 'tag', name: string, hidden: boolean) {
+    return afterWrite(api.globalFilterSet(kind, name, hidden), () => {
+      if (isHidden(kind, name) !== hidden) return refreshGlobalFilter(true);
+    });
   }
 
   // ---- 锁（.hawk/locks.toml，服务端强制；解锁票据由 client 层独立持有） ----
@@ -115,11 +108,30 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     return entry !== null && hasUnlockTicket();
   }
 
-  /** 权限收紧时不能用保留旧卡片的后台刷新。同步清空内容、作废旧请求，并通知界面撤掉浮层。 */
   const visibilityRevision = ref(0);
-  function resetVisibility() {
+
+  /** 切换连接或收紧权限时，旧目录树、计数和排队的刷新都不能沿用。 */
+  function clearSidebar() {
+    folderRequestVersion++;
+    taxonomyRequestVersion++;
+    cancelRefreshes();
     lockDialog.value = null;
     visibilityRevision.value++;
+    folders.value = null;
+    categories.value = [];
+    tagList.value = [];
+    trashTotal.value = allCount.value = rootCount.value = uncategorizedCount.value = untaggedCount.value = 0;
+  }
+
+  function clearSession() {
+    clearUnlockTicket();
+    locks.value = { folders: [], categories: [], tags: [] };
+    clearSidebar();
+  }
+
+  /** 权限收紧时立即重查，切换连接则由启动流程读取新库。 */
+  function resetVisibility() {
+    clearSidebar();
     library.clearTaskResources();
     library.cancelRankedSearch();
     library.searchText = '';
@@ -129,15 +141,10 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
       return !entry || entry === path;
     };
     locks.value.folders = locks.value.folders.filter(visible);
-    applyGlobalFilter({ ...globalFilter.value, folders: globalFilter.value.folders.filter(visible) });
+    library.setGlobalFilter({ ...globalFilter.value, folders: globalFilter.value.folders.filter(visible) });
     for (const scope of Object.keys(library.viewPrefs)) {
       if (scope.startsWith('folder:') && !visible(scope.slice(7))) delete library.viewPrefs[scope];
     }
-    // 在第一次 await 前撤下旧的路径和计数，并使在途的解锁态请求失效。
-    folders.value = null;
-    categories.value = [];
-    tagList.value = [];
-    trashTotal.value = allCount.value = rootCount.value = uncategorizedCount.value = untaggedCount.value = 0;
     void refreshFolders();
     void refreshTaxonomy();
     const path = library.currentFolderPath;
@@ -173,7 +180,8 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
         onLocksUpdated(next);
       } else locks.value = next;
     } catch (e) {
-      if (reconnect && generation === unlockGeneration) relockAll();
+      if (generation !== unlockGeneration) return;
+      if (reconnect) relockAll();
       library.showToast(errorText(e));
     }
   }
@@ -235,7 +243,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
       if (revision === visibilityRevision.value) onLocksUpdated(locks.value);
       return true;
     } catch (e) {
-      (onError ?? library.showToast)(errorText(e));
+      if (revision === visibilityRevision.value) (onError ?? library.showToast)(errorText(e));
       return false;
     }
   }
@@ -249,7 +257,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
       if (revision === visibilityRevision.value) onLocksUpdated(locks.value);
       return true;
     } catch (e) {
-      (onError ?? library.showToast)(errorText(e));
+      if (revision === visibilityRevision.value) (onError ?? library.showToast)(errorText(e));
       return false;
     }
   }
@@ -329,116 +337,92 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     }
   }
 
-  // ---- 文件夹写操作 ----
-  async function folderCreate(parentPath: string, name: string) {
+  // 写入完成后只在原会话内同步快速访问和当前视图，再刷新目录或计数。
+  async function afterWrite<T>(request: Promise<T>, apply: (result: T) => void | Promise<void>) {
+    const revision = visibilityRevision.value;
     try {
-      await api.folderCreate(name, parentPath || undefined);
-      await refreshFolders();
+      const result = await request;
+      if (revision === visibilityRevision.value) await apply(result);
     } catch (e) {
-      library.showToast(errorText(e));
+      if (revision === visibilityRevision.value) library.showToast(errorText(e));
     }
   }
 
-  async function folderRename(path: string, name: string) {
-    try {
-      const updated = await api.folderUpdate(path, { name });
+  function folderCreate(parentPath: string, name: string) {
+    return afterWrite(api.folderCreate(name, parentPath || undefined), refreshFolders);
+  }
+
+  function folderRename(path: string, name: string) {
+    return afterWrite(api.folderUpdate(path, { name }), (updated) => {
       quick.rename('folder', path, updated.path);
       const current = library.currentFolderPath;
       if (current && (current === path || current.startsWith(path + '/'))) {
         library.correctView({ kind: 'folder', path: updated.path + current.slice(path.length) });
       }
-      await refreshFolders();
-    } catch (e) {
-      library.showToast(errorText(e));
-    }
+      return refreshFolders();
+    });
   }
 
-  async function folderDelete(path: string) {
-    try {
-      await api.folderDelete(path);
+  function folderDelete(path: string) {
+    return afterWrite(api.folderDelete(path), () => {
       quick.remove('folder', path);
-      await refreshFolders();
       if (library.currentFolderPath === path || library.currentFolderPath?.startsWith(path + '/')) {
         library.correctView({ kind: 'all' });
       }
-    } catch (e) {
-      library.showToast(errorText(e));
-    }
+      return refreshFolders();
+    });
   }
 
   // ---- 分类/标签写操作 ----
-  async function categoryCreate(name: string) {
-    try {
-      await api.categoryCreate(name);
-      await refreshTaxonomy();
-    } catch (e) {
-      library.showToast(errorText(e));
-    }
+  function categoryCreate(name: string) {
+    return afterWrite(api.categoryCreate(name), refreshTaxonomy);
   }
 
-  async function categoryRename(name: string, newName: string) {
-    try {
-      await api.categoryUpdate(name, newName);
+  function categoryRename(name: string, newName: string) {
+    return afterWrite(api.categoryUpdate(name, newName), () => {
       quick.rename('category', name, newName);
-      await refreshTaxonomy();
-      // 当前视图正在该分类下 → 跟随新名字（局部变量收窄判别联合）
       const v = library.view;
       if (v.kind === 'category' && v.name === name) {
         library.correctView({ kind: 'category', name: newName });
       }
-    } catch (e) {
-      library.showToast(errorText(e));
-    }
+      return refreshTaxonomy();
+    });
   }
 
-  async function categoryDelete(name: string) {
-    try {
-      await api.categoryDelete(name);
+  function categoryDelete(name: string) {
+    return afterWrite(api.categoryDelete(name), () => {
       quick.remove('category', name);
-      await refreshTaxonomy();
       const v = library.view;
       if (v.kind === 'category' && v.name === name) {
         library.correctView({ kind: 'all' });
       }
-    } catch (e) {
-      library.showToast(errorText(e));
-    }
+      return refreshTaxonomy();
+    });
   }
 
-  async function tagCreate(name: string) {
-    try {
-      await api.tagCreate(name);
-      await refreshTaxonomy();
-    } catch (e) {
-      library.showToast(errorText(e));
-    }
+  function tagCreate(name: string) {
+    return afterWrite(api.tagCreate(name), refreshTaxonomy);
   }
 
-  async function tagRename(name: string, newName: string) {
-    try {
-      await api.tagUpdate(name, newName);
+  function tagRename(name: string, newName: string) {
+    return afterWrite(api.tagUpdate(name, newName), () => {
       quick.rename('tag', name, newName);
-      await refreshTaxonomy();
       if (library.view.kind === 'tag' && library.view.name === name) {
         library.correctView({ kind: 'tag', name: newName });
       }
-    } catch (e) {
-      library.showToast(errorText(e));
-    }
+      return refreshTaxonomy();
+    });
   }
 
-  async function tagDelete(name: string) {
-    try {
-      await api.tagDelete(name);
+  function tagDelete(name: string) {
+    return afterWrite(api.tagDelete(name), () => {
       quick.remove('tag', name);
-      await refreshTaxonomy();
       const v = library.view;
       if (v.kind === 'tag' && v.name === name) {
         library.correctView({ kind: 'all' });
       }
-    } catch (e) {
-      library.showToast(errorText(e));
-    }
+      return refreshTaxonomy();
+    });
   }
 
   // ---- 刷新钩子（注册到主 store：SSE 事件与本地批量操作的分类维度刷新经此转发） ----
@@ -449,8 +433,15 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   let folderRefreshTimer: ReturnType<typeof setTimeout> | undefined;
   let folderRefreshTimerDelay = FOLDER_COUNT_REFRESH_MS;
   let folderRefreshInFlight = false;
-  let folderRefreshPending = false;
-  let folderRefreshPendingDelay = FOLDER_COUNT_REFRESH_MS;
+  let folderRefreshPendingDelay: number | undefined;
+
+  function cancelRefreshes() {
+    debouncedRefreshTaxonomy.cancel();
+    clearTimeout(folderRefreshTimer);
+    folderRefreshTimer = undefined;
+    folderRefreshInFlight = false;
+    folderRefreshPendingDelay = undefined;
+  }
 
   /**
    * 文件夹树请求合并：窗口内只发一次；结构事件可把等待中的计数刷新提前。
@@ -458,8 +449,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
    */
   function queueFolderRefresh(delay: number) {
     if (folderRefreshInFlight) {
-      folderRefreshPending = true;
-      folderRefreshPendingDelay = Math.min(folderRefreshPendingDelay, delay);
+      folderRefreshPendingDelay = Math.min(folderRefreshPendingDelay ?? delay, delay);
       return;
     }
     if (folderRefreshTimer !== undefined) {
@@ -476,17 +466,15 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   }
 
   async function runFolderRefresh() {
+    const revision = visibilityRevision.value;
     folderRefreshInFlight = true;
-    try {
-      await refreshFolders();
-    } finally {
-      folderRefreshInFlight = false;
-      if (folderRefreshPending) {
-        folderRefreshPending = false;
-        const delay = folderRefreshPendingDelay;
-        folderRefreshPendingDelay = FOLDER_COUNT_REFRESH_MS;
-        queueFolderRefresh(delay);
-      }
+    await refreshFolders();
+    if (revision !== visibilityRevision.value) return;
+    folderRefreshInFlight = false;
+    if (folderRefreshPendingDelay !== undefined) {
+      const delay = folderRefreshPendingDelay;
+      folderRefreshPendingDelay = undefined;
+      queueFolderRefresh(delay);
     }
   }
 
@@ -500,11 +488,11 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     queueFolderRefresh(FOLDER_COUNT_REFRESH_MS);
   }
 
-  registerTaxonomyHooks({
+  const unregister = library.registerTaxonomyHooks({
     refreshTaxonomy: refreshTaxonomySoon,
     refreshFolders: refreshFoldersSoon,
     refreshFoldersForStructure: () => queueFolderRefresh(FOLDER_STRUCTURE_REFRESH_MS),
-    onGlobalFilterChanged: (filter) => onGlobalFilterUpdated(filter),
+    onGlobalFilterChanged: onGlobalFilterUpdated,
     onLocksChanged: (next) => onLocksUpdated(next),
     currentLock: () => {
       if (hasUnlockTicket()) return null;
@@ -519,8 +507,11 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     },
     onLockedView: () => void refreshLocks(true),
   });
+  onScopeDispose(unregister);
+  onScopeDispose(cancelRefreshes);
 
   return {
+    clearSession,
     folders,
     categories,
     tagList,

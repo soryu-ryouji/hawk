@@ -22,9 +22,9 @@ it('普通浏览隐藏文件夹、分类与标签，提交关键词或排序搜�
   const hidden = { exclude_folders: ['隐藏'], exclude_categories: ['归档'], exclude_tags: ['背景'] };
   store.searchText = '蓝色';
   store.setQuery({ star: 3 });
-  expect(backend.itemSkeleton).toHaveBeenLastCalledWith(expect.objectContaining(hidden));
+  expect(backend.itemSkeleton).toHaveBeenLastCalledWith(expect.objectContaining(hidden), expect.any(AbortSignal));
   store.submitSearch();
-  expect(backend.itemSkeleton).toHaveBeenLastCalledWith(expect.objectContaining({ keywords: ['蓝色'], star: 3 }));
+  expect(backend.itemSkeleton).toHaveBeenLastCalledWith(expect.objectContaining({ keywords: ['蓝色'], star: 3 }), expect.any(AbortSignal));
   const lastParams = () => backend.itemSkeleton.mock.calls.at(-1)!;
   for (const key of Object.keys(hidden)) expect(lastParams()[0]).not.toHaveProperty(key);
   backend.aiSearch.mockResolvedValueOnce(['a']);
@@ -32,7 +32,7 @@ it('普通浏览隐藏文件夹、分类与标签，提交关键词或排序搜�
   for (const key of Object.keys(hidden)) expect(lastParams()[0]).not.toHaveProperty(key);
   store.searchText = '';
   store.submitSearch();
-  expect(backend.itemSkeleton).toHaveBeenLastCalledWith(expect.objectContaining(hidden));
+  expect(backend.itemSkeleton).toHaveBeenLastCalledWith(expect.objectContaining(hidden), expect.any(AbortSignal));
 });
 it('按文件夹筛选候选，按相似度排序骨架，详情只查询窗口内的候选', async () => {
   const store = useLibraryStore();
@@ -44,13 +44,20 @@ it('按文件夹筛选候选，按相似度排序骨架，详情只查询窗口�
   });
   await store.searchRanked({ text: '蓝色的正方形' }, '蓝色的正方形');
   expect(backend.aiSearch).toHaveBeenCalledWith({ text: '蓝色的正方形' }, expect.objectContaining({ folders: ['海报'] }));
-  expect(backend.itemSkeleton).toHaveBeenLastCalledWith(expect.objectContaining({ ids: ['b', 'a'], order_by: 'ids' }));
+  expect(backend.itemSkeleton).toHaveBeenLastCalledWith(expect.objectContaining({ ids: ['b', 'a'], order_by: 'ids' }), expect.any(AbortSignal));
   await store.ensureWindow(0, 1);
-  expect(backend.itemList).toHaveBeenCalledWith(expect.objectContaining({ ids: ['b'], order_by: 'ids', folders: ['海报'] }));
+  expect(backend.itemList).toHaveBeenCalledWith(expect.objectContaining({ ids: ['b'], order_by: 'ids', folders: ['海报'] }), expect.any(AbortSignal));
+  store.setQuery({ ext: 'png', star: 0 });
+  store.resetFilters();
+  expect(backend.itemSkeleton).toHaveBeenLastCalledWith(
+    expect.objectContaining({ ids: ['b', 'a'], order_by: 'ids', ext: undefined, star: undefined }),
+    expect.any(AbortSignal),
+  );
+  expect(store.searchText).toBe('蓝色的正方形');
   store.searchText = '';
   store.submitSearch();
   expect(store.ranked).toBeNull();
-  expect(backend.itemSkeleton).toHaveBeenLastCalledWith(expect.objectContaining({ ids: undefined, order_by: 'modification_time' }));
+  expect(backend.itemSkeleton).toHaveBeenLastCalledWith(expect.objectContaining({ ids: undefined, order_by: 'modification_time' }), expect.any(AbortSignal));
 });
 it('旧搜索结果不会覆盖后一次输入，切换视图也会取消进行中的请求', async () => {
   const store = useLibraryStore();
@@ -80,7 +87,7 @@ it('外部搜索命令收到当前视图范围，沿用列表排序，不依赖 
   expect(backend.runPlugin).toHaveBeenCalledWith({ ...request, view: expect.objectContaining({ tags: ['设计'] }) });
   expect(backend.aiSearch).not.toHaveBeenCalled();
   expect(store.ranked?.source).toBe('studio.orientation');
-  expect(backend.itemSkeleton).toHaveBeenLastCalledWith(expect.objectContaining({ order_by: 'ids', ids: ['b', 'a'] }));
+  expect(backend.itemSkeleton).toHaveBeenLastCalledWith(expect.objectContaining({ order_by: 'ids', ids: ['b', 'a'] }), expect.any(AbortSignal));
 });
 it('直连用户也能从网格发起相似图搜索', async () => {
   const store = useLibraryStore();

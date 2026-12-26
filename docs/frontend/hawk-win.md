@@ -66,6 +66,14 @@ Windows 原生端以一次素材库连接为生命周期边界。主窗口持有
 | [检查器](../../hawk-app/web/src/domains/library/components/inspector/Inspector.vue)、[预览](../../hawk-app/web/src/domains/preview/components/PreviewOverlay.vue) | [Inspector](../../hawk-win/Inspector.xaml) 按选择数切换视图概览、单项资料和批量操作。[PreviewOverlay](../../hawk-win/PreviewOverlay.xaml) 在主窗口内覆盖图片/视频预览 |
 | [设置弹窗](../../hawk-app/web/src/domains/settings/components/SettingsDialog.vue) 和 [分区样式](../../hawk-app/web/src/domains/settings/components/settings-shared.css) | [DialogHost](../../hawk-win/DialogHost.xaml) 提供遮罩、标题、关闭与键盘操作。[设置](../../hawk-win/SettingsDialog.xaml) 采用 720 × 570 上限、86% 窗高、158 宽导航及独立滚动区，[样式](../../hawk-win/SettingsStyles.xaml) 实现开关与选中态 |
 
+## 素材筛选
+
+顶栏漏斗或 Ctrl+Shift+F 展开、收起筛选栏，本机记住展开状态。收起时保留条件、选区和滚动位置。角标按评分、格式、尺寸、颜色分别计数，未评分算一项，宽高和短边范围合计一项。
+
+[筛选栏](../../hawk-win/LibraryView.Filters.cs) 支持逐项清除。切换位置时默认清空条件，点击图钉后可在当前素材库跨目录保留条件。右侧重置按钮或 Ctrl+Shift+Alt+F 清除筛选并取消固定，保留搜索和排序。检查器色板与筛选栏使用同一组条件，重复应用相同条件时保留当前列表。
+
+评分和格式菜单按可见位置计数，各自忽略本组条件。两组都未启用时，首次打开菜单才从当前骨架统计。启用任一组后，客户端在同一次骨架请求中附带 `include_filter_counts` 获取候选数量。重新上锁时关闭菜单并清空候选计数。
+
 ## 滚动条
 
 [ScrollFade](../../hawk-win/ScrollFade.cs) 通过全局滚动条样式响应滚动位置变化。横向、纵向各自计时，滚动后显示，停止 800 毫秒后用 180 毫秒淡出。鼠标移入轨道、拖动滑块或键盘焦点在滚动条内时保持显示。隐藏只改变透明度，保留 8 DIP 的操作区域和原有布局。系统关闭动画时到时直接隐藏，高对比度模式下始终显示。

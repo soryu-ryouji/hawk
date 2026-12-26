@@ -1,4 +1,3 @@
-// store 共用小工具：错误码翻译与防抖。从 library.ts 拆出，taxonomy store 与主 store 共用。
 import { ApiError } from '@/shared/api/client';
 
 const ERROR_TEXT: Record<string, string> = {
@@ -17,13 +16,4 @@ const ERROR_TEXT: Record<string, string> = {
 /** ApiError 错误码翻译（store 与需要错误文案的模块共用） */
 export function errorText(e: unknown): string {
   return e instanceof ApiError ? (ERROR_TEXT[e.code] ?? e.message) : String(e);
-}
-
-/** 简易防抖（模块级，store 单例无需多实例隔离） */
-export function debounce(ms: number) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return (fn: () => void) => {
-    clearTimeout(timer);
-    timer = setTimeout(fn, ms);
-  };
 }

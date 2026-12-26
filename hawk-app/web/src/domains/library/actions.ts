@@ -1,23 +1,30 @@
-// item 写操作服务层（编排层）：调 api → toast → 触发防抖重载与分类维度刷新。
-// 普通函数模块而非 Pinia store——无自身状态，Pinia 文档认可的 store 外逻辑组织方式。
-// 私有依赖全部走 store 公共 API（requestSkeletonReload / refreshSelectionAggregate / applyEvent，
-// updateItem 响应与 SSE 事件走同一 applyEvent 入口）；taxonomy 刷新走其防抖公共入口，
-// 与 SSE hooks 是同一个函数——防抖行为与拆分前零漂移。
-import { api } from '@/shared/api/endpoints';
+// 素材写入与 SSE 事件共用列表更新和侧栏刷新入口。
+import { api, type ItemPatch } from '@/shared/api/endpoints';
 import { hasUnlockTicket, unlockGeneration } from '@/shared/api/client';
 import { errorText } from '@/shared/lib/storeUtil';
 import { splitKey, selectionUniqueIds } from './logic/viewLogic';
 import { useLibraryStore } from './store';
 import { useTaxonomyStore } from '@/domains/taxonomy';
 
-/** 更新素材参数（名称/标签/评分/备注/URL/移动）：响应经 applyEvent 就地应用 */
-export async function updateItem(id: string, patch: Parameters<typeof api.itemUpdate>[1], path?: string) {
+/** 切库会复用同一个 store。旧库的请求可以完成，但不能继续写入下一库或更新其界面。 */
+function beginWrite() {
   const store = useLibraryStore();
+  const session = store.sessionId;
+  const current = () => session === store.sessionId;
+  function report(error: unknown) {
+    if (current()) store.showToast(errorText(error));
+  }
+  return { store, current, report };
+}
+
+/** 更新素材参数（名称/标签/评分/备注/URL/移动）：与实时事件共用同一处理函数 */
+export async function updateItem(id: string, patch: ItemPatch, path?: string, onError?: (message: string) => void): Promise<boolean> {
+  const { store, current } = beginWrite();
+  const taxonomy = useTaxonomyStore();
   const generation = unlockGeneration;
   try {
     const updated = await api.itemUpdate(id, patch, path);
-    if (generation !== unlockGeneration) return;
-    const taxonomy = useTaxonomyStore();
+    if (!current() || generation !== unlockGeneration) return false;
     // 写入成功可能回显刚移入的锁内目标。不能将它作为公开详情合并到旧卡片。
     if (
       !hasUnlockTicket() &&
@@ -25,114 +32,115 @@ export async function updateItem(id: string, patch: Parameters<typeof api.itemUp
         updated.tags.some((tag) => taxonomy.isLocked('tag', tag)) ||
         updated.categories.some((category) => taxonomy.isLocked('category', category)))
     ) {
-      store.invalidateItems([id]);
-      return;
+      store.events.onInvalidated([id]);
+      return true;
     }
-    store.applyEvent('item.updated', updated);
+    store.events.onUpdated(updated);
     if (patch.folder_path !== undefined) {
       // 单条移动不经过批量入口，显式刷新文件夹树与根目录等智能计数
       taxonomy.refreshFoldersSoon();
       taxonomy.refreshTaxonomySoon();
     }
+    return true;
   } catch (e) {
-    if (generation === unlockGeneration) store.showToast(errorText(e));
+    if (current() && generation === unlockGeneration) (onError ?? store.showToast)(errorText(e));
+    return false;
   }
 }
 
-/** 选中项逐个位置移入回收站（每张卡片即一个位置，删除只动该位置，其余位置保留） */
-export async function trashSelected() {
-  const store = useLibraryStore();
+/** 每张卡片代表一个位置，删除和还原都按选区快照逐个处理。 */
+async function changeSelectedLocations(change: typeof api.itemDelete) {
+  const { store, current, report } = beginWrite();
   const keys = [...store.selection];
   for (const key of keys) {
     const { id, path } = splitKey(key);
     try {
-      await api.itemDelete(id, path);
+      await change(id, path);
     } catch (e) {
-      store.showToast(errorText(e));
+      report(e);
     }
+    if (!current()) return;
   }
   store.clearSelection();
   store.requestSkeletonReload();
+}
+
+export function trashSelected() {
+  return changeSelectedLocations(api.itemDelete);
+}
+
+export function restoreSelected() {
+  return changeSelectedLocations(api.itemRestore);
 }
 
 /** 删除单个文件位置（Inspector 文件位置列表）：item 其余位置保留；
  *  删除后经 SSE item.updated 就地刷新，最后一个库内位置被删时按整项回收 */
 export async function deleteLocation(id: string, path: string) {
-  const store = useLibraryStore();
+  const { report } = beginWrite();
   try {
     await api.itemDelete(id, path);
   } catch (e) {
-    store.showToast(errorText(e));
+    report(e);
   }
-}
-
-export async function restoreSelected() {
-  const store = useLibraryStore();
-  const keys = [...store.selection];
-  for (const key of keys) {
-    const { id, path } = splitKey(key);
-    try {
-      await api.itemRestore(id, path);
-    } catch (e) {
-      store.showToast(errorText(e));
-    }
-  }
-  store.clearSelection();
-  store.requestSkeletonReload();
 }
 
 export async function clearTrash() {
-  const store = useLibraryStore();
+  const { store, current, report } = beginWrite();
   try {
     await api.trashClear();
-    if (store.isTrash) {
+    if (current() && store.isTrash) {
       store.requestSkeletonReload();
     }
   } catch (e) {
-    store.showToast(errorText(e));
+    report(e);
   }
 }
 
 /** 改库显示名（当前库）：写库内 config.toml 的 name；成功后就地更新库信息并返回 true */
 export async function renameLibrary(name: string): Promise<boolean> {
-  const store = useLibraryStore();
+  const { store, current, report } = beginWrite();
   try {
-    store.library = await api.libraryRename(name);
+    const library = await api.libraryRename(name);
+    if (!current()) return false;
+    store.library = library;
     return true;
   } catch (e) {
-    store.showToast(errorText(e));
+    report(e);
     return false;
   }
 }
 
 /** 周期兜底重扫开关（库级设置，写 .hawk/config.toml 的 [scan]）：保存即热生效 */
 export async function setPeriodicRescan(periodic: boolean) {
-  const store = useLibraryStore();
+  const { store, current, report } = beginWrite();
   try {
-    store.library = await api.libraryScanSet({ periodic });
+    const library = await api.libraryScanSet({ periodic });
+    if (current()) store.library = library;
   } catch (e) {
-    store.showToast(errorText(e));
+    report(e);
   }
 }
 
 /** 手动「重新扫描」：强制遍历文件做复用判定（不读文件内容），拾取监听漏掉的新增/删除；
  *  path 缺省 = 整库，指定时只重扫该文件夹子树 */
 export async function rescanFiles(path?: string, label?: string) {
-  const store = useLibraryStore();
+  const { store, current, report } = beginWrite();
   try {
     await api.rescan(path);
+    if (!current()) return;
     store.showToast(path ? `正在重新扫描「${label ?? path}」…` : '正在重新扫描素材库…');
   } catch (e) {
-    store.showToast(errorText(e));
+    report(e);
   }
 }
 
 /** 按范围刷新派生缓存（补缺失模式）：修复 0 × 0 宽高、缺失缩略图/调色板；修复项经 item.updated 自动刷新。
  *  附带消失对账：源文件已删但索引残留的失效位置会被清除（watcher 漏事件时的手动收敛入口） */
 export async function refreshCache(type: 'folder' | 'category' | 'tag' | 'library', value?: string, label?: string) {
-  const store = useLibraryStore();
+  const { store, current, report } = beginWrite();
   try {
     const res = await api.refreshCache(type, value);
+    if (!current()) return;
     const parts: string[] = [];
     if (res.removed > 0) {
       parts.push(`已清除 ${res.removed} 个失效位置`);
@@ -143,16 +151,17 @@ export async function refreshCache(type: 'folder' | 'category' | 'tag' | 'librar
       store.requestSkeletonReload();
     }
   } catch (e) {
-    store.showToast(errorText(e));
+    report(e);
   }
 }
 
 /** 索引体检：清除不该在索引里的条目（隐藏文件 / ignore 命中 / 源文件已删的残留），
  *  只清索引不动磁盘文件；清除项经 item 丢失事件自动从界面消失 */
 export async function cleanupIndex() {
-  const store = useLibraryStore();
+  const { store, current, report } = beginWrite();
   try {
     const res = await api.cleanupIndex();
+    if (!current()) return;
     const parts: string[] = [];
     if (res.removed > 0) {
       const detail = [
@@ -169,7 +178,7 @@ export async function cleanupIndex() {
     }
     store.showToast(parts.join('，'));
   } catch (e) {
-    store.showToast(errorText(e));
+    report(e);
   }
 }
 
@@ -180,7 +189,6 @@ export async function addCategoryToSelected(name: string) {
   const existing = new Set([...store.details.values()].filter((i) => i.categories.includes(name)).map((i) => i.id));
   const ids = selectionUniqueIds(store.selection).filter((id) => !existing.has(id));
   await batchUpdate(ids, { add_categories: [name] });
-  useTaxonomyStore().refreshTaxonomySoon();
 }
 
 /** 为全部选中项追加标签(同 addCategoryToSelected 的过滤策略) */
@@ -189,7 +197,6 @@ export async function addTagToSelected(tag: string) {
   const existing = new Set([...store.details.values()].filter((i) => i.tags.includes(tag)).map((i) => i.id));
   const ids = selectionUniqueIds(store.selection).filter((id) => !existing.has(id));
   await batchUpdate(ids, { add_tags: [tag] });
-  useTaxonomyStore().refreshTaxonomySoon();
 }
 
 /** 将全部选中项移动到目标文件夹(位置级：每位置各移;空字符串为根目录);已在目标文件夹的位置跳过;完成后立即刷新文件夹树 */
@@ -205,9 +212,6 @@ export async function moveSelectedToFolder(path: string) {
     targets.map((t) => t.id),
     { paths: targets.map((t) => t.path), folder_path: path },
   );
-  const taxonomy = useTaxonomyStore();
-  taxonomy.refreshFoldersSoon();
-  taxonomy.refreshTaxonomySoon();
 }
 
 /** 批量设置选中项评分(内容级去重;多选面板与右键菜单共用) */
@@ -220,26 +224,25 @@ export async function setStarForSelected(star: number) {
 export async function removeTagFromSelected(tag: string) {
   const store = useLibraryStore();
   await batchUpdate(selectionUniqueIds(store.selection), { remove_tags: [tag] });
-  useTaxonomyStore().refreshTaxonomySoon();
 }
 
 /** 从全部选中项移除分类（共有分类 × 摘除） */
 export async function removeCategoryFromSelected(name: string) {
   const store = useLibraryStore();
   await batchUpdate(selectionUniqueIds(store.selection), { remove_categories: [name] });
-  useTaxonomyStore().refreshTaxonomySoon();
 }
 
 /** 批量端点统一入口：内容不存在、移动失败与同名冲突分项提示，不整体失败 */
 async function batchUpdate(ids: string[], patch: Parameters<typeof api.itemBatchUpdate>[1]) {
-  const store = useLibraryStore();
-  if (ids.length === 0) {
-    return;
-  }
+  if (ids.length === 0) return;
+  const { store, current, report } = beginWrite();
+  const moving = patch.folder_path !== undefined;
+  const taxonomy = moving || patch.add_categories || patch.add_tags || patch.remove_categories || patch.remove_tags ? useTaxonomyStore() : null;
   try {
     const res = await api.itemBatchUpdate(ids, patch);
+    if (!current()) return;
     // 其他客户端由 SSE item.invalidated 对齐；发起端再按响应补一次，SSE 暂断时也能清理旧卡片和选区。
-    if (patch.folder_path !== undefined && res.updated > 0) {
+    if (moving && res.updated > 0) {
       store.requestSkeletonReload();
     }
     const parts: string[] = [];
@@ -259,6 +262,10 @@ async function batchUpdate(ids: string[], patch: Parameters<typeof api.itemBatch
       store.refreshSelectionAggregate();
     }
   } catch (e) {
-    store.showToast(errorText(e));
+    report(e);
+  }
+  if (taxonomy && current()) {
+    if (moving) taxonomy.refreshFoldersSoon();
+    taxonomy.refreshTaxonomySoon();
   }
 }

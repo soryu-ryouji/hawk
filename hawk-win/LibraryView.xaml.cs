@@ -22,7 +22,7 @@ public partial class LibraryView : UserControl
     private View view => browser.Current;
     private bool panels => settings.PanelsVisible;
     private DialogHost? modal;
-    private bool filtersOpen, restoredView;
+    private bool restoredView;
     private readonly HashSet<Scope> collapsed;
     private readonly HashSet<string> collapsedFolders;
     private List<NavRow> entries = [];
@@ -55,16 +55,13 @@ public partial class LibraryView : UserControl
         Editor.SaveRequested += Save;
         Editor.TrashRequested += Trash;
         Editor.PreviewRequested += GridView.OpenPreview;
-        Editor.FilterColor += value =>
-        {
-            if (!ConfirmDiscard()) return;
-            browser.Color = value == browser.Color ? null : value;
-            Reload(false);
-        };
+        Editor.FilterColor += value => ApplyFilters(browser.Filters with { Color = value == browser.Filters.Color ? null : value });
         Zoom.SetBinding(Slider.ValueProperty, new System.Windows.Data.Binding(nameof(Preferences.TileHeight)) { Source = settings, Mode = System.Windows.Data.BindingMode.TwoWay });
         GridView.SetHeight(settings.TileHeight);
         settings.PropertyChanged += PreferencesChanged;
         ArrangePanels();
+        UpdateFilterBar();
+        RenderFilters(browser.Filters);
         refreshTimer.Tick += (_, _) =>
         {
             if (writing || previewing || modal != null || browser.Loading || Editor.HasChanges || dragging != null || GridView.Selecting) return;
@@ -142,11 +139,12 @@ public partial class LibraryView : UserControl
         Heading.Text = view.Scope == Scope.Folder ? "全部素材  ›  " + view.Value.Replace("/", "  ›  ") : view.Name;
         Back.IsEnabled = browser.CanBack;
         Forward.IsEnabled = browser.CanForward;
-        UpdateFilters();
+        RenderFilters(browser.Filters);
         EmptyTrash.Visibility = view.Trash && session.CanEdit ? Visibility.Visible : Visibility.Collapsed;
         UnlockButton.Visibility = Visibility.Collapsed;
         if (!preserve)
         {
+            filterCounts = null;
             totalSize = 0;
             GridView.Show([], false);
             EmptyLabel.Visibility = Visibility.Collapsed;
@@ -187,6 +185,7 @@ public partial class LibraryView : UserControl
                 refreshTimer.Start();
                 return;
             }
+            filterCounts = data.FilterCounts;
             GridView.Show(data.Items, preserve);
             if (follow is { } key)
             {
@@ -197,7 +196,7 @@ public partial class LibraryView : UserControl
             if (same && (forceInspect || !Editor.HasChanges && !Editor.IsKeyboardFocusWithin)) InspectSelection();
             UnlockButton.Visibility = browser.Locked == null ? Visibility.Collapsed : Visibility.Visible;
             EmptyLabel.Visibility = data.Items.Length == 0 && browser.Locked == null ? Visibility.Visible : Visibility.Collapsed;
-            EmptyLabel.Text = browser.Search != "" || HasFilters ? "没有匹配的素材" :
+            EmptyLabel.Text = browser.Search != "" || browser.Filters.Count > 0 ? "没有匹配的素材" :
                 view.Trash ? "回收站为空" : "暂无素材";
         }
         catch (Exception e) { if (!session.Token.IsCancellationRequested) ShowMessage(e.Message, true); }
@@ -239,65 +238,16 @@ public partial class LibraryView : UserControl
         Reload(false);
     }
 
-    private bool HasFilters => browser.Star != null || browser.Color != null || browser.Size != null;
-    private void UpdateFilters()
-    {
-        Filters.Visibility = filtersOpen || HasFilters ? Visibility.Visible : Visibility.Collapsed;
-        Ratings.Foreground = (System.Windows.Media.Brush)FindResource(filtersOpen || HasFilters ? "Accent" : "Muted");
-        RatingFilter.Content = browser.Star is int star ? $"评分  {star} 星  ▾" : "评分  ▾";
-        SizeFilter.Content = browser.Size == null ? "尺寸  ▾" : browser.Size is { Min: int side, Max: null } ? $"短边 ≥ {side}  ▾" : "自定义尺寸  ▾";
-        ColorFilter.Visibility = browser.Color == null ? Visibility.Collapsed : Visibility.Visible;
-        ColorFilter.Content = $"{browser.Color}  ×";
-    }
+    private ContextMenu? toolbarMenu;
 
-    private void ResetFilters(object sender, RoutedEventArgs e)
+    private void ShowMenu(Button owner, IEnumerable<MenuItem> options)
     {
-        if (!ConfirmDiscard()) return;
-        browser.ClearFilters();
-        Reload(false);
-    }
-
-    private void ClearColor(object sender, RoutedEventArgs e)
-    {
-        if (!ConfirmDiscard()) return;
-        browser.Color = null;
-        Reload(false);
-    }
-
-    private void ChooseRating(object sender, RoutedEventArgs e)
-    {
-        filtersOpen = !filtersOpen;
-        UpdateFilters();
-    }
-
-    private void SelectSize(object sender, RoutedEventArgs e)
-    {
-        ShowMenu(SizeFilter, new int?[] { null, 480, 720, 1080, 1440, 2160, 4320 }.Select(side =>
-        {
-            Dimensions? size = side == null ? null : new(side);
-            var entry = new MenuItem { Header = side == null ? "所有尺寸" : $"短边 ≥ {side} px", IsChecked = browser.Size == size };
-            entry.Click += (_, _) => { if (ConfirmDiscard()) { browser.Size = size; Reload(false); } };
-            return entry;
-        }).Append(Command("自定义短边、宽高范围…", CustomSize)));
-    }
-
-    private static void ShowMenu(Button owner, IEnumerable<MenuItem> options)
-    {
+        if (toolbarMenu != null) toolbarMenu.IsOpen = false;
         var menu = new ContextMenu { PlacementTarget = owner, Placement = PlacementMode.Bottom };
         foreach (var option in options) menu.Items.Add(option);
+        toolbarMenu = menu;
+        menu.Closed += (_, _) => { if (toolbarMenu == menu) toolbarMenu = null; };
         menu.IsOpen = true;
-    }
-
-    private void SelectRating(object sender, RoutedEventArgs e)
-    {
-        var options = new List<MenuItem>();
-        foreach (int? value in new int?[] { null, 5, 4, 3, 2, 1, 0 })
-        {
-            var entry = new MenuItem { Header = value == null ? "全部评分" : value == 0 ? "未评分" : $"{value} 星", IsChecked = browser.Star == value };
-            entry.Click += (_, _) => { if (ConfirmDiscard()) { browser.Star = value; Reload(false); } };
-            options.Add(entry);
-        }
-        ShowMenu(RatingFilter, options);
     }
 
     private void ChooseSort(object sender, RoutedEventArgs e)
@@ -350,6 +300,17 @@ public partial class LibraryView : UserControl
     private void Shortcuts(object sender, KeyEventArgs e)
     {
         if (previewing || writing || modal != null) return;
+        var filterKeys = ModifierKeys.Control | ModifierKeys.Shift;
+        if ((e.Key == Key.System ? e.SystemKey : e.Key) == Key.F && (Keyboard.Modifiers & ~ModifierKeys.Alt) == filterKeys)
+        {
+            if (!e.IsRepeat)
+            {
+                if (Keyboard.Modifiers == filterKeys) ToggleFilters(sender, e);
+                else ResetFilters(sender, e);
+            }
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.System && e.SystemKey == Key.Left && browser.CanBack) { Step(-1); e.Handled = true; return; }
         if (e.Key == Key.System && e.SystemKey == Key.Right && browser.CanForward) { Step(1); e.Handled = true; return; }
         if (Keyboard.Modifiers == ModifierKeys.Control)

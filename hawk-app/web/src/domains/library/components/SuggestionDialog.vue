@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, reactive } from 'vue';
 import { api } from '@/shared/api/endpoints';
-import { apiConfig } from '@/shared/api/client';
+import { updateItem } from '../actions';
 import { errorText } from '@/shared/lib/storeUtil';
 import { shell } from '@/shared/lib/platform';
 import type { MetadataSuggestion } from '@/shared/types';
@@ -15,7 +15,7 @@ const emit = defineEmits<{ close: [] }>();
 const store = useLibraryStore();
 const taxonomy = useTaxonomyStore();
 const dialog = ref<HTMLDialogElement>();
-const target = apiConfig();
+const session = store.sessionId;
 const fields = reactive({ description: true, tags: true, category: false, name: false });
 const labels = { description: '追加描述', tags: '添加标签', category: '添加分类', name: '重命名文件' };
 interface Row {
@@ -40,8 +40,8 @@ const remaining = computed(() => rows.value.filter((row) => !row.suggestion));
 const current = ref('');
 let disposed = false;
 function active() {
-  if (disposed) return false;
-  if (apiConfig() === target && !store.editLocked) return true;
+  if (disposed || session !== store.sessionId) return false;
+  if (!store.editLocked) return true;
   store.showToast('素材库或访问状态已变更，已停止整理');
   emit('close');
   return false;
@@ -83,9 +83,9 @@ async function apply() {
           row.error = '没有新内容可应用';
           continue;
         }
-        const result = await api.itemUpdate(row.id, patch, row.path);
+        const saved = await updateItem(row.id, patch, row.path, (message) => (row.error = message));
         if (!active()) break;
-        store.applyEvent('item.updated', result);
+        if (!saved) continue;
         row.applied = true;
         changed++;
       } catch (e) {

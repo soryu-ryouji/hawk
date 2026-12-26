@@ -88,9 +88,7 @@ function sortMenuItems(): MenuItem[] {
   const items: MenuItem[] = SORT_OPTIONS.map((o) => ({
     label: o.label,
     checked: o.orderBy === store.query.orderBy && o.order === store.query.order,
-    action: () => {
-      if (o.orderBy !== store.query.orderBy || o.order !== store.query.order) store.setQuery({ orderBy: o.orderBy, order: o.order });
-    },
+    action: () => store.setQuery({ orderBy: o.orderBy, order: o.order }),
   }));
   const resetLabel = sortResetLabel.value;
   if (resetLabel) {
@@ -158,6 +156,9 @@ function onDblClick(e: MouseEvent) {
       <TrashToolbarAction v-if="store.isTrash" />
 
       <span v-if="store.selection.length" class="selected-count">已选 {{ store.selection.length }} 项</span>
+      <span v-else-if="(store.activeFilterCount || store.query.keywords.length || store.ranked) && !store.loading && !store.lockedView" class="result-count"
+        >{{ store.total.toLocaleString() }} 项</span
+      >
 
       <!-- 局域网标识：来源区分是安全与认知底线（不可省略）。常规布局落在侧栏库名按钮上
            （「库名 [局域网]」，见 LibraryDropdown）；侧栏隐藏时由这条紧凑徽标兜住。 -->
@@ -212,12 +213,15 @@ function onDblClick(e: MouseEvent) {
 
       <button
         class="bar-btn filter-btn"
-        :aria-pressed="store.filterBarVisible || store.hasActiveFilters"
-        :class="{ active: store.filterBarVisible || store.hasActiveFilters }"
+        :aria-expanded="store.filterBarVisible"
+        aria-controls="filterbar"
+        :aria-label="store.activeFilterCount ? '筛选，已启用 ' + store.activeFilterCount + ' 项' : '筛选'"
+        :class="{ active: store.filterBarVisible }"
         title="筛选工具列"
         @click="store.toggleFilterBar()"
       >
         <Icon name="filter" :size="17" />
+        <span v-if="store.activeFilterCount" class="filter-count" aria-hidden="true">{{ store.activeFilterCount }}</span>
       </button>
 
       <button class="bar-btn sort-btn" :disabled="!!store.ranked" :title="store.ranked ? '按搜索结果排序' : `排序：${currentSortLabel}`" @click="openSortMenu">
@@ -301,6 +305,9 @@ function onDblClick(e: MouseEvent) {
   }
 }
 @container (max-width: 615px) {
+  .result-count {
+    display: none;
+  }
   .group.right .search-box {
     width: 132px;
     margin-inline: 2px;
@@ -384,6 +391,23 @@ function onDblClick(e: MouseEvent) {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
 }
+.filter-btn {
+  position: relative;
+}
+.filter-count {
+  position: absolute;
+  top: 0;
+  right: -1px;
+  min-width: 14px;
+  border-radius: 7px;
+  background: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--bg-0);
+  color: #10151c;
+  font:
+    700 10px/14px 'Segoe UI',
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+}
 
 .bar-btn.relock {
   color: #efbd72;
@@ -460,6 +484,7 @@ function onDblClick(e: MouseEvent) {
   color: var(--fg-1);
 }
 
+.result-count,
 .selected-count {
   flex: none;
   color: var(--fg-1);

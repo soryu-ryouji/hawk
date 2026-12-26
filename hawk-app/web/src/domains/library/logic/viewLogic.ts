@@ -1,6 +1,7 @@
 // 视图/查询相关的纯决策逻辑（从 stores/library.ts 抽出以便单测；store 内只做状态接线）。
 // 不触碰响应式状态。调用方按批传入骨架快照和补丁副本，统一发布变更。
 import type { Item, QueryState, SkeletonItem, ViewPrefs, ViewState } from '@/shared/types';
+import { filterCount } from './filters';
 
 /** 全局默认排序（无任何记忆时的回落） */
 export const DEFAULT_SORT: Pick<QueryState, 'orderBy' | 'order'> = { orderBy: 'modification_time', order: 'desc' };
@@ -14,7 +15,7 @@ export function sameNameSet(a: string[] | undefined, b: string[] | undefined): b
 
 /** 无过滤的「全部素材」视图：item.updated 不可能改变成员资格（进出回收站有独立事件），可原地更新 */
 export function isUnfilteredView(view: ViewState, query: QueryState): boolean {
-  return view.kind === 'all' && query.keywords.length === 0 && query.star === undefined && !query.color && query.size === undefined;
+  return view.kind === 'all' && query.keywords.length === 0 && filterCount(query) === 0;
 }
 
 /** 条目 key：同内容（同 hash）多位置在视图中各自成条，前端以 `${id}\n${path}` 唯一定位。
@@ -164,15 +165,8 @@ export function mergeDetailOnUpdate(prev: Item, updated: Item, isEventLocation: 
   };
 }
 
-/** 按位置同步评分和尺寸。首次变化才复制骨架，同批后续补丁只写入这份尚未发布的副本。
- *  changed 表示当前这条更新有变化，重复 id 必须基于前一条补丁判断。 */
-export function patchSkeletonOnUpdate(
-  skeleton: SkeletonItem[],
-  indices: readonly number[],
-  updated: Item,
-  next = skeleton,
-): { next: SkeletonItem[]; changed: boolean } {
-  let changed = false;
+/** 按位置同步评分和尺寸。首次变化才复制骨架，同批后续补丁只写入这份尚未发布的副本。 */
+export function patchSkeletonOnUpdate(skeleton: SkeletonItem[], indices: readonly number[], updated: Item, next = skeleton): SkeletonItem[] {
   for (const idx of indices) {
     const s = next[idx];
     if (!skeletonNeedsPatch(s, updated)) {
@@ -182,19 +176,17 @@ export function patchSkeletonOnUpdate(
       next = skeleton.slice();
     }
     next[idx] = { ...s, star: updated.star, width: updated.width, height: updated.height };
-    changed = true;
   }
-  return { next, changed };
+  return next;
 }
 
-/** item.updated 后是否需要重载骨架（成员/次序以服务端查询为准的兜底时机）。
- *  重载理由：排序键变化（按修改时间排序时 mtime 变了，例如重复收藏把时间刷到最新）；
- *  位置集变化（新位置卡片出现/消失）；隐藏排除激活时的分类维度变化
- * （挂上/摘掉隐藏维度即进出全局视图）；不属于当前骨架且视图可能漏新成员（过滤视图或单条事件） */
+/** 就地更新卡片后，只有筛选结果、次序或选项计数可能变化时才重新查询。 */
 export function shouldReloadOnUpdate(args: {
+  previous?: SkeletonItem;
+  previousDetail?: Item;
+  updated: Item;
+  query: QueryState;
   locationSetChanged: boolean;
-  inSkeleton: boolean;
-  skeletonChanged: boolean;
   taxonomyChanged: boolean;
   /** 排序键变化：次序只能以服务端查询为准 */
   orderKeyChanged?: boolean;
@@ -202,16 +194,26 @@ export function shouldReloadOnUpdate(args: {
   unfiltered: boolean;
   /** 隐藏排除激活（全局类视图且隐藏集非空）：分类/标签变化可能改变成员资格 */
   exclusionActive: boolean;
-  /** 单条事件（用户操作规模）才为非成员重拉；批量事件（调色板回写）不重拉，避免风暴 */
+  /** 无过滤时，非成员的批量更新（调色板回写等）不重拉。 */
   single: boolean;
 }): boolean {
+  const { previous, previousDetail, updated, query } = args;
+  if (!previous) return !args.unfiltered || args.single;
   if (args.locationSetChanged || args.orderKeyChanged) {
     return true;
   }
   if (args.taxonomyChanged && args.exclusionActive) {
     return true;
   }
-  return !args.skeletonChanged && !args.inSkeleton && (!args.unfiltered || args.single);
+  // 筛选格式后，评分菜单的数量也依赖服务端返回的统计。
+  if ((query.star !== undefined || query.ext) && previous.star !== updated.star) return true;
+  if (query.size && (previous.width !== updated.width || previous.height !== updated.height)) return true;
+  // 色差由服务端计算。颜色集合不变时，占比和顺序变化不影响匹配。
+  if (query.color) {
+    const colors = (item: Item) => item.palette.map((p) => p.color);
+    return !previousDetail || !sameNameSet(colors(previousDetail), colors(updated));
+  }
+  return false;
 }
 
 /** 选择集变更：默认单选替换；toggle 反选；range 以末位选中为锚点框选骨架索引区间（双向）。

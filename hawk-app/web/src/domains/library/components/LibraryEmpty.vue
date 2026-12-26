@@ -7,7 +7,7 @@ import { useLibraryStore } from '../store';
 const store = useLibraryStore();
 const importer = useImporterStore();
 const supportsFolders = 'webkitdirectory' in HTMLInputElement.prototype;
-const filtered = computed(() => store.ranked || store.query.keywords.length || store.hasActiveFilters);
+const filtered = computed(() => store.ranked || store.query.keywords.length || store.activeFilterCount);
 const scanning = computed(() => store.view.kind === 'all' && store.indexProgress);
 const canImport = computed(() => !store.viewerMode && ['all', 'root', 'folder'].includes(store.view.kind));
 </script>
@@ -18,6 +18,7 @@ const canImport = computed(() => !store.viewerMode && ['all', 'root', 'folder'].
     <template v-else-if="filtered">
       <Icon name="search" :size="30" />
       <span>没有符合搜索或筛选条件的素材</span>
+      <button v-if="store.activeFilterCount" @click="store.resetFilters()">清除筛选</button>
     </template>
     <template v-else-if="store.isTrash">
       <Icon name="trash" :size="30" />

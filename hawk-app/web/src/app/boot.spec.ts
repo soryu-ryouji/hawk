@@ -1,19 +1,28 @@
 // @vitest-environment jsdom
 // 启动相位机测试（refactor-plan.md 阶段 2）：相位迁移与 boot 编排接线。
 // platform（shell 适配器）与 api 经 mock 注入——分层测试约定的 app 层测试形态。
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { defineComponent } from 'vue';
-import { mount } from '@vue/test-utils';
+import { enableAutoUnmount, mount } from '@vue/test-utils';
+import { useLibraryStore } from '@/domains/library';
+import { useTaxonomyStore } from '@/domains/taxonomy';
+
+enableAutoUnmount(afterEach);
 
 const env = vi.hoisted(() => ({
   hasShell: true,
   initOk: true,
   restartCb: null as null | (() => void),
+  startedCb: null as null | ((c: { address: string; admin_token: string }) => void),
+  changedCb: null as null | ((c: { api_base: string; credential: string }) => void),
   errorCb: null as null | ((e: { message: string; code?: string; port?: number }) => void),
   lostCb: null as null | ((n: { label: string; peer_id?: string }) => void),
   restoredCb: null as null | ((n: { label: string; peer_id?: string }) => void),
-  connectionState: { reconnecting: false, label: null as string | null },
+  getConnection: vi.fn<() => Promise<{ api_base: string; credential: string } | null>>().mockResolvedValue(null),
+  getConnectionState: vi.fn<() => Promise<{ reconnecting: boolean; label: string | null }>>().mockResolvedValue({ reconnecting: false, label: null }),
+  unsubscribe: vi.fn(),
+  configureApi: vi.fn(),
   pullError: null as null | { message: string; code?: string; port?: number },
   lanSettingsLoad: vi.fn(() => Promise.resolve()),
   connectEvents: vi.fn((..._args: unknown[]) => vi.fn()),
@@ -23,6 +32,7 @@ vi.mock('@/shared/api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/shared/api/client')>();
   return {
     ...actual,
+    configureApi: env.configureApi,
     initApi: () => (env.initOk ? { api: 'http://127.0.0.1:1', credential: 't' } : null),
   };
 });
@@ -54,26 +64,31 @@ vi.mock('@/shared/lib/platform', () => ({
   shell: {
     onServerRestarting: (cb: () => void) => {
       env.restartCb = cb;
-      return () => {};
+      return env.unsubscribe;
     },
-    onServerProgress: () => () => {},
+    onServerProgress: () => env.unsubscribe,
     onServerError: (cb: (e: { message: string; code?: string; port?: number }) => void) => {
       env.errorCb = cb;
-      return () => {};
+      return env.unsubscribe;
     },
-    onServerStarted: () => () => {},
-    getServerConn: () => Promise.resolve(null),
+    onServerStarted: (cb: typeof env.startedCb) => {
+      env.startedCb = cb;
+      return env.unsubscribe;
+    },
     getServerError: () => Promise.resolve(env.pullError),
-    getConnection: () => Promise.resolve(null),
-    getConnectionState: () => Promise.resolve(env.connectionState),
-    onConnectionChanged: () => () => {},
+    getConnection: env.getConnection,
+    getConnectionState: env.getConnectionState,
+    onConnectionChanged: (cb: typeof env.changedCb) => {
+      env.changedCb = cb;
+      return env.unsubscribe;
+    },
     onConnectionLost: (cb: (n: { label: string; peer_id?: string }) => void) => {
       env.lostCb = cb;
-      return () => {};
+      return env.unsubscribe;
     },
     onConnectionRestored: (cb: (n: { label: string; peer_id?: string }) => void) => {
       env.restoredCb = cb;
-      return () => {};
+      return env.unsubscribe;
     },
     quitApp: () => {},
   },
@@ -83,7 +98,7 @@ import { useBoot } from './boot';
 import { ApiError } from '@/shared/api/client';
 
 /** 挂载宿主组件取得 useBoot 实例（相位机依赖组件生命周期注册 shell 监听） */
-function mountBoot(): ReturnType<typeof useBoot> {
+function mountBoot() {
   let boot!: ReturnType<typeof useBoot>;
   const Host = defineComponent({
     setup() {
@@ -91,8 +106,8 @@ function mountBoot(): ReturnType<typeof useBoot> {
       return () => null;
     },
   });
-  mount(Host);
-  return boot;
+  const host = mount(Host);
+  return { ...boot, unmount: () => host.unmount() };
 }
 
 /** 逐微任务冲刷（boot 链路全为 microtask，无 timer 依赖） */
@@ -107,10 +122,15 @@ beforeEach(() => {
   env.hasShell = true;
   env.initOk = true;
   env.restartCb = null;
+  env.startedCb = null;
+  env.changedCb = null;
   env.errorCb = null;
   env.lostCb = null;
   env.restoredCb = null;
-  env.connectionState = { reconnecting: false, label: null };
+  env.unsubscribe.mockClear();
+  env.configureApi.mockClear();
+  env.getConnection.mockClear();
+  env.getConnectionState.mockClear();
   env.pullError = null;
   env.lanSettingsLoad.mockClear();
   env.connectEvents.mockClear();
@@ -189,6 +209,81 @@ describe('启动相位机', () => {
     expect(boot.phase.value).toBe('starting');
   });
 
+  it('切库时立即撤掉旧数据和 SSE，旧首屏响应不能提前就绪，同地址可再次启动', async () => {
+    const store = useLibraryStore();
+    const taxonomy = useTaxonomyStore();
+    let release!: () => void;
+    apiMocks.itemSkeleton.mockReturnValueOnce(new Promise((resolve) => (release = () => resolve({ items: [], total_size: 0 }))));
+    const boot = mountBoot();
+    const conn = { address: 'http://localhost:1', admin_token: 'a' };
+    env.startedCb!(conn);
+    await flush();
+    const disconnect = env.connectEvents.mock.results[0].value;
+    expect(store.library?.path).toBe('/lib');
+    taxonomy.locks = { folders: ['private'], categories: [], tags: [] };
+    env.restartCb!();
+    expect(store.library).toBeNull();
+    expect(taxonomy.locks.folders).toEqual([]);
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    release();
+    await flush();
+    expect(boot.phase.value).toBe('starting');
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    env.startedCb!(conn);
+    await flush();
+    expect(boot.phase.value).toBe('ready');
+    expect(env.connectEvents).toHaveBeenCalledTimes(2);
+  });
+
+  it('连接变更优先于晚到的初始地址、错误与恢复等待快照', async () => {
+    let release!: () => void;
+    env.getConnection.mockReturnValueOnce(new Promise((resolve) => (release = () => resolve({ api_base: 'http://localhost:1', credential: 'old' }))));
+    env.getConnectionState.mockResolvedValueOnce({ reconnecting: true, label: '旧库' });
+    env.pullError = { message: '旧连接错误' };
+    const boot = mountBoot();
+    env.changedCb!({ api_base: 'http://localhost:2', credential: 'new' });
+    release();
+    await flush();
+    expect(env.configureApi).toHaveBeenCalledExactlyOnceWith({ api: 'http://localhost:2', credential: 'new' });
+    expect(apiMocks.appInfo).toHaveBeenCalledTimes(1);
+    expect(boot.phase.value).toBe('ready');
+  });
+
+  it('卸载后撤销所有 IPC 订阅，旧连接与进行中的启动不再创建 SSE', async () => {
+    env.getConnection.mockResolvedValueOnce({ api_base: 'http://localhost:1', credential: 'old' });
+    const boot = mountBoot();
+    const loading = boot.runBoot();
+    boot.unmount();
+    await loading;
+    await flush();
+    expect(env.unsubscribe).toHaveBeenCalledTimes(7);
+    expect(env.configureApi).not.toHaveBeenCalled();
+    expect(env.connectEvents).not.toHaveBeenCalled();
+    expect(apiMocks.folderList).not.toHaveBeenCalled();
+  });
+
+  it('连接回调只初始化挂载时的 Pinia 实例', async () => {
+    const first = useLibraryStore();
+    mountBoot();
+    setActivePinia(createPinia());
+    const second = useLibraryStore();
+    env.startedCb!({ address: 'http://localhost:1', admin_token: 'a' });
+    await flush();
+    expect(first.library?.path).toBe('/lib');
+    expect(second.library).toBeNull();
+  });
+
+  it('初始快照仍在等待时收到恢复事件，使用原连接且只启动一次', async () => {
+    env.getConnection.mockResolvedValueOnce({ api_base: 'http://localhost:3', credential: 'lan' });
+    env.getConnectionState.mockResolvedValueOnce({ reconnecting: true, label: '书房' });
+    const boot = mountBoot();
+    env.restoredCb!({ label: '书房' });
+    await flush();
+    expect(boot.phase.value).toBe('ready');
+    expect(env.configureApi).toHaveBeenCalledExactlyOnceWith({ api: 'http://localhost:3', credential: 'lan' });
+    expect(apiMocks.appInfo).toHaveBeenCalledTimes(1);
+  });
+
   it('局域网断线：进入恢复等待；恢复后重新 boot 回主界面', async () => {
     const boot = mountBoot();
     await boot.runBoot();
@@ -205,11 +300,26 @@ describe('启动相位机', () => {
   });
 
   it('页面加载时已在恢复等待：直接进入恢复界面', async () => {
-    env.connectionState = { reconnecting: true, label: '书房' };
+    env.getConnectionState.mockResolvedValueOnce({ reconnecting: true, label: '书房' });
+    env.getConnection.mockResolvedValueOnce({ api_base: 'http://localhost:3', credential: 'lan' });
     const boot = mountBoot();
     await flush();
     expect(boot.phase.value).toBe('reconnecting');
     expect(boot.recoveryLabel.value).toBe('书房');
+    expect(env.configureApi).toHaveBeenCalledExactlyOnceWith({ api: 'http://localhost:3', credential: 'lan' });
+    expect(apiMocks.appInfo).not.toHaveBeenCalled();
+    env.restoredCb!({ label: '书房' });
+    await flush();
+    expect(boot.phase.value).toBe('ready');
+  });
+
+  it('Web 轮询响应在卸载后到达不会再启动', async () => {
+    env.hasShell = false;
+    const boot = mountBoot();
+    boot.unmount();
+    await flush();
+    expect(apiMocks.startupStatus).toHaveBeenCalledTimes(1);
+    expect(apiMocks.appInfo).not.toHaveBeenCalled();
   });
 
   it('Web 会话失效时回到连接页，登录成功后重新轮询', async () => {

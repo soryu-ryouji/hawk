@@ -153,8 +153,7 @@ useDragImport();
     <!-- 窄屏抽屉遮罩：点按空白处收起 -->
     <div v-if="narrow && store.sidebarVisible" class="drawer-scrim" @click="store.toggleSidebar()" />
     <TitleBar class="titlebar" @open-settings="openSettings" />
-    <!-- 筛选工具列：顶栏漏斗按钮展开，或评分/颜色/尺寸条件激活时常驻 -->
-    <FilterBar v-if="store.filterBarVisible || store.hasActiveFilters" />
+    <FilterBar v-if="store.filterBarVisible" :key="'filters-' + taxonomy.visibilityRevision" />
     <ItemGrid :key="taxonomy.visibilityRevision" ref="grid" />
     <Inspector v-if="store.inspectorVisible && store.sidebarVisible && !narrow" class="inspector">
       <BackgroundTasks />

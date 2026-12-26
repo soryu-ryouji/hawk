@@ -116,10 +116,29 @@ func TestLockedSidebarAndQueries(t *testing.T) {
 			if unique != tc.unique {
 				t.Fatalf("item/count = %d, want %d", unique, tc.unique)
 			}
+			var skeleton struct {
+				Counts library.FilterCounts `json:"filter_counts"`
+			}
+			query(t, "item/skeleton", `{"include_filter_counts":true}`, tc.ticket, 200, &skeleton)
+			counts := skeleton.Counts
+			if counts.Stars != [6]int{tc.root} || len(counts.Extensions) != 1 || counts.Extensions["png"] != tc.root {
+				t.Fatalf("筛选数量应与当前票据可见的位置一致，得到 %+v，期望 %d", counts, tc.root)
+			}
 		})
 	}
 
 	for _, endpoint := range []string{"item/list", "item/skeleton"} {
+		var result map[string]any
+		query(t, endpoint, `{}`, "", 200, &result)
+		if _, ok := result["filter_counts"]; ok {
+			t.Fatalf("%s 默认不应返回筛选数量", endpoint)
+		}
+		if endpoint == "item/list" {
+			query(t, endpoint, `{"include_filter_counts":true}`, "", 200, &result)
+			if _, ok := result["filter_counts"]; ok {
+				t.Fatal("item/list 不应返回筛选数量")
+			}
+		}
 		for _, body := range []string{`{"folders":["album/private/deep"]}`, `{"categories":["locked"]}`, `{"tags":["locked"]}`} {
 			query(t, endpoint, body, "", 403, nil)
 			query(t, endpoint, body, ticket, 200, nil)

@@ -9,7 +9,9 @@ import (
 )
 
 type itemListRequest struct {
-	IncludeSearchText bool     `json:"include_search_text"`
+	IncludeFilterCounts bool `json:"include_filter_counts"`
+	IncludeSearchText   bool `json:"include_search_text"`
+
 	IDs               []string `json:"ids"`
 	Keywords          []string `json:"keywords"`
 	Tags              []string `json:"tags"`
@@ -153,6 +155,7 @@ func (s *Server) readItemQuery(w http.ResponseWriter, r *http.Request) (library.
 		return q, false
 	}
 	q.IncludeSearchText = req.IncludeSearchText
+	q.IncludeFilterCounts = req.IncludeFilterCounts
 	return q, true
 }
 
@@ -179,8 +182,7 @@ func (s *Server) handleItemSkeleton(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	items, totalSize := s.Lib.Index.QuerySkeleton(q)
-	writeOK(w, map[string]any{"items": items, "total_size": totalSize})
+	writeOK(w, s.Lib.Index.QuerySkeleton(q))
 }
 
 func (s *Server) handleItemDetail(w http.ResponseWriter, r *http.Request) {

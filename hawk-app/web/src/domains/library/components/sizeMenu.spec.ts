@@ -6,7 +6,6 @@ import { mount } from '@vue/test-utils';
 import SizeMenu from './SizeMenu.vue';
 import type { SizeFilter } from '@/shared/types';
 
-// 面板打开状态下 unmount 会残留 Teleport 到 body 的 DOM，污染后续测试的 document 查询
 afterEach(() => {
   document.body.innerHTML = '';
 });
@@ -14,13 +13,18 @@ afterEach(() => {
 /** 挂载并打开面板（chip 点击） */
 async function openMenu(props: { size?: SizeFilter } = {}) {
   const wrapper = mount(SizeMenu, { props, attachTo: document.body });
-  await wrapper.find('.chip .trigger').trigger('click');
+  // jsdom 暂无原生 popover，模拟浏览器的开关事件。实际点击与 Esc 由 Chrome 回归覆盖。
+  const popover = wrapper.get<HTMLElement>('[popover]').element;
+  const toggle = (newState: string) => popover.dispatchEvent(Object.assign(new Event('beforetoggle'), { newState }));
+  popover.hidePopover = () => toggle('closed');
+  toggle('open');
+  await wrapper.vm.$nextTick();
   return wrapper;
 }
 
-/** Teleport 到 body 的面板节点 */
+/** 尺寸编辑区只在展开期间挂载。 */
 function panel(): HTMLElement {
-  const el = document.querySelector('.panel');
+  const el = document.querySelector('.size-menu');
   expect(el, '面板应已展开').toBeTruthy();
   return el as HTMLElement;
 }
@@ -52,21 +56,21 @@ function focus(el: HTMLInputElement) {
 describe('SizeMenu', () => {
   it('chip 文案：短边 ≥/≤/区间（档位 p 记法、自定义 px）；宽高按边组合', async () => {
     const wrapper = mount(SizeMenu, { props: {} });
-    expect(wrapper.find('.chip .trigger').text()).toBe('尺寸');
+    expect(wrapper.find('.chip').text()).toBe('尺寸');
     await wrapper.setProps({ size: { kind: 'side', min: 1080 } });
-    expect(wrapper.find('.chip .trigger').text()).toBe('≥ 1080p');
+    expect(wrapper.find('.chip').text()).toBe('≥ 1080p');
     await wrapper.setProps({ size: { kind: 'side', min: 900 } });
-    expect(wrapper.find('.chip .trigger').text()).toBe('≥ 900px');
+    expect(wrapper.find('.chip').text()).toBe('≥ 900px');
     await wrapper.setProps({ size: { kind: 'side', max: 720 } });
-    expect(wrapper.find('.chip .trigger').text()).toBe('≤ 720p');
+    expect(wrapper.find('.chip').text()).toBe('≤ 720p');
     await wrapper.setProps({ size: { kind: 'side', min: 720, max: 1080 } });
-    expect(wrapper.find('.chip .trigger').text()).toBe('720p – 1080p');
+    expect(wrapper.find('.chip').text()).toBe('720p – 1080p');
     await wrapper.setProps({ size: { kind: 'wh', minWidth: 1920, minHeight: 1080 } });
-    expect(wrapper.find('.chip .trigger').text()).toBe('1920+ × 1080+');
+    expect(wrapper.find('.chip').text()).toBe('1920+ × 1080+');
     await wrapper.setProps({ size: { kind: 'wh', minWidth: 1280, maxWidth: 1920, minHeight: 720, maxHeight: 1080 } });
-    expect(wrapper.find('.chip .trigger').text()).toBe('1280–1920 × 720–1080');
+    expect(wrapper.find('.chip').text()).toBe('1280–1920 × 720–1080');
     await wrapper.setProps({ size: { kind: 'wh', minWidth: 500 } });
-    expect(wrapper.find('.chip .trigger').text()).toBe('宽 500+');
+    expect(wrapper.find('.chip').text()).toBe('宽 500+');
   });
 
   it('短边模式默认面板：区间两框 + 档位列表 + 模式按钮；无「全部尺寸」；当前条件回显', async () => {
@@ -100,7 +104,7 @@ describe('SizeMenu', () => {
     clickTier('720p');
     await Promise.resolve();
     expect(wrapper.emitted('select')).toEqual([[{ kind: 'side', min: 720, max: 1080 }]]);
-    expect(document.querySelector('.panel')).not.toBeNull(); // 面板保持打开
+    expect(document.querySelector('.size-menu')).not.toBeNull(); // 面板保持打开
     wrapper.unmount();
   });
 
@@ -131,7 +135,7 @@ describe('SizeMenu', () => {
     apply().dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await Promise.resolve();
     expect(wrapper.emitted('select')).toEqual([[{ kind: 'side', min: 720, max: 720 }]]);
-    expect(document.querySelector('.panel')).toBeNull();
+    expect(document.querySelector('.size-menu')).toBeNull();
     // 全空应用 = 清除（不再要求至少一框）
     const wrapper2 = await openMenu({ size: { kind: 'side', min: 720 } });
     const [min2] = inputs('.range:not(.wh)');
@@ -215,8 +219,8 @@ describe('SizeMenu', () => {
 
   it('chip 的 × 发出 select(undefined)', async () => {
     const wrapper = mount(SizeMenu, { props: { size: { kind: 'side', min: 480 } } });
-    await wrapper.find('.chip .clear').trigger('click');
+    await wrapper.find('.clear').trigger('click');
     expect(wrapper.emitted('select')).toEqual([[undefined]]);
-    expect(document.querySelector('.panel')).toBeNull();
+    expect(document.querySelector('.size-menu')).toBeNull();
   });
 });

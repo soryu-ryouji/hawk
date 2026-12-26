@@ -74,12 +74,16 @@ export interface WhSizeFilter {
 
 export type SizeFilter = SideSizeFilter | WhSizeFilter;
 
-export interface QueryState {
-  keywords: string[];
+export interface ItemFilters {
   star?: number;
+  ext?: string;
   color?: string;
   /** 尺寸筛选：短边档位区间或宽高独立区间，一次只有一个活跃条件 */
   size?: SizeFilter;
+}
+
+export interface QueryState extends ItemFilters {
+  keywords: string[];
   orderBy: 'modification_time' | 'name' | 'size' | 'star';
   order: 'asc' | 'desc';
 }

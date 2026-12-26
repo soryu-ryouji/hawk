@@ -64,6 +64,7 @@ public class PresentationTests
                 Assert.True(view.GridView.ActualWidth >= 500);
                 Assert.True(view.SearchBox.ActualWidth >= 110);
                 Assert.Equal(Visibility.Collapsed, view.ZoomGroup.Visibility);
+                VerifyFilters(peer, integration);
                 VerifyNavigationAndScrollbars(peer, integration);
                 VerifySettings(peer);
                 VerifyPrompt();
@@ -131,6 +132,38 @@ public class PresentationTests
             if (child is T match) yield return match;
             foreach (var nested in Descendants<T>(child)) yield return nested;
         }
+    }
+
+    private static void VerifyFilters(LibrarySession peer, BrowserIntegration integration)
+    {
+        var settings = new Preferences { FilterBarVisible = true };
+        var view = new LibraryView(peer, settings, integration);
+        Layout(view, 1440, 900);
+        Assert.Equal(Visibility.Visible, view.Filters.Visibility);
+        Assert.Equal(Visibility.Collapsed, view.FilterBadge.Visibility);
+        Assert.Equal(Visibility.Collapsed, view.ResetFilterButton.Visibility);
+        view.GridView.Show([new Asset("1", "sample.png", 512, 512, 0, 1024)], false);
+        view.RenderFilters(new(0, new(4320), "#8899AA", "webp"));
+        Layout(view, 960, 600);
+        Assert.Equal("4", view.FilterCount.Text);
+        Assert.Equal(Visibility.Visible, view.ClearRatingButton.Visibility);
+        Assert.Equal(Visibility.Visible, view.ClearFormatButton.Visibility);
+        Assert.Equal(Visibility.Visible, view.ClearSizeButton.Visibility);
+        Assert.Equal(Visibility.Visible, view.ColorFilter.Visibility);
+        Assert.Equal(Visibility.Collapsed, view.ColorValue.Visibility);
+        Assert.True(view.ColorFilter.TranslatePoint(new Point(view.ColorFilter.ActualWidth, 0), view.Filters).X
+            <= view.PinFiltersButton.TranslatePoint(new Point(), view.Filters).X);
+        Assert.Null(LayoutInformation.GetLayoutClip(view.ColorFilter));
+        view.FilterToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Layout(view, 960, 600);
+        Assert.False(settings.FilterBarVisible);
+        Assert.Equal(Visibility.Collapsed, view.Filters.Visibility);
+        Assert.Equal(Visibility.Visible, view.FilterBadge.Visibility);
+        Assert.Equal(40, view.GridView.TranslatePoint(new Point(), view).Y);
+        view.FilterToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal(Visibility.Visible, view.Filters.Visibility);
+        Assert.Equal("4", view.FilterCount.Text);
+        Assert.Single(view.GridView.Items);
     }
 
     private static void VerifyNavigationAndScrollbars(LibrarySession peer, BrowserIntegration integration)
@@ -300,6 +333,7 @@ public class PresentationTests
             panel.InspectorVisible.IsChecked = false;
             panel.HideClose.IsChecked = true;
             settings.SidebarWidth = 254;
+            settings.FilterBarVisible = true;
             settings.InspectorWidth = 331;
             settings.CollapsedFolders = ["作品/2024"];
             Layout(view, 1440, 900);
@@ -323,6 +357,7 @@ public class PresentationTests
             Assert.True(restored.HidePreviewClose);
             Assert.False(restored.Inspector);
             Assert.Equal(254, restored.SidebarWidth);
+            Assert.True(restored.FilterBarVisible);
             Assert.Equal(331, restored.InspectorWidth);
             Assert.Equal(["作品/2024"], restored.CollapsedFolders);
             Assert.Equal(directory.FullName, restored.LastLibrary);

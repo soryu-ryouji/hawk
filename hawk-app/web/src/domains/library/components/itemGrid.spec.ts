@@ -64,11 +64,11 @@ describe('ItemGrid 整表加载', () => {
 
   it('只读、空筛选、回收站和扫描中的视图不提供空库导入', async () => {
     const store = useLibraryStore();
-    store.viewerMode = true;
+    store.role = 'viewer';
     const wrapper = mount(ItemGrid);
     expect(wrapper.get('.empty').text()).toBe('暂无素材');
     expect(wrapper.find('.empty button').exists()).toBe(false);
-    store.viewerMode = false;
+    store.role = 'admin';
     store.indexProgress = { pending: 1, active: 0, phase: 'scan', processed: 5, total: 10 };
     await nextTick();
     expect(wrapper.get('.empty').text()).toBe('正在查找素材…');

@@ -6,6 +6,8 @@
 export type DuplicatePolicy = 'ask' | 'skip' | 'import';
 
 export interface ImportBatchHooks<T> {
+  /** 旧库的请求结束后，不再调度下一个文件或改写新库进度。 */
+  isCurrent: () => boolean;
   /** 单个文件导入；skipExisting=false 表示重复也写入（服务端缺省即 false，等价于不传） */
   importOne: (item: T, skipExisting: boolean) => Promise<{ skipped: boolean; already_existed: boolean }>;
   /** ask 状态下首个重复时询问整批策略 */
@@ -19,6 +21,7 @@ export interface ImportBatchHooks<T> {
 }
 
 export async function runImportBatch<T>(items: T[], hooks: ImportBatchHooks<T>): Promise<void> {
+  if (!hooks.isCurrent()) return;
   if (items.length === 0) {
     hooks.setProgress(null);
     hooks.onEmpty();
@@ -35,9 +38,11 @@ export async function runImportBatch<T>(items: T[], hooks: ImportBatchHooks<T>):
   for (const item of items) {
     try {
       let res = await hooks.importOne(item, policy !== 'import');
+      if (!hooks.isCurrent()) return;
       if (res.skipped && policy === 'ask') {
         // 首个重复：暂停问一次，选择对整批生效；选 import 时本项以不跳过重试
         policy = await hooks.askPolicy();
+        if (!hooks.isCurrent()) return;
         if (policy === 'import') {
           res = await hooks.importOne(item, false);
         }
@@ -52,6 +57,7 @@ export async function runImportBatch<T>(items: T[], hooks: ImportBatchHooks<T>):
     } catch {
       failed++;
     }
+    if (!hooks.isCurrent()) return;
     done += 1;
     hooks.setProgress({ total, done });
   }

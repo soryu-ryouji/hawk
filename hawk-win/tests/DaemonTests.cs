@@ -62,8 +62,11 @@ public partial class DaemonTests : IDisposable
         Assert.Equal("作品/图像.png", updated.Path);
         Assert.Equal(["甲", "乙"], updated.Tags);
         browser.Search = "图像";
-        browser.Star = 5;
-        var result = Assert.Single((await browser.Load(true))!.Items);
+        browser.Filters = new(Star: 5, Ext: "png");
+        var matches = (await browser.Load(true))!;
+        Assert.Equal(1, matches.FilterCounts!.Stars[5]);
+        Assert.Equal(1, matches.FilterCounts.Extensions["png"]);
+        var result = Assert.Single(matches.Items);
         Assert.Equal("日落", (await api.DetailAsync(result.Key, token)).Annotation);
         var batch = MetadataEdit.From(updated) with { Tags = "丙" };
         await api.Post<BatchResult>("item/batch_update", batch.Batch([result]), token);

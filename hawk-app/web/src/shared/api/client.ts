@@ -83,7 +83,9 @@ export function apiConfig(): ApiConfig {
 }
 
 /** 统一请求：信封解包，status==='error' 或 HTTP 非 2xx 时抛 ApiError */
-export async function request<T>(method: string, path: string, opts?: { body?: unknown; query?: Record<string, string> }): Promise<T> {
+export async function request<T>(method: string, path: string, opts?: { body?: unknown; query?: Record<string, string>; signal?: AbortSignal }): Promise<T> {
+  const signal = opts?.signal;
+  signal?.throwIfAborted();
   const { api, credential } = apiConfig();
   const url = new URL(api + path);
   for (const [key, value] of Object.entries(opts?.query ?? {})) {
@@ -92,10 +94,12 @@ export async function request<T>(method: string, path: string, opts?: { body?: u
 
   // FormData（multipart 上传）不做 JSON 序列化，让 fetch 自带 boundary 的 Content-Type
   const raw = opts?.body instanceof FormData ? opts.body : undefined;
-  let res: Response;
+  let res: Response | undefined;
+  let envelope: { status: string; data?: T; error?: { code: string; message: string } } | null = null;
   try {
     res = await fetch(url, {
       method,
+      signal,
       headers: {
         ...(credential ? { Authorization: `Bearer ${credential}` } : {}),
         // 浏览器（局域网 Web）Cookie 写请求的 CSRF 校验标记；Electron 本地环回不需要。
@@ -105,16 +109,14 @@ export async function request<T>(method: string, path: string, opts?: { body?: u
       },
       body: raw ?? (opts?.body !== undefined ? JSON.stringify(opts.body) : undefined),
     });
-  } catch {
-    throw new ApiError('NETWORK', '无法连接 hawk-daemon', 0);
+    envelope = await res.json();
+  } catch (error) {
+    // 响应头到达后读取正文也可能被取消，保留调用方的取消原因。
+    signal?.throwIfAborted();
+    if (error instanceof DOMException && error.name === 'AbortError') throw error;
+    if (!res) throw new ApiError('NETWORK', '无法连接 hawk-daemon', 0);
   }
-
-  const envelope = (await res.json().catch(() => null)) as {
-    status: string;
-    data?: T;
-    error?: { code: string; message: string };
-  } | null;
-
+  signal?.throwIfAborted();
   if (!res.ok || !envelope || envelope.status === 'error') {
     throw new ApiError(envelope?.error?.code ?? 'INTERNAL', envelope?.error?.message ?? `HTTP ${res.status}`, res.status);
   }

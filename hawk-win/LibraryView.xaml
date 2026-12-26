@@ -39,6 +39,22 @@
             <Setter Property="Height" Value="24"/>
             <Setter Property="Margin" Value="0,0,2,0"/>
         </Style>
+        <Style x:Key="FilterChip" TargetType="Border">
+            <Setter Property="CornerRadius" Value="5"/>
+            <Setter Property="Background" Value="{StaticResource Card}"/>
+            <Setter Property="Margin" Value="0,0,5,0"/>
+        </Style>
+        <Style x:Key="FilterLabel" TargetType="Button" BasedOn="{StaticResource Flat}">
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="7,0"/>
+            <Setter Property="FontSize" Value="12"/>
+        </Style>
+        <Style x:Key="FilterClear" TargetType="Button" BasedOn="{StaticResource Tool}">
+            <Setter Property="Width" Value="20"/>
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="Content" Value="{StaticResource close}"/>
+            <Setter Property="Visibility" Value="Collapsed"/>
+        </Style>
     </UserControl.Resources>
     <Grid x:Name="Layers">
         <Grid x:Name="LayoutRoot" Background="{StaticResource Surface}" SizeChanged="LayoutChanged">
@@ -98,7 +114,14 @@
                                 <Border Width="1" Height="18" Background="{StaticResource Line}"/>
                             </StackPanel>
                             <Button x:Name="EmptyTrash" Content="清空" Visibility="Collapsed" ToolTip="永久清空回收站" Click="ClearTrash"/>
-                            <Button x:Name="Ratings" Style="{StaticResource Tool}" Content="{StaticResource filter}" ToolTip="筛选" Click="ChooseRating"/>
+                            <Grid>
+                                <Button x:Name="FilterToggle" Style="{StaticResource Tool}" Content="{StaticResource filter}" Click="ToggleFilters" AutomationProperties.AcceleratorKey="Ctrl+Shift+F"/>
+                                <Border x:Name="FilterBadge" IsHitTestVisible="False" Visibility="Collapsed" Width="14" Height="14" CornerRadius="7"
+                                        Background="{StaticResource Accent}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-3,-3,0">
+                                    <TextBlock x:Name="FilterCount" FontSize="10" FontWeight="SemiBold" Foreground="White"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                            </Grid>
                             <Button x:Name="Sort" Style="{StaticResource Tool}" Content="{StaticResource arrowUpDown}" Margin="6,0" ToolTip="排序" Click="ChooseSort"/>
                             <Grid x:Name="SearchBox" Margin="0,0,6,0" Width="196">
                                 <TextBox x:Name="Search" Height="27" Padding="26,0,23,0" PreviewKeyDown="SearchKey" TextChanged="SearchEdited" AutomationProperties.Name="搜索素材"/>
@@ -122,12 +145,37 @@
                     </DockPanel>
                 </Border>
                 <ProgressBar DockPanel.Dock="Top" x:Name="Busy" Height="2" IsIndeterminate="True" Visibility="Collapsed"/>
-                <StackPanel x:Name="Filters" DockPanel.Dock="Top" Background="{StaticResource Panel}" Orientation="Horizontal" Visibility="Collapsed">
-                    <Button Style="{StaticResource Chip}" x:Name="RatingFilter" Margin="12,5,4,6" Click="SelectRating"/>
-                    <Button Style="{StaticResource Chip}" x:Name="SizeFilter" Margin="4,5,4,6" Click="SelectSize"/>
-                    <Button Style="{StaticResource Chip}" x:Name="ColorFilter" Margin="4,5,4,6" Click="ClearColor"/>
-                    <Button Content="清除" Margin="4,5,4,6" Click="ResetFilters" BorderThickness="0" Background="Transparent"/>
-                </StackPanel>
+                <DockPanel x:Name="Filters" DockPanel.Dock="Top" LastChildFill="False" Height="26" Margin="12,6" Visibility="Collapsed">
+                    <Button x:Name="ResetFilterButton" DockPanel.Dock="Right" Style="{StaticResource Tool}" Height="26" Content="{StaticResource reset}"
+                            ToolTip="清除全部筛选 (Ctrl+Shift+Alt+F)" AutomationProperties.Name="清除全部筛选" AutomationProperties.AcceleratorKey="Ctrl+Shift+Alt+F" Click="ResetFilters"/>
+                    <Button x:Name="PinFiltersButton" DockPanel.Dock="Right" Style="{StaticResource Tool}" Height="26" Content="{StaticResource pin}"
+                            ToolTip="切换位置时保留筛选" AutomationProperties.Name="切换位置时保留筛选" Click="PinFilters"/>
+                    <Border Style="{StaticResource FilterChip}">
+                        <StackPanel Orientation="Horizontal">
+                            <Button Style="{StaticResource FilterLabel}" x:Name="RatingFilter" Click="SelectRating"/>
+                            <Button Style="{StaticResource FilterClear}" x:Name="ClearRatingButton" ToolTip="清除评分筛选" AutomationProperties.Name="清除评分筛选" Click="ClearRating"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource FilterChip}">
+                        <StackPanel Orientation="Horizontal">
+                            <Button Style="{StaticResource FilterLabel}" x:Name="FormatFilter" Click="SelectFormat"/>
+                            <Button Style="{StaticResource FilterClear}" x:Name="ClearFormatButton" ToolTip="清除格式筛选" AutomationProperties.Name="清除格式筛选" Click="ClearFormat"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource FilterChip}">
+                        <StackPanel Orientation="Horizontal">
+                            <Button Style="{StaticResource FilterLabel}" x:Name="SizeFilter" Click="SelectSize"/>
+                            <Button Style="{StaticResource FilterClear}" x:Name="ClearSizeButton" ToolTip="清除尺寸筛选" AutomationProperties.Name="清除尺寸筛选" Click="ClearSize"/>
+                        </StackPanel>
+                    </Border>
+                    <Button Style="{StaticResource FilterLabel}" x:Name="ColorFilter" AutomationProperties.Name="清除颜色筛选" Click="ClearColor">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse x:Name="ColorDot" Width="12" Height="12" Stroke="#40FFFFFF"/>
+                            <TextBlock x:Name="ColorValue" Margin="6,0,0,0"/>
+                            <ContentControl Content="{StaticResource close}" ContentTemplate="{StaticResource LineIcon}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                        </StackPanel>
+                    </Button>
+                </DockPanel>
                 <TextBlock x:Name="Network" DockPanel.Dock="Top" TextWrapping="Wrap" Foreground="#FFAE9C" Margin="12,0" Visibility="Collapsed"/>
                 <TextBlock x:Name="Notice" DockPanel.Dock="Top" TextWrapping="Wrap" Foreground="{StaticResource Accent}" Margin="12,0" Visibility="Collapsed"/>
                 <Grid>

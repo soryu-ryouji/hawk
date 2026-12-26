@@ -694,7 +694,14 @@ palette 项：`{ "color": "#344441", "percentage": 3.1 }`——color 为 # 前�
 
 `POST /api/v1/item/skeleton`
 
-请求参数与 `item/list` 完全相同（忽略 `offset` 和 `limit`），过滤、排序与 `item/list` **逐位一致**，一次返回整个视图所需的布局字段。桌面网格在视口附近按缺失的内容 ID 调用 `item/list`，保留当前筛选条件，使用 `order_by: "ids"`、`offset: 0`，并按 ID 和位置匹配详情。这样滚动无需重复排序全库。
+筛选和排序与 `item/list` **逐位一致**，忽略 `offset` 和 `limit`，一次返回整个视图所需的布局字段。桌面网格在视口附近按缺失的内容 ID 调用 `item/list`，保留当前筛选条件，使用 `order_by: "ids"`、`offset: 0`，并按 ID 和位置匹配详情。这样滚动无需重复排序全库。
+
+传入 `include_filter_counts: true` 时，骨架查询在同一轮过滤中按可见位置统计可选数量。同一素材的多个位置分别计数，锁定或被排除的位置不计入。默认省略 `filter_counts`，`item/list` 忽略该选项。
+
+- `filter_counts.stars` 包含从 0 到 5 星的六个数量，0 表示未评分。统计时仅忽略 `star` 条件。
+- `filter_counts.extensions` 以不带点的小写扩展名为键，跳过无扩展名的位置。统计时仅忽略 `ext` 条件。
+
+例如筛选 5 星 JPG 时，评分菜单显示每档评分的 JPG 数量，格式菜单显示每种格式的 5 星数量。列表与 `total_size` 仍同时满足全部条件。
 
 #### 响应
 

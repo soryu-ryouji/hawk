@@ -267,7 +267,9 @@ func (it *Item) toDTO(trashView bool) (ItemDTO, bool) {
 
 // ItemQuery 是 item/list 与 item/skeleton 的查询条件（AND 语义）。
 type ItemQuery struct {
-	IncludeSearchText bool
+	IncludeSearchText   bool
+	IncludeFilterCounts bool
+
 	IDs               []string
 	Keywords          []string
 	Tags              []string

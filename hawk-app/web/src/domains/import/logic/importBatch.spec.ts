@@ -16,6 +16,7 @@ function makeHooks(queue: Array<{ skipped?: boolean; already_existed?: boolean }
   let cursor = 0;
   const log: Log = { progress: [], imported: [], asks: 0, empty: 0, summary: [] };
   const hooks: ImportBatchHooks<string> = {
+    isCurrent: () => true,
     importOne: async (item, skipExisting) => {
       log.imported.push({ item, skipExisting });
       if (cursor >= queue.length) {

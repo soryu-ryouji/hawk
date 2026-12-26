@@ -953,8 +953,8 @@ try {
   await evaljs(`document.querySelector('[title="筛选工具列"]')?.click()`);
   await waitFor(() => evaljs(`!!document.querySelector('.filterbar')`), 5_000);
   await evaljs(`document.querySelector('.filterbar .chip[title="评分筛选"]')?.click()`);
-  await waitFor(() => evaljs(`!!document.querySelector('.menu .item')`), 5_000);
-  await evaljs(`[...document.querySelectorAll('.menu .item')].find((n) => n.textContent.trim() === '5 星')?.click()`);
+  await waitFor(() => evaljs(`!!document.querySelector('.filter-panel [aria-label="5 星"]')`), 5_000);
+  await evaljs(`document.querySelector('.filter-panel [aria-label="5 星"]').click()`);
   const starFiltered = await waitFor(async () => {
     const total = await evaljs(`fetch(new URLSearchParams(location.hash.slice(1)).get('api') + '/api/v1/item/list', {
       method: 'POST',
@@ -966,8 +966,8 @@ try {
   }, 10_000);
   check('评分筛选生效（界面=服务端口径）', starFiltered, true);
   await evaljs(`document.querySelector('.filterbar .chip[title="评分筛选"]')?.click()`);
-  await waitFor(() => evaljs(`!!document.querySelector('.menu .item')`), 5_000);
-  await evaljs(`[...document.querySelectorAll('.menu .item')].find((n) => n.textContent.trim() === '全部评分')?.click()`);
+  await waitFor(() => evaljs(`!!document.querySelector('.filter-panel .option')`), 5_000);
+  await evaljs(`document.querySelector('.filter-panel .option').click()`);
   await waitFor(async () => ((await evaljs(`document.querySelectorAll('.card').length`)) >= 8 ? true : null), 10_000);
   check('清除评分筛选恢复列表', true, true);
 

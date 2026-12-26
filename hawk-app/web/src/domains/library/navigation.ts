@@ -6,6 +6,7 @@ import { computed, ref, type Ref } from 'vue';
 import { api } from '@/shared/api/endpoints';
 import { loadJSON, saveJSON, STORAGE_KEYS } from '@/shared/lib/persist';
 import { resolveSort } from './logic/viewLogic';
+import { EMPTY_FILTERS } from './logic/filters';
 import type { LibraryInfo, QueryState, ViewPrefs, ViewState } from '@/shared/types';
 
 /** restoreView 的存在性校验（文件夹/分类/标签数据在 taxonomy store，由组件层注入，保持引用方向 DAG） */
@@ -23,13 +24,13 @@ export interface ViewNavigationDeps {
   /** 编辑类写入口禁用（只读 viewer / 远端受限写）：排序偏好写入随之一并禁用 */
   editLocked: Ref<boolean>;
   library: Ref<LibraryInfo | null>;
-  clearSelection: () => void;
+  filtersPinned: Ref<boolean>;
   resetList: () => void;
   showToast: (message: string) => void;
 }
 
 export function createViewNavigation(deps: ViewNavigationDeps) {
-  const { view, query, viewPrefs, editLocked, library, clearSelection, resetList, showToast } = deps;
+  const { view, query, viewPrefs, editLocked, library, filtersPinned, resetList, showToast } = deps;
 
   /** 浏览历史（会话内）：setView 压入，前进/后退在栈内移动 */
   const viewHistory = ref<ViewState[]>([]);
@@ -43,13 +44,15 @@ export function createViewNavigation(deps: ViewNavigationDeps) {
     historyIndex.value = 0;
   }
 
-  /** 视图排序偏好：不可用（旧服务端/网络失败）按无记忆处理 */
-  async function loadViewPrefs() {
-    try {
-      viewPrefs.value = await api.viewPreferences();
-    } catch {
-      // 忽略：保持空表
-    }
+  // 失败后的回读只纠正本次乐观更新，不能覆盖后续修改或另一库的偏好。
+  function saveSort(request: Promise<unknown>) {
+    const saved = viewPrefs.value;
+    void request.catch(async () => {
+      if (saved !== viewPrefs.value) return;
+      showToast('排序偏好保存失败');
+      const current = await api.viewPreferences().catch(() => null);
+      if (current && saved === viewPrefs.value) viewPrefs.value = current;
+    });
   }
 
   /** 视图记忆：按素材库路径存 localStorage（同一台机器多库互不干扰）；键注册表在 persist.ts */
@@ -73,13 +76,13 @@ export function createViewNavigation(deps: ViewNavigationDeps) {
     view.value = valid ? parsed : fallback;
   }
 
-  /** 应用视图：持久化 + 应用记忆排序 + 清选择 + 重查列表（setView/goBack/correctView 的公共收尾） */
-  function applyView(v: ViewState) {
+  /** 用户切换位置才清除未固定的筛选。目录改名等被动校正保留条件。 */
+  function applyView(v: ViewState, keepFilters = filtersPinned.value) {
     view.value = v;
     saveJSON(viewStorageKey(), v);
+    if (!keepFilters) Object.assign(query.value, EMPTY_FILTERS);
     applySortForView(v);
-    clearSelection();
-    void resetList();
+    resetList();
   }
 
   function sameView(a: ViewState, b: ViewState) {
@@ -99,7 +102,7 @@ export function createViewNavigation(deps: ViewNavigationDeps) {
     if (historyIndex.value >= 0) {
       viewHistory.value[historyIndex.value] = v;
     }
-    applyView(v);
+    applyView(v, true);
   }
 
   /** 标题栏前进/后退：在历史栈内移动，不压入新条目 */
@@ -141,10 +144,7 @@ export function createViewNavigation(deps: ViewNavigationDeps) {
     if (scope === null || editLocked.value) return;
     const entry = { order_by: query.value.orderBy, order: query.value.order };
     viewPrefs.value = { ...viewPrefs.value, [scope]: entry };
-    void api.viewPreferenceSet(scope, entry.order_by, entry.order).catch(() => {
-      showToast('排序偏好保存失败');
-      void loadViewPrefs(); // 与服务端不一致时回拉对齐
-    });
+    saveSort(api.viewPreferenceSet(scope, entry.order_by, entry.order));
   }
 
   /** 排序菜单「跟随父级设置/恢复默认排序」：删除当前视图的自有偏好，回到继承/默认 */
@@ -156,10 +156,7 @@ export function createViewNavigation(deps: ViewNavigationDeps) {
     viewPrefs.value = next;
     applySortForView(view.value);
     void resetList();
-    void api.viewPreferenceReset(scope).catch(() => {
-      showToast('排序偏好保存失败');
-      void loadViewPrefs();
-    });
+    saveSort(api.viewPreferenceReset(scope));
   }
 
   return {

@@ -1,7 +1,4 @@
 // @vitest-environment jsdom
-// 特征化测试（refactor-plan.md 阶段 0）：锁定主 store 的编排行为——SSE 就地清理顺序、
-// 防抖重载与 hooks 转发、加载版本竞争、写操作消息组装。阶段 3 拆分（写操作 → 服务层）
-// 与后续域迁移以本组测试为行为等价依据：SSE/竞争部分不改一字，写操作部分仅改调用来源。
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { watch } from 'vue';
@@ -38,7 +35,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('@/shared/api/endpoints', () => ({ api: mocks }));
 
-import { useLibraryStore, registerTaxonomyHooks } from './store';
+import { useLibraryStore } from './store';
 import { useTaxonomyStore } from '@/domains/taxonomy';
 import { trashSelected, setStarForSelected, addCategoryToSelected, moveSelectedToFolder, updateItem } from './actions';
 import { itemKey } from './logic/viewLogic';
@@ -105,7 +102,7 @@ beforeEach(() => {
   hooks.refreshTaxonomy.mockClear();
   hooks.refreshFolders.mockClear();
   hooks.refreshFoldersForStructure.mockClear();
-  registerTaxonomyHooks(hooks);
+  useLibraryStore().registerTaxonomyHooks(hooks);
 });
 
 afterEach(() => {
@@ -114,7 +111,7 @@ afterEach(() => {
 
 // ---- SSE 清理与指示 ----
 
-describe('applyEvent 就地清理与指示', () => {
+describe('素材与任务事件', () => {
   it('item.trashed 清理该 hash 全部位置（details/skeleton/selection）并防抖重载', async () => {
     const store = useLibraryStore();
     const kA = itemKey('a', 'a.png');
@@ -126,7 +123,7 @@ describe('applyEvent 就地清理与指示', () => {
     ]);
     store.selection = [kA, kB];
 
-    store.applyEvent('item.trashed', { id: 'a' });
+    store.events.onTrashed('a');
 
     expect(store.skeleton.map((s) => s.id)).toEqual(['b']);
     expect([...store.details.keys()]).toEqual([kB]);
@@ -138,19 +135,19 @@ describe('applyEvent 就地清理与指示', () => {
 
   it('task.progress 建立与归零缩略图/索引指示', () => {
     const store = useLibraryStore();
-    store.applyEvent('task.progress', {
+    store.events.onTaskProgress({
       task: 'thumbnail',
       pending: 2,
       active: 1,
       active_resources: [{ id: 'a', name: 'a.png', path: 'source/a.png' }],
     });
     expect(store.taskBacklog).toEqual({ pending: 2, active: 1, activeResources: [{ id: 'a', name: 'a.png', path: 'source/a.png' }] });
-    store.applyEvent('task.progress', { task: 'thumbnail', pending: 0, active: 0 });
+    store.events.onTaskProgress({ task: 'thumbnail', pending: 0, active: 0, active_resources: [] });
     expect(store.taskBacklog).toBeNull();
 
-    store.applyEvent('task.progress', { task: 'index', pending: 1, active: 0, phase: 'scan', processed: 5, total: 10 });
+    store.events.onTaskProgress({ task: 'index', pending: 1, active: 0, phase: 'scan', processed: 5, total: 10, active_resources: [] });
     expect(store.indexProgress).toEqual({ pending: 1, active: 0, phase: 'scan', processed: 5, total: 10 });
-    store.applyEvent('task.progress', { task: 'index', pending: 26, active: 0 });
+    store.events.onTaskProgress({ task: 'index', pending: 26, active: 0, active_resources: [] });
     expect(store.indexProgress).toBeNull();
   });
 
@@ -158,15 +155,15 @@ describe('applyEvent 就地清理与指示', () => {
     const store = useLibraryStore();
     const index = { pending: 0, active: 1, phase: 'hash', processed: 5, total: 10 };
     const thumbnail = { pending: 0, active: 0, active_resources: [] };
-    store.applyEvent('task.progress', { task: 'index', ...index });
+    store.events.onTaskProgress({ task: 'index', ...index, active_resources: [] });
     const sync = store.syncTaskStatus();
-    store.applyEvent('task.progress', { task: 'thumbnail', pending: 26, active: 0 });
+    store.events.onTaskProgress({ task: 'thumbnail', pending: 26, active: 0, active_resources: [] });
     await sync;
     expect(store.indexProgress).toBeNull();
     expect(store.taskBacklog?.pending).toBe(26);
     mocks.appStatus.mockResolvedValueOnce({ index, thumbnail });
     const next = store.syncTaskStatus();
-    store.applyEvent('task.progress', { task: 'index', ...index, processed: 8 });
+    store.events.onTaskProgress({ task: 'index', ...index, processed: 8, active_resources: [] });
     await next;
     expect(store.indexProgressText).toContain('8 / 10');
     expect(store.taskBacklog).toBeNull();
@@ -184,7 +181,7 @@ describe('applyEvent 就地清理与指示', () => {
     const stale = deferred<Awaited<ReturnType<typeof mocks.appStatus>>>();
     mocks.appStatus.mockReturnValueOnce(stale.promise);
     const syncing = store.syncTaskStatus();
-    store.applyEvent('task.progress', { task: 'thumbnail', pending: 0, active: 0, active_resources: [] });
+    store.events.onTaskProgress({ task: 'thumbnail', pending: 0, active: 0, active_resources: [] });
     stale.resolve({
       index: { pending: 0, active: 0 },
       thumbnail: { pending: 1, active: 1, active_resources: [{ id: 'a', name: 'a.png', path: 'source/a.png' }] },
@@ -212,7 +209,7 @@ describe('applyEvent 就地清理与指示', () => {
 
   it('library.updated 就地对齐库信息', () => {
     const store = useLibraryStore();
-    store.applyEvent('library.updated', { ...libraryInfo, name: '改名后的库' });
+    store.events.onLibraryUpdated({ ...libraryInfo, name: '改名后的库' });
     expect(store.library?.name).toBe('改名后的库');
     expect(mocks.itemSkeleton).not.toHaveBeenCalled(); // 不触发列表重载
   });
@@ -223,7 +220,7 @@ describe('applyEvent 就地清理与指示', () => {
 describe('SSE hooks 转发', () => {
   it('items.added 转发 taxonomy 双钩子并防抖重载骨架', async () => {
     const store = useLibraryStore();
-    store.applyEvent('items.added', null);
+    store.events.onItemsAdded([]);
     expect(hooks.refreshTaxonomy).toHaveBeenCalledTimes(1);
     expect(hooks.refreshFolders).toHaveBeenCalledTimes(1);
     expect(mocks.itemSkeleton).not.toHaveBeenCalled();
@@ -233,7 +230,7 @@ describe('SSE hooks 转发', () => {
 
   it('folder.changed 以结构事件刷新目录树，不重载骨架', async () => {
     const store = useLibraryStore();
-    store.applyEvent('folder.changed', {});
+    store.events.onFolderChanged('external');
     expect(hooks.refreshFoldersForStructure).toHaveBeenCalledTimes(1);
     expect(hooks.refreshFolders).not.toHaveBeenCalled();
     expect(hooks.refreshTaxonomy).not.toHaveBeenCalled();
@@ -253,7 +250,7 @@ describe('SSE hooks 转发', () => {
       [keptKey, detail('b', 'source/b.png')],
     ]);
     store.selection = [movedKey, otherLocationKey, keptKey];
-    store.applyEvent('task.progress', {
+    store.events.onTaskProgress({
       task: 'thumbnail',
       pending: 0,
       active: 2,
@@ -264,7 +261,7 @@ describe('SSE hooks 转发', () => {
     });
     mocks.itemSkeleton.mockResolvedValueOnce({ items: [skel('a', 'other/a.png'), skel('b', 'source/b.png')], total_size: 200 });
 
-    store.invalidateItems(['a', 'c']);
+    store.events.onInvalidated(['a', 'c']);
     await vi.advanceTimersByTimeAsync(200);
 
     expect(store.skeleton.map((item) => item.path)).toEqual(['other/a.png', 'source/b.png']);
@@ -288,7 +285,7 @@ describe('applyUpdatedItems 编排', () => {
     store.details.set(copyKey, detail('a', 'copy.png', { paths }));
     const publish = vi.fn();
     const stop = watch(() => store.skeleton, publish, { flush: 'sync' });
-    store.applyEvent('items.updated', [
+    store.events.onItemsUpdated([
       detail('a', 'a.png', { paths, star: 3 }),
       detail('b', 'b.png', { width: 500, star: 5 }),
       detail('a', 'a.png', { paths, star: 0 }),
@@ -299,7 +296,7 @@ describe('applyUpdatedItems 编排', () => {
     expect(store.skeleton[1].width).toBe(500);
     expect(original[1].width).toBe(100);
     expect(store.skeleton[3]).toBe(original[3]);
-    store.applyEvent('items.updated', [detail('a', 'a.png', { paths }), detail('b', 'b.png', { width: 500, star: 5 })]);
+    store.events.onItemsUpdated([detail('a', 'a.png', { paths }), detail('b', 'b.png', { width: 500, star: 5 })]);
     expect(publish).toHaveBeenCalledTimes(1);
     stop();
   });
@@ -307,7 +304,7 @@ describe('applyUpdatedItems 编排', () => {
   it('批量移动合并侧栏计数、文件夹与列表刷新', async () => {
     const store = useLibraryStore();
     store.skeleton = [skel('a', 'a.png'), skel('b', 'b.png')];
-    store.applyEvent('items.updated', [detail('a', 'sub/a.png'), detail('b', 'sub/b.png')]);
+    store.events.onItemsUpdated([detail('a', 'sub/a.png'), detail('b', 'sub/b.png')]);
     expect(hooks.refreshTaxonomy).toHaveBeenCalledTimes(1);
     expect(hooks.refreshFolders).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(200);
@@ -321,7 +318,7 @@ describe('applyUpdatedItems 编排', () => {
     store.details = new Map([[kA, detail('a', 'a.png')]]);
 
     // 事件载荷主位置已变为 b.png（paths 变化 → locationSetChanged）
-    store.applyEvent('item.updated', detail('a', 'moved/b.png', { paths: ['moved/b.png'] }));
+    store.events.onUpdated(detail('a', 'moved/b.png', { paths: ['moved/b.png'] }));
 
     expect(mocks.itemDetail).not.toHaveBeenCalled();
     expect(store.details.get(kA)?.paths).toEqual(['moved/b.png']); // 内容级字段已合并
@@ -351,8 +348,8 @@ describe('applyUpdatedItems 编排', () => {
     const store = useLibraryStore();
     const taxonomy = useTaxonomyStore();
     taxonomy.locks.folders = ['private'];
-    const apply = vi.spyOn(store, 'applyEvent');
-    const invalidate = vi.spyOn(store, 'invalidateItems');
+    const apply = vi.spyOn(store.events, 'onUpdated');
+    const invalidate = vi.spyOn(store.events, 'onInvalidated');
     mocks.itemUpdate.mockResolvedValueOnce(detail('a', 'private/a.png', { paths: ['private/a.png'], folders: ['private'] }));
     await updateItem('a', { folder_path: 'private' }, 'a.png');
     expect(apply).not.toHaveBeenCalled();
@@ -365,8 +362,8 @@ describe('applyUpdatedItems 编排', () => {
     store.skeleton = paths.map((path) => skel('a', path));
     store.details = new Map(paths.map((path) => [itemKey('a', path), detail('a', path)]));
     mocks.itemDetail.mockResolvedValueOnce(detail('a', 'second.png'));
-    store.applyEvent('items.updated', [detail('a', 'first.png', { paths: ['first.png', 'second.png'] })]);
-    expect(mocks.itemDetail).toHaveBeenCalledExactlyOnceWith('a', 'second.png');
+    store.events.onItemsUpdated([detail('a', 'first.png', { paths: ['first.png', 'second.png'] })]);
+    expect(mocks.itemDetail).toHaveBeenCalledExactlyOnceWith('a', 'second.png', expect.any(AbortSignal));
   });
 
   it('评分变化：就地补丁骨架与详情，不重载（无过滤视图）', async () => {
@@ -375,13 +372,49 @@ describe('applyUpdatedItems 编排', () => {
     store.skeleton = [skel('a', 'a.png')];
     store.details = new Map([[kA, detail('a', 'a.png')]]);
 
-    store.applyEvent('item.updated', detail('a', 'a.png', { star: 5 }));
+    store.events.onUpdated(detail('a', 'a.png', { star: 5 }));
 
     expect(store.skeleton[0].star).toBe(5);
     expect(store.details.get(kA)?.star).toBe(5);
     expect(mocks.itemDetail).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(200);
     expect(mocks.itemSkeleton).not.toHaveBeenCalled(); // 骨架已补丁，无需重载
+  });
+
+  it('批量改星后合并一次重查，移出不再符合评分的素材和选区', async () => {
+    const store = useLibraryStore();
+    store.query.star = 5;
+    store.skeleton = ['a', 'b', 'c'].map((id) => ({ ...skel(id, id), star: 5 }));
+    store.selectAll();
+    mocks.itemSkeleton.mockResolvedValueOnce({ items: [store.skeleton[2]], total_size: 100 });
+    store.events.onItemsUpdated([detail('a', 'a', { star: 3 }), detail('b', 'b', { star: 4 })]);
+    expect(mocks.itemSkeleton).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(mocks.itemSkeleton).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ star: 5 }), expect.any(AbortSignal));
+    expect(store.selection).toEqual([itemKey('c', 'c')]);
+  });
+
+  it('按星级排序时，未加载详情的素材改星也要重新排序', async () => {
+    const store = useLibraryStore();
+    store.query.orderBy = 'star';
+    store.skeleton = [skel('a', 'a'), skel('b', 'b')];
+    store.events.onUpdated(detail('b', 'b', { star: 4 }));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(mocks.itemSkeleton).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ order_by: 'star' }), expect.any(AbortSignal));
+  });
+
+  it('按颜色筛选时只在色值集合改变后重查', async () => {
+    const store = useLibraryStore();
+    store.query.color = '#ff0000';
+    store.skeleton = [skel('a', 'a')];
+    const red = { color: '#ff0000', percentage: 90 };
+    store.details.set(itemKey('a', 'a'), detail('a', 'a', { palette: [red] }));
+    store.events.onUpdated(detail('a', 'a', { palette: [{ ...red, percentage: 85 }] }));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(mocks.itemSkeleton).not.toHaveBeenCalled();
+    store.events.onUpdated(detail('a', 'a', { palette: [] }));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(mocks.itemSkeleton).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ color: '#ff0000' }), expect.any(AbortSignal));
   });
 
   it('选区未变时，其他设备改标签也要刷新共有标签，旧请求不能覆盖结果', async () => {
@@ -392,7 +425,7 @@ describe('applyUpdatedItems 编排', () => {
     mocks.itemAggregate.mockReturnValueOnce(stale.promise).mockResolvedValueOnce({ common_tags: ['共享'], common_categories: [] });
     store.selectAll();
     await vi.advanceTimersByTimeAsync(201);
-    store.applyEvent('item.updated', detail('a', 'a.png', { tags: ['共享'] }));
+    store.events.onUpdated(detail('a', 'a.png', { tags: ['共享'] }));
     stale.resolve({ common_tags: ['旧'], common_categories: [] });
     await vi.advanceTimersByTimeAsync(1);
     expect(store.selectionAggregate).toBeNull();
@@ -406,12 +439,12 @@ describe('applyUpdatedItems 编排', () => {
     store.skeleton = [skel('a', 'a.png')];
     store.details = new Map([[kA, detail('a', 'a.png')]]);
 
-    store.applyEvent('item.updated', detail('a', 'a.png', { tags: ['新标签'] }));
+    store.events.onUpdated(detail('a', 'a.png', { tags: ['新标签'] }));
     expect(hooks.refreshTaxonomy).toHaveBeenCalledTimes(1);
   });
 });
 
-// ---- 加载竞争（skeletonVersion / in-flight 合并） ----
+// ---- 加载竞争（切换查询与合并请求） ----
 
 describe('选择锚点', () => {
   it('同一素材的不同位置能跨过锚点收缩和反选，焦点不依赖已下载的详情', () => {
@@ -442,11 +475,11 @@ describe('加载竞争', () => {
     const done = vi.fn();
     const second = store.ensureWindow(1, 3).then(done);
     await vi.advanceTimersByTimeAsync(1);
-    expect(mocks.itemList).toHaveBeenNthCalledWith(2, expect.objectContaining({ ids: ['c'], offset: 0, limit: 1 }));
+    expect(mocks.itemList).toHaveBeenNthCalledWith(2, expect.objectContaining({ ids: ['c'], offset: 0, limit: 1 }), expect.any(AbortSignal));
     expect(store.details.size).toBe(1);
     expect(done).not.toHaveBeenCalled();
     // 实时更新比旧的列表响应先到，不能被覆盖
-    store.applyEvent('item.updated', detail('b', 'b', { star: 4 }));
+    store.events.onUpdated(detail('b', 'b', { star: 4 }));
     pending.resolve({ items: [detail('a', 'a'), detail('b', 'b')], total: 3, offset: 0, limit: 2, total_size: 300 });
     await Promise.all([first, second]);
     await store.ensureWindow(0, 3);
@@ -456,12 +489,50 @@ describe('加载竞争', () => {
     expect(store.windowLoading).toBe(false);
   });
 
+  it('不同窗口请求同一内容的两个位置时共用一次请求，实时评分覆盖旧结果但保留各自文件名和时间', async () => {
+    const store = useLibraryStore();
+    const paths = ['a.png', 'copy.png'];
+    store.skeleton = paths.map((path) => skel('a', path));
+    const pending = deferred<Awaited<ReturnType<typeof mocks.itemList>>>();
+    mocks.itemList.mockReturnValueOnce(pending.promise);
+    const copy = store.ensureWindow(1, 2);
+    const original = store.ensureWindow(0, 1);
+    expect(mocks.itemList).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ids: ['a'], limit: 2 }), expect.any(AbortSignal));
+
+    const a = detail('a', paths[0], { paths });
+    const b = detail('a', paths[1], { paths, name: 'copy.png', modification_time: 2 });
+    store.events.onUpdated({ ...a, star: 4 });
+    expect(store.details.get(itemKey('a', paths[0]))?.star).toBe(4);
+    pending.resolve({ items: [a, b], total: 2, offset: 0, limit: 2, total_size: 200 });
+    await Promise.all([copy, original]);
+    expect(store.details.get(itemKey('a', paths[0]))).toEqual({ ...a, star: 4 });
+    expect(store.details.get(itemKey('a', paths[1]))).toEqual({ ...b, star: 4 });
+    expect(store.windowLoading).toBe(false);
+  });
+
+  it('多位置共享的请求失败后，从任一位置重试都能补齐全部详情', async () => {
+    const store = useLibraryStore();
+    const paths = ['a.png', 'copy.png'];
+    store.skeleton = paths.map((path) => skel('a', path));
+    const items = paths.map((path) => detail('a', path, { paths }));
+    mocks.itemList.mockRejectedValueOnce(new Error('断线')).mockResolvedValueOnce({ items, total: 2, offset: 0, limit: 2, total_size: 200 });
+    await Promise.all([store.ensureWindow(0, 1), store.ensureWindow(1, 2)]);
+    expect(mocks.itemList).toHaveBeenCalledTimes(1);
+    expect(store.windowLoading).toBe(false);
+    await store.ensureWindow(1, 2);
+    expect(store.details.size).toBe(2);
+    expect(mocks.itemList).toHaveBeenCalledTimes(2);
+  });
+
   it('离散缺口只发一次请求，同内容多位置预留足够的返回条数', async () => {
     const store = useLibraryStore();
     store.skeleton = [skel('a', 'a'), skel('b', 'b'), skel('c', 'c'), skel('b', 'copy'), skel('d', 'd')];
     store.details.set(itemKey('c', 'c'), detail('c', 'c'));
     await store.ensureWindow(2, 5);
-    expect(mocks.itemList).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ids: ['b', 'd'], order_by: 'ids', offset: 0, limit: 3 }));
+    expect(mocks.itemList).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ ids: ['b', 'd'], order_by: 'ids', offset: 0, limit: 3 }),
+      expect.any(AbortSignal),
+    );
   });
 
   it('失败后再次进入窗口可以重试', async () => {
@@ -508,7 +579,7 @@ describe('加载竞争', () => {
 
     mocks.itemList.mockResolvedValueOnce({ items: [detail('a', 'a.png')], total: 1, offset: 0, limit: 1, total_size: 100 });
     await store.ensureWindow(0, 1);
-    expect(mocks.itemList).toHaveBeenCalledWith(expect.objectContaining({ offset: 0, limit: 1 }));
+    expect(mocks.itemList).toHaveBeenCalledWith(expect.objectContaining({ offset: 0, limit: 1 }), expect.any(AbortSignal));
     expect(store.details.size).toBe(1);
   });
 
@@ -563,7 +634,7 @@ describe('加载竞争', () => {
     expect(store.skeleton[0].width).toBe(64);
     mocks.itemList.mockResolvedValueOnce({ items: [edited], total: 1, offset: 0, limit: 1, total_size: 100 });
     await store.ensureWindow(0, 2);
-    expect(mocks.itemList).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ids: ['new'] }));
+    expect(mocks.itemList).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ids: ['new'] }), expect.any(AbortSignal));
     expect(store.details.get(key)).toMatchObject({ width: 64, height: 96 });
   });
 

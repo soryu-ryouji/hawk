@@ -24,6 +24,67 @@ beforeEach(() => {
   }
 });
 
+describe('筛选', () => {
+  it('收展不查库，0 星和尺寸各计一组，应用相同区间不动选区', async () => {
+    const store = useLibraryStore();
+    store.toggleFilterBar();
+    store.setQuery({ star: 0, size: { kind: 'wh', minHeight: 600, maxWidth: 1200 } });
+    await Promise.resolve();
+    store.select('keep');
+    store.toggleFilterBar();
+    store.setQuery({ size: { kind: 'wh', maxWidth: 1200, minHeight: 600, maxHeight: undefined } });
+    store.setQuery({ star: 0 });
+    expect(store.activeFilterCount).toBe(2);
+    expect(store.filterBarVisible).toBe(false);
+    expect(store.selection).toEqual(['keep']);
+    expect(mocks.itemSkeleton).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ star: 0, min_height: 600, max_width: 1200, include_filter_counts: true }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('清除多个条件只查一次，保留检索范围、关键词和排序', () => {
+    const store = useLibraryStore();
+    store.setView({ kind: 'folder', path: '海报' });
+    store.setQuery({ keywords: ['夏天'], order: 'asc', color: '#123456', ext: 'png', star: 5 });
+    store.filtersPinned = true;
+    mocks.itemSkeleton.mockClear();
+    store.resetFilters();
+    store.resetFilters();
+    expect(store.activeFilterCount).toBe(0);
+    expect(store.filtersPinned).toBe(false);
+    expect(mocks.itemSkeleton).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        folders: ['海报'],
+        keywords: ['夏天'],
+        order: 'asc',
+        color: undefined,
+        ext: undefined,
+        star: undefined,
+        include_filter_counts: false,
+      }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('普通导航清除筛选，固定和目录改名保留筛选，每次导航只查一次', () => {
+    const store = useLibraryStore();
+    store.resetHistory();
+    store.setView({ kind: 'folder', path: 'A' });
+    store.setQuery({ star: 4 });
+    mocks.itemSkeleton.mockClear();
+    store.correctView({ kind: 'folder', path: 'B' });
+    expect(store.query.star).toBe(4);
+    store.filtersPinned = true;
+    store.goBack();
+    expect(store.query.star).toBe(4);
+    store.filtersPinned = false;
+    store.goForward();
+    expect(store.activeFilterCount).toBe(0);
+    expect(mocks.itemSkeleton).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe('视图历史', () => {
   it('重复点击当前文件夹不清空选区或重新请求列表', async () => {
     const store = useLibraryStore();
@@ -75,6 +136,17 @@ describe('视图历史', () => {
 });
 
 describe('排序偏好', () => {
+  it('切库后旧的保存失败不向新库回读排序，也不弹出错误', async () => {
+    const store = useLibraryStore();
+    mocks.viewPreferenceSet.mockRejectedValueOnce(new Error('断线'));
+    store.setView({ kind: 'folder', path: 'A' });
+    store.setQuery({ orderBy: 'name' });
+    store.clearSession();
+    await Promise.resolve();
+    expect(mocks.viewPreferences).not.toHaveBeenCalled();
+    expect(store.toast).toBeNull();
+  });
+
   it('setQuery 按当前视图 scope 持久化排序', () => {
     const store = useLibraryStore();
     store.setView({ kind: 'folder', path: 'A' });

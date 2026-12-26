@@ -23,7 +23,25 @@ internal record Hidden(string[] Folders, string[] Categories, string[] Tags)
     }
 }
 internal record Swatch(string Color, double Percentage);
-internal record Skeleton(Asset[] Items, long TotalSize);
+internal record Skeleton(Asset[] Items, long TotalSize, FilterCounts? FilterCounts = null);
+
+internal record FilterCounts(int[] Stars, Dictionary<string, int> Extensions)
+{
+    public static FilterCounts From(Asset[] items)
+    {
+        var counts = new FilterCounts(new int[6], []);
+        foreach (var item in items)
+        {
+            if (item.Star is >= 0 and <= 5) counts.Stars[item.Star]++;
+            var name = item.FileName;
+            var dot = name.LastIndexOf('.');
+            if (dot <= 0 || dot == name.Length - 1) continue;
+            var ext = name[(dot + 1)..].ToLowerInvariant();
+            counts.Extensions[ext] = counts.Extensions.GetValueOrDefault(ext) + 1;
+        }
+        return counts;
+    }
+}
 internal readonly record struct Location(string Id, string Path);
 internal record MediaInfo(string Status, long? DurationMs = null, string? MimeType = null,
     string? VideoCodec = null, string? AudioCodec = null, bool? HasAudio = null);
@@ -84,9 +102,14 @@ internal record View(Scope Scope, string Name, string Value = "")
     public string FolderPath => Scope == Scope.Folder ? Value : "";
 }
 
-internal record Query(View View, string Search, string OrderBy, bool Ascending, int? Star, string? Color, Dimensions? Size = null, string[]? Ids = null)
+internal record ItemFilters(int? Star = null, Dimensions? Size = null, string? Color = null, string? Ext = null)
 {
-    public object Body(Hidden hidden, int? limit = null)
+    public int Count => (Star.HasValue ? 1 : 0) + (Size != null ? 1 : 0) + (Color != null ? 1 : 0) + (Ext != null ? 1 : 0);
+}
+
+internal record Query(View View, string Search, string OrderBy, bool Ascending, ItemFilters Filters, string[]? Ids = null)
+{
+    public object Body(Hidden hidden, int? limit = null, bool? includeFilterCounts = null)
     {
         var words = Search.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         var scope = View.Scope;
@@ -94,18 +117,20 @@ internal record Query(View View, string Search, string OrderBy, bool Ascending, 
         return new
         {
             limit,
+            include_filter_counts = includeFilterCounts,
             ids = Ids,
-            min_side_gte = Size?.Min,
-            min_side_lte = Size?.Max,
-            min_width = Size?.MinWidth,
-            max_width = Size?.MaxWidth,
-            min_height = Size?.MinHeight,
-            max_height = Size?.MaxHeight,
+            min_side_gte = Filters.Size?.Min,
+            min_side_lte = Filters.Size?.Max,
+            min_width = Filters.Size?.MinWidth,
+            max_width = Filters.Size?.MaxWidth,
+            min_height = Filters.Size?.MinHeight,
+            max_height = Filters.Size?.MaxHeight,
             keywords = words.Length == 0 ? null : words,
             order_by = Ids == null ? OrderBy : "ids",
             order = Ascending ? "asc" : "desc",
-            Star,
-            Color,
+            Filters.Star,
+            Filters.Color,
+            Filters.Ext,
             in_trash = View.Trash,
             folders = scope is Scope.Root or Scope.Folder ? new[] { View.FolderPath } : null,
             folders_exact = scope == Scope.Root,

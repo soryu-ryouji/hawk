@@ -26,9 +26,8 @@ internal sealed class LibraryBrowser(LibrarySession session)
     public string Search { get; set; } = "";
     public string OrderBy { get; set; } = "modification_time";
     public bool Ascending { get; set; }
-    public int? Star { get; set; }
-    public string? Color { get; set; }
-    public Dimensions? Size { get; set; }
+    public ItemFilters Filters { get; set; } = new();
+    public bool FiltersPinned { get; set; }
     public string[]? Ranked { get; set; }
     public Dimension? Locked { get; private set; }
     public SortOrder DefaultSort { get; set; } = new("modification_time", "desc");
@@ -70,14 +69,7 @@ internal sealed class LibraryBrowser(LibrarySession session)
         index = Math.Clamp(index + delta, 0, history.Count - 1);
         Search = "";
         Ranked = null;
-        ClearFilters();
-    }
-
-    public void ClearFilters()
-    {
-        Star = null;
-        Color = null;
-        Size = null;
+        if (!FiltersPinned) Filters = new();
     }
 
     public void Cancel() => loading?.Cancel();
@@ -97,12 +89,14 @@ internal sealed class LibraryBrowser(LibrarySession session)
             var order = ResolveSort(view, catalog.Sorts, DefaultSort);
             OrderBy = order.OrderBy;
             Ascending = order.Order == "asc";
-            var query = new Query(view, Search, OrderBy, Ascending, Star, Color, Size, Ranked);
+            var query = new Query(view, Search, OrderBy, Ascending, Filters, Ranked);
             Skeleton data;
             Dimension? locked = null;
             try
             {
-                data = Ranked is { Length: 0 } ? new([], 0) : await session.Api.Post<Skeleton>("item/skeleton", query.Body(catalog.Hidden), token);
+                var counts = Filters.Star.HasValue || Filters.Ext != null;
+                data = Ranked is { Length: 0 } ? new([], 0) : await session.Api.Post<Skeleton>("item/skeleton",
+                    query.Body(catalog.Hidden, includeFilterCounts: counts), token);
             }
             catch (HawkApi.LockedException) when (view.Kind != null)
             {
@@ -127,7 +121,7 @@ internal sealed class LibraryBrowser(LibrarySession session)
         var hidden = await api.Get<Hidden>("global_filter/list", token);
         async Task<(Scope Scope, int Count)> Count(Section entry)
         {
-            var query = new Query(new View(entry.Scope, entry.Label), "", "name", true, null, null);
+            var query = new Query(new View(entry.Scope, entry.Label), "", "name", true, new());
             var page = await api.Post<ItemCount>("item/list", query.Body(hidden, 1), token);
             return (entry.Scope, page.Total);
         }

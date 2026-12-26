@@ -141,12 +141,11 @@ describe('评分快捷键', () => {
     const store = useLibraryStore();
     store.select(itemKey('a', 'a.jpg'));
     const wrapper = mount(ShortcutHost, { attachTo: document.body });
-    store.viewerMode = true;
+    store.role = 'viewer';
     press('1');
-    store.viewerMode = false;
-    store.limitedWrite = true;
+    store.role = 'importer';
     press('2');
-    store.limitedWrite = false;
+    store.role = 'admin';
     store.lockedView = { dimension: 'folder', name: '私密' };
     press('3');
     store.lockedView = null;

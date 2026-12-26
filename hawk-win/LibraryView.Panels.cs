@@ -238,6 +238,7 @@ public partial class LibraryView
         var width = e.NewSize.Width;
         ZoomGroup.Visibility = width > 790 ? Visibility.Visible : Visibility.Collapsed;
         Summary.Visibility = width > 660 ? Visibility.Visible : Visibility.Collapsed;
+        ColorValue.Visibility = width > 510 ? Visibility.Visible : Visibility.Collapsed;
         SearchBox.Width = width > 660 ? 196 : width > 550 ? 140 : 110;
     }
 
@@ -247,6 +248,7 @@ public partial class LibraryView
     private void PreferencesChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(Preferences.TileHeight)) GridView.SetHeight(settings.TileHeight);
+        if (e.PropertyName == nameof(Preferences.FilterBarVisible)) UpdateFilterBar();
         if (e.PropertyName is nameof(Preferences.PanelsVisible) or nameof(Preferences.Inspector)
             or nameof(Preferences.SidebarWidth) or nameof(Preferences.InspectorWidth)) ArrangePanels();
     }

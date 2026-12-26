@@ -90,11 +90,12 @@ export const api = {
   folderDelete: (path: string) => request<void>('POST', '/api/v1/folder/delete', { body: { path } }),
   folderRestore: (path: string) => request<void>('POST', '/api/v1/folder/restore', { body: { path } }),
 
-  itemList: (params: ItemListRequest) => request<ItemListResult>('POST', '/api/v1/item/list', { body: params }),
-  /** 全量骨架：与 item/list 同过滤同排序（确定性次序）、不分页，只含 id/width/height/star；前端虚拟网格建完整布局用 */
-  itemSkeleton: (params: Omit<ItemListRequest, 'offset' | 'limit'>) => request<ItemSkeletonResult>('POST', '/api/v1/item/skeleton', { body: params }),
+  itemList: (params: ItemListRequest, signal?: AbortSignal) => request<ItemListResult>('POST', '/api/v1/item/list', { body: params, signal }),
+  /** 骨架沿用列表筛选和排序，不分页，可按需返回筛选候选数。 */
+  itemSkeleton: (params: Omit<ItemListRequest, 'offset' | 'limit'>, signal?: AbortSignal) =>
+    request<ItemSkeletonResult>('POST', '/api/v1/item/skeleton', { body: params, signal }),
   /** 单条详情：同内容多位置时传 path 定位具体条目（缺省主位置） */
-  itemDetail: (id: string, path?: string) => request<Item>('GET', '/api/v1/item/detail', { query: path ? { id, path } : { id } }),
+  itemDetail: (id: string, path?: string, signal?: AbortSignal) => request<Item>('GET', '/api/v1/item/detail', { query: path ? { id, path } : { id }, signal }),
   itemCount: () => request<number>('GET', '/api/v1/item/count'),
   /** 重复图片分组扫描（admin）：按内容 hash 汇总同一 item 的多个位置，分页按组返回 */
   itemDuplicates: (params: DuplicateScanRequest) => request<DuplicateScanResponse>('POST', '/api/v1/item/duplicates', { body: params }),
@@ -110,7 +111,8 @@ export const api = {
   itemBatchUpdate: (ids: string[], patch: ItemBatchPatch) =>
     request<{ updated: number; missing_ids: string[]; conflicts: string[] }>('POST', '/api/v1/item/batch_update', { body: { ids, ...patch } }),
   /** 选择集共有特性聚合（标签/分类交集；多选面板数据源） */
-  itemAggregate: (ids: string[]) => request<{ common_tags: string[]; common_categories: string[] }>('POST', '/api/v1/item/aggregate', { body: { ids } }),
+  itemAggregate: (ids: string[], signal?: AbortSignal) =>
+    request<{ common_tags: string[]; common_categories: string[] }>('POST', '/api/v1/item/aggregate', { body: { ids }, signal }),
   itemDelete: (id: string, path?: string) => request<void>('POST', '/api/v1/item/delete', { body: { id, path } }),
   itemRestore: (id: string, path?: string) => request<void>('POST', '/api/v1/item/restore', { body: { id, path } }),
   refreshThumbnail: (id: string) => request<void>('POST', '/api/v1/item/refresh_thumbnail', { body: { id } }),

@@ -1,13 +1,6 @@
 <script setup lang="ts">
-// 尺寸筛选下拉（Unity Game 视图分辨率选择器风格的区间化演进）：
-// 面板自上而下 = 最小/最大区间输入（自定义像素）→ 标志性档位列表（480p–8K，点击填入
-// 最近聚焦的输入框，无聚焦填下限）→ 模式下拉（短边区间 / 宽高区间：后者展开为
-// min/max 宽 × min/max 高四框，档位列表同样可用，填到聚焦的宽/高框）。
-// 短边模式按 min(width, height) 比较（横竖图通吃）；宽高模式宽高独立区间。
-// 清除入口：chip 激活时的 ×（与颜色 chip 一致）或清空全部输入后应用。
-// 自绘触发 chip + Teleport 浮层（SelectBox 同模式：fixed 定位、外点关闭、翻转防出屏）
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
-import Icon from '@/shared/ui/Icon.vue';
+import { computed, ref } from 'vue';
+import FilterChip from './FilterChip.vue';
 import type { SizeFilter } from '@/shared/types';
 
 /** 标志性分辨率档位（短边像素值；label 为右侧淡色别名） */
@@ -26,17 +19,12 @@ type BoxKey = 'side-min' | 'side-max' | 'wh-minW' | 'wh-maxW' | 'wh-minH' | 'wh-
 const props = defineProps<{ size?: SizeFilter }>();
 const emit = defineEmits<{ select: [size: SizeFilter | undefined] }>();
 
-const open = ref(false);
 /** 当前编辑模式：打开时继承激活条件的模式，缺省短边；切换只换输入区，应用才生效 */
 const mode = ref<'side' | 'wh'>('side');
 /** 模式下拉展开态 */
 const modeOpen = ref(false);
 /** 最近聚焦的输入框（档位点击的填充目标；blur 不清除，面板打开时重置） */
 const focusedBox = ref<BoxKey | null>(null);
-const triggerRef = ref<HTMLElement | null>(null);
-const panelRef = ref<HTMLElement | null>(null);
-const pos = ref({ x: 0, y: 0 });
-
 // 短边区间输入草稿（空串 = 无边界）
 const minSide = ref('');
 const maxSide = ref('');
@@ -97,24 +85,7 @@ const whValid = computed(() => {
   return ok && ordered(wMin, wMax) && ordered(hMin, hMax);
 });
 
-async function openPanel(): Promise<void> {
-  if (open.value) {
-    return;
-  }
-  const rect = triggerRef.value!.getBoundingClientRect();
-  open.value = true;
-  await nextTick();
-  const panel = panelRef.value!;
-  const gap = 4;
-  // 下方放不下且上方空间足够时向上翻转
-  const up = rect.bottom + gap + panel.offsetHeight > window.innerHeight && rect.top - gap - panel.offsetHeight > 0;
-  // 面板比 chip 宽：默认左对齐锚点左缘，右缘出屏时收缩到屏内（不小于 0）
-  let x = rect.left;
-  if (x + panel.offsetWidth > window.innerWidth) {
-    x = Math.max(0, window.innerWidth - panel.offsetWidth);
-  }
-  pos.value = { x, y: up ? rect.top - gap - panel.offsetHeight : rect.bottom + gap };
-  // 模式与草稿继承激活条件（模式不匹配时草稿留空）
+function loadDraft() {
   mode.value = props.size?.kind ?? 'side';
   modeOpen.value = false;
   focusedBox.value = null;
@@ -124,26 +95,6 @@ async function openPanel(): Promise<void> {
   maxW.value = props.size?.kind === 'wh' && props.size.maxWidth !== undefined ? String(props.size.maxWidth) : '';
   minH.value = props.size?.kind === 'wh' && props.size.minHeight !== undefined ? String(props.size.minHeight) : '';
   maxH.value = props.size?.kind === 'wh' && props.size.maxHeight !== undefined ? String(props.size.maxHeight) : '';
-  window.addEventListener('resize', close);
-  document.addEventListener('mousedown', onOutside, true);
-}
-
-function close(): void {
-  if (!open.value) {
-    return;
-  }
-  open.value = false;
-  modeOpen.value = false;
-  window.removeEventListener('resize', close);
-  document.removeEventListener('mousedown', onOutside, true);
-}
-
-function toggle(): void {
-  if (open.value) {
-    close();
-  } else {
-    void openPanel();
-  }
 }
 
 /** 档位点击的填充目标：最近聚焦的框属于当前模式则用之，否则用该模式下限（side-min / wh-minW） */
@@ -233,11 +184,6 @@ function chooseTier(value: number): void {
   applyDraft();
 }
 
-function apply(): void {
-  applyDraft();
-  close();
-}
-
 /** 按当前草稿立即应用（不关闭面板；档位/不限点击与「应用」按钮共用）。全空 = 清除筛选 */
 function applyDraft(): void {
   if (mode.value === 'side') {
@@ -272,39 +218,20 @@ function applyDraft(): void {
     });
   }
 }
-
-/** chip 上的 × 就地清除（颜色 chip 同模式） */
-function clearAll(): void {
-  emit('select', undefined);
-  close();
-}
-
-function onOutside(event: Event): void {
-  const target = event.target as Node;
-  if (triggerRef.value?.contains(target) || panelRef.value?.contains(target)) {
-    return;
-  }
-  close();
-}
-
-onBeforeUnmount(() => {
-  window.removeEventListener('resize', close);
-  document.removeEventListener('mousedown', onOutside, true);
-});
 </script>
 
 <template>
-  <div ref="triggerRef" class="chip" :class="{ active: !!size }" title="尺寸筛选">
-    <button type="button" class="trigger" @click="toggle" @keydown.esc.prevent.stop="close">
-      <Icon name="size" :size="13" />
-      <span>{{ chipLabel }}</span>
-    </button>
-    <button v-if="size" type="button" class="clear" title="清除尺寸筛选" @click.stop="clearAll">×</button>
-  </div>
-  <Teleport to="body">
-    <div v-if="open" ref="panelRef" class="panel" :style="{ left: pos.x + 'px', top: pos.y + 'px' }">
+  <FilterChip v-slot="{ close }" name="尺寸" icon="size" :value="size ? chipLabel : undefined" @open="loadDraft" @clear="emit('select', undefined)">
+    <div class="size-menu">
       <!-- 短边区间：最小 – 最大（自定义像素，空 = 无边界） -->
-      <div v-if="mode === 'side'" class="range">
+      <form
+        v-if="mode === 'side'"
+        class="range"
+        @submit.prevent="
+          applyDraft();
+          close();
+        "
+      >
         <input
           v-model="minSide"
           class="min"
@@ -314,7 +241,6 @@ onBeforeUnmount(() => {
           aria-label="短边下限（像素）"
           :class="{ target: targetBox === 'side-min' }"
           @focus="focusedBox = 'side-min'"
-          @keydown.enter.prevent="apply"
         />
         <span class="dash">–</span>
         <input
@@ -326,13 +252,19 @@ onBeforeUnmount(() => {
           aria-label="短边上限（像素）"
           :class="{ target: targetBox === 'side-max' }"
           @focus="focusedBox = 'side-max'"
-          @keydown.enter.prevent="apply"
         />
-        <button type="button" class="apply" :disabled="!sideValid" @click="apply">应用</button>
-      </div>
+        <button type="submit" class="apply" :disabled="!sideValid">应用</button>
+      </form>
 
       <!-- 宽高区间：min/max 宽 × min/max 高（宽高独立） -->
-      <div v-if="mode === 'wh'" class="range wh">
+      <form
+        v-if="mode === 'wh'"
+        class="range wh"
+        @submit.prevent="
+          applyDraft();
+          close();
+        "
+      >
         <div class="wh-row">
           <span class="axis axis-w">宽</span>
           <input
@@ -344,7 +276,6 @@ onBeforeUnmount(() => {
             aria-label="宽度下限（像素）"
             :class="{ target: targetBox === 'wh-minW' }"
             @focus="focusedBox = 'wh-minW'"
-            @keydown.enter.prevent="apply"
           />
           <span class="dash">–</span>
           <input
@@ -356,7 +287,6 @@ onBeforeUnmount(() => {
             aria-label="宽度上限（像素）"
             :class="{ target: targetBox === 'wh-maxW' }"
             @focus="focusedBox = 'wh-maxW'"
-            @keydown.enter.prevent="apply"
           />
         </div>
         <div class="wh-row">
@@ -370,7 +300,6 @@ onBeforeUnmount(() => {
             aria-label="高度下限（像素）"
             :class="{ target: targetBox === 'wh-minH' }"
             @focus="focusedBox = 'wh-minH'"
-            @keydown.enter.prevent="apply"
           />
           <span class="dash">–</span>
           <input
@@ -382,11 +311,10 @@ onBeforeUnmount(() => {
             aria-label="高度上限（像素）"
             :class="{ target: targetBox === 'wh-maxH' }"
             @focus="focusedBox = 'wh-maxH'"
-            @keydown.enter.prevent="apply"
           />
         </div>
-        <button type="button" class="apply" :disabled="!whValid" @click="apply">应用</button>
-      </div>
+        <button type="submit" class="apply" :disabled="!whValid">应用</button>
+      </form>
 
       <!-- 不限只清空当前轴，另一轴保留 -->
       <button type="button" class="item" :class="{ 'checked-unlimited': unlimitedChecked }" @click="clearTargetAxis">
@@ -424,72 +352,12 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
-  </Teleport>
+  </FilterChip>
 </template>
 
 <style scoped>
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0 6px;
-  height: 27px;
-  border-radius: 6px;
-  background: var(--bg-2);
-  color: var(--fg-1);
-  font-size: 12px;
-}
-
-.trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 4px;
-  border: none;
-  background: transparent;
-  color: inherit;
-  font-size: inherit;
-}
-
-@media (hover: hover) {
-  .trigger:hover {
-    color: var(--fg-0);
-  }
-}
-
-.chip.active {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--accent);
-}
-
-.clear {
-  padding: 0 4px;
-  border: none;
-  background: transparent;
-  color: var(--fg-1);
-}
-
-@media (hover: hover) {
-  .clear:hover {
-    color: var(--danger);
-    background: transparent;
-  }
-}
-
-.panel {
-  position: fixed;
-  /* 右键菜单 400，与 SelectBox 同级 */
-  z-index: 300;
+.size-menu {
   min-width: 220px;
-  max-height: min(460px, 70vh);
-  overflow-y: auto;
-  padding: 4px;
-  border-radius: 9px;
-  background: var(--bg-2);
-  border: 1px solid var(--popup-border);
-  box-shadow: var(--popup-shadow);
-  display: flex;
-  flex-direction: column;
 }
 
 .item {

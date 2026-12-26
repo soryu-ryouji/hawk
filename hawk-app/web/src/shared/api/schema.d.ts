@@ -1827,6 +1827,8 @@ export interface components {
             path?: string | null;
         };
         ItemListRequest: {
+            /** @description 仅 item/skeleton 使用，同时返回评分和格式的可选位置数。 */
+            include_filter_counts?: boolean;
             /** @description 仅 item/skeleton 使用，按需附带标签、分类及备注，供混合检索。 */
             include_search_text?: boolean;
             annotation?: string | null;
@@ -1962,6 +1964,15 @@ export interface components {
             media?: components["schemas"]["ItemMediaDto"];
         };
         ItemSkeletonResponse: {
+            /** @description 仅 include_filter_counts 为 true 时返回。每组统计忽略本组条件，保留其他筛选与可见性限制。 */
+            filter_counts?: {
+                /** @description 按评分 0 到 5 依次排列，0 表示未评分。 */
+                stars: number[];
+                /** @description 键为不带点的小写扩展名，忽略无扩展名的位置。 */
+                extensions: {
+                    [key: string]: number;
+                };
+            };
             items: components["schemas"]["ItemSkeletonDto"][];
             /** Format: int64 */
             total_size: number;

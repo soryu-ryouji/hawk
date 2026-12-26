@@ -45,7 +45,7 @@ describe('回收站顶栏操作', () => {
     expect(narrowWrapper.find('button').text()).toBe('清空');
     narrowWrapper.unmount();
 
-    store.viewerMode = true;
+    store.role = 'viewer';
     await nextTick();
     expect(wrapper.find('button').exists()).toBe(false);
     wrapper.unmount();

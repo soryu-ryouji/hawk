@@ -107,7 +107,7 @@ func TestVideoDeriveReadyRotationPersistenceAndSkeleton(t *testing.T) {
 	if !lib.thumbnailsComplete(hash) || len(dto.Palette) == 0 {
 		t.Fatal("poster, thumbnails or palette missing")
 	}
-	skeletons, _ := lib.Index.QuerySkeleton(ItemQuery{})
+	skeletons := lib.Index.QuerySkeleton(ItemQuery{}).Items
 	if len(skeletons) != 1 || skeletons[0].ResourceKind != ResourceVideo || skeletons[0].Media == nil || skeletons[0].Media.DurationMS != 12345 {
 		t.Fatalf("skeleton = %+v", skeletons)
 	}

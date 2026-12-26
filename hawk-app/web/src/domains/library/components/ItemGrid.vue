@@ -237,14 +237,16 @@ async function runPlugin(plugin: string, command: string, reviewTitle?: string) 
     review.value = { plugin, command, title: reviewTitle, keys: [...store.selection] };
     return;
   }
+  const session = store.sessionId;
   try {
     const result = await shell.runPlugin({ plugin, command, ids });
+    if (session !== store.sessionId) return;
     const text = typeof result === 'string' ? result : JSON.stringify(result ?? '命令已执行');
     store.showToast(text.length > 120 ? text.slice(0, 120) + '…' : text);
     if (store.selection.length > 1) store.refreshSelectionAggregate();
     taxonomy.refreshTaxonomySoon();
   } catch (e) {
-    store.showToast(e instanceof Error ? e.message : '执行失败');
+    if (session === store.sessionId) store.showToast(e instanceof Error ? e.message : '执行失败');
   }
 }
 

@@ -30,6 +30,16 @@ export function useShortcuts(grid: Readonly<Ref<InstanceType<typeof ItemGrid> | 
     }
     // 即使焦点还在底层页面，也不让 Delete、全选等穿透对话框。
     if (document.querySelector('[aria-modal="true"], body > .mask, .drawer-scrim, .mobile-search-mask')) return;
+    if (!preview.previewId && (e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (e.altKey) {
+        document.querySelector<HTMLElement>('.filter-panel.open')?.hidePopover();
+        store.resetFilters();
+      } else store.toggleFilterBar();
+      return;
+    }
+    if (document.querySelector('.filter-panel.open')) return;
     if (!preview.previewId && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
       if (e.key.toLowerCase() === 'f' || e.key.toLowerCase() === 'k') {
         e.preventDefault();

@@ -165,7 +165,7 @@ describe('TaxonomyRow', () => {
   });
 
   it('只读 viewer 只有本机固定操作', async () => {
-    useLibraryStore().viewerMode = true;
+    useLibraryStore().role = 'viewer';
     const wrapper = mountRow({ kind: 'category', name: '海报' });
     const items = await openMenu(wrapper, '.tax-row');
     expect(items.map((i) => i.label)).toEqual(['固定到快速访问']);

@@ -2240,6 +2240,10 @@
       },
       "ItemListRequest": {
         "properties": {
+          "include_filter_counts": {
+            "description": "仅 item/skeleton 使用，同时返回评分和格式的可选位置数。",
+            "type": "boolean"
+          },
           "include_search_text": {
             "description": "仅 item/skeleton 使用，按需附带标签、分类及备注，供混合检索。",
             "type": "boolean"
@@ -2651,6 +2655,34 @@
       },
       "ItemSkeletonResponse": {
         "properties": {
+          "filter_counts": {
+            "description": "仅 include_filter_counts 为 true 时返回。每组统计忽略本组条件，保留其他筛选与可见性限制。",
+            "properties": {
+              "stars": {
+                "description": "按评分 0 到 5 依次排列，0 表示未评分。",
+                "items": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "minItems": 6,
+                "maxItems": 6,
+                "type": "array"
+              },
+              "extensions": {
+                "description": "键为不带点的小写扩展名，忽略无扩展名的位置。",
+                "additionalProperties": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "stars",
+              "extensions"
+            ],
+            "type": "object"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ItemSkeletonDto"

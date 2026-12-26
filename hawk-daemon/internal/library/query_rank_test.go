@@ -1,9 +1,53 @@
 package library
 
 import (
+	"maps"
 	"strconv"
 	"testing"
 )
+
+func TestSkeletonFilterCounts(t *testing.T) {
+	idx := NewIndex()
+	idx.Hydrate([]*Item{
+		{ID: "a", Star: 5, Locations: []PathEntry{
+			{Path: "album/photo.JPG", Size: 8}, {Path: "album/other/photo.jpg", Size: 4},
+			{Path: "album/photo.PNG"}, {Path: "album/photo"}, {Path: "album/hidden/photo.jpg"},
+			{Path: "album/draft.jpg"}, {Path: "outside/photo.jpg"},
+		}},
+		{ID: "b", Locations: []PathEntry{{Path: "album/photo-b.jpg"}, {Path: "album/photo.gif"}}},
+		{ID: "c", Star: 3, Tags: []string{"hidden"}, Locations: []PathEntry{{Path: "album/photo-c.jpg"}}},
+		{ID: "d", Star: 5, Categories: []string{"hidden"}, Locations: []PathEntry{{Path: "album/photo-d.webp"}}},
+	})
+	q := ItemQuery{
+		IncludeFilterCounts: true, Folders: []string{"album"}, Keywords: []string{"photo"},
+		ExcludeFolders: []string{"album/hidden"}, ExcludeTags: []string{"hidden"}, ExcludeCategories: []string{"hidden"},
+		Star: new(5), Ext: "JPG",
+	}
+	result := idx.QuerySkeleton(q)
+	counts := result.FilterCounts
+	if len(result.Items) != 2 || result.TotalSize != 12 || counts == nil || counts.Stars != [6]int{1, 0, 0, 0, 0, 2} ||
+		!maps.Equal(counts.Extensions, map[string]int{"jpg": 2, "png": 1}) {
+		t.Fatalf("交叉筛选应按可见位置分别忽略自身条件，得到 %+v %+v", result, counts)
+	}
+	q.Star = new(0)
+	q.Ext = "png"
+	result = idx.QuerySkeleton(q)
+	counts = result.FilterCounts
+	if len(result.Items) != 0 || result.TotalSize != 0 || counts == nil || counts.Stars != [6]int{5: 1} ||
+		!maps.Equal(counts.Extensions, map[string]int{"jpg": 1, "gif": 1}) {
+		t.Fatalf("无匹配结果时仍应返回可替换的条件，得到 %+v %+v", result, counts)
+	}
+	q.Star, q.Ext = nil, ""
+	counts = idx.QuerySkeleton(q).FilterCounts
+	if counts == nil || counts.Stars != [6]int{2, 0, 0, 0, 0, 4} || !maps.Equal(counts.Extensions, map[string]int{"jpg": 3, "gif": 1, "png": 1}) {
+		t.Fatalf("无扩展名的位置仅应计入评分，得到 %+v", counts)
+	}
+	q.OrderBy = "ids"
+	counts = idx.QuerySkeleton(q).FilterCounts
+	if counts == nil || counts.Stars != [6]int{} || counts.Extensions == nil || len(counts.Extensions) != 0 {
+		t.Fatalf("空排名不应保留上次统计，得到 %+v", counts)
+	}
+}
 
 func TestViewportQueryRetainsFiltersAndLocations(t *testing.T) {
 	idx := NewIndex()
@@ -14,9 +58,10 @@ func TestViewportQueryRetainsFiltersAndLocations(t *testing.T) {
 	})
 	q := ItemQuery{IDs: []string{"a", "missing", "b", "a"}, Folders: []string{"one"}, Tags: []string{"photo"}, OrderBy: "ids"}
 	page := idx.Query(q)
-	rows, size := idx.QuerySkeleton(q)
-	if page.Total != 2 || page.TotalSize != 20 || size != page.TotalSize || len(rows) != 2 {
-		t.Fatalf("page = %+v, rows = %+v, size = %d", page, rows, size)
+	skeleton := idx.QuerySkeleton(q)
+	rows := skeleton.Items
+	if page.Total != 2 || page.TotalSize != 20 || skeleton.TotalSize != page.TotalSize || len(rows) != 2 {
+		t.Fatalf("page = %+v, skeleton = %+v", page, skeleton)
 	}
 	for i, path := range []string{"one/1.png", "one/2.png"} {
 		if page.Items[i].Path != path || rows[i].Path != path || rows[i].Star != 3 {
@@ -79,7 +124,7 @@ func TestVisualRankAndDuplicateLocations(t *testing.T) {
 		}
 	}
 	idx := &Index{}
-	if rows, size := idx.QuerySkeleton(ItemQuery{OrderBy: "ids", IDs: []string{}}); len(rows) != 0 || size != 0 {
+	if result := idx.QuerySkeleton(ItemQuery{OrderBy: "ids", IDs: []string{}}); len(result.Items) != 0 || result.TotalSize != 0 {
 		t.Fatal("空排名必须返回空骨架")
 	}
 }
@@ -91,11 +136,11 @@ func TestSkeletonSearchTextIsOptInAndScoped(t *testing.T) {
 		{ID: "b", Annotation: "其他", Locations: []PathEntry{{Path: "b.png"}}},
 	})
 	q := ItemQuery{Folders: []string{"print"}}
-	if rows, _ := idx.QuerySkeleton(q); len(rows) != 1 || rows[0].SearchText != "" {
+	if rows := idx.QuerySkeleton(q).Items; len(rows) != 1 || rows[0].SearchText != "" {
 		t.Fatalf("默认不附带检索字段 %v", rows)
 	}
 	q.IncludeSearchText = true
-	if rows, _ := idx.QuerySkeleton(q); len(rows) != 1 || rows[0].SearchText != "海报\n封面\n草稿\n书展" {
+	if rows := idx.QuerySkeleton(q).Items; len(rows) != 1 || rows[0].SearchText != "海报\n封面\n草稿\n书展" {
 		t.Fatalf("仅返回视图内可见项的搜索字段 %v", rows)
 	}
 }

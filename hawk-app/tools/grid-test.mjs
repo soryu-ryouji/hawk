@@ -21,6 +21,41 @@ try {
   const selected = page.locator('.card.selected');
   const grid = page.locator('.grid-scroll');
   await cards.nth(5).waitFor();
+  const filters = page.locator('.filterbar');
+  await page.keyboard.press('Control+Shift+f');
+  await filters.waitFor();
+  await page.reload();
+  await filters.waitFor();
+  await cards.nth(5).waitFor();
+  await page.getByTitle('评分筛选', { exact: true }).click();
+  assert.equal(await page.getByRole('menuitemradio', { name: '未评分' }).locator('.amount').innerText(), '120');
+  await page.getByRole('menuitemradio', { name: '未评分' }).click();
+  await cards.nth(5).waitFor();
+  await page.getByTitle('格式筛选', { exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'PNG' }).click();
+  await cards.nth(5).waitFor();
+  await cards.first().click();
+  const filter = page.locator('.filter-btn');
+  await filter.click();
+  assert.equal(await filter.getAttribute('aria-expanded'), 'false');
+  assert.equal(await filter.locator('.filter-count').innerText(), '2');
+  assert.equal(await selected.count(), 1);
+  await filter.click();
+  await page.getByTitle('评分筛选', { exact: true }).click();
+  await page.getByRole('menuitemradio', { name: '未评分' }).click();
+  assert.equal(await selected.count(), 1);
+  await page.getByTitle('格式筛选', { exact: true }).click({ button: 'right' });
+  await cards.nth(5).waitFor();
+  assert.equal(await filter.locator('.filter-count').innerText(), '1');
+  await page.getByTitle('颜色筛选', { exact: true }).click();
+  await page.getByLabel('十六进制颜色').fill('FFFFFF');
+  await page.getByTitle('应用颜色').click();
+  await page.locator('.chip').filter({ hasText: '#FFFFFF' }).waitFor();
+  await page.keyboard.press('Control+Alt+Shift+f');
+  await cards.nth(5).waitFor();
+  assert.equal(await filter.locator('.filter-count').count(), 0);
+  await filter.click();
+  console.log('✓ 收展记忆、交叉筛选、保留选区、单项右键清除和快捷键重置');
   await cards.nth(1).click();
   await cards.nth(4).click({ modifiers: ['Shift'] });
   await cards.nth(2).click({ modifiers: ['Shift'] });
@@ -205,6 +240,46 @@ try {
   assert.equal(await grid.evaluate((el) => el.clientWidth), gridWidth);
   console.log('✓ 滚动时滑块出现，停下后隐藏，内容宽度保持不变');
   console.log('✓ 缩略图按滚动容器 200px 预热，离屏 overscan 卡片取消/释放');
+
+  // 第一次搜索停在列表请求，第二次停在详情请求。第三次搜索应能直接完成。
+  const search = page.locator('.titlebar .search-box input');
+  const submit = async (text) => {
+    await search.fill(text);
+    await search.press('Enter');
+  };
+  const hold = Promise.withResolvers();
+  const delayedSearch = async (text, path) => {
+    await page.route(
+      path,
+      async (route) => {
+        await hold.promise;
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    const request = page.waitForRequest(path);
+    await submit(text);
+    return request;
+  };
+  try {
+    const first = await delayedSearch('素材-51', '**/api/v1/item/skeleton');
+    const second = await delayedSearch('素材-52', detailPath);
+    await submit('素材-53');
+    await cards.filter({ hasText: '素材-53.png' }).waitFor();
+    hold.resolve();
+    await page.unrouteAll({ behavior: 'wait' });
+    for (const req of [first, second]) {
+      assert.equal(await req.response(), null);
+      assert.equal(req.failure()?.errorText, 'net::ERR_ABORTED');
+    }
+    assert.equal(await cards.count(), 1);
+    assert.match(await cards.first().innerText(), /素材-53\.png/);
+  } finally {
+    hold.resolve();
+  }
+  await submit('');
+  await cards.nth(5).waitFor();
+  console.log('✓ 快速搜索取消旧列表和详情请求，只保留最后一次结果');
 
   await page.keyboard.press('Control+f');
   await page.keyboard.insertText('春日');

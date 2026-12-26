@@ -14,6 +14,17 @@ type QueryResult struct {
 	TotalSize int64
 }
 
+type SkeletonResult struct {
+	Items        []ItemSkeletonDTO `json:"items"`
+	TotalSize    int64             `json:"total_size"`
+	FilterCounts *FilterCounts     `json:"filter_counts,omitempty"`
+}
+
+type FilterCounts struct {
+	Stars      [6]int         `json:"stars"`
+	Extensions map[string]int `json:"extensions"`
+}
+
 type LibraryCounts struct {
 	All           int `json:"all"`
 	Root          int `json:"root"`
@@ -75,7 +86,7 @@ func excludedFolder(path string, excluded []string) bool {
 
 // Query 执行过滤、排序与分页。过滤为 AND 语义，结果按位置展开。
 func (idx *Index) Query(q ItemQuery) QueryResult {
-	entries, totalSize := idx.filter(q, false)
+	entries, totalSize, _ := idx.filter(q, false)
 	total := len(entries)
 	sortEntries(entries, q)
 
@@ -96,9 +107,9 @@ func (idx *Index) Query(q ItemQuery) QueryResult {
 	return QueryResult{Items: items, Total: total, TotalSize: totalSize}
 }
 
-// QuerySkeleton 与 Query 同过滤同排序，不分页，只投影布局字段。
-func (idx *Index) QuerySkeleton(q ItemQuery) ([]ItemSkeletonDTO, int64) {
-	entries, totalSize := idx.filter(q, true)
+// QuerySkeleton 与 Query 共用过滤和排序，不分页，可按需统计筛选项。
+func (idx *Index) QuerySkeleton(q ItemQuery) SkeletonResult {
+	entries, totalSize, counts := idx.filter(q, true)
 	sortEntries(entries, q)
 	out := make([]ItemSkeletonDTO, 0, len(entries))
 	for _, entry := range entries {
@@ -118,7 +129,7 @@ func (idx *Index) QuerySkeleton(q ItemQuery) ([]ItemSkeletonDTO, int64) {
 			Media:        mediaAt(entry.loc.Path, entry.item.Media),
 		})
 	}
-	return out, totalSize
+	return SkeletonResult{Items: out, TotalSize: totalSize, FilterCounts: counts}
 }
 
 type querySnapshot struct {
@@ -202,12 +213,17 @@ type queryEntry struct {
 	loc  PathEntry
 }
 
-func (idx *Index) filter(q ItemQuery, skeleton bool) ([]queryEntry, int64) {
+func (idx *Index) filter(q ItemQuery, skeleton bool) ([]queryEntry, int64, *FilterCounts) {
+	var counts *FilterCounts
+	if skeleton && q.IncludeFilterCounts {
+		counts = &FilterCounts{Extensions: make(map[string]int)}
+	}
+	wantExt := strings.ToLower(q.Ext)
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
 
 	if q.OrderBy == "ids" && len(q.IDs) == 0 {
-		return nil, 0
+		return nil, 0, counts
 	}
 	// 网格按可见 id 补详情。直接查已有哈希索引，同一内容只展开一次，再统一应用过滤与锁。
 	candidates := idx.byHash
@@ -235,7 +251,8 @@ func (idx *Index) filter(q ItemQuery, skeleton bool) ([]queryEntry, int64) {
 				continue
 			}
 		}
-		if q.Star != nil && item.Star != *q.Star {
+		matchStar := q.Star == nil || item.Star == *q.Star
+		if !matchStar && counts == nil {
 			continue
 		}
 		if len(q.Categories) > 0 {
@@ -369,7 +386,21 @@ func (idx *Index) filter(q ItemQuery, skeleton bool) ([]queryEntry, int64) {
 			if excludedFolder(loc.Path, q.ExcludeFolders) {
 				continue
 			}
-			if q.Ext != "" && ExtOf(TrashToLibraryPath(loc.Path)) != strings.ToLower(q.Ext) {
+			// 先限制可见位置，再分别忽略评分或格式自身的条件。只有两者都命中才返回该行。
+			var ext string
+			if wantExt != "" || counts != nil {
+				ext = ExtOf(TrashToLibraryPath(loc.Path))
+			}
+			matchExt := wantExt == "" || ext == wantExt
+			if counts != nil {
+				if matchExt && item.Star >= 0 && item.Star < len(counts.Stars) {
+					counts.Stars[item.Star]++
+				}
+				if matchStar && ext != "" {
+					counts.Extensions[ext]++
+				}
+			}
+			if !matchStar || !matchExt {
 				continue
 			}
 			// 首个可见位置才复制快照。骨架排序不需要整份调色板、路径集合或标签。
@@ -390,7 +421,7 @@ func (idx *Index) filter(q ItemQuery, skeleton bool) ([]queryEntry, int64) {
 			totalSize += loc.Size
 		}
 	}
-	return entries, totalSize
+	return entries, totalSize, counts
 }
 
 func sortEntries(entries []queryEntry, q ItemQuery) {

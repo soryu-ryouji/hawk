@@ -38,6 +38,7 @@ internal sealed class Preferences : INotifyPropertyChanged
     public double InspectorWidth { get; set => Set(ref field, Math.Clamp(value, 240, 560)); } = 280;
     public bool Inspector { get; set => Set(ref field, value); } = true;
     public bool PanelsVisible { get; set => Set(ref field, value); } = true;
+    public bool FilterBarVisible { get; set => Set(ref field, value); }
     public bool BrowserEnabled { get; set => Set(ref field, value); } = true;
     public string UpdateChannel { get; set => Set(ref field, value is "stable" or "nightly" ? value : "off"); } = "stable";
     public int ApiPort { get; set => Set(ref field, value); }

@@ -25,7 +25,8 @@ const mocks = vi.hoisted(() => ({
   categoryList: vi.fn(async () => []),
   tagList: vi.fn(async () => []),
   libraryCounts: vi.fn(async () => ({ all: 0, root: 0, trash: 0, uncategorized: 0, untagged: 0 })),
-  globalFilterList: vi.fn(async () => ({ folders: [], categories: [], tags: [] })),
+  globalFilterSet: vi.fn(async () => {}),
+  globalFilterList: vi.fn(async () => ({ folders: [] as string[], categories: [] as string[], tags: [] as string[] })),
   viewPreferences: vi.fn(async () => ({})),
   lockUnlock: vi.fn(() => Promise.resolve({ unlock_token: 't-test' })),
   itemSkeleton: vi.fn(() => Promise.resolve({ items: [], total_size: 0 })),
@@ -47,6 +48,22 @@ describe('taxonomy 锁判定', () => {
     setActivePinia(createPinia());
     vi.clearAllMocks();
     clearUnlockTicket(); // 票据是模块级状态，跨用例隔离
+  });
+
+  it('隐藏集写入和事件共用快照，重复事件和具体目录不重查列表', async () => {
+    const taxonomy = useTaxonomyStore();
+    const library = useLibraryStore();
+    const hidden = { folders: ['A', 'B'], categories: [], tags: [] };
+    mocks.globalFilterList.mockResolvedValueOnce(hidden);
+    await taxonomy.setHidden('folder', 'A', true);
+    library.events.onGlobalFilterChanged({ ...hidden, folders: ['B', 'A'] });
+    await Promise.resolve();
+    expect(mocks.itemSkeleton).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ exclude_folders: ['A', 'B'] }), expect.any(AbortSignal));
+    library.setView({ kind: 'folder', path: 'B' });
+    mocks.itemSkeleton.mockClear();
+    library.events.onGlobalFilterChanged({ ...hidden, folders: [] });
+    expect(taxonomy.isHidden('folder', 'B')).toBe(false);
+    expect(mocks.itemSkeleton).not.toHaveBeenCalled();
   });
 
   it('coveringLock：文件夹取自身或最近锁定祖先；分类/标签精确匹配', () => {
@@ -172,7 +189,7 @@ describe('taxonomy 锁判定', () => {
   it('重新锁定立即清除进度中的资源名', () => {
     const library = useLibraryStore();
     const taxonomy = useTaxonomyStore();
-    library.applyEvent('task.progress', {
+    library.events.onTaskProgress({
       task: 'thumbnail',
       pending: 0,
       active: 1,
@@ -189,7 +206,7 @@ describe('taxonomy 锁判定', () => {
     const library = useLibraryStore();
     const taxonomy = useTaxonomyStore();
     setUnlockTicket('t1');
-    library.applyEvent('task.progress', {
+    library.events.onTaskProgress({
       task: 'thumbnail',
       pending: 0,
       active: 1,

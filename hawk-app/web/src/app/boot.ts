@@ -1,11 +1,11 @@
 // 启动相位机与 SSE 桥（装配层）：phase 状态机、runBoot 编排（拉数据 + 连 SSE）、
 // server 重启监听、浏览器路径轮询接线。从 App.vue 抽出，App 只做相位分发与模板。
 // 相位：starting（等 server 就绪）→ ready（主界面）；旁路 setup（未配置库）/ connect（访问密钥门页）/ error。
-import { onMounted, onUnmounted, ref, watch } from 'vue';
+import { onUnmounted, ref, watch } from 'vue';
 import { initApi, ApiError } from '@/shared/api/client';
 import { api } from '@/shared/api/endpoints';
 import { connectEvents } from '@/shared/api/events';
-import { hasShell, shell } from '@/shared/lib/platform';
+import { hasShell } from '@/shared/lib/platform';
 import { useStartup, type ServerFailure } from './startup';
 import { splitKey, useLibraryStore } from '@/domains/library';
 import { useTaxonomyStore } from '@/domains/taxonomy';
@@ -21,7 +21,10 @@ export function useBoot() {
   const bootFailure = ref<ServerFailure | null>(null);
   /** 恢复等待界面展示的目标名 */
   const recoveryLabel = ref('局域网素材库');
-  const { readyCount, failed, failure, progress, poll } = useStartup();
+  const store = useLibraryStore();
+  const taxonomy = useTaxonomyStore();
+  const preview = usePreviewStore();
+  const lanSettings = useLanSettingsStore();
   let disconnectEvents: (() => void) | null = null;
   /** 当前是否因局域网断开进入恢复等待；成功 boot 后清除 */
   let recovering = false;
@@ -47,30 +50,30 @@ export function useBoot() {
     }, 10_000);
   }
 
-  // 连接就绪（冷启动/换库/应用设置重启都会触发）：拉取数据 + 重连 SSE，成功后进入主界面。
-  // server 重启会换新地址，useStartup 已先重配 API；SSE 先断后连，避免挂到旧服务上
-  async function runBoot() {
-    const seq = ++bootSeq;
+  // 先断开事件源，避免清除旧票据时触发 SSE 重连。所有在途 boot 和延后回调同时失效。
+  function endSession() {
+    bootSeq++;
+    clearRecoveryRetry();
     disconnectEvents?.();
     disconnectEvents = null;
-    bootError.value = null;
-    const store = useLibraryStore();
-    const taxonomy = useTaxonomyStore();
-    taxonomy.lockDialog = null;
-    const preview = usePreviewStore();
-    const lanSettings = useLanSettingsStore();
+    preview.closePreview();
+    preview.closeEditor();
+    store.clearSession();
+    taxonomy.clearSession();
     lanSettings.invalidate();
+  }
+
+  async function runBoot() {
+    endSession();
+    const seq = bootSeq;
+    bootError.value = null;
+    bootFailure.value = null;
     try {
-      // 换库/断开远程/应用设置重启复用本入口：先清上一库的预览/编辑浮层会话状态（跨 store 会话
-      // 清理由装配层编排，store 之间不互相调用初始化逻辑），再按连接形态分流
-      preview.closePreview();
-      preview.closeEditor();
       const info = await api.appInfo();
       if (seq !== bootSeq) {
         return;
       }
       // 文件夹树要读磁盘。已记忆的文件夹可直接用内存索引查询，等目录返回后再核对它是否仍存在。
-      taxonomy.folders = null;
       const foldersReady = taxonomy.refreshFolders();
       const [libraryInfo, prefs] = await Promise.all([
         api.libraryInfo(),
@@ -98,25 +101,14 @@ export function useBoot() {
       );
       const restored = store.view;
       // 先建立订阅，再查询首屏，避免在慢查询期间遗漏初次扫描的增量。
-      const events = connectEvents({
-        onAdded: (item) => store.applyEvent('item.added', item),
-        onItemsAdded: () => store.applyEvent('items.added', null),
-        onUpdated: (item) => store.applyEvent('item.updated', item),
+      disconnectEvents = connectEvents({
+        ...store.events,
         onInvalidated: (ids) => {
           // 移入上锁位置或批量追加锁定标签时，预览中的原图有独立生命周期。
           if (preview.previewId && ids.includes(splitKey(preview.previewId).id)) preview.closePreview();
           if (preview.editorTarget && ids.includes(preview.editorTarget.id)) preview.closeEditor();
-          store.invalidateItems(ids);
+          store.events.onInvalidated(ids);
         },
-        onItemsUpdated: (items) => store.applyEvent('items.updated', items),
-        onTrashed: (id) => store.applyEvent('item.trashed', { id }),
-        onRestored: (item) => store.applyEvent('item.restored', item),
-        onRemoved: (id) => store.applyEvent('item.removed', { id }),
-        onTaskProgress: (p) => store.applyEvent('task.progress', p),
-        onFolderChanged: () => store.applyEvent('folder.changed', {}),
-        onLibraryUpdated: (info) => store.applyEvent('library.updated', info),
-        onGlobalFilterChanged: (filter) => store.applyEvent('global_filter.changed', filter),
-        onLocksChanged: (locks) => store.applyEvent('locks.changed', locks),
         onLanAccessChanged: () => {
           // AccessKey 设置页由本机 admin 读取。
           if (hasShell && store.role === 'admin') {
@@ -135,16 +127,8 @@ export function useBoot() {
           });
         },
       });
-      disconnectEvents = events;
       await store.resetList();
-      if (seq !== bootSeq) {
-        if (disconnectEvents === events) {
-          disconnectEvents = null;
-        }
-        events();
-        return;
-      }
-      clearRecoveryRetry();
+      if (seq !== bootSeq) return;
       recovering = false;
       phase.value = 'ready';
       if (restored.kind === 'folder') {
@@ -158,6 +142,7 @@ export function useBoot() {
       if (seq !== bootSeq) {
         return;
       }
+      endSession();
       // 恢复等待中网络仍不可达：留在恢复界面，主进程和这里的 10s 定时器继续重试。
       if (recovering && e instanceof ApiError && e.code === 'NETWORK') {
         phase.value = 'reconnecting';
@@ -175,54 +160,41 @@ export function useBoot() {
     }
   }
 
-  watch(readyCount, () => {
-    // 冷启动已在 starting；换库/应用设置重启时 phase 还是 ready（主界面挂着旧数据）：
-    // 先回启动屏（进度经 IPC 持续到达）再重启数据，避免换库期间主界面假死误导
-    clearRecoveryRetry();
-    recovering = false;
-    phase.value = 'starting';
-    void runBoot();
+  const { progress, poll } = useStartup({
+    onReady() {
+      recovering = false;
+      phase.value = 'starting';
+      void runBoot();
+    },
+    onFailure(failure) {
+      endSession();
+      if (failure.message === 'UNAUTHORIZED') {
+        phase.value = hasShell ? 'setup' : 'connect';
+      } else {
+        bootError.value = failure.message;
+        bootFailure.value = failure;
+        phase.value = 'error';
+      }
+    },
+    onRestart() {
+      endSession();
+      if (phase.value !== 'reconnecting') phase.value = 'starting';
+    },
+    onLost(label, initial) {
+      if (!initial && (phase.value === 'setup' || phase.value === 'connect')) return;
+      endSession();
+      recovering = true;
+      recoveryLabel.value = label || '局域网素材库';
+      phase.value = 'reconnecting';
+    },
+    onRestored(label) {
+      if (phase.value !== 'reconnecting') return;
+      recoveryLabel.value = label || recoveryLabel.value;
+      progress.value = { phase: 'restore-lan', processed: 0, total: 0 };
+      phase.value = 'starting';
+      void runBoot();
+    },
   });
-
-  // server 启动/运行失败：token 哨兵值转门页，其余进错误屏
-  watch(failed, (message) => {
-    if (!message) {
-      return;
-    }
-    if (message === 'UNAUTHORIZED') {
-      phase.value = hasShell ? 'setup' : 'connect';
-    } else {
-      bootError.value = message;
-      bootFailure.value = failure.value;
-      phase.value = 'error';
-    }
-  });
-
-  /** 主进程判定局域网断开：保留目标，进入恢复等待；在途 boot 作废，SSE 先停。 */
-  function markReconnecting(notice: { label?: string; peer_id?: string }, force = false): void {
-    if (!force && (phase.value === 'setup' || phase.value === 'connect')) {
-      return;
-    }
-    clearRecoveryRetry();
-    recovering = true;
-    bootSeq += 1;
-    recoveryLabel.value = notice.label || '局域网素材库';
-    disconnectEvents?.();
-    disconnectEvents = null;
-    phase.value = 'reconnecting';
-  }
-
-  /** 主进程探测到目标恢复：重新走完整 boot（重新拉数据 + 重连 SSE）。 */
-  function handleConnectionRestored(notice: { label?: string; peer_id?: string }): void {
-    if (phase.value !== 'reconnecting') {
-      return;
-    }
-    clearRecoveryRetry();
-    recoveryLabel.value = notice.label || recoveryLabel.value;
-    progress.value = { phase: 'restore-lan', processed: 0, total: 0 };
-    phase.value = 'starting';
-    void runBoot();
-  }
 
   // 初始相位判定（同步，须在上方 immediate 监听器注册前完成）：无连接参数时把 starting
   // 纠正为 setup（Electron 进引导）/ error（浏览器），否则 immediate 监听器会对 setup/error
@@ -245,39 +217,7 @@ export function useBoot() {
     { immediate: true },
   );
 
-  let offConnectionLost: (() => void) | null = null;
-  let offConnectionRestored: (() => void) | null = null;
-
-  onMounted(() => {
-    if (!hasShell) {
-      return;
-    }
-    // 换库/应用设置重启：主进程停旧 server 时即收到事件（早于 ready），
-    // 立刻切启动屏——旧 server 已停、新 server 未 ready 的窗口期主界面 API 全失效（假死）
-    shell.onServerRestarting(() => {
-      if (phase.value !== 'reconnecting') {
-        phase.value = 'starting';
-      }
-    });
-    offConnectionLost = shell.onConnectionLost((notice) => markReconnecting(notice));
-    offConnectionRestored = shell.onConnectionRestored((notice) => handleConnectionRestored(notice));
-    // 页面加载晚于断线事件：主动拉一次状态，直接在恢复等待界面启动。
-    void shell
-      .getConnectionState()
-      .then((state) => {
-        if (state.reconnecting) {
-          markReconnecting({ label: state.label ?? undefined }, true);
-        }
-      })
-      .catch(() => {});
-  });
-
-  onUnmounted(() => {
-    clearRecoveryRetry();
-    disconnectEvents?.();
-    offConnectionLost?.();
-    offConnectionRestored?.();
-  });
+  onUnmounted(endSession);
 
   return { phase, bootError, bootFailure, progress, recoveryLabel, runBoot };
 }

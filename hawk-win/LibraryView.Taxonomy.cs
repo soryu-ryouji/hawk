@@ -197,11 +197,13 @@ public partial class LibraryView
             previewing = false;
         }
         modal?.Close();
+        if (toolbarMenu != null) toolbarMenu.IsOpen = false;
         GridView.ContextMenu!.IsOpen = false;
         GridView.ContextMenu.Items.Clear();
         Notice.Visibility = Visibility.Collapsed;
         totalSize = 0;
         session.Images.Clear();
+        filterCounts = null;
         GridView.Show([], false);
         Reload(true);
     }

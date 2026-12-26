@@ -1,7 +1,7 @@
 // 导入域子 store：批量导入的进度指示、重复策略弹窗与拖拽入口（平铺/结构化）。
 // 批量循环状态机在 importBatch.runImportBatch（依赖注入，可单测），这里只做 store 接线。
 // 引用规则：可读主 store 的 state/getter、调其 action；主 store 不反向依赖本 store。
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { useFileDialog } from '@vueuse/core';
 import { api } from '@/shared/api/endpoints';
@@ -17,7 +17,7 @@ interface DroppedFile {
 
 /** 递归展开 entry：文件收集进 files（带相对路径），途经目录（含空目录）记入 dirs（父先子后）；
  *  '.' 开头的隐藏条目跳过（与服务端侧栏树的 is_hidden 过滤同口径，建了也不可见） */
-async function collectEntry(entry: FileSystemEntry, prefix: string, files: DroppedFile[], dirs: Set<string>): Promise<void> {
+async function collectEntry(entry: FileSystemEntry, prefix: string, files: DroppedFile[], dirs: Set<string>, isCurrent: () => boolean): Promise<void> {
   if (entry.isFile) {
     if (!entry.name.startsWith('.')) {
       files.push({
@@ -35,13 +35,14 @@ async function collectEntry(entry: FileSystemEntry, prefix: string, files: Dropp
     dirs.add(dir);
     const reader = (entry as FileSystemDirectoryEntry).createReader();
     // readEntries 每批最多 100 条，必须循环读到空
-    for (;;) {
+    while (isCurrent()) {
       const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
       if (batch.length === 0) {
         break;
       }
       for (const child of batch) {
-        await collectEntry(child, `${dir}/`, files, dirs);
+        if (!isCurrent()) return;
+        await collectEntry(child, `${dir}/`, files, dirs, isCurrent);
       }
     }
   }
@@ -68,14 +69,25 @@ export const useImporterStore = defineStore('importer', () => {
     dupPrompt.value = null;
   }
 
+  // 先结束旧询问，避免旧批次挂起。新库可以立即导入，无需等待旧上传结束。
+  watch(
+    () => library.sessionId,
+    () => {
+      resolveDuplicatePolicy('skip');
+      importProgress.value = null;
+    },
+    { flush: 'sync' },
+  );
+
   /** 导入开始：拖拽落下即调用，覆盖「收集文件」阶段；已有任务时拒绝并提示 */
-  function importBegin(): boolean {
+  function importBegin() {
     if (importProgress.value) {
       library.showToast('已有导入任务进行中');
-      return false;
+      return;
     }
+    const session = library.sessionId;
     importProgress.value = { total: 0, done: 0 };
-    return true;
+    return () => session === library.sessionId;
   }
 
   function canImportByPath() {
@@ -93,14 +105,14 @@ export const useImporterStore = defineStore('importer', () => {
       return;
     }
     // 落下即占用导入态：文件夹递归收集可能耗时，期间进度条显示「正在收集文件」
-    if (!importBegin()) {
-      return;
-    }
+    const isCurrent = importBegin();
+    if (!isCurrent) return;
     try {
       const files: DroppedFile[] = [];
       const dirs = new Set<string>();
       for (const entry of entries) {
-        await collectEntry(entry, '', files, dirs);
+        await collectEntry(entry, '', files, dirs, isCurrent);
+        if (!isCurrent()) return;
       }
       // entries 不可用/返回空的拖拽源：退回平铺文件列表（无文件夹递归展开）。
       // 结构化模式下拖入的是空文件夹（dirs 非空）不退回——那正是要添加的目录
@@ -118,49 +130,61 @@ export const useImporterStore = defineStore('importer', () => {
 
       if (targetFolder !== undefined) {
         // 结构化：先建目录树（含空目录，立即出现在侧栏；同名目录已在则静默合并导入），再逐文件按映射入库
-        await ensureFolders(dirs, targetFolder);
+        await ensureFolders(dirs, targetFolder, isCurrent);
+        if (!isCurrent()) return;
         if (files.length === 0) {
           importProgress.value = null;
           library.showToast(dirs.size > 0 ? `已添加 ${dirs.size} 个空文件夹` : '未找到可导入的文件');
           return;
         }
-        await runBatch(files, (relPath) => joinFolder(targetFolder, dirOf(relPath)), '导入');
+        await runBatch(files, (relPath) => joinFolder(targetFolder, dirOf(relPath)), '导入', isCurrent);
       } else {
         // 平铺：目录结构拍扁，全部落当前视图文件夹
         const current = library.currentFolderPath ?? '';
-        await runBatch(files, () => current, '导入');
+        await runBatch(files, () => current, '导入', isCurrent);
       }
     } catch {
+      if (!isCurrent()) return;
       importProgress.value = null;
       library.showToast('读取文件列表失败');
     }
   }
 
   const picker = useFileDialog({ multiple: true });
+  let pickerSession: number;
   function pickFiles(directory = false) {
-    if (!library.viewerMode && !importProgress.value) picker.open({ directory });
+    if (library.viewerMode || importProgress.value) return;
+    pickerSession = library.sessionId;
+    picker.open({ directory });
   }
 
   picker.onChange(async (selection) => {
     if (!selection?.length) return;
+    if (pickerSession !== library.sessionId || library.viewerMode) {
+      picker.reset();
+      return;
+    }
     const files = Array.from(selection, (file) => ({ file, relPath: file.webkitRelativePath || file.name }));
     picker.reset();
-    if (library.viewerMode || !importBegin()) return;
+    const isCurrent = importBegin();
+    if (!isCurrent) return;
     const target = library.currentFolderPath ?? '';
     // 文件夹选择器返回含所选根目录的相对路径。导入端点会按需创建父目录。
     await runBatch(
       files.filter(({ relPath }) => !relPath.split('/').some((part) => part.startsWith('.'))),
       (path) => joinFolder(target, dirOf(path)),
       canImportByPath() ? '导入' : '上传',
+      isCurrent,
     );
   });
 
   /** 批量入库：folderOf 决定每个文件的目标文件夹；文案动词按渠道区分（导入=路径导入，上传=multipart）。
    *  远端库（app 正在浏览的远端会话）读不到本机路径：即使有 hawkShell 也走 multipart 上传——
    *  远端受限写白名单同样放行 item/upload */
-  async function runBatch(files: DroppedFile[], folderOf: (relPath: string) => string, verb: string) {
+  async function runBatch(files: DroppedFile[], folderOf: (relPath: string) => string, verb: string, isCurrent: () => boolean) {
     const byPath = canImportByPath();
     await runImportBatch(files, {
+      isCurrent,
       importOne: (f, skipExisting) => {
         const folder = folderOf(f.relPath) || undefined;
         return byPath
@@ -180,8 +204,9 @@ export const useImporterStore = defineStore('importer', () => {
 
   /** 在 base 下逐级创建目录链（父先子后）；同名已存在静默跳过（合并导入语义），
    *  其余错误也容忍——文件入库阶段 item/add 的 create_dir_all 会兜底，失败项计入 failed */
-  async function ensureFolders(dirs: Set<string>, base: string) {
+  async function ensureFolders(dirs: Set<string>, base: string, isCurrent: () => boolean) {
     for (const dir of dirs) {
+      if (!isCurrent()) return;
       const target = joinFolder(base, dir);
       const parent = dirOf(target);
       const name = target.slice(parent ? parent.length + 1 : 0);

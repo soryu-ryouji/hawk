@@ -313,8 +313,8 @@ describe('mergeDetailOnUpdate', () => {
 describe('patchSkeletonOnUpdate', () => {
   it('按索引补丁 star/宽高，不动其他条目', () => {
     const skeleton = [skel('x', 'a.png'), skel('x', 'b.png'), skel('y', 'c.png')];
-    const { next, changed } = patchSkeletonOnUpdate(skeleton, [0, 1], item({ id: 'x', star: 3, width: 16, height: 16 }));
-    expect(changed).toBe(true);
+    const next = patchSkeletonOnUpdate(skeleton, [0, 1], item({ id: 'x', star: 3, width: 16, height: 16 }));
+    expect(next).not.toBe(skeleton);
     expect(next[0]).toMatchObject({ star: 3, width: 16 });
     expect(next[1]).toMatchObject({ star: 3, width: 16 });
     expect(next[2]).toMatchObject({ star: 0 });
@@ -322,8 +322,7 @@ describe('patchSkeletonOnUpdate', () => {
 
   it('无变化返回原数组引用', () => {
     const skeleton = [skel('x', 'a.png')];
-    const { next, changed } = patchSkeletonOnUpdate(skeleton, [0], item({ id: 'x' }));
-    expect(changed).toBe(false);
+    const next = patchSkeletonOnUpdate(skeleton, [0], item({ id: 'x' }));
     expect(next).toBe(skeleton);
   });
 });
@@ -331,8 +330,9 @@ describe('patchSkeletonOnUpdate', () => {
 describe('shouldReloadOnUpdate', () => {
   const base = {
     locationSetChanged: false,
-    inSkeleton: true,
-    skeletonChanged: false,
+    previous: skel('x', 'x.png'),
+    updated: item(),
+    query: query(),
     taxonomyChanged: false,
     unfiltered: true,
     exclusionActive: false,
@@ -358,12 +358,22 @@ describe('shouldReloadOnUpdate', () => {
   });
 
   it('非成员：无过滤视图仅单条事件重拉；过滤视图批量也重拉', () => {
-    expect(shouldReloadOnUpdate({ ...base, inSkeleton: false })).toBe(true);
-    expect(shouldReloadOnUpdate({ ...base, inSkeleton: false, single: false })).toBe(false);
-    expect(shouldReloadOnUpdate({ ...base, inSkeleton: false, single: false, unfiltered: false })).toBe(true);
+    expect(shouldReloadOnUpdate({ ...base, previous: undefined })).toBe(true);
+    expect(shouldReloadOnUpdate({ ...base, previous: undefined, single: false })).toBe(false);
+    expect(shouldReloadOnUpdate({ ...base, previous: undefined, single: false, unfiltered: false })).toBe(true);
   });
 
-  it('骨架已就地补丁的非成员不重载（skeletonChanged 蕴含在骨架中，防御分支）', () => {
-    expect(shouldReloadOnUpdate({ ...base, inSkeleton: false, skeletonChanged: true, single: false, unfiltered: false })).toBe(false);
+  it('未评分筛选与格式筛选都需要在改星后刷新统计', () => {
+    const updated = item({ star: 3 });
+    expect(shouldReloadOnUpdate({ ...base, query: query({ star: 0 }), updated })).toBe(true);
+    expect(shouldReloadOnUpdate({ ...base, query: query({ ext: 'png' }), updated })).toBe(true);
+    expect(shouldReloadOnUpdate({ ...base, query: query({ ext: 'png' }) })).toBe(false);
+  });
+
+  it('尺寸变化只影响有尺寸限制的查询，颜色筛选缺详情时交给服务端判定', () => {
+    const updated = item({ height: 5 });
+    expect(shouldReloadOnUpdate({ ...base, updated })).toBe(false);
+    expect(shouldReloadOnUpdate({ ...base, updated, query: query({ size: { kind: 'side', min: 7 } }) })).toBe(true);
+    expect(shouldReloadOnUpdate({ ...base, query: query({ color: '#ff0000' }) })).toBe(true);
   });
 });

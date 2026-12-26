@@ -2,7 +2,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
-using System.Windows.Media;
 using Hawk.Win.Core;
 
 namespace Hawk.Win;
@@ -81,34 +80,5 @@ public partial class LibraryView
                 Reload(false);
             });
         }
-    }
-
-    private void CustomSize()
-    {
-        if (!ConfirmDiscard()) return;
-        var prior = browser.Size;
-        int?[] values = [prior?.Min, prior?.Max, prior?.MinWidth, prior?.MaxWidth, prior?.MinHeight, prior?.MaxHeight];
-        var boxes = values.Select(n => new TextBox { Text = n?.ToString() ?? "", Width = 108, Height = 30 }).ToArray();
-        var dialog = new DialogHost("自定义尺寸", "像素 · 留空表示不限", "应用", _ =>
-        {
-            browser.Size = values.All(n => n == null) ? null : new(values[0], values[1], values[2], values[3], values[4], values[5]);
-            Reload(false);
-        });
-        foreach (var (i, name) in new[] { "短边", "宽度", "高度" }.Index())
-        {
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
-            row.Children.Add(new TextBlock { Text = name, Width = 65, VerticalAlignment = VerticalAlignment.Center });
-            row.Children.Add(boxes[i * 2]);
-            row.Children.Add(new TextBlock { Text = "  至  ", VerticalAlignment = VerticalAlignment.Center });
-            row.Children.Add(boxes[i * 2 + 1]);
-            dialog.Extra.Children.Add(row);
-        }
-        foreach (var box in boxes) box.TextChanged += (_, _) =>
-        {
-            for (int i = 0; i < boxes.Length; i++) values[i] = string.IsNullOrWhiteSpace(boxes[i].Text) ? null : int.TryParse(boxes[i].Text, out int n) ? n : -1;
-            dialog.AcceptButton.IsEnabled = values.All(n => n is null or > 0) && new[] { 0, 2, 4 }.All(i => !(values[i] > values[i + 1]));
-        };
-        dialog.FocusOn(boxes[0]);
-        OpenDialog(dialog);
     }
 }

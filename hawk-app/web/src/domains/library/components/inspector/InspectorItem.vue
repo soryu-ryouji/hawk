@@ -168,6 +168,7 @@ function parentFolderViewOf(filePath: string): ViewState {
 
 /** 点击色块：在当前视图范围内按颜色检索；再次点击当前检索色则清除 */
 function searchColor(color: string) {
+  if (store.query.color !== color) store.filterBarVisible = true;
   store.setQuery({ color: store.query.color === color ? undefined : color });
 }
 

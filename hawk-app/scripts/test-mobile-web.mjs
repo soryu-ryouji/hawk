@@ -43,6 +43,27 @@ try {
   const filter = page.locator('.titlebar .filter-btn');
   await filter.tap();
   await page.locator('.filterbar').waitFor();
+  await page.getByTitle('评分筛选', { exact: true }).tap();
+  await page.getByRole('menuitemradio', { name: '未评分' }).tap();
+  await waitForCards(4);
+  await filter.tap();
+  assert.equal(await filter.getAttribute('aria-expanded'), 'false');
+  assert.equal(await filter.locator('.filter-count').innerText(), '1');
+  await filter.tap();
+  await page.getByTitle('格式筛选', { exact: true }).tap();
+  await page.getByRole('menuitemradio', { name: 'PNG' }).tap();
+  await waitForCards(4);
+  assert.equal(await filter.locator('.filter-count').innerText(), '2');
+  assert.ok(await page.locator('.filterbar').evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await page.getByTitle('尺寸筛选', { exact: true }).tap();
+  await page.getByText('720p', { exact: true }).tap();
+  await waitForCards(1);
+  const panel = await page.locator('.filter-panel.open').boundingBox();
+  assert.ok(panel.x >= 0 && panel.x + panel.width <= 390);
+  await page.keyboard.press('Escape');
+  await page.locator('.filter-panel.open').waitFor({ state: 'hidden' });
+  await page.getByTitle('清除全部筛选').tap();
+  await waitForCards(4);
   await filter.tap();
   await page.locator('.titlebar .mobile-search-btn').tap();
   const search = page.locator('.mobile-search-mask input');
@@ -67,7 +88,9 @@ try {
   const uploaded = page.waitForResponse((r) => r.url().endsWith('/item/upload'));
   const chooser = page.waitForEvent('filechooser');
   await page.locator('.titlebar [title="导入文件"]').tap();
-  await (await chooser).setFiles({
+  await (
+    await chooser
+  ).setFiles({
     name: 'smoke.png',
     mimeType: 'image/png',
     buffer: solidPng(48, 48, [10, 30, 80]),

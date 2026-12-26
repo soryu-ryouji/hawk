@@ -12,6 +12,8 @@ export const STORAGE_KEYS = {
   quickAccess: (libPath: string) => `hawk:quick-access:${libPath}`,
   /** 宽屏右侧检查器是否收起（'1' 为收起） */
   inspectorHidden: 'hawk:inspector-hidden',
+  /** 只记住筛选栏是否展开，不保存具体条件。 */
+  filterBar: 'hawk:filter-bar',
   /** 缩略图尺寸偏好（纯数字字符串，合法范围 120–280）；越界/非数字回退 null（跟随动态默认） */
   thumbSize: 'hawk:thumbSize',
   /** 等大网格为 1，默认自适应齐行。 */
