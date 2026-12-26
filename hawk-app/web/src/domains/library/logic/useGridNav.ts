@@ -1,4 +1,4 @@
-import { nextTick, watch, type Ref } from 'vue';
+import { computed, nextTick, watch, type Ref } from 'vue';
 import { itemKey } from './viewLogic';
 import { useLibraryStore } from '../store';
 import { firstRowAt, GRID_GAP, type LayoutRow } from './layout';
@@ -66,15 +66,49 @@ export function useGridNav(grid: Ref<HTMLElement | null>, rows: Ref<LayoutRow[]>
     reveal(next);
   }
 
-  // 分隔条、窗口或缩略图尺寸变化时，保持当前可见选中项（否则为首行）的纵向位置。
-  watch(rows, (next, prev) => {
+  // 只在网格存活期间记忆普通浏览位置。重新上锁会卸载网格，搜索和筛选不会覆盖记录。
+  const positions = new Map<string, { key: string; offset: number }>();
+  const scope = computed(() => {
+    const { keywords, orderBy, order } = store.query;
+    if (keywords.length || store.ranked || store.activeFilterCount) return null;
+    return JSON.stringify([store.view, orderBy, order]);
+  });
+
+  // 先对齐虚拟窗口，避免先请求第一页。新高度写入 DOM 后再移动实际滚动条。
+  function align(next: LayoutRow[], y: number) {
+    const last = next[next.length - 1];
+    const target = Math.max(0, Math.min(y, last.y + last.height - height.value));
+    top.value = target;
+    void nextTick(() => {
+      if (rows.value === next && top.value === target) scrollTo(target);
+    });
+  }
+
+  watch([rows, scope, () => store.sessionId], ([next, current, session], [prev, previous, oldSession]) => {
+    const y = grid.value?.scrollTop ?? 0;
+    const changed = current !== previous || session !== oldSession;
+    if (session !== oldSession) positions.clear();
+    else if (previous && prev.length && (changed || !next.length)) {
+      if (y <= 0) positions.delete(previous);
+      else {
+        const row = prev[firstRowAt(prev, y)];
+        positions.set(previous, { key: row.cells[0].id, offset: y - row.y });
+      }
+    }
+
     if (!next.length) {
       scrollTo(0);
       return;
     }
-    const y = grid.value?.scrollTop ?? 0;
-    if (!prev.length || y <= 0) return;
-    // 扫描期间会在列表前方插入新素材，旧行的下标已不能代表新行的同一张图。
+    if (changed || !prev.length) {
+      const saved = current && positions.get(current);
+      const row = saved && rowAtIndex(next, store.indexOfKey(saved.key));
+      align(next, row && saved ? row.y + saved.offset : 0);
+      return;
+    }
+
+    // 当前视图重排时优先锚定可见选中项，扫描插入新素材时按位置键寻找原行。
+    if (y <= 0) return;
     const first = firstRowAt(prev, y);
     let anchor = prev[first];
     let key = anchor.cells[0].id;
@@ -89,10 +123,7 @@ export function useGridNav(grid: Ref<HTMLElement | null>, rows: Ref<LayoutRow[]>
       }
     }
     const updated = rowAtIndex(next, store.indexOfKey(key));
-    if (!updated || updated.y === anchor.y) return;
-    top.value = Math.max(0, y + updated.y - anchor.y);
-    // 等待虚拟容器写入新总高度，避免被旧 scrollHeight 截断。
-    void nextTick(() => scrollTo(top.value));
+    if (updated && updated.y !== anchor.y) align(next, y + updated.y - anchor.y);
   });
 
   return { navigate, reveal };

@@ -8,7 +8,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { nextTick } from 'vue';
 
 // api 层整体 mock（组件测试只关心交互分支）
-vi.mock('@/shared/api/endpoints', () => ({ api: { thumbnailUrl: vi.fn(() => 'thumb'), fileUrl: vi.fn(() => 'file') } }));
+vi.mock('@/shared/api/endpoints', () => ({ api: { thumbnailUrl: vi.fn((id: string, size: number) => `thumb-${id}-${size}`), fileUrl: vi.fn(() => 'file') } }));
 
 import ItemCard from './ItemCard.vue';
 import { api } from '@/shared/api/endpoints';
@@ -71,6 +71,22 @@ async function drainMicrotasks() {
   }
 }
 
+async function mountWithThumbnail() {
+  setActivePinia(createPinia());
+  let serial = 0;
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static createObjectURL = () => `blob:thumb-${++serial}`;
+      static revokeObjectURL = vi.fn();
+    },
+  );
+  vi.mocked(fetch).mockResolvedValue({ ok: true, status: 200, blob: async () => new Blob(['img']) } as Response);
+  const wrapper = mountCard();
+  await drainMicrotasks();
+  return wrapper;
+}
+
 async function pressAndHold(wrapper: ReturnType<typeof mountCard>, pointerType = 'touch') {
   const card = wrapper.find('.card');
   card.element.dispatchEvent(pointer('pointerdown', pointerType, 10, 10));
@@ -123,6 +139,46 @@ describe('ItemCard 缩略图', () => {
     await wrapper.setProps({ priority: null });
     expect(signal?.aborted).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('短距离回滚复用已显示的图片，虚拟行卸载时才释放', async () => {
+    const wrapper = await mountWithThumbnail();
+    const img = wrapper.get('.thumb img');
+    await img.trigger('load');
+    await wrapper.setProps({ priority: null });
+    expect(wrapper.get('.thumb img').element).toBe(img.element);
+    await wrapper.setProps({ priority: 'normal' });
+    expect(wrapper.get('.thumb img').element).toBe(img.element);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    await wrapper.setProps({ priority: null });
+    unmountCard(wrapper);
+    expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:thumb-1');
+  });
+
+  it('离屏切换缩略图尺寸时释放旧图，恢复原尺寸也不在预热区外加载', async () => {
+    const wrapper = await mountWithThumbnail();
+    await wrapper.get('.thumb img').trigger('load');
+    await wrapper.setProps({ priority: null });
+    await wrapper.setProps({ width: 600 });
+    expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:thumb-1');
+    expect(wrapper.find('.thumb img').exists()).toBe(false);
+    await wrapper.setProps({ width: 100 });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await wrapper.setProps({ priority: 'normal' });
+    await drainMicrotasks();
+    expect(wrapper.get('.thumb img').attributes('src')).toBe('blob:thumb-2');
+  });
+
+  it('离开预热区时不保留尚未解码或解码失败的缩略图', async () => {
+    const wrapper = await mountWithThumbnail();
+    await wrapper.setProps({ priority: null });
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:thumb-1');
+    await wrapper.setProps({ priority: 'normal' });
+    await drainMicrotasks();
+    await wrapper.get('.thumb img').trigger('error');
+    await wrapper.setProps({ priority: null });
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:thumb-2');
   });
 
   it('404 退避期间收到生成完成通知会立即取图，保留原有重试上限', async () => {
@@ -182,76 +238,27 @@ describe('ItemCard 缩略图', () => {
     unmountCard(wrapper);
   });
 
-  it('缩略图加载成功后 item.updated 不重新请求，已显示图片保持既有行为不变', async () => {
-    setActivePinia(createPinia());
-    const originalCreateObjectURL = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
-    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: vi.fn(() => 'blob:thumb-ok') });
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => ({ ok: true, status: 200, blob: async () => new Blob(['img']) }) as Response),
-    );
-    try {
-      const wrapper = mountCard();
-      await drainMicrotasks();
-      await nextTick();
-      const img = wrapper.find('.thumb img');
-      expect(img.exists()).toBe(true);
-      expect(img.attributes('src')).toBe('blob:thumb-ok');
-      expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
-
-      await wrapper.setProps({ item: { ...item } });
-      await nextTick();
-      await drainMicrotasks();
-      expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
-      expect(wrapper.find('.thumb img').element).toBe(img.element);
-      unmountCard(wrapper);
-    } finally {
-      if (originalCreateObjectURL) Object.defineProperty(URL, 'createObjectURL', originalCreateObjectURL);
-      else delete (URL as unknown as Record<string, unknown>).createObjectURL;
-    }
+  it('缩略图加载成功后 item.updated 不重新请求或替换图片', async () => {
+    const wrapper = await mountWithThumbnail();
+    const img = wrapper.get('.thumb img');
+    expect(img.attributes('src')).toBe('blob:thumb-1');
+    await img.trigger('load');
+    await wrapper.setProps({ item: { ...item } });
+    await drainMicrotasks();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(wrapper.get('.thumb img').element).toBe(img.element);
   });
 
   it('缩略图解码失败后 item.updated 触发重新加载', async () => {
-    setActivePinia(createPinia());
-    const originalCreateObjectURL = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
-    const originalRevokeObjectURL = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
-    let fetchCount = 0;
-    Object.defineProperty(URL, 'createObjectURL', {
-      configurable: true,
-      writable: true,
-      value: vi.fn(() => `blob:thumb-${fetchCount}`),
-    });
-    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: vi.fn() });
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => {
-        fetchCount++;
-        return { ok: true, status: 200, blob: async () => new Blob(['img']) } as Response;
-      }),
-    );
-    try {
-      const wrapper = mountCard();
-      await drainMicrotasks();
-      await nextTick();
-      expect(wrapper.find('.thumb img').attributes('src')).toBe('blob:thumb-1');
-      await wrapper.find('.thumb img').trigger('error');
-      await nextTick();
-      expect(wrapper.find('.placeholder').exists()).toBe(true);
-      expect(wrapper.find('.thumb img').exists()).toBe(false);
-
-      await wrapper.setProps({ item: { ...item } });
-      await drainMicrotasks();
-      await nextTick();
-      expect(fetchCount).toBe(2);
-      expect(wrapper.find('.thumb img').attributes('src')).toBe('blob:thumb-2');
-      expect(wrapper.find('.placeholder').exists()).toBe(false);
-      unmountCard(wrapper);
-    } finally {
-      if (originalCreateObjectURL) Object.defineProperty(URL, 'createObjectURL', originalCreateObjectURL);
-      else delete (URL as unknown as Record<string, unknown>).createObjectURL;
-      if (originalRevokeObjectURL) Object.defineProperty(URL, 'revokeObjectURL', originalRevokeObjectURL);
-      else delete (URL as unknown as Record<string, unknown>).revokeObjectURL;
-    }
+    const wrapper = await mountWithThumbnail();
+    await wrapper.get('.thumb img').trigger('error');
+    expect(wrapper.find('.placeholder').exists()).toBe(true);
+    expect(wrapper.find('.thumb img').exists()).toBe(false);
+    await wrapper.setProps({ item: { ...item } });
+    await drainMicrotasks();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(wrapper.get('.thumb img').attributes('src')).toBe('blob:thumb-2');
+    expect(wrapper.find('.placeholder').exists()).toBe(false);
   });
 
   it('视频显示播放与时长角标，图片不显示', () => {

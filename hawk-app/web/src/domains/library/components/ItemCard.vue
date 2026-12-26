@@ -37,6 +37,8 @@ const item = computed<CardItem>(() => {
 const canThumbnail = computed(() => props.item.resource_kind === 'image' || props.item.resource_kind === 'video');
 // 网格按卡片实际显示像素（CSS px × DPR）在 512/1024 两档间选择；其余类型没有缩略图，直接显示扩展名占位。
 const thumbUrl = computed(() => (canThumbnail.value ? api.thumbnailUrl(props.item.id, thumbnailSizeFor(props.width, props.height, props.pixelRatio)) : null));
+// 虚拟行比预热区宽。短距离回滚时保留已显示的同一张图，卡片卸载时由 useImageSource 释放。
+const decodedUrl = ref<string | null>(null);
 const {
   src: thumbSrc,
   failed: thumbFailed,
@@ -44,7 +46,7 @@ const {
   wakeNotFound,
 } = useImageSource(thumbUrl, {
   ...THUMBNAIL_LOAD_OPTIONS,
-  enabled: () => props.priority !== null,
+  enabled: () => props.priority !== null || (decodedUrl.value !== null && decodedUrl.value === thumbUrl.value),
   priority: () => props.priority ?? 'low',
 });
 // ObjectURL 取回成功但浏览器解码失败（损坏文件等）时也退回占位，不留破图。
@@ -62,15 +64,16 @@ watch(
     retryThumb();
   },
 );
-watch([thumbUrl, () => props.priority !== null], () => {
+watch([thumbUrl, () => props.priority !== null], ([url]) => {
+  if (decodedUrl.value !== url) decodedUrl.value = null;
   decodeFailed.value = false;
 });
 
-// 只接受当前 ObjectURL 的解码失败；切换图片/尺寸后旧 <img> 滞后派发的 error 不覆盖新图。
-function onThumbError(e: Event) {
-  if (thumbSrc.value && (e.target as HTMLImageElement).getAttribute('src') === thumbSrc.value) {
-    decodeFailed.value = true;
-  }
+// 切换图片或尺寸后忽略旧 ObjectURL 的事件。
+function onThumbResult(e: Event) {
+  if (!thumbSrc.value || (e.target as HTMLImageElement).getAttribute('src') !== thumbSrc.value) return;
+  decodeFailed.value = e.type === 'error';
+  decodedUrl.value = decodeFailed.value ? null : thumbUrl.value;
 }
 
 const cardStyle = computed(() => ({
@@ -118,7 +121,7 @@ function onClick(e: MouseEvent) {
     @dragstart="onDragStart"
   >
     <div class="thumb" :style="height ? { height: height + 'px' } : { aspectRatio: '1' }">
-      <img v-if="thumbSrc && !decodeFailed" :src="thumbSrc" :alt="item.name" decoding="async" draggable="false" @error="onThumbError" />
+      <img v-if="thumbSrc && !decodeFailed" :src="thumbSrc" :alt="item.name" decoding="async" draggable="false" @load="onThumbResult" @error="onThumbResult" />
       <div v-else-if="!canThumbnail || thumbFailed || decodeFailed" class="placeholder">{{ item.ext || '?' }}</div>
       <VideoBadges v-if="item.resource_kind === 'video'" :duration="item.media?.duration_ms" />
       <span v-if="Number(item.star) > 0" class="star"><Icon name="star" :size="11" />{{ item.star }}</span>

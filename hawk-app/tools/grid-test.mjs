@@ -180,7 +180,7 @@ try {
   assert.ok(await thumb.evaluate((img, url) => img.isConnected && img.src === url, thumbnailUrl));
   console.log('✓ 详情挂起时先显示缩略图并支持选择和预览，详情返回复用缩略图节点');
 
-  // ---- 复用虚拟行坐标，预热上下 200px，释放更远的缩略图 ----
+  // ---- 虚拟行预热上下 200px，已显示的图留到卡片卸载 ----
   const prewarm = await page
     .waitForFunction(
       () => {
@@ -201,6 +201,9 @@ try {
     .catch(() => null);
   assert.ok(prewarm, '滚动容器 200px 预热区内应加载缩略图，更远的 overscan 卡片不应加载');
 
+  await page.keyboard.press('Escape');
+  assert.equal(await selected.count(), 0);
+  const firstId = (await cards.first().getAttribute('data-item-id')).split('\n')[0];
   const gridWidth = await grid.evaluate((el) => el.clientWidth);
   const waitForOpacity = (opacity) =>
     page.waitForFunction(
@@ -214,32 +217,25 @@ try {
   await waitForOpacity(1);
   assert.equal(await page.locator('.sidebar-body').evaluate((el) => getComputedStyle(el).getPropertyValue('--scrollbar-opacity')), '0');
   assert.equal(await grid.evaluate((el) => el.clientWidth), gridWidth);
-  const cancelled = await page
-    .waitForFunction(
-      () => {
-        const rootEl = document.querySelector('.grid-scroll');
-        if (!rootEl) return false;
-        const root = rootEl.getBoundingClientRect();
-        const metrics = [...document.querySelectorAll('.card')].map((card) => {
-          const rect = card.getBoundingClientRect();
-          return { top: rect.top, bottom: rect.bottom, loaded: !!card.querySelector('img')?.getAttribute('src') };
-        });
-        const farAbove = metrics.filter((m) => m.bottom < root.top - 200);
-        const visible = metrics.filter((m) => m.bottom > root.top && m.top < root.bottom);
-        return farAbove.length > 0 && farAbove.every((m) => !m.loaded) && visible.length > 0 && visible.every((m) => m.loaded);
-      },
-      null,
-      { timeout: 20_000 },
-    )
-    .catch(() => null);
-  assert.ok(cancelled, '滚动后离屏超过预热余量的 overscan 卡片应释放缩略图，视口内卡片应加载');
+  await page.waitForFunction(() => {
+    const root = document.querySelector('.grid-scroll').getBoundingClientRect();
+    const visible = [...document.querySelectorAll('.card')].filter((card) => {
+      const rect = card.getBoundingClientRect();
+      return rect.bottom > root.top && rect.top < root.bottom;
+    });
+    return visible.length && visible.every((card) => card.querySelector('.thumb img')?.naturalWidth);
+  });
+  const retained = () => thumb.evaluate((img, url) => img.isConnected && img.getAttribute('src') === url && img.naturalWidth > 0, thumbnailUrl);
+  assert.ok(await thumb.evaluate((img) => img.getBoundingClientRect().bottom < document.querySelector('.grid-scroll').getBoundingClientRect().top - 200));
+  assert.ok(await retained(), '原卡片仍在虚拟行内，应保留已显示的缩略图');
   await grid.evaluate((el) => {
     el.scrollTop = 0;
   });
   await waitForOpacity(0);
   assert.equal(await grid.evaluate((el) => el.clientWidth), gridWidth);
   console.log('✓ 滚动时滑块出现，停下后隐藏，内容宽度保持不变');
-  console.log('✓ 缩略图按滚动容器 200px 预热，离屏 overscan 卡片取消/释放');
+  assert.ok(await retained(), '短距离回滚不应重建图片');
+  console.log('✓ 缩略图按滚动容器 200px 预热，短距离回滚复用原图节点和地址');
 
   // 第一次搜索停在列表请求，第二次停在详情请求。第三次搜索应能直接完成。
   const search = page.locator('.titlebar .search-box input');
@@ -281,6 +277,19 @@ try {
   await cards.nth(5).waitFor();
   console.log('✓ 快速搜索取消旧列表和详情请求，只保留最后一次结果');
 
+  const position = 2200;
+  await grid.evaluate((el, top) => (el.scrollTop = top), position);
+  await page.waitForFunction(() => {
+    const grid = document.querySelector('.grid-scroll');
+    const last = grid.querySelector('.row:last-child');
+    return grid.getAttribute('aria-busy') === 'false' && last?.getBoundingClientRect().bottom > grid.getBoundingClientRect().bottom;
+  });
+  const visibleKey = () =>
+    grid.evaluate(
+      (el) => [...el.querySelectorAll('.card')].find((card) => card.getBoundingClientRect().bottom > el.getBoundingClientRect().top)?.dataset.itemId,
+    );
+  const anchor = await visibleKey();
+  assert.ok(anchor);
   await page.keyboard.press('Control+f');
   await page.keyboard.insertText('春日');
   await page.locator('.search-box [role=option]').nth(1).waitFor();
@@ -290,6 +299,25 @@ try {
   assert.equal(await page.locator('.titlebar .search-box input').inputValue(), '');
   assert.deepEqual(errors, []);
   console.log('✓ 搜索建议跳转文件夹且不残留关键词');
+
+  await page.locator('.grid-scroll .empty').waitFor();
+  const restoredWindow = page.waitForRequest(detailPath);
+  await page.getByTitle('后退', { exact: true }).click();
+  const { ids } = (await restoredWindow).postDataJSON();
+  assert.ok(ids.includes(anchor.split('\n')[0]) && !ids.includes(firstId), '后退应直接读取原视口，跳过首页详情');
+  await page.waitForFunction((y) => document.querySelector('.grid-scroll')?.scrollTop === y, position);
+  assert.equal(await visibleKey(), anchor);
+  assert.equal(await selected.count(), 0);
+  assert.deepEqual(errors, []);
+  console.log('✓ 后退恢复浏览位置，只读取目标视口详情');
+
+  const beforeLock = await grid.elementHandle();
+  await server.setLock('folder', '春日画册', 'pw');
+  await page.waitForFunction((node) => !node.isConnected, beforeLock);
+  await cards.nth(5).waitFor();
+  assert.equal(await grid.evaluate((el) => el.scrollTop), 0);
+  assert.deepEqual(errors, []);
+  console.log('✓ 文件夹上锁后清除旧的浏览位置');
 
   const copies = await startTestWeb(
     [
