@@ -2,6 +2,7 @@ package library
 
 import (
 	"encoding/json"
+	"path"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -99,14 +100,41 @@ func (b *EventBus) SubscriberCount() int {
 	return len(b.subs)
 }
 
-// TaskProgress 是 task.progress 与 app/status 共用的进度快照。
+// TaskProgress 是 task.progress 的后台任务进度快照。
 type TaskProgress struct {
-	Task      string `json:"task"`
-	Pending   int    `json:"pending"`
-	Active    int    `json:"active"`
-	Phase     string `json:"phase,omitempty"`
-	Processed int    `json:"processed,omitempty"`
-	Total     int    `json:"total,omitempty"`
+	Task            string               `json:"task"`
+	Pending         int                  `json:"pending"`
+	Active          int                  `json:"active"`
+	ActiveResources []TaskActiveResource `json:"active_resources"`
+	Phase           string               `json:"phase,omitempty"`
+	Processed       int                  `json:"processed,omitempty"`
+	Total           int                  `json:"total,omitempty"`
+}
+
+// TaskActiveResource 是一个正在执行的派生任务；Path 为库内相对显示路径，不含宿主绝对路径。
+type TaskActiveResource struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// TaskResourceFromDTO 按当前 DTO 重建资源信息，避免事件排队期间的旧路径随帧泄露。
+func TaskResourceFromDTO(dto ItemDTO) TaskActiveResource {
+	return TaskActiveResource{ID: dto.ID, Name: path.Base(dto.Path), Path: dto.Path}
+}
+
+type taskProgressRequest struct {
+	task      string
+	phase     string
+	processed int
+	total     int
+}
+
+type taskProgressState struct {
+	last       time.Time
+	timer      *time.Timer
+	generation uint64
+	latest     taskProgressRequest
 }
 
 const folderChangedInterval = 200 * time.Millisecond
@@ -156,22 +184,101 @@ func (l *Library) stopFolderChanged() {
 	l.folderNotifyMu.Unlock()
 }
 
-// PublishTaskProgress 发布缩略图/索引积压快照（500ms 节流）。
+// PublishTaskProgress 按任务以 leading+trailing 合并进度帧，保证最后一次状态与归零帧最终送达。
 func (l *Library) PublishTaskProgress(task string, phase string, processed, total int) {
 	now := time.Now()
+	request := taskProgressRequest{task: task, phase: phase, processed: processed, total: total}
 	l.taskMu.Lock()
-	if now.Sub(l.lastTaskPublish) < 500*time.Millisecond {
+	if l.taskStopped {
 		l.taskMu.Unlock()
 		return
 	}
-	l.lastTaskPublish = now
-	l.taskMu.Unlock()
-	thumb := l.ThumbnailStats()
-	payload := TaskProgress{Task: task, Pending: thumb.Pending, Active: thumb.Active}
-	if task == "index" {
-		payload.Phase = phase
-		payload.Processed = processed
-		payload.Total = total
+	if l.taskProgress == nil {
+		l.taskProgress = make(map[string]*taskProgressState)
 	}
-	l.Bus.Publish(EventTaskProgress, payload)
+	state := l.taskProgress[task]
+	if state == nil {
+		state = &taskProgressState{}
+		l.taskProgress[task] = state
+	}
+	state.latest = request
+	elapsed := now.Sub(state.last)
+	if state.last.IsZero() || elapsed >= 500*time.Millisecond {
+		state.last = now
+		state.generation++
+		if state.timer != nil {
+			state.timer.Stop()
+			state.timer = nil
+		}
+		l.publishTaskProgressLocked(request)
+		l.taskMu.Unlock()
+		return
+	}
+	if state.timer == nil {
+		state.generation++
+		generation := state.generation
+		state.timer = time.AfterFunc(500*time.Millisecond-elapsed, func() {
+			l.flushTaskProgress(task, generation)
+		})
+	}
+	l.taskMu.Unlock()
+}
+
+func (l *Library) flushTaskProgress(task string, generation uint64) {
+	l.taskMu.Lock()
+	defer l.taskMu.Unlock()
+	if l.taskStopped {
+		return
+	}
+	state := l.taskProgress[task]
+	if state == nil || state.timer == nil || state.generation != generation {
+		return
+	}
+	state.timer = nil
+	state.last = time.Now()
+	l.publishTaskProgressLocked(state.latest)
+}
+
+// IndexStats 供首次连接和断线恢复使用。即使 SSE 尚在节流窗口内，也读取扫描器最新状态。
+func (l *Library) IndexStats() TaskProgress {
+	l.taskMu.Lock()
+	defer l.taskMu.Unlock()
+	if state := l.taskProgress["index"]; state != nil {
+		return indexProgress(state.latest)
+	}
+	return indexProgress(taskProgressRequest{})
+}
+
+func indexProgress(request taskProgressRequest) TaskProgress {
+	// 扫描由 scanMu 串行执行。文件数来自扫描器，缩略图队列可能在扫描结束后继续工作。
+	p := TaskProgress{Task: "index", ActiveResources: []TaskActiveResource{}}
+	if request.phase != "" {
+		p.Active = 1
+		p.Phase, p.Processed, p.Total = request.phase, request.processed, request.total
+	}
+	return p
+}
+
+// publishTaskProgressLocked 在 taskMu 内取快照并发布，保证慢快照不会晚于新状态入总线。
+func (l *Library) publishTaskProgressLocked(request taskProgressRequest) {
+	if request.task == "index" {
+		l.Bus.Publish(EventTaskProgress, indexProgress(request))
+		return
+	}
+	thumb := l.ThumbnailStats()
+	l.Bus.Publish(EventTaskProgress, TaskProgress{
+		Task: request.task, Pending: thumb.Pending, Active: thumb.Active, ActiveResources: thumb.ActiveResources,
+	})
+}
+
+func (l *Library) stopTaskProgress() {
+	l.taskMu.Lock()
+	defer l.taskMu.Unlock()
+	l.taskStopped = true
+	for _, state := range l.taskProgress {
+		if state.timer != nil {
+			state.timer.Stop()
+		}
+	}
+	l.taskProgress = nil
 }

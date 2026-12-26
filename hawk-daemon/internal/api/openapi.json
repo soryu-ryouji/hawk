@@ -1266,6 +1266,21 @@
         ],
         "type": "object"
       },
+      "Envelope_LibraryCounts": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/LibraryCounts"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "data"
+        ],
+        "type": "object"
+      },
       "Envelope_LibraryInfo": {
         "description": "统一成功信封；data 为空时省略该字段",
         "properties": {
@@ -1757,6 +1772,7 @@
         "type": "object"
       },
       "IndexBacklog": {
+        "description": "独立的文件扫描状态。扫描期间 active 为 1，phase 为 scan 或 hash，进度取 processed/total。空闲时 active 和 pending 均为 0，省略阶段与进度。缩略图队列不计入索引。",
         "properties": {
           "active": {
             "format": "int32",
@@ -3402,6 +3418,34 @@
         ],
         "type": "object"
       },
+      "LibraryCounts": {
+        "description": "侧栏五个视图的可见文件位置数。同内容多位置分别计数，均受锁约束，仅回收站忽略全局隐藏集。",
+        "properties": {
+          "all": {
+            "type": "integer"
+          },
+          "root": {
+            "type": "integer"
+          },
+          "trash": {
+            "type": "integer"
+          },
+          "uncategorized": {
+            "type": "integer"
+          },
+          "untagged": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "all",
+          "root",
+          "trash",
+          "uncategorized",
+          "untagged"
+        ],
+        "type": "object"
+      },
       "LibraryInfo": {
         "properties": {
           "application_version": {
@@ -3871,6 +3915,12 @@
             "format": "int32",
             "type": "integer"
           },
+          "active_resources": {
+            "items": {
+              "$ref": "#/components/schemas/TaskActiveResource"
+            },
+            "type": "array"
+          },
           "pending": {
             "format": "int32",
             "type": "integer"
@@ -3878,16 +3928,43 @@
         },
         "required": [
           "pending",
-          "active"
+          "active",
+          "active_resources"
+        ],
+        "type": "object"
+      },
+      "TaskActiveResource": {
+        "description": "正在执行的缩略图/派生任务资源；SSE 与 app/status 按当前请求的解锁票据过滤，path 为库内相对显示路径",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "path"
         ],
         "type": "object"
       },
       "TaskProgress": {
-        "description": "后台任务进度快照(task.progress 事件与 app/status 端点共用)。\nphase/processed/total 仅 index 任务在扫描期间携带；非扫描期间省略（None）",
+        "description": "task.progress 后台任务进度快照。\nactive_resources 为当前正在执行的可见资源；active 是全库全局计数，两者长度可以不同。index 与 thumbnail 独立计数，index 的计数和阶段与 IndexBacklog 一致，结束帧计数归零并省略 phase/processed/total。",
         "properties": {
           "active": {
             "format": "int32",
             "type": "integer"
+          },
+          "active_resources": {
+            "items": {
+              "$ref": "#/components/schemas/TaskActiveResource"
+            },
+            "type": "array"
           },
           "pending": {
             "format": "int32",
@@ -3920,7 +3997,8 @@
         "required": [
           "task",
           "pending",
-          "active"
+          "active",
+          "active_resources"
         ],
         "type": "object"
       },
@@ -5817,6 +5895,27 @@
           {
             "LocalAdmin": []
           }
+        ]
+      }
+    },
+    "/api/v1/library/counts": {
+      "get": {
+        "operationId": "library_counts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_LibraryCounts"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "一次读取全部、根目录、未分类、未标签和回收站的可见位置数",
+        "tags": [
+          "library"
         ]
       }
     },

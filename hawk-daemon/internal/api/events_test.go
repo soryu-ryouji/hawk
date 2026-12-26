@@ -2,8 +2,11 @@ package api
 
 import (
 	"encoding/json"
+	"image/color"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/library"
@@ -70,5 +73,70 @@ func TestFilterEventUsesConnectionUnlockTicket(t *testing.T) {
 	}
 	if updated, ok := server.filterEvent(unlockedRequest, library.Event{Name: library.EventItemUpdated, Data: marshal(locked)}); !ok || updated.Name != library.EventItemUpdated {
 		t.Fatal("unlocked client did not receive the complete update")
+	}
+}
+
+func TestFilterTaskProgressActiveResources(t *testing.T) {
+	server, lib, _ := setupAPI(t)
+	if outcome := lib.Locks.Set(library.LockFolder, "private", "pw", nil); outcome != library.ManageOK {
+		t.Fatal(outcome)
+	}
+	ids := make(map[string]string)
+	for _, rel := range []string{"public.png", "private/secret.png"} {
+		abs := filepath.Join(lib.Paths.Root, rel)
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		c := color.RGBA{R: 255, A: 255}
+		if rel != "public.png" {
+			c = color.RGBA{G: 255, A: 255}
+		}
+		if err := os.WriteFile(abs, makePNG(t, c), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		result, err := lib.UpsertFile(abs, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[rel] = result.Hash
+	}
+	event := library.Event{Name: library.EventTaskProgress}
+	event.Data, _ = json.Marshal(library.TaskProgress{
+		Task:   "thumbnail",
+		Active: 2,
+		ActiveResources: []library.TaskActiveResource{
+			// 模拟事件排队前的旧锁内路径；过滤必须按当前 DTO 重建，不能透传。
+			{ID: ids["public.png"], Name: "old.png", Path: "private/old.png"},
+			{ID: ids["private/secret.png"], Name: "secret.png", Path: "private/secret.png"},
+		},
+	})
+
+	lockedRequest := httptest.NewRequest(http.MethodGet, "/api/v1/events", nil)
+	filtered, ok := server.filterEvent(lockedRequest, event)
+	if !ok {
+		t.Fatal("task progress frame was dropped")
+	}
+	var payload library.TaskProgress
+	if err := json.Unmarshal(filtered.Data, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Active != 2 || len(payload.ActiveResources) != 1 || payload.ActiveResources[0].Path != "public.png" || payload.ActiveResources[0].Name != "public.png" {
+		t.Fatalf("filtered active resources = %+v", payload)
+	}
+
+	outcome, ticket := lib.Locks.Unlock(library.LockFolder, "private", "pw")
+	if outcome != library.UnlockGranted {
+		t.Fatal(outcome)
+	}
+	unlockedRequest := httptest.NewRequest(http.MethodGet, "/api/v1/events?unlock="+ticket, nil)
+	filtered, ok = server.filterEvent(unlockedRequest, event)
+	if !ok {
+		t.Fatal("unlocked task progress frame was dropped")
+	}
+	if err := json.Unmarshal(filtered.Data, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.ActiveResources) != 2 {
+		t.Fatalf("unlocked active resources = %+v", payload.ActiveResources)
 	}
 }

@@ -74,13 +74,22 @@ export function useGridNav(grid: Ref<HTMLElement | null>, rows: Ref<LayoutRow[]>
     }
     const y = grid.value?.scrollTop ?? 0;
     if (!prev.length || y <= 0) return;
-    const selected = store.indexOfKey(store.activeKey);
-    const row = rowAtIndex(prev, selected);
-    const useSelected = row && row.y + row.height > y && row.y < y + height.value;
-    const anchor = useSelected ? row : prev[firstRowAt(prev, y)];
-    const index = useSelected ? selected : anchor.startIdx;
-    const updated = rowAtIndex(next, index);
-    if (!updated || updated.y === anchor.y || updated.cells[index - updated.startIdx].id !== anchor.cells[index - anchor.startIdx].id) return;
+    // 扫描期间会在列表前方插入新素材，旧行的下标已不能代表新行的同一张图。
+    const first = firstRowAt(prev, y);
+    let anchor = prev[first];
+    let key = anchor.cells[0].id;
+    const active = store.activeKey;
+    if (active) {
+      for (let i = first; i < prev.length && prev[i].y < y + height.value; i++) {
+        if (prev[i].cells.some((cell) => cell.id === active)) {
+          anchor = prev[i];
+          key = active;
+          break;
+        }
+      }
+    }
+    const updated = rowAtIndex(next, store.indexOfKey(key));
+    if (!updated || updated.y === anchor.y) return;
     top.value = Math.max(0, y + updated.y - anchor.y);
     // 等待虚拟容器写入新总高度，避免被旧 scrollHeight 截断。
     void nextTick(() => scrollTo(top.value));

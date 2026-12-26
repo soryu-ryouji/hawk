@@ -24,6 +24,126 @@ func waitForCondition(t *testing.T, timeout time.Duration, condition func() bool
 	}
 }
 
+func TestStartServesCachedItemsBeforeWalkingDirectories(t *testing.T) {
+	t.Setenv("HAWK_MAINTENANCE_INTERVAL", "3600")
+	seed := openTestLibrary(t)
+	dir := filepath.Join(seed.Paths.Root, "album", "sub")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	image := filepath.Join(dir, "photo.png")
+	writePNG(t, image, color.RGBA{B: 255, A: 255})
+	saved, err := seed.UpsertFile(image, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trash := filepath.Join(seed.Paths.TrashDir, "deleted.txt")
+	if err := os.WriteFile(trash, []byte("deleted"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seed.UpsertFile(trash, "", false); err != nil {
+		t.Fatal(err)
+	}
+	seed.Close()
+
+	lib, err := OpenLibrary(seed.Paths.Root, filepath.Dir(seed.Paths.CacheDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lib.Close()
+	// 阻止后台扫描开始，验证就绪路径只需打开 SQLite 和几个固定的监听入口。
+	func() {
+		lib.scanMu.Lock()
+		defer lib.scanMu.Unlock()
+		lib.Start()
+		if !lib.Startup.IsReady() || lib.Index.Count() != 1 || !lib.Index.Contains(saved.Hash) {
+			t.Fatal("未能直接浏览 SQLite 中的已有素材")
+		}
+		if lib.watcher == nil || !lib.watcher.isDirectory(lib.Paths.Root) || lib.watcher.isDirectory(dir) {
+			t.Fatal("启动同步阶段不应递归注册整棵目录树")
+		}
+	}()
+	waitForCondition(t, 5*time.Second, func() bool { return lib.LastScanStats() != nil })
+	if stats := lib.LastScanStats(); stats.Files != 2 || stats.Applied != 0 {
+		t.Fatalf("已有素材不应重复入库，扫描统计 %+v", stats)
+	}
+	if !lib.watcher.isDirectory(dir) {
+		t.Fatal("首轮遍历未注册已有子目录监听")
+	}
+	if _, ok := lib.Index.HashByLocation(TrashPrefix + "deleted.txt"); !ok {
+		t.Fatal("全库扫描误删了回收站位置")
+	}
+	waitForCondition(t, 5*time.Second, func() bool {
+		item, ok := lib.Index.ItemSnapshot(saved.Hash)
+		return ok && item.Width == 16 && item.Height == 12 && item.PaletteSet
+	})
+}
+
+func TestStartRechecksRecentWritesBeforeWatchRegistration(t *testing.T) {
+	lib := openTestLibrary(t)
+	dir := filepath.Join(lib.Paths.Root, "album")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "recent.txt"), []byte("recent"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lib.Start()
+	waitForCondition(t, 5*time.Second, func() bool {
+		_, ok := lib.Index.HashByLocation("album/recent.txt")
+		return ok
+	})
+}
+
+func TestScanFailureClearsProgress(t *testing.T) {
+	lib := openTestLibrary(t)
+	if err := os.WriteFile(filepath.Join(lib.Paths.Root, "new.txt"), []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := lib.DB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := lib.RunScan(scanOptions{Full: true}); err == nil {
+		t.Fatal("关闭数据库后写入应失败")
+	}
+	if p := lib.IndexStats(); p.Active != 0 || p.Pending != 0 || p.Phase != "" {
+		t.Fatalf("扫描失败后进度未清除 %+v", p)
+	}
+}
+
+func TestRescanScopeReconcilesOnlyItsSubtree(t *testing.T) {
+	pending := mergeScanOptions(&scanOptions{Scope: "album/one"}, scanOptions{Scope: "album/two"})
+	if pending.Scope != "album" {
+		t.Fatalf("同一目录下的批量创建意外触发全库补扫，范围 %q", pending.Scope)
+	}
+	lib := openTestLibrary(t)
+	for _, name := range []string{"album", "album2"} {
+		dir := filepath.Join(lib.Paths.Root, name)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(dir, "a.txt")
+		if err := os.WriteFile(file, []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := lib.UpsertFile(file, "", false); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := lib.RunScan(*pending); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := lib.Index.HashByLocation("album/a.txt"); ok {
+		t.Fatal("补扫未移除范围内已删除的文件")
+	}
+	if _, ok := lib.Index.HashByLocation("album2/a.txt"); !ok {
+		t.Fatal("补扫误删范围外的文件")
+	}
+}
+
 func TestDeletePathRemovesDirectoryTree(t *testing.T) {
 	lib := openTestLibrary(t)
 	dir := filepath.Join(lib.Paths.Root, "album")
@@ -254,8 +374,8 @@ func TestUpsertFileDetectsSameStatContentChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if forced.Hash != second.Hash {
-		t.Fatal("强制哈希与普通哈希结果不一致")
+	if forced.Hash != second.Hash || forced.Created || forced.Changed {
+		t.Fatal("重复哈希未修改的文件不应产生更新")
 	}
 }
 

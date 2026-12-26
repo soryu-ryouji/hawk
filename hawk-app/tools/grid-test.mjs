@@ -78,6 +78,20 @@ try {
   await page.locator('.inspector').waitFor();
   console.log('✓ 拖拽和双击栏宽、窄窗保护、缩略图与检查器偏好恢复');
 
+  const layout = page.locator('.layout-toggle');
+  await layout.click();
+  await grid.hover();
+  await page.keyboard.down('Alt');
+  await page.mouse.wheel(0, 120);
+  await page.keyboard.up('Alt');
+  await page.waitForFunction(() => document.querySelector('.titlebar input[type=range]').value === '160');
+  await page.reload();
+  await cards.first().waitFor();
+  assert.equal(await layout.getAttribute('aria-pressed'), 'true');
+  await layout.click();
+  assert.equal(await layout.getAttribute('aria-pressed'), 'false');
+  console.log('✓ 等大网格切换、布局记忆与 Alt + 滚轮缩放');
+
   // ---- 缩略图预热/离屏取消：IntersectionObserver 以 .grid-scroll 为 root，200px rootMargin 才有效 ----
   const prewarm = await page
     .waitForFunction(

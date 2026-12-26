@@ -88,10 +88,9 @@ export function createViewNavigation(deps: ViewNavigationDeps) {
 
   /** 用户主动切换视图：截掉前进分支后压入历史 */
   function setView(v: ViewState) {
-    if (!sameView(v, view.value)) {
-      viewHistory.value = [...viewHistory.value.slice(0, historyIndex.value + 1), v];
-      historyIndex.value = viewHistory.value.length - 1;
-    }
+    if (sameView(v, view.value)) return;
+    viewHistory.value = [...viewHistory.value.slice(0, historyIndex.value + 1), v];
+    historyIndex.value = viewHistory.value.length - 1;
     applyView(v);
   }
 
@@ -164,7 +163,6 @@ export function createViewNavigation(deps: ViewNavigationDeps) {
   }
 
   return {
-    loadViewPrefs,
     restoreView,
     applySortForView,
     resetHistory,

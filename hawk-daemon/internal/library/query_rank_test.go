@@ -1,6 +1,70 @@
 package library
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+)
+
+func TestViewportQueryRetainsFiltersAndLocations(t *testing.T) {
+	idx := NewIndex()
+	idx.Hydrate([]*Item{
+		{ID: "a", Star: 3, Tags: []string{"photo"}, Locations: []PathEntry{{Path: "one/2.png", Size: 10}, {Path: "one/1.png", Size: 10}, {Path: "two/3.png", Size: 10}}},
+		{ID: "b", Locations: []PathEntry{{Path: "one/4.png"}}},
+		{ID: "c", Tags: []string{"photo"}, Locations: []PathEntry{{Path: "one/5.png"}}},
+	})
+	q := ItemQuery{IDs: []string{"a", "missing", "b", "a"}, Folders: []string{"one"}, Tags: []string{"photo"}, OrderBy: "ids"}
+	page := idx.Query(q)
+	rows, size := idx.QuerySkeleton(q)
+	if page.Total != 2 || page.TotalSize != 20 || size != page.TotalSize || len(rows) != 2 {
+		t.Fatalf("page = %+v, rows = %+v, size = %d", page, rows, size)
+	}
+	for i, path := range []string{"one/1.png", "one/2.png"} {
+		if page.Items[i].Path != path || rows[i].Path != path || rows[i].Star != 3 {
+			t.Fatalf("row %d mismatch: %+v / %+v", i, page.Items[i], rows[i])
+		}
+	}
+}
+
+func TestLibraryCountsMatchVisibleViews(t *testing.T) {
+	idx := NewIndex()
+	idx.Hydrate([]*Item{
+		{ID: "a", Locations: []PathEntry{{Path: "1.png"}, {Path: "open/2.png"}, {Path: "private/3.png"}, {Path: "hidden/nested/4.png"}}},
+		{ID: "b", Tags: []string{"hidden"}, Locations: []PathEntry{{Path: "5.png"}, {Path: TrashPrefix + "6.png"}}},
+		{ID: "c", Categories: []string{"hidden"}, Locations: []PathEntry{{Path: "7.png"}}},
+		{ID: "d", Tags: []string{"tag"}, Locations: []PathEntry{{Path: "8.png"}}},
+		{ID: "e", Categories: []string{"private"}, Locations: []PathEntry{{Path: "9.png"}, {Path: TrashPrefix + "10.png"}}},
+	})
+	guard := LockGuard{folders: map[string]struct{}{"private": {}}, categories: map[string]struct{}{"private": {}}}
+	hidden := GlobalFilterSnapshot{Folders: []string{"hidden"}, Tags: []string{"hidden"}, Categories: []string{"hidden"}}
+	want := LibraryCounts{All: 3, Root: 2, Trash: 1, Uncategorized: 3, Untagged: 2}
+	if got := idx.LibraryCounts(hidden, guard); got != want {
+		t.Fatalf("counts = %+v, want %+v", got, want)
+	}
+}
+
+func BenchmarkViewportQuery(b *testing.B) {
+	idx := NewIndex()
+	items := make([]*Item, 20000)
+	q := ItemQuery{OrderBy: "ids", Limit: 40}
+	for i := range items {
+		id := strconv.Itoa(i)
+		items[i] = &Item{ID: id, Locations: []PathEntry{{Path: id + ".jpg", ModificationTime: int64(i)}}}
+		if i >= 9960 && i < 10000 {
+			q.IDs = append(q.IDs, id)
+		}
+	}
+	idx.Hydrate(items)
+	b.Run("offset", func(b *testing.B) {
+		for b.Loop() {
+			idx.Query(ItemQuery{OrderBy: "modification_time", Offset: 10000, Limit: 40})
+		}
+	})
+	b.Run("ids", func(b *testing.B) {
+		for b.Loop() {
+			idx.Query(q)
+		}
+	})
+}
 
 func TestVisualRankAndDuplicateLocations(t *testing.T) {
 	entries := []queryEntry{

@@ -32,7 +32,7 @@ const mocks = vi.hoisted(() => ({
   tagDelete: vi.fn(() => Promise.resolve()),
   categoryList: vi.fn(() => Promise.resolve([])),
   tagList: vi.fn(() => Promise.resolve([])),
-  itemList: vi.fn(() => Promise.resolve({ items: [], total: 0 })),
+  libraryCounts: vi.fn(() => Promise.resolve({ all: 0, root: 0, trash: 0, untagged: 0, uncategorized: 0 })),
 }));
 vi.mock('@/shared/api/endpoints', () => ({ api: mocks }));
 // Electron 壳分支：hasShell 置真，openFolder 用 spy 断言（其余方法 no-op）
@@ -85,7 +85,7 @@ beforeEach(() => {
   mocks.tagDelete.mockClear();
   mocks.categoryList.mockClear();
   mocks.tagList.mockClear();
-  mocks.itemList.mockClear();
+  mocks.libraryCounts.mockClear();
 });
 
 afterEach(() => {

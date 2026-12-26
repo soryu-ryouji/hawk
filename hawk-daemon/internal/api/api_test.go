@@ -60,6 +60,24 @@ func setupAPI(t *testing.T) (*Server, *library.Library, string) {
 	return server, lib, "admin-token"
 }
 
+func TestLibraryCounts(t *testing.T) {
+	server, lib, token := setupAPI(t)
+	httpServer := httptest.NewServer(server.Handler())
+	defer httpServer.Close()
+	abs := filepath.Join(lib.Paths.Root, "cover.png")
+	if err := os.WriteFile(abs, makePNG(t, color.White), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lib.UpsertFile(abs, "", false); err != nil {
+		t.Fatal(err)
+	}
+	status, response := request(t, httpServer.URL, "GET", "/api/v1/library/counts", token, nil)
+	counts, ok := response["data"].(map[string]any)
+	if status != 200 || !ok || counts["all"] != float64(1) || counts["trash"] != float64(0) {
+		t.Fatalf("counts status=%d response=%v", status, response)
+	}
+}
+
 func request(t *testing.T, base, method, path, token string, body any) (int, map[string]any) {
 	t.Helper()
 	var reader io.Reader

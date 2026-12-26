@@ -110,7 +110,9 @@ function sortMenuItems(): MenuItem[] {
   const items: MenuItem[] = SORT_OPTIONS.map((o) => ({
     label: o.label,
     checked: o.orderBy === store.query.orderBy && o.order === store.query.order,
-    action: () => store.setQuery({ orderBy: o.orderBy, order: o.order }),
+    action: () => {
+      if (o.orderBy !== store.query.orderBy || o.order !== store.query.order) store.setQuery({ orderBy: o.orderBy, order: o.order });
+    },
   }));
   const resetLabel = sortResetLabel.value;
   if (resetLabel) {
@@ -192,9 +194,19 @@ function onDblClick(e: MouseEvent) {
     <div class="spacer" />
 
     <div class="group right">
-      <label v-if="!narrow" class="thumb-size" :title="'缩略图尺寸 · ' + store.thumbSize">
-        <Icon name="all" :size="12" />
+      <div v-if="!narrow" class="view-tools">
+        <button
+          class="bar-btn layout-toggle"
+          :title="store.squareGrid ? '切换到自适应布局' : '切换到等大网格'"
+          aria-label="等大网格"
+          :aria-pressed="store.squareGrid"
+          @click="store.squareGrid = !store.squareGrid"
+        >
+          <Icon :name="store.squareGrid ? 'all' : 'justified'" :size="15" />
+        </button>
         <input
+          class="thumb-size"
+          :title="`缩略图尺寸 · ${store.thumbSize} px（Alt + 滚轮）`"
           type="range"
           min="120"
           max="280"
@@ -203,7 +215,7 @@ function onDblClick(e: MouseEvent) {
           :value="store.thumbSize"
           @input="store.setUserThumbSize(($event.target as HTMLInputElement).valueAsNumber)"
         />
-      </label>
+      </div>
 
       <!-- 上传（文件选择器）：仅浏览器/手机端显示——Electron 桌面端有拖拽导入，只读查看不可写 -->
       <button v-if="!hasShell && !store.viewerMode" class="bar-btn" title="导入文件" @click="openPicker">
@@ -312,25 +324,33 @@ function onDblClick(e: MouseEvent) {
   background: transparent;
   border: none;
 }
-.thumb-size {
+.view-tools {
   display: flex;
   align-items: center;
   flex: none;
-  gap: 8px;
+  gap: 4px;
   padding-right: 12px;
   border-right: 1px solid var(--border);
   color: var(--fg-1);
   -webkit-app-region: no-drag;
 }
-.thumb-size input {
-  width: 90px;
+.thumb-size {
+  width: clamp(64px, 10cqw, 112px);
   height: 18px;
   cursor: pointer;
   accent-color: var(--accent);
 }
-@container (max-width: 790px) {
+@container (max-width: 820px) {
+  .group.right .search-box {
+    width: 160px;
+  }
+}
+@container (max-width: 640px) {
   .thumb-size {
     display: none;
+  }
+  .view-tools {
+    padding-right: 4px;
   }
 }
 @container (max-width: 660px) {
@@ -376,6 +396,16 @@ function onDblClick(e: MouseEvent) {
 .group.right {
   flex: 0 0 auto;
   gap: 6px;
+}
+
+@container (max-width: 550px) {
+  .group.right {
+    gap: 2px;
+  }
+  .crumbs .crumb:not(.current),
+  .crumbs .sep {
+    display: none;
+  }
 }
 
 .spacer {

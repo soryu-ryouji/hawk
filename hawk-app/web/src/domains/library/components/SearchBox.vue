@@ -133,8 +133,12 @@ function submit(index: number) {
     void store.searchRanked({ plugin: option.plugin, command: option.command, input }, option.type + ' · ' + input);
   } else if (option) {
     store.searchText = '';
-    store.query.keywords = [];
-    store.setView(option.view);
+    if (JSON.stringify(option.view) === JSON.stringify(store.view)) {
+      store.submitSearch();
+    } else {
+      store.query.keywords = [];
+      store.setView(option.view);
+    }
   } else {
     store.submitSearch();
   }

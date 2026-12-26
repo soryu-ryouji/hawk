@@ -345,21 +345,26 @@ type LocationInfo struct {
 }
 
 func (idx *Index) LocationInfo() map[string]LocationInfo {
+	return idx.locationInfoInScope("")
+}
+
+func (idx *Index) locationInfoInScope(scope string) map[string]LocationInfo {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
-	out := make(map[string]LocationInfo, len(idx.hashByLoc))
-	for path, hash := range idx.hashByLoc {
-		info := LocationInfo{Hash: hash}
-		if item, ok := idx.byHash[hash]; ok {
-			for _, loc := range item.Locations {
-				if loc.Path == path {
-					info.Size = loc.Size
-					info.Mtime = loc.ModificationTime
-					break
-				}
+	capacity := 0
+	if scope == "" {
+		capacity = len(idx.hashByLoc)
+	}
+	out := make(map[string]LocationInfo, capacity)
+	for hash, item := range idx.byHash {
+		for _, loc := range item.Locations {
+			if scope != "" && !pathInScope(loc.Path, scope) {
+				continue
+			}
+			if idx.hashByLoc[loc.Path] == hash {
+				out[loc.Path] = LocationInfo{Hash: hash, Size: loc.Size, Mtime: loc.ModificationTime}
 			}
 		}
-		out[path] = info
 	}
 	return out
 }
@@ -495,6 +500,24 @@ func (idx *Index) CategoryCounts() map[string]int {
 		}
 	}
 	return counts
+}
+
+// pendingDerivations 只复制待补元数据的 hash。周期维护不排序、不克隆全库，
+// 也不访问磁盘。已就绪素材丢失的缓存由读取或显式修复补齐。
+func (idx *Index) pendingDerivations() []string {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	var hashes []string
+	for hash, item := range idx.byHash {
+		if item.derivedReady() || item.derivedFailed() {
+			continue
+		}
+		loc := item.mainLocation(false)
+		if loc != nil && (isImageExtension(ExtOf(loc.Path)) || ResourceKindForPath(loc.Path) == ResourceVideo) {
+			hashes = append(hashes, hash)
+		}
+	}
+	return hashes
 }
 
 func (idx *Index) HashesInScope(scope RefreshScope) []string {

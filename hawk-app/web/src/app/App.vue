@@ -15,6 +15,7 @@ import { startupAutoCheck } from '@/domains/settings';
 import { shell } from '@/shared/lib/platform';
 import { Sidebar, useTaxonomyStore } from '@/domains/taxonomy';
 import { useContextMenu } from '@/shared/composables/useContextMenu';
+import BackgroundTasks from './chrome/BackgroundTasks.vue';
 import TitleBar from './chrome/TitleBar.vue';
 import WindowControls from './chrome/WindowControls.vue';
 import { PreviewOverlay } from '@/domains/preview';
@@ -154,17 +155,10 @@ useDragImport();
     <!-- 筛选工具列：顶栏漏斗按钮展开，或评分/颜色/尺寸条件激活时常驻 -->
     <FilterBar v-if="store.filterBarVisible || store.hasActiveFilters" />
     <ItemGrid :key="taxonomy.visibilityRevision" ref="grid" />
-    <!-- 索引进度指示：入库队列/扫描进度（与缩略图条同为只读指示） -->
-    <div v-if="store.indexProgress" class="task-bar index">
-      <div class="task-bar-fill" />
-      <span class="task-bar-text">{{ store.indexProgressText }}</span>
-    </div>
-    <!-- 缩略图后台积压指示：细进度条压在网格顶缘（浏览器式加载条），计数归零自动消失 -->
-    <div v-if="store.taskBacklog" class="task-bar">
-      <div class="task-bar-fill" />
-      <span class="task-bar-text">正在生成缩略图 · 剩余 {{ store.taskBacklog.pending + store.taskBacklog.active }}</span>
-    </div>
-    <Inspector v-if="store.inspectorVisible && store.sidebarVisible && !narrow" class="inspector" />
+    <Inspector v-if="store.inspectorVisible && store.sidebarVisible && !narrow" class="inspector">
+      <BackgroundTasks />
+    </Inspector>
+    <BackgroundTasks v-else-if="!importer.importProgress && !store.toast && !(narrow && store.sidebarVisible)" floating />
     <WindowControls />
 
     <!-- 侧栏宽度拖拽手柄：4px 命中区紧贴分界线右侧，避开左侧面板的滚动条 -->

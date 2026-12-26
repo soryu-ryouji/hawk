@@ -12,6 +12,8 @@ export const STORAGE_KEYS = {
   inspectorHidden: 'hawk:inspector-hidden',
   /** 缩略图尺寸偏好（纯数字字符串，合法范围 120–280）；越界/非数字回退 null（跟随动态默认） */
   thumbSize: 'hawk:thumbSize',
+  /** 等大网格为 1，默认自适应齐行。 */
+  squareGrid: 'hawk:squareGrid',
   /** 每素材库的视图记忆 ViewState（JSON），按库路径隔离；损坏/目标已删回退全部素材 */
   lastView: (libPath: string) => `hawk:lastView:${libPath}`,
   /** 预览模式隐藏关闭按钮（'1' | '0' 纯字符串，设置面板外观分区开关）；缺失/损坏回退 '0'（显示） */

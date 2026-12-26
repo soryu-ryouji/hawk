@@ -106,17 +106,34 @@ describe('layoutRows', () => {
   });
 
   it('非末行夹紧上限 1.75×：fitH 过大时按上限行高', () => {
-    // 10 张 18×100 窄条（ratio 0.18，R=1.8）+ 1 张 3000×1000 宽图（ratio 3）：
-    // 宽图触发切行（(1.8+3)×160 + 10×10 = 868 > 800），窄条行非末行：
+    // 10 张窄条后接超宽图，合并后行高太低，仍应分行。
     // fitH = (800-90)/1.8 = 394 → 夹到 1.75×160 = 280
-    const items: Array<[string, number, number]> = [...Array.from({ length: 10 }, (_, i) => [`s${i}`, 18, 100] as [string, number, number]), ['w', 3000, 1000]];
+    const items: Array<[string, number, number]> = [...Array.from({ length: 10 }, (_, i) => [`s${i}`, 18, 100] as [string, number, number]), ['w', 4500, 1000]];
     const rows = layoutRows(sk(items), 800, 160);
     expect(rows).toHaveLength(2);
     expect(rows[0].cells).toHaveLength(10);
     expect(rows[0].cells[0].height).toBe(280);
     expect(rows[0].cells[0].width).toBe(Math.round(280 * 0.18));
-    // 末行（宽图）保持目标高：fitH=266.7 但末行 ideal=160
+    // 末行宽图保持目标高。
     expect(rows[1].cells[0].height).toBe(160);
+  });
+
+  it('混合横竖图避免单张撑得过高，等大网格末行保留空位', () => {
+    const items = sk([
+      ['a', 240, 100],
+      ['b', 240, 100],
+      ['c', 100, 240],
+    ]);
+    const rows = layoutRows(items, 750, 160);
+    expect(rows[0].cells.map((c) => c.id)).toEqual(['a', 'b']);
+    expect(rows[0].cells[0].height).toBe(154);
+    const grid = layoutRows(items, 330, 160, { square: true });
+    expect(grid.map((r) => [r.startIdx, r.endIdx])).toEqual([
+      [0, 2],
+      [2, 3],
+    ]);
+    expect(grid.flatMap((r) => r.cells).every((c) => c.width === 160 && c.height === 160)).toBe(true);
+    expect(grid[1].y).toBe(160 + CARD_META_H + GRID_GAP);
   });
 
   it('0×0 骨架按 1:1 兜底（宽高未就绪）', () => {

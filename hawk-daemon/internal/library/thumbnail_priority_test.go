@@ -127,7 +127,7 @@ func TestScanMaintenanceAndRefreshQueueBackground(t *testing.T) {
 	job = mustDequeueDerive(t, lib.imageQueue)
 	lib.imageQueue.finish(job.Hash)
 
-	// 批量强制刷新同样进入后台队列。
+	// 按范围修复只补缺失，保留单项强制刷新的独立语义。
 	dispatched, removed, err := lib.RefreshCache(RefreshScope{Kind: "library"})
 	if err != nil || dispatched != 1 || removed != 0 {
 		t.Fatalf("RefreshCache = %d dispatched, %d removed, %v", dispatched, removed, err)
@@ -136,7 +136,7 @@ func TestScanMaintenanceAndRefreshQueueBackground(t *testing.T) {
 	if len(foreground) != 0 || len(background) != 1 {
 		t.Fatalf("RefreshCache queued foreground=%v background=%v", foreground, background)
 	}
-	assertDeriveJob(t, background[0], hash, true, deriveBackground)
+	assertDeriveJob(t, background[0], hash, false, deriveBackground)
 	job = mustDequeueDerive(t, lib.imageQueue)
 	lib.imageQueue.finish(job.Hash)
 }

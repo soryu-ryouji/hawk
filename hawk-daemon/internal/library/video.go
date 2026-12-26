@@ -3,6 +3,7 @@ package library
 import (
 	"errors"
 	"fmt"
+	"image"
 	"os"
 	"path/filepath"
 	"time"
@@ -30,81 +31,85 @@ func (l *Library) startVideoDeriveWorker() {
 	}
 }
 
-func (l *Library) enqueueVideoDerive(hash string, force bool, priority derivePriority) {
-	if !l.Media.Available() {
-		if priority == deriveForeground {
-			l.videoQueue.promote(hash)
-		}
+func (l *Library) runVideoDerive(job deriveJob) {
+	item, ok := l.Index.ItemSnapshot(job.Hash)
+	if !ok || (!job.Force && (item.derivedFailed() || item.derivedReady() && l.thumbnailsComplete(job.Hash))) {
 		return
 	}
-	item, ok := l.Index.ItemSnapshot(hash)
+	loc := item.deriveLocation()
+	if loc == nil || ResourceKindForPath(loc.Path) != ResourceVideo {
+		return
+	}
+	abs, ok := l.Paths.ToAbsolute(loc.Path)
 	if !ok {
 		return
 	}
-	if !force && item.Media != nil && item.Media.Status == MediaFailed {
-		// 失败视频不因普通请求重试；但已排队的强制刷新仍可被 HTTP 请求提升。
-		if priority == deriveForeground {
-			l.videoQueue.promote(hash)
-		}
-		return
-	}
-	// 同一 hash 只能有一个任务写海报临时文件；队列负责去重、升级与跟进。
-	if l.videoQueue.enqueue(hash, force, priority) {
-		l.PublishTaskProgress("thumbnail", "", 0, 0)
-	}
-}
-
-func (l *Library) runVideoDerive(job deriveJob) {
-	abs, ok := l.Index.MainSourceAbs(job.Hash, l.Paths)
-	if !ok || ResourceKindForPath(abs) != ResourceVideo {
-		return
-	}
-	probe, err := l.Media.Probe(l.deriveCtx, abs)
-	if err != nil {
-		if errors.Is(err, media.ErrToolUnavailable) {
-			return
-		}
-		l.applyVideoDerived(job.Hash, MediaFailed, nil, 0, 0, nil, false)
-		fmt.Fprintf(os.Stderr, "视频探测失败 %s: %v\n", job.Hash, err)
-		return
-	}
-	poster := l.posterPath(job.Hash)
-	if job.Force || !regularFile(poster) {
-		if err := os.MkdirAll(filepath.Dir(poster), 0o755); err != nil {
-			l.applyVideoDerived(job.Hash, MediaFailed, &probe, 0, 0, nil, false)
-			return
-		}
-		tmp := filepath.Join(filepath.Dir(poster), job.Hash+".tmp.webp")
-		defer os.Remove(tmp)
-		seek := time.Duration(0)
-		if probe.DurationMS > 1000 {
-			seek = time.Second
-		}
-		if err := l.Media.Poster(l.deriveCtx, abs, tmp, seek); err != nil {
-			if errors.Is(err, media.ErrToolUnavailable) {
+	var probe *media.ProbeResult
+	var durationMS int64
+	if !job.Force && item.Media != nil && item.Media.Status == MediaReady {
+		durationMS = item.Media.DurationMS
+	} else {
+		result, err := l.Media.Probe(l.deriveCtx, abs)
+		if err != nil {
+			if errors.Is(err, media.ErrToolUnavailable) || l.deriveCtx.Err() != nil {
 				return
 			}
-			l.applyVideoDerived(job.Hash, MediaFailed, &probe, 0, 0, nil, false)
-			fmt.Fprintf(os.Stderr, "视频海报生成失败 %s: %v\n", job.Hash, err)
+			l.applyVideoDerived(job.Hash, MediaFailed, nil, 0, 0, nil, false)
+			fmt.Fprintf(os.Stderr, "视频探测失败 %s: %v\n", job.Hash, err)
 			return
 		}
-		if err := os.Rename(tmp, poster); err != nil {
-			l.applyVideoDerived(job.Hash, MediaFailed, &probe, 0, 0, nil, false)
-			return
-		}
+		probe, durationMS = &result, result.DurationMS
 	}
-	img, err := decodeImage(poster)
+	img, err := l.videoPoster(job, abs, durationMS)
 	if err != nil {
-		l.applyVideoDerived(job.Hash, MediaFailed, &probe, 0, 0, nil, false)
+		if errors.Is(err, media.ErrToolUnavailable) || l.deriveCtx.Err() != nil {
+			return
+		}
+		l.applyVideoDerived(job.Hash, MediaFailed, probe, 0, 0, nil, false)
+		fmt.Fprintf(os.Stderr, "视频海报生成失败 %s: %v\n", job.Hash, err)
 		return
 	}
-	if err := l.generateThumbnails(img, job.Hash, job.Force); err != nil {
-		l.applyVideoDerived(job.Hash, MediaFailed, &probe, 0, 0, nil, false)
+	if err := l.generateThumbnails(img, job.Hash, job.Force, []int{512}); err != nil {
+		l.applyVideoDerived(job.Hash, MediaFailed, probe, 0, 0, nil, false)
 		fmt.Fprintf(os.Stderr, "视频缩略图生成失败 %s: %v\n", job.Hash, err)
 		return
 	}
+	if !job.Force && item.derivedReady() {
+		l.publishChanged(job.Hash)
+		return
+	}
 	bounds := img.Bounds()
-	l.applyVideoDerived(job.Hash, MediaReady, &probe, bounds.Dx(), bounds.Dy(), ExtractPalette(img), true)
+	l.applyVideoDerived(job.Hash, MediaReady, probe, bounds.Dx(), bounds.Dy(), ExtractPalette(img), true)
+}
+
+// FFmpeg 输出本身就是最长边 1024 的 WebP，校验后直接作为预览，避免重复有损编码。
+func (l *Library) videoPoster(job deriveJob, abs string, durationMS int64) (image.Image, error) {
+	poster := l.thumbnailPath(job.Hash, previewSize)
+	if !job.Force {
+		if img, err := decodeImage(poster); err == nil {
+			return img, nil
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(poster), 0o755); err != nil {
+		return nil, err
+	}
+	tmp := filepath.Join(filepath.Dir(poster), job.Hash+".tmp.webp")
+	defer os.Remove(tmp)
+	seek := time.Duration(0)
+	if durationMS > 1000 {
+		seek = time.Second
+	}
+	if err := l.Media.Poster(l.deriveCtx, abs, tmp, seek); err != nil {
+		return nil, err
+	}
+	img, err := decodeImage(tmp)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Rename(tmp, poster); err != nil {
+		return nil, err
+	}
+	return img, nil
 }
 
 func (l *Library) applyVideoDerived(hash, status string, probe *media.ProbeResult, width, height int, palette []PaletteEntry, paletteSet bool) {
@@ -127,10 +132,6 @@ func (l *Library) applyVideoDerived(hash, status string, probe *media.ProbeResul
 			item.rebuildPaletteLab()
 		}
 	})
-}
-
-func (l *Library) posterPath(hash string) string {
-	return filepath.Join(l.Paths.PostersDir, hash+".webp")
 }
 
 func (l *Library) thumbnailsComplete(hash string) bool {

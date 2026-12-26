@@ -68,7 +68,6 @@ func (l *Library) startWatcher() {
 		debounce:       map[string]*time.Timer{},
 		directories:    map[string]struct{}{},
 	}
-	w.addRecursive(l.Paths.Root)
 	l.watcher = w
 	w.wg.Add(2)
 	go func() {
@@ -79,6 +78,11 @@ func (l *Library) startWatcher() {
 		defer w.wg.Done()
 		w.workLoop()
 	}()
+	// 启动只监听固定入口。其余目录由后台扫描在读取目录项前注册，
+	// 避免 HTTP 服务就绪前把全库走一遍，再为索引走第二遍。
+	w.addDirectory(l.Paths.Root)
+	w.addDirectory(l.Paths.HawkDir)
+	w.addDirectory(l.Paths.TrashDir)
 }
 
 func (w *watcher) Close() {
@@ -135,10 +139,16 @@ func (w *watcher) workLoop() {
 		case job := <-w.jobs:
 			switch job.kind {
 			case watcherJobUpsert:
-				w.lib.UpsertPath(job.abs)
+				// API 导入在创建文件后才登记抑制，可能已有一次 Create 排入计时器。
+				if !w.lib.isSuppressed(job.abs) {
+					w.lib.UpsertPath(job.abs)
+				}
 			case watcherJobWatch:
 				w.addRecursive(job.abs)
 			case watcherJobDelete:
+				if w.isDirectory(job.abs) {
+					w.forgetDirectories(job.abs)
+				}
 				w.lib.DeletePath(job.abs)
 			case watcherJobMove:
 				w.lib.MovePath(job.oldAbs, job.abs)
@@ -209,9 +219,9 @@ func (w *watcher) handle(event fsnotify.Event) {
 		if info, err := os.Stat(abs); err == nil && info.IsDir() {
 			return
 		}
-		w.scheduleUpsert(abs)
+		w.scheduleUpsert(abs, 400*time.Millisecond)
 	case event.Has(fsnotify.Remove):
-		if w.forgetDirectories(abs) {
+		if w.isDirectory(abs) {
 			w.notifyFolderChanged()
 		}
 		w.enqueue(watcherJob{kind: watcherJobDelete, abs: abs})
@@ -241,9 +251,7 @@ func (w *watcher) handleCreate(abs string) {
 		w.notifyFolderChanged()
 		if paired {
 			w.renameDirectories(old, abs)
-		}
-		w.enqueue(watcherJob{kind: watcherJobWatch, abs: abs})
-		if paired {
+			w.enqueue(watcherJob{kind: watcherJobWatch, abs: abs})
 			w.enqueue(watcherJob{kind: watcherJobDirMove, oldAbs: old, abs: abs})
 			return
 		}
@@ -258,16 +266,21 @@ func (w *watcher) handleCreate(abs string) {
 		return
 	}
 	// Create 常紧跟多个 Write；同走 400ms 防抖，避免对同一文件重复完整哈希。
-	w.scheduleUpsert(abs)
+	w.scheduleUpsert(abs, 400*time.Millisecond)
 }
 
-func (w *watcher) scheduleUpsert(abs string) {
+func (w *watcher) scheduleUpsert(abs string, delay time.Duration) {
 	w.mu.Lock()
 	if timer, ok := w.debounce[abs]; ok {
 		timer.Stop()
 	}
-	w.debounce[abs] = time.AfterFunc(400*time.Millisecond, func() {
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
 		w.mu.Lock()
+		if w.debounce[abs] != timer {
+			w.mu.Unlock()
+			return
+		}
 		delete(w.debounce, abs)
 		w.mu.Unlock()
 		select {
@@ -277,6 +290,7 @@ func (w *watcher) scheduleUpsert(abs string) {
 		}
 		w.enqueue(watcherJob{kind: watcherJobUpsert, abs: abs})
 	})
+	w.debounce[abs] = timer
 	w.mu.Unlock()
 }
 
@@ -305,9 +319,6 @@ func (w *watcher) rememberRename(abs string, isDir bool) {
 		case <-w.done:
 			return
 		default:
-		}
-		if isDir {
-			w.forgetDirectories(abs)
 		}
 		w.enqueue(watcherJob{kind: watcherJobDelete, abs: abs})
 	})
@@ -344,6 +355,14 @@ func (w *watcher) pairRename(isDir bool) (string, bool) {
 	return "", false
 }
 
+func (w *watcher) addDirectory(abs string) {
+	if err := w.fw.Add(abs); err == nil {
+		w.dirMu.Lock()
+		w.directories[filepath.Clean(abs)] = struct{}{}
+		w.dirMu.Unlock()
+	}
+}
+
 func (w *watcher) addRecursive(root string) {
 	_ = filepath.WalkDir(root, func(abs string, d os.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
@@ -353,17 +372,10 @@ func (w *watcher) addRecursive(root string) {
 		if !ok {
 			return filepath.SkipDir
 		}
-		if rel != "" && rel != internalName && strings.HasPrefix(rel, internalName) && !strings.HasPrefix(rel, TrashPrefix) {
+		if !w.lib.includesDirectory(rel) {
 			return filepath.SkipDir
 		}
-		if rel != "" && rel != internalName && !strings.HasPrefix(rel, TrashPrefix) && IsHidden(rel) {
-			return filepath.SkipDir
-		}
-		if err := w.fw.Add(abs); err == nil {
-			w.dirMu.Lock()
-			w.directories[filepath.Clean(abs)] = struct{}{}
-			w.dirMu.Unlock()
-		}
+		w.addDirectory(abs)
 		return nil
 	})
 }
@@ -423,21 +435,24 @@ func (l *Library) MoveDir(oldAbs, newAbs string) error {
 	return err
 }
 
-func (w *watcher) forgetDirectories(abs string) bool {
-	w.dirMu.Lock()
-	defer w.dirMu.Unlock()
+// 和 Add 一样，Windows 的 Remove 也需要等事件线程回执。禁止在
+// 事件接收循环中调用，等待回执时不能持有接收循环要用的 dirMu。
+func (w *watcher) forgetDirectories(abs string) {
 	abs = filepath.Clean(abs)
 	prefix := abs + string(filepath.Separator)
-	existed := false
+	var paths []string
+	w.dirMu.Lock()
 	for path := range w.directories {
 		if path != abs && !strings.HasPrefix(path, prefix) {
 			continue
 		}
-		existed = true
-		_ = w.fw.Remove(path)
+		paths = append(paths, path)
 		delete(w.directories, path)
 	}
-	return existed
+	w.dirMu.Unlock()
+	for _, path := range paths {
+		_ = w.fw.Remove(path)
+	}
 }
 
 func (w *watcher) notifyFolderChanged() {

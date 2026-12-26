@@ -816,6 +816,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/library/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 一次读取全部、根目录、未分类、未标签和回收站的可见位置数 */
+        get: operations["library_counts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/library/info": {
         parameters: {
             query?: never;
@@ -1536,6 +1553,10 @@ export interface components {
             data?: components["schemas"]["LanSettingsDto"];
             status: string;
         };
+        Envelope_LibraryCounts: {
+            data: components["schemas"]["LibraryCounts"];
+            status: string;
+        };
         /** @description 统一成功信封；data 为空时省略该字段 */
         Envelope_LibraryInfo: {
             data?: {
@@ -1679,6 +1700,7 @@ export interface components {
             folders: string[];
             tags: string[];
         };
+        /** @description 独立的文件扫描状态。扫描期间 active 为 1，phase 为 scan 或 hash，进度取 processed/total。空闲时 active 和 pending 均为 0，省略阶段与进度。缩略图队列不计入索引。 */
         IndexBacklog: {
             /** Format: int32 */
             active: number;
@@ -2144,6 +2166,14 @@ export interface components {
             port: number;
             target_library_id: string;
         };
+        /** @description 侧栏五个视图的可见文件位置数。同内容多位置分别计数，均受锁约束，仅回收站忽略全局隐藏集。 */
+        LibraryCounts: {
+            all: number;
+            root: number;
+            trash: number;
+            uncategorized: number;
+            untagged: number;
+        };
         LibraryInfo: {
             application_version: string;
             /** Format: int64 */
@@ -2308,16 +2338,24 @@ export interface components {
         TaskBacklog: {
             /** Format: int32 */
             active: number;
+            active_resources: components["schemas"]["TaskActiveResource"][];
             /** Format: int32 */
             pending: number;
         };
+        /** @description 正在执行的缩略图/派生任务资源；SSE 与 app/status 按当前请求的解锁票据过滤，path 为库内相对显示路径 */
+        TaskActiveResource: {
+            id: string;
+            name: string;
+            path: string;
+        };
         /**
-         * @description 后台任务进度快照(task.progress 事件与 app/status 端点共用)。
-         *     phase/processed/total 仅 index 任务在扫描期间携带；非扫描期间省略（None）
+         * @description task.progress 后台任务进度快照。
+         *     active_resources 为当前正在执行的可见资源；active 是全库全局计数，两者长度可以不同。index 与 thumbnail 独立计数，index 的计数和阶段与 IndexBacklog 一致，结束帧计数归零并省略 phase/processed/total。
          */
         TaskProgress: {
             /** Format: int32 */
             active: number;
+            active_resources: components["schemas"]["TaskActiveResource"][];
             /** Format: int32 */
             pending: number;
             phase?: string | null;
@@ -3771,6 +3809,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Envelope_CleanupIndexResponse"];
+                };
+            };
+        };
+    };
+    library_counts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_LibraryCounts"];
                 };
             };
         };

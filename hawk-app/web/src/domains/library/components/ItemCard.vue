@@ -120,7 +120,7 @@ function onClick(e: MouseEvent) {
     </div>
     <div class="meta">
       <div class="name" :title="`${item.name}.${item.ext}`">{{ item.name }}.{{ item.ext }}</div>
-      <div class="dims">{{ item.width }} × {{ item.height }}</div>
+      <div v-if="item.width && item.height" class="dims">{{ item.width }} × {{ item.height }}</div>
     </div>
   </div>
 </template>
@@ -195,28 +195,25 @@ function onClick(e: MouseEvent) {
 }
 
 .meta {
-  /* 定高（--meta-h）：行距按它计算，与 ItemGrid 的 CARD_META_H 同一来源； Eagle 式预留 3 行（标题 2 + 像素 1） */
-  height: var(--meta-h, 54px);
+  height: var(--meta-h);
   box-sizing: border-box;
-  padding: 6px 6px 4px;
+  padding: 5px 3px;
   overflow: hidden;
   text-align: center;
 }
 
-/* 标题最多两行，超出省略（line-clamp 替代 nowrap + text-overflow） */
 .name {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   overflow: hidden;
   color: var(--fg-0);
   font-size: 12px;
   line-height: 14px;
-  word-break: break-all;
 }
 
 .dims {
   overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   margin-top: 2px;

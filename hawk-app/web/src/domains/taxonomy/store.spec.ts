@@ -20,15 +20,14 @@ window.matchMedia =
 const mocks = vi.hoisted(() => ({
   categoryList: vi.fn(() => Promise.resolve([])),
   tagList: vi.fn(() => Promise.resolve([])),
-  itemList: vi.fn(),
+  libraryCounts: vi.fn(),
 }));
 vi.mock('@/shared/api/endpoints', () => ({ api: mocks }));
 
 import { useTaxonomyStore } from './store';
 
-/** 手动控制响应时机的 item/list 结果 */
-function listResult(total: number) {
-  return { items: [], total, offset: 0, limit: 1, total_size: 0 };
+function counts(root: number) {
+  return { root, all: root + 1, untagged: 1, uncategorized: 2, trash: 3 };
 }
 
 function deferred<T>() {
@@ -41,21 +40,30 @@ beforeEach(() => {
   setActivePinia(createPinia());
   mocks.categoryList.mockClear();
   mocks.tagList.mockClear();
-  mocks.itemList.mockClear();
+  mocks.libraryCounts.mockClear();
 });
 
 describe('refreshTaxonomy', () => {
+  it('持续导入时侧栏无需等到最后一批才能刷新', async () => {
+    vi.useFakeTimers();
+    try {
+      const taxonomy = useTaxonomyStore();
+      mocks.libraryCounts.mockResolvedValueOnce(counts(9));
+      for (let i = 0; i < 5; i++) {
+        taxonomy.refreshTaxonomySoon();
+        await vi.advanceTimersByTimeAsync(200);
+      }
+      expect(mocks.libraryCounts).toHaveBeenCalledTimes(1);
+      expect(taxonomy.allCount).toBe(10);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('旧请求晚到时不覆盖后发出的计数', async () => {
     const firstRoot = deferred<number>();
     const secondRoot = deferred<number>();
-    let rootCalls = 0;
-    mocks.itemList.mockImplementation((params: { folders_exact?: boolean }) => {
-      if (params.folders_exact) {
-        const root = [firstRoot, secondRoot][rootCalls++];
-        return root.promise.then(listResult);
-      }
-      return Promise.resolve(listResult(0));
-    });
+    mocks.libraryCounts.mockReturnValueOnce(firstRoot.promise.then(counts)).mockReturnValueOnce(secondRoot.promise.then(counts));
 
     const taxonomy = useTaxonomyStore();
     const first = taxonomy.refreshTaxonomy();
@@ -68,5 +76,10 @@ describe('refreshTaxonomy', () => {
     firstRoot.resolve(99);
     await first;
     expect(taxonomy.rootCount).toBe(7);
+    expect(taxonomy.allCount).toBe(8);
+    expect(taxonomy.trashTotal).toBe(3);
+    expect(taxonomy.uncategorizedCount).toBe(2);
+    expect(taxonomy.untaggedCount).toBe(1);
+    expect(mocks.libraryCounts).toHaveBeenCalledTimes(2);
   });
 });

@@ -6,8 +6,8 @@ import type { SkeletonItem } from '@/shared/types';
 /** 行间距（ItemGrid .row 的 gap 与行推进共用） */
 export const GRID_GAP = 10;
 
-/** 卡片 meta 区定高（Eagle 式 3 行：标题 2 + 像素 1）：行距按它计算，ItemCard 的 .meta 经 --meta-h 消费 */
-export const CARD_META_H = 54;
+/** 卡片下方固定一行文件名、一行尺寸。 */
+export const CARD_META_H = 40;
 
 /** 按内容区坐标查第一个相交行，供虚拟窗口、方向键和框选共用。 */
 export function firstRowAt(rows: LayoutRow[], y: number): number {
@@ -52,18 +52,34 @@ export interface LayoutRow {
 }
 
 /**
- * 齐行布局（justified layout）：贪心装行，累计到超出容器即切行；非末行按容器宽精确反推行高。
+ * 自适应布局按宽高比装行。遇到会被过度放大的行时，比较多放一张的行高。
+ * 等大网格用相同的行坐标、键盘导航与框选逻辑，末行也按整行列宽排版。
  * 只依赖骨架 + 卡片尺寸 + 容器宽：详情缓存变化不触发全量重排（大库上每次窗口拉取都重排太贵）。
  * 行宽绝不超出容器：fitH（按容器宽反推）是硬顶，任何夹紧结果都不得宽于它（移动端窄屏遇全景图
  * 宽行时，0.5×下限/末行规则会把行推出视口）；非末行 0.5×–1.75× 夹紧（防过高/过矮），末行保持目标高。
  * 0 × 0 骨架（宽高未就绪）按 1:1 兜底。
  */
-export function layoutRows(sk: readonly SkeletonLike[], containerWidth: number, targetH: number, opts: { gap?: number; metaH?: number } = {}): LayoutRow[] {
+export function layoutRows(
+  sk: readonly SkeletonLike[],
+  containerWidth: number,
+  targetH: number,
+  opts: { gap?: number; metaH?: number; square?: boolean } = {},
+): LayoutRow[] {
   const gap = opts.gap ?? GRID_GAP;
   const metaH = opts.metaH ?? CARD_META_H;
   const width = containerWidth;
   const rows: LayoutRow[] = [];
   let y = 0;
+  if (opts.square) {
+    const columns = Math.max(1, Math.round((width + gap) / (targetH + gap)));
+    const size = Math.max(1, Math.floor((width + gap) / columns - gap));
+    for (let i = 0; i < sk.length; i += columns) {
+      const cells = sk.slice(i, i + columns).map((s) => ({ ...s, width: size, height: size }));
+      rows.push({ key: cells[0].id, cells, y, height: size + metaH, startIdx: i, endIdx: i + cells.length });
+      y += size + metaH + gap;
+    }
+    return rows;
+  }
   let row: { idx: number; id: string; ratio: number; star: number; resourceKind?: SkeletonItem['resource_kind']; durationMs?: number | null }[] = [];
   let ratiosSum = 0;
 
@@ -106,7 +122,9 @@ export function layoutRows(sk: readonly SkeletonLike[], containerWidth: number, 
     const s = sk[idx];
     const ratio = s.width > 0 && s.height > 0 ? s.width / s.height : 1;
     if (row.length > 0 && (ratiosSum + ratio) * targetH + row.length * gap > width) {
-      flush(false);
+      const before = (width - (row.length - 1) * gap) / ratiosSum;
+      const after = (width - row.length * gap) / (ratiosSum + ratio);
+      if (before <= targetH * 1.25 || after < targetH * 0.75) flush(false);
     }
     row.push({ idx, id: s.id, ratio, star: s.star, resourceKind: s.resourceKind, durationMs: s.durationMs });
     ratiosSum += ratio;

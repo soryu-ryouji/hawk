@@ -34,7 +34,7 @@ it('普通浏览隐藏文件夹、分类与标签，提交关键词或排序搜�
   store.submitSearch();
   expect(backend.itemSkeleton).toHaveBeenLastCalledWith(expect.objectContaining(hidden));
 });
-it('先按文件夹筛选候选，再让骨架与分页详情按同一组相似度排序', async () => {
+it('按文件夹筛选候选，按相似度排序骨架，详情只查询窗口内的候选', async () => {
   const store = useLibraryStore();
   store.setView({ kind: 'folder', path: '海报' });
   backend.aiSearch.mockResolvedValueOnce(['b', 'a']);
@@ -46,7 +46,7 @@ it('先按文件夹筛选候选，再让骨架与分页详情按同一组相似�
   expect(backend.aiSearch).toHaveBeenCalledWith({ text: '蓝色的正方形' }, expect.objectContaining({ folders: ['海报'] }));
   expect(backend.itemSkeleton).toHaveBeenLastCalledWith(expect.objectContaining({ ids: ['b', 'a'], order_by: 'ids' }));
   await store.ensureWindow(0, 1);
-  expect(backend.itemList).toHaveBeenCalledWith(expect.objectContaining({ ids: ['b', 'a'], order_by: 'ids' }));
+  expect(backend.itemList).toHaveBeenCalledWith(expect.objectContaining({ ids: ['b'], order_by: 'ids', folders: ['海报'] }));
   store.searchText = '';
   store.submitSearch();
   expect(store.ranked).toBeNull();

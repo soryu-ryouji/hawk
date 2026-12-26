@@ -2,10 +2,11 @@
 // 引用方向（DAG）：本 store 可读主 store（view/correctView/showToast）；主 store 不得反向引用——
 // init/SSE 的跨 store 编排由组件层（App.vue）负责，restoreView 的校验经 validators 参数注入。
 import { computed, ref } from 'vue';
+import { useDebounceFn } from '@vueuse/core';
 import { defineStore } from 'pinia';
 import { api } from '@/shared/api/endpoints';
 import { clearUnlockTicket, hasUnlockTicket, setUnlockTicket, unlockGeneration } from '@/shared/api/client';
-import { debounce, errorText } from '@/shared/lib/storeUtil';
+import { errorText } from '@/shared/lib/storeUtil';
 import { registerTaxonomyHooks, useLibraryStore } from '@/domains/library';
 import type { CategoryInfo, FolderNode, GlobalFilter, Locks, TagInfo } from '@/shared/types';
 
@@ -46,7 +47,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   /** 隐藏集变更的联动收尾：成员与计数均已变化 → 重查骨架 + 防抖刷新计数 */
   function onGlobalFilterUpdated(gf: GlobalFilter) {
     applyGlobalFilter(gf);
-    debouncedRefreshTaxonomy(() => void refreshTaxonomy());
+    refreshTaxonomySoon();
     void library.reloadSkeleton();
   }
 
@@ -110,6 +111,7 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   const visibilityRevision = ref(0);
   function resetVisibility() {
     visibilityRevision.value++;
+    library.clearTaskResources();
     void library.resetList();
     refreshTaxonomySoon();
   }
@@ -187,16 +189,6 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     }
   }
 
-  /** 隐藏排除参数（全局类视图计数查询用；与主 store listParams 同口径） */
-  function excludeParams() {
-    const gf = globalFilter.value;
-    return {
-      exclude_folders: gf.folders.length > 0 ? gf.folders : undefined,
-      exclude_categories: gf.categories.length > 0 ? gf.categories : undefined,
-      exclude_tags: gf.tags.length > 0 ? gf.tags : undefined,
-    };
-  }
-
   // ---- getters ----
   /** 扁平化的文件夹树（移动到文件夹等选择控件用），含根目录 */
   const flatFolders = computed(() => {
@@ -254,38 +246,22 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   async function refreshTaxonomy() {
     const version = ++taxonomyRequestVersion;
     try {
-      const excludes = excludeParams();
-      const [categoryList, tags, trash, all, root, uncategorized, untagged] = await Promise.all([
-        api.categoryList(),
-        api.tagList(),
-        api.itemList({ in_trash: true, limit: 1 }),
-        api.itemList({ ...excludes, limit: 1 }),
-        api.itemList({ folders: [''], folders_exact: true, ...excludes, limit: 1 }),
-        api.itemList({ without_categories: true, ...excludes, limit: 1 }),
-        api.itemList({ without_tags: true, ...excludes, limit: 1 }),
-      ]);
+      const [categoryList, tags, counts] = await Promise.all([api.categoryList(), api.tagList(), api.libraryCounts()]);
       if (version !== taxonomyRequestVersion) {
         return;
       }
       categories.value = categoryList;
       tagList.value = tags;
-      trashTotal.value = Number(trash.total);
-      allCount.value = Number(all.total);
-      rootCount.value = Number(root.total);
-      uncategorizedCount.value = Number(uncategorized.total);
-      untaggedCount.value = Number(untagged.total);
+      trashTotal.value = counts.trash;
+      allCount.value = counts.all;
+      rootCount.value = counts.root;
+      uncategorizedCount.value = counts.uncategorized;
+      untaggedCount.value = counts.untagged;
     } catch (e) {
       if (version === taxonomyRequestVersion) {
         library.showToast(errorText(e));
       }
     }
-  }
-
-  /** 首屏/换库加载（组件层编排，先于主 store init：restoreView 的校验依赖本 store 数据）。
-   *  隐藏集必须先于计数就绪；文件夹树与隐藏集/锁无依赖，同轮并行以减少一次网络往返 */
-  async function refreshAll() {
-    await Promise.all([refreshGlobalFilter(), refreshLocks(), refreshFolders()]);
-    await refreshTaxonomy();
   }
 
   // ---- 文件夹写操作 ----
@@ -393,7 +369,8 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   // ---- 刷新钩子（注册到主 store：SSE 事件与本地批量操作的分类维度刷新经此转发） ----
   const FOLDER_STRUCTURE_REFRESH_MS = 100;
   const FOLDER_COUNT_REFRESH_MS = 300;
-  const debouncedRefreshTaxonomy = debounce(300);
+  // 连续导入时与网格同步，至多等待一秒就更新侧栏。
+  const debouncedRefreshTaxonomy = useDebounceFn(refreshTaxonomy, 300, { maxWait: 1000 });
   let folderRefreshTimer: ReturnType<typeof setTimeout> | undefined;
   let folderRefreshTimerDelay = FOLDER_COUNT_REFRESH_MS;
   let folderRefreshInFlight = false;
@@ -439,9 +416,9 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
   }
 
   /** 防抖刷新入口（公共）：SSE hooks、服务层批量写操作、跨域调用统一走这些入口；
-   *  refreshAll/refreshFolders 等裸函数仅供需等待结果的编排使用 */
+   *  refreshFolders 等裸函数仅供需等待结果的编排使用 */
   function refreshTaxonomySoon() {
-    debouncedRefreshTaxonomy(() => void refreshTaxonomy());
+    void debouncedRefreshTaxonomy();
   }
 
   function refreshFoldersSoon() {
@@ -502,7 +479,6 @@ export const useTaxonomyStore = defineStore('taxonomy', () => {
     refreshFoldersSoon,
     refreshTaxonomy,
     refreshTaxonomySoon,
-    refreshAll,
     folderCreate,
     folderRename,
     folderDelete,

@@ -57,6 +57,7 @@ function fileForm({ file, ...fields }: Schema['ItemUploadForm'] | Schema['ItemRe
 
 export const api = {
   appInfo: () => request<AppInfo>('GET', '/api/v1/app/info'),
+  appStatus: () => request<components['schemas']['TaskStatus']>('GET', '/api/v1/app/status'),
   startupStatus: () => request<StartupInfo>('GET', '/api/v1/app/startup'),
   /** LAN Web：AccessKey 换有期 Session Cookie（图片/SSE 自动复用） */
   appSession: (accessKey: string) =>
@@ -65,6 +66,7 @@ export const api = {
     }),
   deleteAppSession: () => request<void>('DELETE', '/api/v1/app/session'),
   libraryInfo: () => request<LibraryInfo>('GET', '/api/v1/library/info'),
+  libraryCounts: () => request<components['schemas']['LibraryCounts']>('GET', '/api/v1/library/counts'),
   /** 改库显示名（写库内 config.toml 的 name，daemon 热更并广播 library.updated 事件）；返回更新后的库信息 */
   libraryRename: (name: string) => request<LibraryInfo>('PATCH', '/api/v1/library/info', { body: { name } }),
   /** 周期兜底扫描设置（库级 [scan]）：保存即热生效；返回更新后的库信息 */

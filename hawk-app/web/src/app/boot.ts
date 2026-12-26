@@ -51,6 +51,8 @@ export function useBoot() {
   // server 重启会换新地址，useStartup 已先重配 API；SSE 先断后连，避免挂到旧服务上
   async function runBoot() {
     const seq = ++bootSeq;
+    disconnectEvents?.();
+    disconnectEvents = null;
     bootError.value = null;
     const store = useLibraryStore();
     const taxonomy = useTaxonomyStore();
@@ -66,23 +68,31 @@ export function useBoot() {
       if (seq !== bootSeq) {
         return;
       }
-      // 分类维度先行：主 store init 的 restoreView 校验依赖 taxonomy 数据（validators 注入，保持 store 间 DAG）
-      await taxonomy.refreshAll();
+      // 文件夹树要读磁盘。已记忆的文件夹可直接用内存索引查询，等目录返回后再核对它是否仍存在。
+      taxonomy.folders = null;
+      const foldersReady = taxonomy.refreshFolders();
+      const [libraryInfo, prefs] = await Promise.all([
+        api.libraryInfo(),
+        api.viewPreferences().catch(() => ({})),
+        taxonomy.refreshGlobalFilter(),
+        taxonomy.refreshLocks(),
+        taxonomy.refreshTaxonomy(),
+      ]);
       if (seq !== bootSeq) {
         return;
       }
-      await store.init(
+      store.init(
         {
-          folderExists: taxonomy.folderExists,
+          folderExists: (path) => !taxonomy.folders || taxonomy.folderExists(path),
           categoryExists: taxonomy.categoryExists,
           tagExists: taxonomy.tagExists,
         },
         info,
+        libraryInfo,
+        prefs,
       );
-      if (seq !== bootSeq) {
-        return;
-      }
-      disconnectEvents?.();
+      const restored = store.view;
+      // 先建立订阅，再查询首屏，避免在慢查询期间遗漏初次扫描的增量。
       const events = connectEvents({
         onAdded: (item) => store.applyEvent('item.added', item),
         onItemsAdded: () => store.applyEvent('items.added', null),
@@ -103,13 +113,17 @@ export function useBoot() {
             void lanSettings.load(true);
           }
         },
+        onOpen: () => void store.syncTaskStatus(),
         onReconnect: () => {
-          void store.reloadSkeleton();
           void taxonomy.refreshFolders();
-          void taxonomy.refreshGlobalFilter();
+          void taxonomy.refreshTaxonomy();
+          void taxonomy.refreshGlobalFilter().then(() => {
+            if (seq === bootSeq) void store.reloadSkeleton();
+          });
         },
       });
       disconnectEvents = events;
+      await store.resetList();
       if (seq !== bootSeq) {
         if (disconnectEvents === events) {
           disconnectEvents = null;
@@ -120,6 +134,13 @@ export function useBoot() {
       clearRecoveryRetry();
       recovering = false;
       phase.value = 'ready';
+      if (restored.kind === 'folder') {
+        void foldersReady.then(() => {
+          if (seq === bootSeq && store.view === restored && taxonomy.folders && !taxonomy.folderExists(restored.path)) {
+            store.correctView({ kind: 'all' });
+          }
+        });
+      }
     } catch (e) {
       if (seq !== bootSeq) {
         return;

@@ -32,6 +32,7 @@ function onHeadDblClick() {
       <!-- 无选中：当前视图概览（参考 Eagle：分区名 + 基本信息） -->
       <InspectorViewSummary v-else />
     </div>
+    <slot />
   </aside>
 </template>
 

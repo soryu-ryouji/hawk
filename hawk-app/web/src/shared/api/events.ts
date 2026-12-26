@@ -1,5 +1,6 @@
 // SSE 订阅：EventSource 断线自动重连；重连成功后回调 onReconnect 做全量对齐。
-import { apiConfig } from './client';
+import { watch } from 'vue';
+import { apiConfig, unlockQueryValue } from './client';
 import type { components } from './schema';
 import type { GlobalFilter, Item, LibraryInfo, Locks } from '@/shared/types';
 
@@ -29,40 +30,56 @@ export interface EventHandlers {
   onLocksChanged(locks: Locks): void;
   /** 局域网访问密钥创建/删除：本机设置页刷新缓存 */
   onLanAccessChanged(): void;
+  /** 每次连接建立（含首次、断线与票据重连）后对齐当前任务快照 */
+  onOpen(): void;
   onReconnect(): void;
 }
 
 export function connectEvents(handlers: EventHandlers): () => void {
   const { api } = apiConfig();
-  const source = new EventSource(`${api}/api/v1/events`);
+  let source: EventSource;
   let hadError = false;
 
-  source.onopen = () => {
-    if (hadError) {
-      handlers.onReconnect();
-    }
-    hadError = false;
+  const connect = () => {
+    const unlock = unlockQueryValue();
+    source = new EventSource(`${api}/api/v1/events${unlock ? `?unlock=${encodeURIComponent(unlock)}` : ''}`);
+    source.onopen = () => {
+      handlers.onOpen();
+      if (hadError) {
+        handlers.onReconnect();
+      }
+      hadError = false;
+    };
+    source.onerror = () => {
+      hadError = true;
+    };
+
+    const listen = <T>(type: string, fn: (data: T) => void) => source.addEventListener(type, (e) => fn(JSON.parse((e as MessageEvent).data as string) as T));
+
+    listen<Item>('item.added', handlers.onAdded);
+    listen<{ ids: string[] }>('items.added', (d) => handlers.onItemsAdded(d.ids));
+    listen<Item>('item.updated', handlers.onUpdated);
+    listen<{ id: string }>('item.invalidated', (d) => handlers.onInvalidated(d.id));
+    listen<{ items: Item[] }>('items.updated', (d) => handlers.onItemsUpdated(d.items));
+    listen<{ id: string }>('item.trashed', (d) => handlers.onTrashed(d.id));
+    listen<Item>('item.restored', handlers.onRestored);
+    listen<{ id: string }>('item.removed', (d) => handlers.onRemoved(d.id));
+    listen<TaskProgress>('task.progress', handlers.onTaskProgress);
+    listen<{ reason: string }>('folder.changed', (d) => handlers.onFolderChanged(d.reason));
+    listen<LibraryInfo>('library.updated', handlers.onLibraryUpdated);
+    listen<GlobalFilter>('global_filter.changed', handlers.onGlobalFilterChanged);
+    listen<Locks>('locks.changed', handlers.onLocksChanged);
+    listen<{ changed: boolean }>('lan.access.changed', () => handlers.onLanAccessChanged());
   };
-  source.onerror = () => {
-    hadError = true;
+
+  connect();
+  // 解锁票据决定 SSE 可见范围；票据变化后必须重连，不能继续沿用旧权限过滤。
+  const stopWatch = watch(unlockQueryValue, () => {
+    source.close();
+    connect();
+  });
+  return () => {
+    stopWatch();
+    source.close();
   };
-
-  const listen = <T>(type: string, fn: (data: T) => void) => source.addEventListener(type, (e) => fn(JSON.parse((e as MessageEvent).data as string) as T));
-
-  listen<Item>('item.added', handlers.onAdded);
-  listen<{ ids: string[] }>('items.added', (d) => handlers.onItemsAdded(d.ids));
-  listen<Item>('item.updated', handlers.onUpdated);
-  listen<{ id: string }>('item.invalidated', (d) => handlers.onInvalidated(d.id));
-  listen<{ items: Item[] }>('items.updated', (d) => handlers.onItemsUpdated(d.items));
-  listen<{ id: string }>('item.trashed', (d) => handlers.onTrashed(d.id));
-  listen<Item>('item.restored', handlers.onRestored);
-  listen<{ id: string }>('item.removed', (d) => handlers.onRemoved(d.id));
-  listen<TaskProgress>('task.progress', handlers.onTaskProgress);
-  listen<{ reason: string }>('folder.changed', (d) => handlers.onFolderChanged(d.reason));
-  listen<LibraryInfo>('library.updated', handlers.onLibraryUpdated);
-  listen<GlobalFilter>('global_filter.changed', handlers.onGlobalFilterChanged);
-  listen<Locks>('locks.changed', handlers.onLocksChanged);
-  listen<{ changed: boolean }>('lan.access.changed', () => handlers.onLanAccessChanged());
-
-  return () => source.close();
 }

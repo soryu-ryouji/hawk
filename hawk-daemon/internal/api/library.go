@@ -43,6 +43,10 @@ func (s *Server) handleLibraryInfo(w http.ResponseWriter, r *http.Request) {
 	writeOK(w, s.buildLibraryInfo())
 }
 
+func (s *Server) handleLibraryCounts(w http.ResponseWriter, r *http.Request) {
+	writeOK(w, s.Lib.Index.LibraryCounts(s.Lib.Filter.Snapshot(), s.lockGuard(r)))
+}
+
 func (s *Server) handleLibraryRename(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name string `json:"name"`

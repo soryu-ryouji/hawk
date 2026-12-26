@@ -3,7 +3,8 @@
 // SSE 事件经 applyEvent 分发（分类维度分支转发 taxonomy hooks，组件层编排）。
 import { computed, ref, shallowRef, watch } from 'vue';
 import { defineStore } from 'pinia';
-import { useMediaQuery } from '@vueuse/core';
+import { useDebounceFn, useMediaQuery } from '@vueuse/core';
+import type { components } from '@/shared/api/schema';
 import { api, type AppInfo } from '@/shared/api/endpoints';
 import { createViewNavigation, type ViewValidators } from './navigation';
 import {
@@ -127,6 +128,8 @@ export const useLibraryStore = defineStore('library', () => {
   const THUMB_SIZE_MIN = 120;
   const THUMB_SIZE_MAX = 280;
   const userThumbSize = ref(loadUserThumbSize());
+  const squareGrid = ref(loadText(STORAGE_KEYS.squareGrid) === '1');
+  watch(squareGrid, (enabled) => saveText(STORAGE_KEYS.squareGrid, enabled ? '1' : '0'));
   const wideEnough = useMediaQuery('(min-width: 700px)');
   const thumbSize = computed(() => userThumbSize.value ?? (hasShell || wideEnough.value ? 160 : THUMB_SIZE_MAX));
 
@@ -177,10 +180,11 @@ export const useLibraryStore = defineStore('library', () => {
     }
   }
   const toast = ref<string | null>(null);
-  /** 缩略图后台积压（task.progress 事件驱动；null 表示无积压，进度条隐藏） */
-  const taskBacklog = ref<{ pending: number; active: number } | null>(null);
-  /** 索引管道进度（task.progress 事件驱动；扫描期间带阶段进度；null 表示空闲） */
-  const indexProgress = ref<{ pending: number; active: number; phase: string | null; processed: number | null; total: number | null } | null>(null);
+  /** 缩略图后台积压（task.progress 事件驱动；null 表示无积压，右下角卡片隐藏） */
+  const taskBacklog = ref<{ pending: number; active: number; activeResources: { id: string; name: string; path: string }[] } | null>(null);
+  let thumbnailProgressVersion = 0;
+  let indexProgressVersion = 0;
+  const indexProgress = ref<components['schemas']['IndexBacklog'] | null>(null);
   const sidebarVisible = ref(true);
   const inspectorVisible = ref(loadText(STORAGE_KEYS.inspectorHidden) !== '1');
   watch(inspectorVisible, (visible) => saveText(STORAGE_KEYS.inspectorHidden, visible ? '0' : '1'));
@@ -214,26 +218,20 @@ export const useLibraryStore = defineStore('library', () => {
   });
   /** 当前视图条目数（= 骨架长度；骨架未加载时为 0） */
   const total = computed(() => skeleton.value.length);
-  /** 索引进度条文案（启动屏/主界面共用）：扫描中带阶段进度（遍历阶段总数未知，只报已处理数）；否则报剩余任务数 */
+  /** 遍历阶段总数未知，哈希只处理新增或有变动的文件。 */
   const indexProgressText = computed(() => {
     const p = indexProgress.value;
-    if (!p) {
-      return '';
-    }
-    if (p.phase) {
-      const label = p.phase === 'scan' ? '扫描' : p.phase === 'hash' ? '哈希' : '应用';
-      const total = p.total ?? 0;
-      const processed = p.processed ?? 0;
-      return total > 0 ? `正在索引素材库 · ${label} ${processed}/${total}` : `正在索引素材库 · 已发现 ${processed} 个文件`;
-    }
-    return `正在索引素材 · 剩余 ${p.pending + p.active}`;
+    if (!p) return '';
+    if (p.phase === 'hash' && p.total) return `更新素材索引 · ${p.processed ?? 0} / ${p.total}`;
+    return p.processed ? `检查文件变动 · 已查看 ${p.processed} 个文件` : '检查文件变动…';
   });
 
   // ---- 内部 ----
-  const debouncedSkeletonReload = debounce(200);
+  // 扫描会连续提交多批文件，持续有事件时也要逐步展示新素材。
+  const debouncedSkeletonReload = useDebounceFn(reloadSkeleton, 200, { maxWait: 1000 });
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
-  /** 当前视图 + 查询条件的列表参数（不含分页）：骨架与视口窗口共用，保证两次查询次序逐位一致 */
+  /** 骨架与视口共用筛选范围，视口补详情时再用 ids 限定候选。 */
   function listParams(): Omit<ItemListRequest, 'offset' | 'limit'> {
     return {
       keywords: query.value.keywords.length > 0 ? query.value.keywords : undefined,
@@ -302,6 +300,45 @@ export const useLibraryStore = defineStore('library', () => {
     toastTimer = setTimeout(() => (toast.value = null), 3000);
   }
 
+  /** 锁权限收紧时立即撤掉资源名；下一帧 task.progress 按新权限重新填充。 */
+  function clearTaskResources() {
+    thumbnailProgressVersion++;
+    if (taskBacklog.value?.activeResources.length) {
+      taskBacklog.value = { ...taskBacklog.value, activeResources: [] };
+    }
+  }
+
+  function removeTaskResource(id: string) {
+    thumbnailProgressVersion++;
+    if (!taskBacklog.value) return;
+    const activeResources = taskBacklog.value.activeResources.filter((resource) => resource.id !== id);
+    if (activeResources.length !== taskBacklog.value.activeResources.length) {
+      taskBacklog.value = { ...taskBacklog.value, activeResources };
+    }
+  }
+
+  function setIndexProgress(p: components['schemas']['IndexBacklog']) {
+    indexProgress.value = p.phase ? { pending: p.pending, active: p.active, phase: p.phase, processed: p.processed, total: p.total } : null;
+  }
+
+  function setThumbnailProgress(p: components['schemas']['TaskBacklog']) {
+    taskBacklog.value = p.pending + p.active > 0 ? { pending: p.pending, active: p.active, activeResources: p.active_resources ?? [] } : null;
+  }
+
+  /** SSE 首次连接/重连后分别对齐扫描与缩略图。某一路收到新帧时，另一路仍需采纳快照。 */
+  async function syncTaskStatus() {
+    const version = ++thumbnailProgressVersion;
+    const indexVersion = ++indexProgressVersion;
+    try {
+      const status = await api.appStatus();
+      if (version === thumbnailProgressVersion) setThumbnailProgress(status.thumbnail);
+      if (indexVersion === indexProgressVersion) setIndexProgress(status.index);
+    } catch {
+      if (version === thumbnailProgressVersion) taskBacklog.value = null;
+      if (indexVersion === indexProgressVersion) indexProgress.value = null;
+    }
+  }
+
   // ---- 初始与查询 ----
   /** viewer 只读；importer 仅允许导入与新建文件夹；editor/admin 由具体端点能力决定。 */
   const viewerMode = ref(false);
@@ -318,10 +355,9 @@ export const useLibraryStore = defineStore('library', () => {
     limitedWrite.value = info.role === 'importer';
   }
 
-  async function init(validators: ViewValidators, info: AppInfo) {
+  function init(validators: ViewValidators, info: AppInfo, libraryInfo: LibraryInfo, prefs: ViewPrefs) {
     applyAccessInfo(info);
-    // 库信息与视图偏好互不依赖；并行拉取，减少高延迟链路上的串行往返
-    const [libraryInfo] = await Promise.all([api.libraryInfo(), loadViewPrefs()]);
+    viewPrefs.value = prefs;
     library.value = libraryInfo;
 
     // 换库/应用设置重启复用本入口：清掉上一库的会话状态，避免视图/预览/进度指示残留。
@@ -332,13 +368,14 @@ export const useLibraryStore = defineStore('library', () => {
     clearSelection();
     // 预览/编辑浮层的会话清理由组件层编排（App.vue runBoot 调 preview store）
     taskBacklog.value = null;
+    thumbnailProgressVersion++;
+    indexProgressVersion++;
     indexProgress.value = null;
 
     restoreView(validators);
     applySortForView(view.value); // 恢复的视图应用其记忆的排序
     // 历史栈以恢复后的视图为起点
     nav.resetHistory();
-    await resetList();
   }
 
   // ---- 视图导航与排序偏好：拆到 libraryNavigation（独立状态机 + 依赖注入），此处只做接线 ----
@@ -352,19 +389,7 @@ export const useLibraryStore = defineStore('library', () => {
     resetList: () => void resetList(),
     showToast,
   });
-  const {
-    loadViewPrefs,
-    restoreView,
-    applySortForView,
-    setView,
-    correctView,
-    goBack,
-    goForward,
-    canGoBack,
-    canGoForward,
-    persistSortForCurrentView,
-    resetSort,
-  } = nav;
+  const { restoreView, applySortForView, setView, correctView, goBack, goForward, canGoBack, canGoForward, persistSortForCurrentView, resetSort } = nav;
 
   /** Eagle 式侧栏开关：同时显隐左侧栏与右侧检查器 */
   function toggleSidebar() {
@@ -400,6 +425,7 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   async function resetList() {
+    debouncedSkeletonReload.cancel();
     const version = beginSkeletonRequest();
     invalidatedDetailIds.clear();
     clearSelection();
@@ -443,34 +469,36 @@ export const useLibraryStore = defineStore('library', () => {
     }
   }
 
-  // 只补连续缺口。预览和网格共享在途请求，慢响应不能覆盖后来的 SSE 更新。
+  // 预览和网格共享在途请求。一次按内容 id 补齐视口内的所有离散缺口，不依赖滚动期间可能变化的全局偏移。
   async function ensureWindow(start: number, end: number) {
     const sk = skeleton.value;
     const to = Math.min(end, sk.length);
     const requests = new Set<Promise<void>>();
-    let missing: string[] = [];
-    for (let i = Math.max(0, start); i <= to; i++) {
-      const key = i < to ? itemKey(sk[i].id, sk[i].path) : null;
-      const pending = key && pendingDetails.get(key);
-      if (key && !pending && !details.value.has(key)) {
-        missing.push(key);
-        continue;
-      }
+    const missing: string[] = [];
+    const ids = new Set<string>();
+    for (let i = Math.max(0, start); i < to; i++) {
+      const key = itemKey(sk[i].id, sk[i].path);
+      const pending = pendingDetails.get(key);
       if (pending) requests.add(pending);
-      if (missing.length) {
-        const request = loadDetails(i - missing.length, missing, skeletonVersion);
-        for (const k of missing) pendingDetails.set(k, request);
-        requests.add(request);
-        missing = [];
+      else if (!details.value.has(key)) {
+        missing.push(key);
+        ids.add(sk[i].id);
       }
+    }
+    if (missing.length) {
+      const request = loadDetails([...ids], missing, skeletonVersion);
+      for (const k of missing) pendingDetails.set(k, request);
+      requests.add(request);
     }
     await Promise.all(requests);
   }
 
-  async function loadDetails(offset: number, keys: string[], version: number) {
+  async function loadDetails(ids: string[], keys: string[], version: number) {
     windowLoading.value = true;
     try {
-      const res = await api.itemList({ ...listParams(), offset, limit: keys.length });
+      // 同一内容可能跨多行、多文件夹，服务端会展开查询范围内的全部位置。
+      const limit = ids.reduce((n, id) => n + (skeletonIndexMap.value.get(id)?.length ?? 0), 0);
+      const res = await api.itemList({ ...listParams(), ids, order_by: 'ids', offset: 0, limit });
       if (version !== skeletonVersion) return;
       for (const item of res.items) {
         const key = itemKey(item.id, item.path);
@@ -633,7 +661,7 @@ export const useLibraryStore = defineStore('library', () => {
         single,
       })
     ) {
-      debouncedSkeletonReload(() => void reloadSkeleton());
+      void debouncedSkeletonReload();
     }
     if (taxChanged && selection.value.length > 1 && keysOfHash.some((key) => selectionSet.value.has(key))) {
       invalidateAggregate();
@@ -661,7 +689,7 @@ export const useLibraryStore = defineStore('library', () => {
 
   /** 防抖骨架重载的公共入口（服务层写操作与 SSE 事件同一条防抖通道，服务层唯一可触发的重载口） */
   function requestSkeletonReload() {
-    debouncedSkeletonReload(() => void reloadSkeleton());
+    void debouncedSkeletonReload();
   }
 
   /** 立即重拉选择集聚合（批量写改变共有特性后，不等选择变化防抖） */
@@ -691,8 +719,9 @@ export const useLibraryStore = defineStore('library', () => {
       }
       case 'item.invalidated': {
         const id = (payload as { id: string }).id;
+        removeTaskResource(id);
         invalidatedDetailIds.add(id);
-        debouncedSkeletonReload(() => void reloadSkeleton());
+        void debouncedSkeletonReload();
         taxonomyHooks?.refreshTaxonomy();
         taxonomyHooks?.refreshFolders();
         break;
@@ -701,13 +730,14 @@ export const useLibraryStore = defineStore('library', () => {
       case 'item.added':
       case 'item.restored':
         // 新 item 的落点（成员/次序）只能以服务端查询为准：防抖重载骨架，视口窗口随后按需补齐
-        debouncedSkeletonReload(() => void reloadSkeleton());
+        void debouncedSkeletonReload();
         taxonomyHooks?.refreshTaxonomy();
         taxonomyHooks?.refreshFolders(); // 文件增删改变目录计数（含「全部素材」徽章）
         break;
       case 'item.trashed':
       case 'item.removed': {
         const id = (payload as { id: string }).id;
+        removeTaskResource(id);
         // 就地移除该 hash 的全部位置条目（立即反馈）；回收站视图同事件意味着「进来了」，统一以防抖重载兜底
         const indices = skeletonIndexMap.value.get(id);
         if (indices) {
@@ -715,21 +745,20 @@ export const useLibraryStore = defineStore('library', () => {
           skeleton.value = skeleton.value.filter((s) => s.id !== id);
         }
         selection.value = selection.value.filter((key) => splitKey(key).id !== id);
-        debouncedSkeletonReload(() => void reloadSkeleton());
+        void debouncedSkeletonReload();
         taxonomyHooks?.refreshTaxonomy();
         taxonomyHooks?.refreshFolders();
         break;
       }
       case 'task.progress': {
-        const p = payload as { task: string; pending: number; active: number; phase?: string; processed?: number; total?: number };
+        const p = payload as components['schemas']['TaskProgress'];
         // 积压归零撤掉指示;其余帧更新计数(节流由服务端 500ms 保证)
         if (p.task === 'thumbnail') {
-          taskBacklog.value = p.pending + p.active > 0 ? { pending: p.pending, active: p.active } : null;
+          thumbnailProgressVersion++;
+          setThumbnailProgress(p);
         } else if (p.task === 'index') {
-          indexProgress.value =
-            p.pending + p.active > 0
-              ? { pending: p.pending, active: p.active, phase: p.phase ?? null, processed: p.processed ?? null, total: p.total ?? null }
-              : null;
+          indexProgressVersion++;
+          setIndexProgress(p);
         }
         break;
       }
@@ -773,6 +802,7 @@ export const useLibraryStore = defineStore('library', () => {
     selectionAggregate,
     library,
     thumbSize,
+    squareGrid,
     setUserThumbSize,
     searchText,
     ranked,
@@ -815,6 +845,8 @@ export const useLibraryStore = defineStore('library', () => {
     select,
     selectAll,
     clearSelection,
+    clearTaskResources,
+    syncTaskStatus,
     requestSkeletonReload,
     refreshSelectionAggregate,
     showToast,

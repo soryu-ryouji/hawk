@@ -100,7 +100,7 @@
 
 `GET /api/v1/app/status`
 
-后台任务积压快照：缩略图（含调色板）worker 队列与索引管道。导入或初次索引后大量素材等待生成缩略图时，`thumbnail.pending`（排队中）与 `thumbnail.active`（生成中，并发度 `CPU/4`、封顶 8）大于 0；批量文件入库期间 `index.pending`（管道排队 job + 写入防抖路径）大于 0，扫描期间 `index.active` 为 1 并携带阶段进度。积压清空后归零。
+缩略图和文件扫描分别计数。`thumbnail.pending` 是等待生成缩略图或提取元数据的任务数，`thumbnail.active` 是正在处理的任务数。`index.active` 在扫描期间为 1，结束或出错时为 0。`index.pending` 当前为 0，文件处理进度由阶段字段表示。扫描结束后，缩略图队列可以继续工作。
 
 SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送版，服务端 500ms 节流）；本端点供轮询型客户端使用。
 
@@ -110,8 +110,14 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
 {
   "status": "success",
   "data": {
-    "thumbnail": { "pending": 236, "active": 4 },
-    "index": { "pending": 12, "active": 0, "phase": "hash", "processed": 1800, "total": 4200 },
+    "thumbnail": {
+      "pending": 236,
+      "active": 4,
+      "active_resources": [
+        { "id": "9b1f2c...", "name": "photo.png", "path": "旅行/photo.png" }
+      ]
+    },
+    "index": { "pending": 0, "active": 1, "phase": "hash", "processed": 1800, "total": 4200 },
     "last_scan": { "started_unix_ms": 1788874284637, "duration_ms": 133, "files": 0, "dirty_dirs": 0, "applied": 0 },
     "queue_overflow": false,
     "sse_lagged": 0
@@ -119,7 +125,7 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
 }
 ```
 
-`index.phase` / `processed` / `total` 仅扫描进行中存在：`total=0` 的遍历阶段表示总量未知（客户端宜显示不定态进度）；空闲时为 `null`。
+`index.phase`、`processed` 和 `total` 仅用于扫描。遍历时总量未知，零值字段可省略。空闲时省略这三个字段。
 
 观测字段（均可缺省，不影响客户端）：
 
@@ -271,12 +277,24 @@ hawk-daemon 单实例对应单个素材库。
 | 方法 | 端点                      | 说明               |
 | ---- | ------------------------- | ------------------ |
 | GET  | `/api/v1/library/info`    | 获取当前素材库信息 |
+| GET  | `/api/v1/library/counts`  | 一次获取侧栏五个视图的可见位置数 |
 | PATCH | `/api/v1/library/info`   | 改库显示名（`{"name": "..."}`，写 `.hawk/config.toml`，广播 `library.updated`） |
 | PUT | `/api/v1/library/scan`   | 周期兜底重扫设置（`{"periodic": bool, "interval": 秒}`，写 `.hawk/config.toml` 的 `[scan]`，保存即热生效） |
 | POST | `/api/v1/library/reindex` | 全量重建索引       |
 | POST | `/api/v1/library/rescan`  | 强制重新遍历文件系统 |
 | POST | `/api/v1/library/refresh_cache` | 按范围刷新派生缓存（补缺失 + 消失对账） |
 | POST | `/api/v1/library/cleanup_index` | 索引体检：清除隐藏文件/ignore 命中/源文件已删的残留位置 |
+
+### counts
+
+`GET /api/v1/library/counts` 要求读取权限。守护进程在内存中按文件位置统计，重复内容的多个位置分别计数。五个视图都遵守当前解锁票据，除回收站外还应用全局隐藏集。无需为各视图分别请求和排序素材列表。
+
+```json
+{
+  "status": "success",
+  "data": { "all": 120, "root": 6, "uncategorized": 34, "untagged": 25, "trash": 3 }
+}
+```
 
 ### info
 
@@ -348,7 +366,7 @@ hawk-daemon 单实例对应单个素材库。
 
 `POST /api/v1/library/rescan`
 
-重新扫描（文件系统层）：忽略文件夹快照强制重新遍历文件做复用判定（不读文件内容），收敛监听漏事件与直接改目录。异步执行，立即返回；进度经 `task.progress`（`index` 任务）可见，新增/删除经 SSE 事件自动刷新。
+重新扫描会遍历文件，复用大小及修改时间均未变化的位置，仅对新增和变化的文件读取内容计算哈希。请求异步执行，进度经 `task.progress`（`index` 任务）可见，新增和删除通过 SSE 事件通知。
 
 请求体必填，可为 `{}`；带 `path` 时只重扫该子树（含子目录）：**范围内做消失对账**（监听漏掉的删除一并收敛），但不做全局对账与目录快照替换（只看到子树，全局对账会误删其余位置），该子树的目录快照在下一轮全库扫描时自然收敛。范围目录不可读/已删除时跳过消失对账（防误删）。
 
@@ -673,7 +691,7 @@ palette 项：`{ "color": "#344441", "percentage": 3.1 }`——color 为 # 前�
 
 `POST /api/v1/item/skeleton`
 
-请求参数与 `item/list` 完全相同（`offset` / `limit` 可省略，忽略），过滤、排序与 `item/list` **逐位一致**，但不分页，只返回布局所需的最低字段。供前端虚拟网格一次性建立完整布局（滚动条总高即时确定，可自由拖动跳转），视口内再按 offset 用 `item/list` 取详情。
+请求参数与 `item/list` 完全相同（忽略 `offset` 和 `limit`），过滤、排序与 `item/list` **逐位一致**，一次返回整个视图所需的布局字段。桌面网格在视口附近按缺失的内容 ID 调用 `item/list`，保留当前筛选条件，使用 `order_by: "ids"`、`offset: 0`，并按 ID 和位置匹配详情。这样滚动无需重复排序全库。
 
 #### 响应
 
@@ -1109,7 +1127,7 @@ Server-Sent Events 订阅素材库变更，前端据此增量刷新界面。浏�
 | `global_filter.changed` | `{ "folders": [...], "categories": [...], "tags": [...] }` | 全局列表隐藏集变更（标记/取消、级联跟随、外部同步重载）；负载为完整快照，客户端就地替换并重查列表 |
 | `locks.changed` | `{ "folders": [...], "categories": [...], "tags": [...] }` | 锁集变更（设锁/解除/改密、级联跟随、外部同步重载）；负载为名称快照，客户端重拉锁标记并重查列表 |
 | `lan.access.changed` | `{ "changed": true }` | 局域网访问密钥创建/删除 |
-| `task.progress`   | `{ "task": "thumbnail", "pending": 236, "active": 4 }` | 后台任务积压变化(缩略图/调色板队列与索引管道;服务端 500ms 节流,积压倒零后补发一帧清零帧) |
+| `task.progress`   | `{ "task": "thumbnail", "pending": 236, "active": 4, "active_resources": [...] }` | 后台任务积压变化(缩略图/调色板队列与索引管道;按任务以 500ms leading+trailing 合并,最后一次状态与清零帧必定补发) |
 
 `item.added`、`item.updated`、`item.restored` 和 `items.updated` 的完整 Item 负载按每条 SSE 连接携带的解锁票据过滤；批量更新只保留可见项，混合公开/锁内位置的 DTO 保守跳过，避免 `paths` 泄露锁内位置。`item.updated` / `item.restored` 不可公开时降级为仅含 id 的 `item.invalidated`，让其他客户端也能清除移入锁内的旧位置；锁内新增不产生失效信号。仅含 id 的结构信号不携带路径或元数据。事件名与负载即持久契约；后端以常量集中定义（`internal/library/events.go`），客户端不许凭代码反推。
 
@@ -1134,20 +1152,27 @@ Server-Sent Events 订阅素材库变更，前端据此增量刷新界面。浏�
 **task.progress 负载**:
 
 ```json
-{ "task": "thumbnail", "pending": 236, "active": 4 }
+{
+  "task": "thumbnail",
+  "pending": 236,
+  "active": 4,
+  "active_resources": [
+    { "id": "9b1f2c...", "name": "photo.png", "path": "旅行/photo.png" }
+  ]
+}
 ```
 
-`task` 为 `thumbnail`（缩略图/调色板队列）或 `index`（索引管道：入库排队 job 与写入防抖路径）。`pending` 为排队数，`active` 为执行中（缩略图生成并发度 `CPU/4`、封顶 8；索引任务扫描中为 1、否则为 0）。`task=index` 且扫描进行中时额外携带阶段进度：
+`task` 为 `thumbnail`（缩略图与元数据队列）或 `index`（文件扫描）。`pending` 和 `active` 与 `app/status` 的对应任务一致。`active_resources` 包含正在处理的素材 ID、文件名与库内相对路径，按每条 SSE 连接或 `app/status` 请求的解锁票据过滤，其长度可以小于全局 `active`。`task=index` 时该字段为空数组。
 
 ```json
-{ "task": "index", "pending": 12, "active": 1, "phase": "hash", "processed": 1800, "total": 4200 }
+{ "task": "index", "pending": 0, "active": 1, "active_resources": [], "phase": "hash", "processed": 1800, "total": 4200 }
 ```
 
-`phase` 为 `scan`（遍历，`total=0` 表示总量未知，客户端宜显示不定态）/ `hash`；非扫描期间三个字段省略。SSE 断开的客户端可轮询 `GET /api/v1/app/status` 获取同一快照。
+`phase` 为 `scan`（遍历，总量未知）或 `hash`（计算文件哈希）。结束帧省略阶段和进度，计数归零。SSE 首次连接与断线、票据重连后，客户端通过 `GET /api/v1/app/status` 对齐计数与当前资源。若等待期间有更新的 SSE 帧到达，仅丢弃该任务的旧快照。
 
 ### 时序与可靠性语义
 
-- **节流**:`task.progress` 服务端 500ms 最多一帧;`item.*` 事件无节流;批量元数据操作（`item/batch_update`）合并为分块的 `items.updated` 帧
+- **节流**:`task.progress` 按任务以 500ms leading+trailing 合并，窗口内只保留最新请求，到期读取最新队列快照，最后一次状态与清零帧最终必定送达;`item.*` 事件无节流;批量元数据操作（`item/batch_update`）合并为分块的 `items.updated` 帧
 - **不保证送达**:订阅者消费跟不上(积压 1024 条)时服务端直接断开该订阅——客户端重连后必须以 `item/skeleton` + `folder/list` 全量对齐,不得假设收到过全部事件
 - **初始索引期间**:就绪网关拦截期内不推事件(订阅端点同样 503),主界面加载完成后订阅即可
 - **顺序**:同一 item 的事件按流水线处理顺序发出;不同 item 之间无全局顺序保证

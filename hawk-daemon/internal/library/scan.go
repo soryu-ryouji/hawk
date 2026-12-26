@@ -58,31 +58,13 @@ func (l *Library) RunScan(opts scanOptions) error {
 	l.ClearQueueOverflow()
 	l.Startup.SetProgress("scan", 0, 0)
 	l.PublishTaskProgress("index", "scan", 0, 0)
+	defer l.PublishTaskProgress("index", "", 0, 0)
 
 	generation := l.locationGeneration.Load()
-	files, walkIncomplete := l.collectFiles(opts.Scope)
-	locations := l.Index.LocationInfo()
-	seen := make(map[string]struct{}, len(files))
-	for _, file := range files {
-		seen[file.Rel] = struct{}{}
-	}
-
-	todo := make([]scanFile, 0, len(files))
-	for _, file := range files {
-		if opts.Full {
-			todo = append(todo, file)
-			continue
-		}
-		if known, ok := locations[file.Rel]; ok && known.Size == file.Size && known.Mtime == file.Mtime {
-			continue
-		}
-		if time.Since(time.UnixMilli(file.Mtime)) < time.Second {
-			// 文件仍在写入：保留索引现状，交给 watcher/下一轮扫描。
-			continue
-		}
-		todo = append(todo, file)
-	}
-	dirty := make(map[string]*Item)
+	// 已见路径从快照中消掉，遍历后剩下的就是待对账路径。只保留真正需要读内容的文件。
+	missing := l.Index.locationInfoInScope(opts.Scope)
+	todo, fileCount, walkIncomplete := l.collectFiles(opts, missing)
+	dirty := make(map[string]struct{})
 	pendingAdded := make([]string, 0)
 	pendingAddedSet := make(map[string]struct{})
 	appliedCount := 0
@@ -95,11 +77,14 @@ func (l *Library) RunScan(opts scanOptions) error {
 		}
 		ids := make([]string, 0, len(dirty))
 		batch := make([]*Item, 0, len(dirty))
-		for id, item := range dirty {
-			ids = append(ids, id)
-			batch = append(batch, item)
-		}
 		l.writeMu.Lock()
+		// 扫描期间客户端和派生 worker 可继续更新，落盘时读取最新状态。
+		for id := range dirty {
+			if item, ok := l.Index.ItemSnapshot(id); ok {
+				ids = append(ids, id)
+				batch = append(batch, item)
+			}
+		}
 		err := l.DB.SaveBatch(batch)
 		l.writeMu.Unlock()
 		if err != nil {
@@ -124,7 +109,7 @@ func (l *Library) RunScan(opts scanOptions) error {
 			end := min(len(updated), start+1000)
 			l.Bus.Publish(EventItemsUpdated, map[string]any{"items": updated[start:end]})
 		}
-		dirty = make(map[string]*Item)
+		clear(dirty)
 		pendingAdded = nil
 		pendingAddedSet = make(map[string]struct{})
 		lastFlush = time.Now()
@@ -132,11 +117,13 @@ func (l *Library) RunScan(opts scanOptions) error {
 	}
 
 	processed := 0
+	if len(todo) > 0 {
+		l.PublishTaskProgress("index", "hash", 0, len(todo))
+	}
 	scanErr := l.hashFiles(todo, func(result scanResult) error {
 		processed++
-		if processed%100 == 0 || processed == len(todo) {
-			l.Startup.SetProgress("hash", processed, len(todo))
-		}
+		l.Startup.SetProgress("hash", processed, len(todo))
+		l.PublishTaskProgress("index", "hash", processed, len(todo))
 		if result.Err != nil {
 			// 读取失败不摘除已有位置；下一轮扫描重试。
 			return nil
@@ -149,7 +136,7 @@ func (l *Library) RunScan(opts scanOptions) error {
 		l.writeMu.Lock()
 		created, changed, id := l.applyFileLocked(result.File, result.Hash)
 		if created || changed {
-			dirty[id] = l.itemCloneLocked(id)
+			dirty[id] = struct{}{}
 			appliedCount++
 		}
 		if created {
@@ -169,14 +156,11 @@ func (l *Library) RunScan(opts scanOptions) error {
 		return err
 	}
 
-	if !walkIncomplete && generation == l.locationGeneration.Load() {
+	if !walkIncomplete && len(missing) > 0 {
 		l.writeMu.Lock()
-		for rel := range l.Index.LocationInfo() {
-			if opts.Scope != "" && !pathInScope(rel, opts.Scope) {
-				continue
-			}
-			if _, ok := seen[rel]; ok {
-				continue
+		for rel := range missing {
+			if generation != l.locationGeneration.Load() {
+				break
 			}
 			if hash, ok := l.Index.RemoveLocation(rel); ok {
 				if !l.Index.Contains(hash) {
@@ -194,12 +178,15 @@ func (l *Library) RunScan(opts scanOptions) error {
 		l.writeMu.Unlock()
 	}
 
-	l.PublishFolderChanged()
+	// 首次展示时客户端已从磁盘读取目录树，无变化时无需再拉一遍。
+	if opts.ForceWalk || opts.Full || appliedCount > 0 || len(missing) > 0 {
+		l.PublishFolderChanged()
+	}
 
 	stats := ScanStats{
 		StartedUnixMS: startedMS,
 		DurationMS:    UnixMillis(time.Now()) - startedMS,
-		Files:         len(files),
+		Files:         fileCount,
 		Applied:       appliedCount,
 	}
 	l.statsMu.Lock()
@@ -207,21 +194,29 @@ func (l *Library) RunScan(opts scanOptions) error {
 	l.statsMu.Unlock()
 	l.Startup.SetProgress("ready", 0, 0)
 	l.ClearQueueOverflow()
-	l.PublishTaskProgress("index", "", 0, 0)
 	return nil
 }
 
-func (l *Library) collectFiles(scope string) ([]scanFile, bool) {
-	root := l.Paths.Root
-	start := root
-	if scope != "" {
-		if abs, ok := l.Paths.ToAbsolute(scope); ok {
-			start = abs
-		}
+func (l *Library) includesDirectory(rel string) bool {
+	// .hawk/trash 本身不含末尾斜杠，不能用 IsInTrash 判定入口。
+	if rel == "" || rel == HawkDirName || rel == HawkDirName+"/"+TrashDirName || IsInTrash(rel) {
+		return true
 	}
-	incomplete := false
-	files := make([]scanFile, 0, 1024)
+	return !IsHidden(rel) && !l.Config.IsIgnored(rel)
+}
+
+func (l *Library) collectFiles(opts scanOptions, missing map[string]LocationInfo) (todo []scanFile, fileCount int, incomplete bool) {
+	start := l.Paths.Root
+	if opts.Scope != "" {
+		start, _ = l.Paths.ToAbsolute(opts.Scope)
+	}
 	err := filepath.WalkDir(start, func(abs string, d os.DirEntry, err error) error {
+		select {
+		case <-l.stopCh:
+			incomplete = true
+			return filepath.SkipAll
+		default:
+		}
 		if err != nil {
 			incomplete = true
 			if d != nil && d.IsDir() {
@@ -236,22 +231,12 @@ func (l *Library) collectFiles(scope string) ([]scanFile, bool) {
 			}
 			return nil
 		}
-		if rel == "" {
-			return nil
-		}
-		if rel == internalName {
-			return nil
-		}
-		if strings.HasPrefix(rel, internalName+"/") && !strings.HasPrefix(rel, TrashPrefix) {
-			if d.IsDir() {
+		if d.IsDir() {
+			if !l.includesDirectory(rel) {
 				return filepath.SkipDir
 			}
-			return nil
-		}
-		inTrash := strings.HasPrefix(rel, TrashPrefix)
-		if d.IsDir() {
-			if !inTrash && (IsHidden(rel) || l.Config.IsIgnored(rel)) {
-				return filepath.SkipDir
+			if l.watcher != nil && !l.watcher.isDirectory(abs) {
+				l.watcher.addDirectory(abs)
 			}
 			return nil
 		}
@@ -261,7 +246,7 @@ func (l *Library) collectFiles(scope string) ([]scanFile, bool) {
 		if IsHidden(rel) || IsInternal(rel) {
 			return nil
 		}
-		if !inTrash && !l.Config.IsFileIncluded(rel) {
+		if !IsInTrash(rel) && !l.Config.IsFileIncluded(rel) {
 			return nil
 		}
 		info, statErr := d.Info()
@@ -269,18 +254,29 @@ func (l *Library) collectFiles(scope string) ([]scanFile, bool) {
 			incomplete = true
 			return nil
 		}
-		files = append(files, scanFile{
-			Rel:   rel,
-			Abs:   abs,
-			Size:  info.Size(),
-			Mtime: UnixMillis(info.ModTime()),
-		})
+		fileCount++
+		if fileCount%256 == 0 {
+			l.PublishTaskProgress("index", "scan", fileCount, 0)
+		}
+		known, found := missing[rel]
+		delete(missing, rel)
+		size, mtime := info.Size(), UnixMillis(info.ModTime())
+		if !opts.Full {
+			if found && known.Size == size && known.Mtime == mtime {
+				return nil
+			}
+			// 文件可能早于父目录监听创建，不能指望还有一次 Write 通知。
+			if l.deferRecentWrite(abs, info.ModTime()) {
+				return nil
+			}
+		}
+		todo = append(todo, scanFile{Rel: rel, Abs: abs, Size: size, Mtime: mtime})
 		return nil
 	})
 	if err != nil {
 		incomplete = true
 	}
-	return files, incomplete
+	return todo, fileCount, incomplete
 }
 
 func (l *Library) hashFiles(files []scanFile, consume func(scanResult) error) error {
@@ -312,6 +308,8 @@ func (l *Library) hashFiles(files []scanFile, consume func(scanResult) error) er
 		for _, file := range files {
 			select {
 			case jobs <- file:
+			case <-l.stopCh:
+				return
 			case <-ctx.Done():
 				return
 			}
@@ -355,11 +353,10 @@ func (l *Library) applyFileLocked(file scanFile, hash string) (created, changed 
 	if hasExisting && existingHash == hash {
 		item, _ := l.Index.ItemSnapshot(hash)
 		locChanged := item != nil && l.locationChanged(item, file.Rel, file.Size, file.Mtime)
-		l.Index.AddOrUpdateLocation(hash, file.Rel, file.Size, file.Mtime)
-		if item != nil && (locChanged || item.Width == 0) {
-			changed = true
+		if locChanged {
+			l.Index.AddOrUpdateLocation(hash, file.Rel, file.Size, file.Mtime)
 		}
-		return false, changed, hash
+		return false, locChanged, hash
 	}
 
 	var oldItem *Item
@@ -400,14 +397,6 @@ func (l *Library) locationChanged(item *Item, rel string, size, mtime int64) boo
 		}
 	}
 	return true
-}
-
-func (l *Library) itemCloneLocked(hash string) *Item {
-	item, ok := l.Index.ItemSnapshot(hash)
-	if !ok {
-		return nil
-	}
-	return item
 }
 
 func pathInScope(rel, scope string) bool {
@@ -452,8 +441,12 @@ func mergeScanOptions(pending *scanOptions, next scanOptions) *scanOptions {
 		ForceWalk: pending.ForceWalk || next.ForceWalk,
 		Scope:     next.Scope,
 	}
-	if pending.Scope != next.Scope {
-		// 不同子树无法安全合并成其中一个，下一轮用全库扫描覆盖两者。
+	// 同一目录下批量新建子目录时，仅补扫最近公共祖先。
+	for merged.Scope != "" && !pathInScope(pending.Scope, merged.Scope) {
+		merged.Scope = DirOf(merged.Scope)
+	}
+	if merged.Scope != "" && !IsValidLibraryPath(merged.Scope) {
+		// 回收站子目录的共同上级可能是内部目录 .hawk/trash。
 		merged.Scope = ""
 	}
 	return &merged

@@ -38,14 +38,12 @@ func (l *Library) UpsertFile(abs, knownHash string, forceHash bool) (*UpsertResu
 	}
 
 	file := scanFile{Rel: rel, Abs: abs, Size: info.Size(), Mtime: UnixMillis(info.ModTime())}
-	l.locationGeneration.Add(1)
 	l.writeMu.Lock()
 	created, changed, id := l.applyFileLocked(file, hash)
 	var item *Item
-	if id != "" {
+	if created || changed {
+		l.locationGeneration.Add(1)
 		item, _ = l.Index.ItemSnapshot(id)
-	}
-	if item != nil {
 		if err := l.DB.Save(item); err != nil {
 			l.writeMu.Unlock()
 			return nil, fmt.Errorf("元数据写入失败: %w", err)
@@ -184,13 +182,17 @@ func (l *Library) UpsertPath(abs string) {
 		return
 	}
 	if info.IsDir() {
-		l.RequestRescan("")
+		if rel, ok := l.Paths.ToRelative(abs); ok {
+			l.RequestRescan(rel)
+		}
 		l.PublishFolderChanged()
 		return
 	}
-	if time.Since(info.ModTime()) < time.Second {
-		// 仍在写入：延迟重试，最多 5 次；后续写入事件也会重置。
-		l.scheduleUpsert(abs, 1)
+	rel, ok := l.Paths.ToRelative(abs)
+	if !ok || IsHidden(rel) || (!IsInTrash(rel) && !l.Config.IsFileIncluded(rel)) {
+		return
+	}
+	if l.deferRecentWrite(abs, info.ModTime()) {
 		return
 	}
 	if _, err := l.UpsertFile(abs, "", false); err != nil {
@@ -198,38 +200,15 @@ func (l *Library) UpsertPath(abs string) {
 	}
 }
 
-func (l *Library) scheduleUpsert(abs string, attempt int) {
-	if attempt > 5 {
-		return
+// 保留一秒写入稳定窗口。扫描和文件监听用同一个按路径防抖的计时器，
+// 后续 Write 可以取消本次重试，避免同一大文件被并行哈希多次。
+func (l *Library) deferRecentWrite(abs string, modified time.Time) bool {
+	age := time.Since(modified)
+	if l.watcher == nil || age < 0 || age >= time.Second {
+		return false
 	}
-	delay := time.Duration(attempt) * 1200 * time.Millisecond
-	l.scanRequestMu.Lock()
-	if l.scanStopped {
-		l.scanRequestMu.Unlock()
-		return
-	}
-	l.stopWG.Add(1)
-	l.scanRequestMu.Unlock()
-	go func() {
-		defer l.stopWG.Done()
-		select {
-		case <-l.stopCh:
-			return
-		case <-time.After(delay):
-		}
-		info, err := os.Stat(abs)
-		if err != nil {
-			l.DeletePath(abs)
-			return
-		}
-		if time.Since(info.ModTime()) < time.Second {
-			l.scheduleUpsert(abs, attempt+1)
-			return
-		}
-		if _, err := l.UpsertFile(abs, "", false); err != nil {
-			fmt.Fprintf(os.Stderr, "延迟入库失败 %s: %v\n", abs, err)
-		}
-	}()
+	l.watcher.scheduleUpsert(abs, time.Second-age)
+	return true
 }
 
 func uniqueStrings(values []string) []string {
@@ -457,15 +436,15 @@ func (l *Library) RefreshCache(scope RefreshScope) (dispatched, removed int, err
 			continue
 		}
 		if _, statErr := os.Stat(abs); statErr != nil {
-			l.DeletePath(abs)
-			removed++
+			if os.IsNotExist(statErr) {
+				l.DeletePath(abs)
+				removed++
+			}
 			continue
 		}
-		if ResourceKindForPath(abs) != ResourceVideo && !isImageExtension(ExtOf(abs)) {
-			continue
+		if l.enqueueDerive(hash, false, deriveBackground) {
+			dispatched++
 		}
-		l.enqueueDerive(hash, true, deriveBackground)
-		dispatched++
 	}
 	return dispatched, removed, nil
 }

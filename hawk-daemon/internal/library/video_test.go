@@ -104,7 +104,7 @@ func TestVideoDeriveReadyRotationPersistenceAndSkeleton(t *testing.T) {
 		dto.Media.AudioCodec != "aac" || !dto.Media.HasAudio || dto.Width != 60 || dto.Height != 120 {
 		t.Fatalf("derived DTO = %+v", dto)
 	}
-	if !regularFile(lib.posterPath(hash)) || !lib.thumbnailsComplete(hash) || len(dto.Palette) == 0 {
+	if !lib.thumbnailsComplete(hash) || len(dto.Palette) == 0 {
 		t.Fatal("poster, thumbnails or palette missing")
 	}
 	skeletons, _ := lib.Index.QuerySkeleton(ItemQuery{})

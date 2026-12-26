@@ -107,6 +107,12 @@ function onScroll() {
   scrollTop.value = gridRef.value?.scrollTop ?? 0;
 }
 
+function onWheel(e: WheelEvent) {
+  if (!e.altKey || e.ctrlKey || !e.deltaY || narrow.value) return;
+  e.preventDefault();
+  store.setUserThumbSize(store.thumbSize - Math.sign(e.deltaY) * 8);
+}
+
 // 调整栏宽不重复拼接整库 key，详情到达也不重算行。
 const cells = computed(() =>
   store.skeleton.map((s) => ({
@@ -118,7 +124,9 @@ const cells = computed(() =>
     durationMs: s.media?.duration_ms,
   })),
 );
-const layout = computed<LayoutRow[]>(() => (containerWidth.value > 0 ? layoutRows(cells.value, containerWidth.value, store.thumbSize) : []));
+const layout = computed<LayoutRow[]>(() =>
+  containerWidth.value > 0 ? layoutRows(cells.value, containerWidth.value, store.thumbSize, { square: store.squareGrid }) : [],
+);
 const { navigate, reveal } = useGridNav(gridRef, layout, scrollTop, viewportHeight);
 const { rect, highlighted, selecting, cancelMarquee } = useMarquee(gridRef, contentRef, layout);
 defineExpose({ navigate, selecting, cancelMarquee });
@@ -283,13 +291,16 @@ function onMenu(item: Item, e: MouseEvent) {
 </script>
 
 <template>
-  <div ref="gridRef" class="grid-scroll" :aria-busy="store.loading || store.windowLoading" @scroll.passive="onScroll">
+  <div ref="gridRef" class="grid-scroll" :aria-busy="store.loading || store.windowLoading" @scroll.passive="onScroll" @wheel="onWheel">
     <!-- 锁定视图占位：优先于空态与网格（骨架已被清空），密码正确后替换为实际内容 -->
     <LockScreen v-if="store.lockedView" />
     <!-- 主动切换视图已清空旧骨架：远程等待期间显示明确加载态，不继续展示上一视图卡片 -->
     <EmptyState v-else-if="store.loading" text="加载中…" />
     <EmptyState v-else-if="!store.total && (store.ranked || store.query.keywords.length || store.hasActiveFilters)" text="没有符合搜索或筛选条件的素材" />
-    <EmptyState v-else-if="store.total === 0" :text="store.isTrash ? '回收站为空' : '暂无素材'" />
+    <EmptyState
+      v-else-if="store.total === 0"
+      :text="store.isTrash ? '回收站为空' : store.indexProgress && store.view.kind === 'all' ? '正在查找素材…' : '暂无素材'"
+    />
 
     <div v-if="totalHeight > 0" ref="contentRef" class="grid" :class="{ selecting }" :style="{ height: `${totalHeight}px`, '--grid-gap': `${GRID_GAP}px` }">
       <div v-for="row in renderedRows" :key="row.key" class="row" :style="{ transform: `translateY(${row.y}px)` }">

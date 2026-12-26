@@ -34,6 +34,7 @@ func (s *Server) apiRoutes() []route {
 		{"POST /api/v1/app/lan/pair-requests/{request_id}/decision", library.CapManage, s.handlePairRequestDecision},
 
 		{"GET /api/v1/library/info", library.CapRead, s.handleLibraryInfo},
+		{"GET /api/v1/library/counts", library.CapRead, s.handleLibraryCounts},
 		{"PATCH /api/v1/library/info", library.CapManage, s.handleLibraryRename},
 		{"PUT /api/v1/library/scan", library.CapManage, s.handleLibraryScan},
 		{"POST /api/v1/library/reindex", library.CapManage, s.handleLibraryReindex},

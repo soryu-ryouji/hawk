@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   lockList: vi.fn(() => Promise.resolve({ folders: [], categories: [], tags: [] })),
   lockUnlock: vi.fn(() => Promise.resolve({ unlock_token: 't-test' })),
   itemSkeleton: vi.fn(() => Promise.resolve({ items: [], total_size: 0 })),
+  appStatus: vi.fn(),
 }));
 vi.mock('@/shared/api/endpoints', () => ({ api: mocks }));
 vi.mock('@/shared/lib/platform', async (importOriginal) => {
@@ -128,5 +129,50 @@ describe('taxonomy 锁判定', () => {
     // 解锁后锁占位立即退场；票据已登记
     expect(library.lockedView).toBeNull();
     expect(taxonomy.isUnlocked('folder', 'private/x')).toBe(true);
+  });
+
+  it('重新锁定立即清除进度中的资源名', () => {
+    const library = useLibraryStore();
+    const taxonomy = useTaxonomyStore();
+    library.applyEvent('task.progress', {
+      task: 'thumbnail',
+      pending: 0,
+      active: 1,
+      active_resources: [{ id: 'a', name: 'secret.png', path: 'private/secret.png' }],
+    });
+    setUnlockTicket('t1');
+
+    taxonomy.relock();
+
+    expect(library.taskBacklog).toEqual({ pending: 0, active: 1, activeResources: [] });
+  });
+
+  it('重新锁定使在途的旧解锁状态响应失效', async () => {
+    const library = useLibraryStore();
+    const taxonomy = useTaxonomyStore();
+    setUnlockTicket('t1');
+    library.applyEvent('task.progress', {
+      task: 'thumbnail',
+      pending: 0,
+      active: 1,
+      active_resources: [{ id: 'a', name: 'secret.png', path: 'private/secret.png' }],
+    });
+    const status = {
+      index: { pending: 0, active: 0 },
+      thumbnail: { pending: 0, active: 1, active_resources: [{ id: 'a', name: 'secret.png', path: 'private/secret.png' }] },
+    };
+    let resolveStatus!: (value: typeof status) => void;
+    mocks.appStatus.mockReturnValueOnce(
+      new Promise<typeof status>((resolve) => {
+        resolveStatus = resolve;
+      }),
+    );
+    const syncing = library.syncTaskStatus();
+
+    taxonomy.relock();
+    resolveStatus(status);
+    await syncing;
+
+    expect(library.taskBacklog?.activeResources).toEqual([]);
   });
 });

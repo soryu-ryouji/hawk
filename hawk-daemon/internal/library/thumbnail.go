@@ -2,27 +2,32 @@ package library
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"image"
+	"image/jpeg"
+	"image/png"
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 
 	"github.com/disintegration/imaging"
 	"github.com/gen2brain/webp"
 
 	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 
 	_ "golang.org/x/image/bmp"
-	_ "golang.org/x/image/tiff"
+	"golang.org/x/image/tiff"
 )
 
-const thumbnailQuality = 80
+const (
+	thumbnailQuality = 80
+	previewSize      = 1024
+)
 
-var thumbnailSizes = []int{512, 1024}
+var thumbnailSizes = []int{512, previewSize}
 
 func (l *Library) startDeriveWorkers() {
 	workers := l.scanWorkers()
@@ -48,58 +53,136 @@ func (l *Library) startDeriveWorkers() {
 	l.startVideoDeriveWorker()
 }
 
-func (l *Library) enqueueDerive(hash string, force bool, priority derivePriority) {
-	abs, ok := l.Index.MainSourceAbs(hash, l.Paths)
+func (item *Item) derivedReady() bool {
+	return item.Width > 0 && item.Height > 0 && item.PaletteSet &&
+		(item.Media == nil || item.Media.Status == MediaReady)
+}
+
+func (item *Item) derivedFailed() bool {
+	if item.Media != nil {
+		return item.Media.Status == MediaFailed
+	}
+	// 已解码的透明图也会有空调色板，只有零尺寸与空调色板同时出现才是负缓存。
+	return item.Width == 0 && item.Height == 0 && item.PaletteSet && len(item.Palette) == 0
+}
+
+func (item *Item) deriveLocation() *PathEntry {
+	if loc := item.mainLocation(false); loc != nil {
+		return loc
+	}
+	return item.mainLocation(true)
+}
+
+func (l *Library) enqueueDerive(hash string, force bool, priority derivePriority) bool {
+	item, ok := l.Index.ItemSnapshot(hash)
 	if !ok {
-		return
+		return false
 	}
-	if ResourceKindForPath(abs) == ResourceVideo {
-		l.enqueueVideoDerive(hash, force, priority)
-		return
+	loc := item.deriveLocation()
+	if loc == nil {
+		return false
 	}
-	if !isImageExtension(ExtOf(abs)) {
-		return
+	queue := l.imageQueue
+	blocked := !force && item.derivedFailed()
+	if ResourceKindForPath(loc.Path) == ResourceVideo {
+		queue = l.videoQueue
+		// 已经探测过的视频可以直接用 1024 档海报补小图，无需 FFmpeg。
+		if !l.Media.Available() && (force || item.Media == nil || item.Media.Status != MediaReady || !regularFile(l.thumbnailPath(hash, previewSize))) {
+			blocked = true
+		}
+	} else if !isImageExtension(ExtOf(loc.Path)) {
+		return false
 	}
-	if l.imageQueue.enqueue(hash, force, priority) {
-		l.PublishTaskProgress("thumbnail", "", 0, 0)
+	if blocked {
+		if priority == deriveForeground {
+			queue.promote(hash)
+		}
+		return false
 	}
+	if !force && item.derivedReady() && l.thumbnailsComplete(hash) {
+		return false
+	}
+	if !queue.enqueue(hash, force, priority) {
+		return false
+	}
+	l.PublishTaskProgress("thumbnail", "", 0, 0)
+	return true
 }
 
 func (l *Library) runDerive(job deriveJob) {
-	abs, ok := l.Index.MainSourceAbs(job.Hash, l.Paths)
-	if !ok {
+	item, ok := l.Index.ItemSnapshot(job.Hash)
+	if !ok || (!job.Force && item.derivedFailed()) {
 		return
 	}
-	ext := ExtOf(abs)
-	if ResourceKindForPath(abs) == ResourceVideo {
+	loc := item.deriveLocation()
+	if loc == nil || !isImageExtension(ExtOf(loc.Path)) {
 		return
 	}
-	if !isImageExtension(ext) {
-		return
+	width, height := item.Width, item.Height
+	var img image.Image
+	rebuild := job.Force
+	if !job.Force && width > 0 && height > 0 {
+		if item.PaletteSet && l.thumbnailsComplete(job.Hash) {
+			return
+		}
+		// 只缺小图或调色板时优先复用已有的预览，宽高仍取自原图。
+		var err error
+		img, err = decodeImage(l.thumbnailPath(job.Hash, previewSize))
+		if err != nil && invalidImageData(err) {
+			// 文件存在但内容已坏，补图时不能再按文件大小判定它可用。
+			rebuild = true
+		}
 	}
-	img, err := decodeImage(abs)
-	if err != nil {
-		// 图片解码失败保持未提炼状态，读取端/维护会重试。
-		return
+	if img == nil {
+		abs, valid := l.Paths.ToAbsolute(loc.Path)
+		if !valid {
+			return
+		}
+		var err error
+		img, err = decodeImage(abs)
+		if err != nil {
+			// 只记住内容本身的格式错误。读取失败、文件移动或正在覆写时留待重试。
+			if !item.PaletteSet && width == 0 && height == 0 && invalidImageData(err) {
+				info, statErr := os.Stat(abs)
+				if statErr == nil && info.Size() == loc.Size && UnixMillis(info.ModTime()) == loc.ModificationTime {
+					l.applyImageDerived(job.Hash, 0, 0, nil)
+				}
+			}
+			return
+		}
+		width, height = img.Bounds().Dx(), img.Bounds().Dy()
 	}
-	bounds := img.Bounds()
-	width, height := bounds.Dx(), bounds.Dy()
-	palette := ExtractPalette(img)
-	if err := l.generateThumbnails(img, job.Hash, job.Force); err != nil {
+	if err := l.generateThumbnails(img, job.Hash, rebuild, thumbnailSizes); err != nil {
 		fmt.Fprintf(os.Stderr, "缩略图生成失败 %s: %v\n", job.Hash, err)
+	} else if !job.Force && item.derivedReady() {
+		l.publishChanged(job.Hash)
+		return
 	}
-	l.applyImageDerived(job.Hash, width, height, palette, true)
+	if job.Force || !item.derivedReady() {
+		l.applyImageDerived(job.Hash, width, height, ExtractPalette(img))
+	}
 }
 
-func (l *Library) applyImageDerived(hash string, width, height int, palette []PaletteEntry, paletteSet bool) {
+func invalidImageData(err error) bool {
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return false
+	}
+	var jpegErr jpeg.FormatError
+	var pngErr png.FormatError
+	var tiffErr tiff.FormatError
+	return errors.Is(err, image.ErrFormat) || errors.Is(err, webp.ErrDecode) ||
+		errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) ||
+		errors.As(err, &jpegErr) || errors.As(err, &pngErr) || errors.As(err, &tiffErr)
+}
+
+func (l *Library) applyImageDerived(hash string, width, height int, palette []PaletteEntry) {
 	l.updateDerived(hash, func(item *Item) {
 		item.Width = width
 		item.Height = height
-		if paletteSet {
-			item.Palette = append([]PaletteEntry{}, palette...)
-			item.PaletteSet = true
-			item.rebuildPaletteLab()
-		}
+		item.Palette = append([]PaletteEntry{}, palette...)
+		item.PaletteSet = true
+		item.rebuildPaletteLab()
 	})
 }
 
@@ -112,11 +195,11 @@ func (l *Library) updateDerived(hash string, mutate func(*Item)) {
 		return
 	}
 	mutate(item)
-	l.Index.UpdateItem(hash, mutate)
 	if err := l.DB.Save(item); err != nil {
 		fmt.Fprintf(os.Stderr, "派生元数据写入失败 %s: %v\n", hash, err)
 		return
 	}
+	l.Index.UpdateItem(hash, mutate)
 	l.publishChanged(hash)
 }
 
@@ -133,15 +216,13 @@ func decodeImage(abs string) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := io.ReadAll(f)
-	f.Close()
+	defer f.Close()
+	// webp 已向 image 注册解码器，直接读文件，避免并发解码时整份复制原图。
+	img, _, err := image.Decode(f)
 	if err != nil {
 		return nil, err
 	}
-	if img, _, err := image.Decode(bytes.NewReader(data)); err == nil {
-		return img, nil
-	}
-	return webp.Decode(bytes.NewReader(data))
+	return img, nil
 }
 
 func (l *Library) thumbnailPath(hash string, size int) string {
@@ -155,10 +236,13 @@ func (l *Library) ThumbnailFile(hash string, size int) (string, bool) {
 		return "", false
 	}
 	path := l.thumbnailPath(hash, size)
-	if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+	if regularFile(path) {
 		return path, true
 	}
-	l.enqueueDerive(hash, false, deriveForeground)
+	// 从第一次检查到队列去重之间，另一 worker 可能已写完缓存并发出更新。
+	if !l.enqueueDerive(hash, false, deriveForeground) && regularFile(path) {
+		return path, true
+	}
 	return "", false
 }
 
@@ -167,24 +251,34 @@ func (l *Library) RefreshThumbnail(hash string) {
 	l.enqueueDerive(hash, true, deriveBackground)
 }
 
-func (l *Library) generateThumbnails(img image.Image, hash string, force bool) error {
-	for _, size := range thumbnailSizes {
+func (l *Library) generateThumbnails(img image.Image, hash string, force bool, sizes []int) error {
+	var preview image.Image
+	var buf bytes.Buffer
+	var encoded image.Point
+	for _, size := range sizes {
 		path := l.thumbnailPath(hash, size)
-		if !force {
-			if info, err := os.Stat(path); err == nil && info.Size() > 0 {
-				continue
-			}
+		if !force && regularFile(path) {
+			continue
 		}
-		resized := resizeToFit(img, size)
-		var buf bytes.Buffer
-		if err := webp.Encode(&buf, resized, webp.Options{Quality: thumbnailQuality, Method: 4}); err != nil {
-			return err
+		// 只从大图缩放一次，先写网格，再复用未编码的预览像素。
+		if preview == nil {
+			preview = resizeToFit(img, previewSize)
+		}
+		resized := resizeToFit(preview, size)
+		// 小图不会放大，两档尺寸相同时只编码一次。Method 2 降低纯 Go 编码耗时。
+		if buf.Len() == 0 || encoded != resized.Bounds().Size() {
+			buf.Reset()
+			if err := webp.Encode(&buf, resized, webp.Options{Quality: thumbnailQuality, Method: 2}); err != nil {
+				return err
+			}
+			encoded = resized.Bounds().Size()
 		}
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
 		}
 		tmp := path + ".tmp"
 		if err := os.WriteFile(tmp, buf.Bytes(), 0o644); err != nil {
+			_ = os.Remove(tmp)
 			return err
 		}
 		if err := os.Rename(tmp, path); err != nil {
@@ -208,41 +302,41 @@ func (l *Library) deleteThumbnails(hash string) {
 	for _, size := range thumbnailSizes {
 		_ = os.Remove(l.thumbnailPath(hash, size))
 	}
-	_ = os.Remove(l.posterPath(hash))
 }
 
 func (l *Library) runDerivedMaintenance() {
-	hashes := l.Index.HashesInScope(RefreshScope{Kind: "library"})
-	for _, hash := range hashes {
-		item, ok := l.Index.ItemSnapshot(hash)
-		if !ok {
-			continue
+	for _, hash := range l.Index.pendingDerivations() {
+		if l.deriveCtx.Err() != nil {
+			return
 		}
-		if abs, ok := l.Index.MainSourceAbs(hash, l.Paths); ok {
-			if ResourceKindForPath(abs) == ResourceVideo {
-				if item.Media == nil || item.Media.Status == MediaPending ||
-					(item.Media.Status == MediaReady && (item.Width == 0 || !item.PaletteSet || !l.thumbnailsComplete(hash))) {
-					l.enqueueVideoDerive(hash, false, deriveBackground)
-				}
-				continue
-			}
-			if !isImageExtension(ExtOf(abs)) {
-				continue
-			}
-		}
-		if item.Width == 0 || !item.PaletteSet {
-			l.enqueueDerive(hash, false, deriveBackground)
-		}
+		l.enqueueDerive(hash, false, deriveBackground)
 	}
 }
 
 // ThumbnailStats 返回缩略图队列快照。
 func (l *Library) ThumbnailStats() ThumbnailStats {
-	imagePending, imageActive := l.imageQueue.stats()
-	videoPending, videoActive := l.videoQueue.stats()
-	pending := imagePending + videoPending
-	active := imageActive + videoActive
-	return ThumbnailStats{Pending: pending, Active: active}
+	imagePending, imageActive, imageHashes := l.imageQueue.snapshot()
+	videoPending, videoActive, videoHashes := l.videoQueue.snapshot()
+	hashes := append(imageHashes, videoHashes...)
+	resources := make([]TaskActiveResource, 0, len(hashes))
+	for _, hash := range hashes {
+		dto, ok := l.Index.GetDTO(hash)
+		if !ok {
+			continue
+		}
+		resources = append(resources, TaskResourceFromDTO(dto))
+	}
+	sort.Slice(resources, func(i, j int) bool {
+		if resources[i].Path == resources[j].Path {
+			return resources[i].ID < resources[j].ID
+		}
+		return resources[i].Path < resources[j].Path
+	})
+	return ThumbnailStats{
+		Pending:         imagePending + videoPending,
+		Active:          imageActive + videoActive,
+		ActiveResources: resources,
+	}
 }
 
 // thumbnailBytes 读取已有缩略图内容（测试/诊断用）。

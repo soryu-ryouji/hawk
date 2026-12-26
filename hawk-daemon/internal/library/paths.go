@@ -42,7 +42,6 @@ type Paths struct {
 
 	CacheDir      string
 	ThumbnailsDir string
-	PostersDir    string
 }
 
 // NewPaths 由库根与可选缓存父目录构造路径布局。cacheParent 为空时使用平台默认目录。
@@ -73,7 +72,6 @@ func NewPaths(root string, cacheParent string) (*Paths, error) {
 		LocksFile:      filepath.Join(hawkDir, "locks.toml"),
 		CacheDir:       cacheDir,
 		ThumbnailsDir:  filepath.Join(cacheDir, "thumbnails"),
-		PostersDir:     filepath.Join(cacheDir, "posters"),
 	}
 	return p, nil
 }
@@ -93,7 +91,7 @@ func (p *Paths) CacheLocationError() string {
 
 // EnsureLayout 创建 .hawk/ 与缓存目录，并补齐 .gitignore 排除项。
 func (p *Paths) EnsureLayout() error {
-	for _, dir := range []string{p.HawkDir, p.TrashDir, p.ThumbnailsDir, p.PostersDir} {
+	for _, dir := range []string{p.HawkDir, p.TrashDir, p.ThumbnailsDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return fmt.Errorf("创建目录失败 %s: %w", dir, err)
 		}

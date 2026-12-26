@@ -34,7 +34,7 @@ main.go（CLI / 启动 / 信号）
 | `internal/library/sqlite.go` | `metadata.db` schema v3、`load_all`、批量写、目录快照 |
 | `internal/library/types.go` | Role/Channel/Capability、Item、DTO、查询条件 |
 | `internal/library/index.go` | 内存索引：hash→item、路径→hash、查询/计数/位置快照 |
-| `internal/library/query.go` | `item/list`/`skeleton` 的过滤、排序、分页与 DTO 投影 |
+| `internal/library/query.go` | 侧栏计数、按 ID 补齐视口详情、列表与骨架的过滤、排序、分页与 DTO 投影 |
 | `internal/library/scan.go` | 全库/子树扫描、并行哈希、应用结果、消失对账 |
 | `internal/library/watcher.go` | fsnotify 递归监听、防抖、rename 配对、配置/注册表热更 |
 | `internal/library/import.go` | 图像格式识别、按流计算哈希、重名处理、排他创建与替换文件 |
@@ -56,7 +56,7 @@ main.go（CLI / 启动 / 信号）
 | `internal/api/api.go` | `Server`、CORS、鉴权、就绪检查、请求体限制、异常恢复、信封与错误 |
 | `internal/api/routes.go` | 按方法与路径声明能力和处理函数，隔离 Web 登录、Peer 配对及静态资源 |
 | `internal/api/app.go` | health/startup/status/info/session |
-| `internal/api/library.go` | library info/rename/scan/reindex/rescan/refresh_cache/cleanup_index |
+| `internal/api/library.go` | library info/counts/rename/scan/reindex/rescan/refresh_cache/cleanup_index |
 | `internal/api/folder.go` | 文件夹树与创建/重命名/删除/恢复 |
 | `internal/api/item_query.go` | item list/skeleton/detail/count/aggregate/duplicates |
 | `internal/api/file_form.go` | 单文件表单解析、接收时计算哈希、按请求大小选择缓存方式 |

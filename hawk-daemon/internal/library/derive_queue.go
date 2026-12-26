@@ -222,7 +222,17 @@ func (q *deriveQueue) close() {
 }
 
 func (q *deriveQueue) stats() (pending, active int) {
+	pending, active, _ = q.snapshot()
+	return pending, active
+}
+
+// snapshot 在同一队列锁内复制计数与 active hash，调用方不得持锁访问索引。
+func (q *deriveQueue) snapshot() (pending, active int, activeHashes []string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return len(q.pending) + len(q.followups), q.activeN
+	activeHashes = make([]string, 0, len(q.active))
+	for hash := range q.active {
+		activeHashes = append(activeHashes, hash)
+	}
+	return len(q.pending) + len(q.followups), q.activeN, activeHashes
 }

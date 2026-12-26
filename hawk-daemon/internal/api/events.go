@@ -29,6 +29,17 @@ func invalidatedEvent(id string) library.Event {
 	return library.Event{Name: library.EventItemInvalidated, Data: data}
 }
 
+func (s *Server) visibleTaskResources(guard library.LockGuard, resources []library.TaskActiveResource) []library.TaskActiveResource {
+	visible := make([]library.TaskActiveResource, 0, len(resources))
+	for _, resource := range resources {
+		dto, ok := s.Lib.Index.GetDTO(resource.ID)
+		if ok && eventDTOVisible(guard, dto) {
+			visible = append(visible, library.TaskResourceFromDTO(dto))
+		}
+	}
+	return visible
+}
+
 // filterEvent 按当前 SSE 连接的票据过滤完整素材负载；仅 id 的结构信号不含锁内元数据。
 func (s *Server) filterEvent(r *http.Request, event library.Event) (library.Event, bool) {
 	guard := s.lockGuard(r)
@@ -63,6 +74,18 @@ func (s *Server) filterEvent(r *http.Request, event library.Event) (library.Even
 			return event, false
 		}
 		payload.Items = visible
+		data, err := json.Marshal(payload)
+		if err != nil {
+			return event, false
+		}
+		event.Data = data
+		return event, true
+	case library.EventTaskProgress:
+		var payload library.TaskProgress
+		if json.Unmarshal(event.Data, &payload) != nil {
+			return event, false
+		}
+		payload.ActiveResources = s.visibleTaskResources(guard, payload.ActiveResources)
 		data, err := json.Marshal(payload)
 		if err != nil {
 			return event, false

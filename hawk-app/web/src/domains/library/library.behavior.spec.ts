@@ -29,6 +29,9 @@ const mocks = vi.hoisted(() => ({
   itemAggregate: vi.fn((_ids: string[]): Promise<{ common_tags: string[]; common_categories: string[] }> =>
     Promise.resolve({ common_tags: [], common_categories: [] }),
   ),
+  appStatus: vi.fn((): Promise<Pick<import('@/shared/api/schema').components['schemas']['TaskStatus'], 'thumbnail' | 'index'>> =>
+    Promise.resolve({ thumbnail: { pending: 0, active: 0, active_resources: [] }, index: { pending: 0, active: 0 } }),
+  ),
   itemDelete: vi.fn((_id: string, _path?: string): Promise<void> => Promise.resolve()),
   itemRestore: vi.fn((_id: string, _path?: string): Promise<void> => Promise.resolve()),
 }));
@@ -133,15 +136,76 @@ describe('applyEvent 就地清理与指示', () => {
 
   it('task.progress 建立与归零缩略图/索引指示', () => {
     const store = useLibraryStore();
-    store.applyEvent('task.progress', { task: 'thumbnail', pending: 2, active: 1 });
-    expect(store.taskBacklog).toEqual({ pending: 2, active: 1 });
+    store.applyEvent('task.progress', {
+      task: 'thumbnail',
+      pending: 2,
+      active: 1,
+      active_resources: [{ id: 'a', name: 'a.png', path: 'source/a.png' }],
+    });
+    expect(store.taskBacklog).toEqual({ pending: 2, active: 1, activeResources: [{ id: 'a', name: 'a.png', path: 'source/a.png' }] });
     store.applyEvent('task.progress', { task: 'thumbnail', pending: 0, active: 0 });
     expect(store.taskBacklog).toBeNull();
 
     store.applyEvent('task.progress', { task: 'index', pending: 1, active: 0, phase: 'scan', processed: 5, total: 10 });
     expect(store.indexProgress).toEqual({ pending: 1, active: 0, phase: 'scan', processed: 5, total: 10 });
-    store.applyEvent('task.progress', { task: 'index', pending: 0, active: 0 });
+    store.applyEvent('task.progress', { task: 'index', pending: 26, active: 0 });
     expect(store.indexProgress).toBeNull();
+  });
+
+  it('重连按任务分别对齐，缩略图进度不影响遗漏的索引归零', async () => {
+    const store = useLibraryStore();
+    const index = { pending: 0, active: 1, phase: 'hash', processed: 5, total: 10 };
+    const thumbnail = { pending: 0, active: 0, active_resources: [] };
+    store.applyEvent('task.progress', { task: 'index', ...index });
+    const sync = store.syncTaskStatus();
+    store.applyEvent('task.progress', { task: 'thumbnail', pending: 26, active: 0 });
+    await sync;
+    expect(store.indexProgress).toBeNull();
+    expect(store.taskBacklog?.pending).toBe(26);
+    mocks.appStatus.mockResolvedValueOnce({ index, thumbnail });
+    const next = store.syncTaskStatus();
+    store.applyEvent('task.progress', { task: 'index', ...index, processed: 8 });
+    await next;
+    expect(store.indexProgressText).toContain('8 / 10');
+    expect(store.taskBacklog).toBeNull();
+  });
+
+  it('连接后对齐缩略图状态，更新的 SSE 帧优先于旧 status 响应', async () => {
+    const store = useLibraryStore();
+    mocks.appStatus.mockResolvedValueOnce({
+      index: { pending: 0, active: 0 },
+      thumbnail: { pending: 1, active: 1, active_resources: [{ id: 'a', name: 'a.png', path: 'source/a.png' }] },
+    });
+    await store.syncTaskStatus();
+    expect(store.taskBacklog?.activeResources[0]?.path).toBe('source/a.png');
+
+    const stale = deferred<Awaited<ReturnType<typeof mocks.appStatus>>>();
+    mocks.appStatus.mockReturnValueOnce(stale.promise);
+    const syncing = store.syncTaskStatus();
+    store.applyEvent('task.progress', { task: 'thumbnail', pending: 0, active: 0, active_resources: [] });
+    stale.resolve({
+      index: { pending: 0, active: 0 },
+      thumbnail: { pending: 1, active: 1, active_resources: [{ id: 'a', name: 'a.png', path: 'source/a.png' }] },
+    });
+    await syncing;
+    expect(store.taskBacklog).toBeNull();
+  });
+
+  it('多次状态对齐只采纳最新请求', async () => {
+    const store = useLibraryStore();
+    const first = deferred<Awaited<ReturnType<typeof mocks.appStatus>>>();
+    const second = deferred<Awaited<ReturnType<typeof mocks.appStatus>>>();
+    mocks.appStatus.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const firstSync = store.syncTaskStatus();
+    const secondSync = store.syncTaskStatus();
+
+    second.resolve({ index: { pending: 0, active: 0 }, thumbnail: { pending: 0, active: 1, active_resources: [{ id: 'b', name: 'b.png', path: 'new.png' }] } });
+    await secondSync;
+    expect(store.taskBacklog?.activeResources[0]?.id).toBe('b');
+
+    first.resolve({ index: { pending: 0, active: 0 }, thumbnail: { pending: 0, active: 1, active_resources: [{ id: 'a', name: 'a.png', path: 'old.png' }] } });
+    await firstSync;
+    expect(store.taskBacklog?.activeResources[0]?.id).toBe('b');
   });
 
   it('library.updated 就地对齐库信息', () => {
@@ -187,6 +251,15 @@ describe('SSE hooks 转发', () => {
       [keptKey, detail('b', 'source/b.png')],
     ]);
     store.selection = [movedKey, otherLocationKey, keptKey];
+    store.applyEvent('task.progress', {
+      task: 'thumbnail',
+      pending: 0,
+      active: 2,
+      active_resources: [
+        { id: 'a', name: 'a.png', path: 'source/a.png' },
+        { id: 'b', name: 'b.png', path: 'source/b.png' },
+      ],
+    });
     mocks.itemSkeleton.mockResolvedValueOnce({ items: [skel('a', 'other/a.png'), skel('b', 'source/b.png')], total_size: 200 });
 
     store.applyEvent('item.invalidated', { id: 'a' });
@@ -197,6 +270,7 @@ describe('SSE hooks 转发', () => {
     expect(store.selection).toEqual([otherLocationKey, keptKey]);
     expect(hooks.refreshTaxonomy).toHaveBeenCalledTimes(1);
     expect(hooks.refreshFolders).toHaveBeenCalledTimes(1);
+    expect(store.taskBacklog?.activeResources).toEqual([{ id: 'b', name: 'b.png', path: 'source/b.png' }]);
   });
 });
 
@@ -319,7 +393,7 @@ describe('加载竞争', () => {
     const done = vi.fn();
     const second = store.ensureWindow(1, 3).then(done);
     await vi.advanceTimersByTimeAsync(1);
-    expect(mocks.itemList).toHaveBeenNthCalledWith(2, expect.objectContaining({ offset: 2, limit: 1 }));
+    expect(mocks.itemList).toHaveBeenNthCalledWith(2, expect.objectContaining({ ids: ['c'], offset: 0, limit: 1 }));
     expect(store.details.size).toBe(1);
     expect(done).not.toHaveBeenCalled();
     // 实时更新比旧的列表响应先到，不能被覆盖
@@ -331,6 +405,14 @@ describe('加载竞争', () => {
     expect(store.details.get(itemKey('b', 'b'))?.star).toBe(4);
     expect(mocks.itemList).toHaveBeenCalledTimes(2);
     expect(store.windowLoading).toBe(false);
+  });
+
+  it('离散缺口只发一次请求，同内容多位置预留足够的返回条数', async () => {
+    const store = useLibraryStore();
+    store.skeleton = [skel('a', 'a'), skel('b', 'b'), skel('c', 'c'), skel('b', 'copy'), skel('d', 'd')];
+    store.details.set(itemKey('c', 'c'), detail('c', 'c'));
+    await store.ensureWindow(2, 5);
+    expect(mocks.itemList).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ids: ['b', 'd'], order_by: 'ids', offset: 0, limit: 3 }));
   });
 
   it('失败后再次进入窗口可以重试', async () => {

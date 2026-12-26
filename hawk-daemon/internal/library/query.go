@@ -14,9 +14,68 @@ type QueryResult struct {
 	TotalSize int64
 }
 
+type LibraryCounts struct {
+	All           int `json:"all"`
+	Root          int `json:"root"`
+	Trash         int `json:"trash"`
+	Uncategorized int `json:"uncategorized"`
+	Untagged      int `json:"untagged"`
+}
+
+// LibraryCounts 同一读锁内按位置统计侧栏数量，无需构造详情快照或排序。
+func (idx *Index) LibraryCounts(hidden GlobalFilterSnapshot, guard LockGuard) LibraryCounts {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	var counts LibraryCounts
+	for _, item := range idx.byHash {
+		excluded := intersects(item.Tags, hidden.Tags) || intersects(item.Categories, hidden.Categories)
+		for _, loc := range item.Locations {
+			if !guard.EntryVisible(loc.Path, item.Categories, item.Tags) {
+				continue
+			}
+			if IsInTrash(loc.Path) {
+				counts.Trash++
+				continue
+			}
+			if excluded || excludedFolder(loc.Path, hidden.Folders) {
+				continue
+			}
+			counts.All++
+			if DirOf(loc.Path) == "" {
+				counts.Root++
+			}
+			if len(item.Categories) == 0 {
+				counts.Uncategorized++
+			}
+			if len(item.Tags) == 0 {
+				counts.Untagged++
+			}
+		}
+	}
+	return counts
+}
+
+func intersects(values, excluded []string) bool {
+	for _, name := range excluded {
+		if containsString(values, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func excludedFolder(path string, excluded []string) bool {
+	for _, folder := range excluded {
+		if folder != "" && locInFolder(path, folder, false) {
+			return true
+		}
+	}
+	return false
+}
+
 // Query 执行过滤、排序与分页。过滤为 AND 语义，结果按位置展开。
 func (idx *Index) Query(q ItemQuery) QueryResult {
-	entries, totalSize := idx.filter(q)
+	entries, totalSize := idx.filter(q, false)
 	total := len(entries)
 	sortEntries(entries, q)
 
@@ -39,7 +98,7 @@ func (idx *Index) Query(q ItemQuery) QueryResult {
 
 // QuerySkeleton 与 Query 同过滤同排序，不分页，只投影布局字段。
 func (idx *Index) QuerySkeleton(q ItemQuery) ([]ItemSkeletonDTO, int64) {
-	entries, totalSize := idx.filter(q)
+	entries, totalSize := idx.filter(q, true)
 	sortEntries(entries, q)
 	out := make([]ItemSkeletonDTO, 0, len(entries))
 	for _, entry := range entries {
@@ -143,26 +202,27 @@ type queryEntry struct {
 	loc  PathEntry
 }
 
-func (idx *Index) filter(q ItemQuery) ([]queryEntry, int64) {
+func (idx *Index) filter(q ItemQuery, skeleton bool) ([]queryEntry, int64) {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
 
 	if q.OrderBy == "ids" && len(q.IDs) == 0 {
 		return nil, 0
 	}
-	ids := make(map[string]struct{}, len(q.IDs))
-	for _, id := range q.IDs {
-		ids[id] = struct{}{}
+	// 网格按可见 id 补详情。直接查已有哈希索引，同一内容只展开一次，再统一应用过滤与锁。
+	candidates := idx.byHash
+	if len(q.IDs) > 0 {
+		candidates = make(map[string]*Item, len(q.IDs))
+		for _, id := range q.IDs {
+			if item := idx.byHash[id]; item != nil {
+				candidates[id] = item
+			}
+		}
 	}
 
 	entries := make([]queryEntry, 0)
 	var totalSize int64
-	for _, item := range idx.byHash {
-		if len(ids) > 0 {
-			if _, ok := ids[item.ID]; !ok {
-				continue
-			}
-		}
+	for _, item := range candidates {
 		if len(q.Tags) > 0 {
 			ok := true
 			for _, tag := range q.Tags {
@@ -204,29 +264,8 @@ func (idx *Index) filter(q ItemQuery) ([]queryEntry, int64) {
 				}
 			}
 		}
-		if len(q.ExcludeCategories) > 0 {
-			excluded := false
-			for _, category := range q.ExcludeCategories {
-				if containsString(item.Categories, category) {
-					excluded = true
-					break
-				}
-			}
-			if excluded {
-				continue
-			}
-		}
-		if len(q.ExcludeTags) > 0 {
-			excluded := false
-			for _, tag := range q.ExcludeTags {
-				if containsString(item.Tags, tag) {
-					excluded = true
-					break
-				}
-			}
-			if excluded {
-				continue
-			}
+		if intersects(item.Categories, q.ExcludeCategories) || intersects(item.Tags, q.ExcludeTags) {
+			continue
 		}
 		if q.WithoutCategories && len(item.Categories) > 0 {
 			continue
@@ -288,19 +327,7 @@ func (idx *Index) filter(q ItemQuery) ([]queryEntry, int64) {
 			}
 		}
 
-		snap := &querySnapshot{
-			ID:         item.ID,
-			Tags:       append([]string{}, item.Tags...),
-			Categories: append([]string{}, item.Categories...),
-			Star:       item.Star,
-			Annotation: item.Annotation,
-			URL:        item.URL,
-			Width:      item.Width,
-			Height:     item.Height,
-			Media:      cloneMedia(item.Media),
-			Palette:    append([]PaletteColor{}, item.paletteLab...),
-			Locations:  append([]PathEntry{}, item.Locations...),
-		}
+		var snap *querySnapshot
 		for _, loc := range item.Locations {
 			if IsInTrash(loc.Path) != q.InTrash {
 				continue
@@ -339,20 +366,25 @@ func (idx *Index) filter(q ItemQuery) ([]queryEntry, int64) {
 					continue
 				}
 			}
-			if len(q.ExcludeFolders) > 0 {
-				excluded := false
-				for _, folder := range q.ExcludeFolders {
-					if folder != "" && locInFolder(loc.Path, folder, false) {
-						excluded = true
-						break
-					}
-				}
-				if excluded {
-					continue
-				}
+			if excludedFolder(loc.Path, q.ExcludeFolders) {
+				continue
 			}
 			if q.Ext != "" && ExtOf(TrashToLibraryPath(loc.Path)) != strings.ToLower(q.Ext) {
 				continue
+			}
+			// 首个可见位置才复制快照。骨架排序不需要整份调色板、路径集合或标签。
+			if snap == nil {
+				snap = &querySnapshot{ID: item.ID, Star: item.Star, Width: item.Width, Height: item.Height, Media: cloneMedia(item.Media)}
+				if !skeleton || q.IncludeSearchText {
+					snap.Tags = append([]string{}, item.Tags...)
+					snap.Categories = append([]string{}, item.Categories...)
+					snap.Annotation = item.Annotation
+				}
+				if !skeleton {
+					snap.URL = item.URL
+					snap.Palette = append([]PaletteColor{}, item.paletteLab...)
+					snap.Locations = append([]PathEntry{}, item.Locations...)
+				}
 			}
 			entries = append(entries, queryEntry{item: snap, loc: loc})
 			totalSize += loc.Size

@@ -25,6 +25,16 @@ beforeEach(() => {
 });
 
 describe('视图历史', () => {
+  it('重复点击当前文件夹不清空选区或重新请求列表', async () => {
+    const store = useLibraryStore();
+    store.setView({ kind: 'folder', path: 'A' });
+    await Promise.resolve();
+    store.select('one');
+    store.setView({ kind: 'folder', path: 'A' });
+    expect(mocks.itemSkeleton).toHaveBeenCalledTimes(1);
+    expect(store.selection).toEqual(['one']);
+  });
+
   it('setView 压栈，goBack/goForward 在栈内移动', () => {
     const store = useLibraryStore();
     store.setView({ kind: 'folder', path: 'A' });

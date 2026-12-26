@@ -107,8 +107,9 @@ func (s *Server) handleStartup(w http.ResponseWriter, r *http.Request) {
 }
 
 type taskBacklog struct {
-	Pending int `json:"pending"`
-	Active  int `json:"active"`
+	Pending         int                          `json:"pending"`
+	Active          int                          `json:"active"`
+	ActiveResources []library.TaskActiveResource `json:"active_resources"`
 }
 
 type indexBacklog struct {
@@ -138,9 +139,16 @@ type taskStatus struct {
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	thumb := s.Lib.ThumbnailStats()
+	index := s.Lib.IndexStats()
 	status := taskStatus{
-		Thumbnail:     taskBacklog{Pending: thumb.Pending, Active: thumb.Active},
-		Index:         indexBacklog{},
+		Thumbnail: taskBacklog{
+			Pending:         thumb.Pending,
+			Active:          thumb.Active,
+			ActiveResources: s.visibleTaskResources(s.lockGuard(r), thumb.ActiveResources),
+		},
+		Index: indexBacklog{
+			Pending: index.Pending, Active: index.Active, Phase: index.Phase, Processed: index.Processed, Total: index.Total,
+		},
 		QueueOverflow: s.Lib.QueueOverflowed(),
 		SSELagged:     s.Lib.Bus.Lagged(),
 		ConfigError:   s.Lib.Config.Error(),

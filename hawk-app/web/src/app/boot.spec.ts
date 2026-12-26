@@ -31,6 +31,7 @@ const apiMocks = vi.hoisted(() => ({
   startupStatus: vi.fn(() => Promise.resolve({ status: 'ready' as const })),
   appInfo: vi.fn(() => Promise.resolve({ role: 'admin', channel: 'loopback', has_library: true })),
   libraryInfo: vi.fn(() => Promise.resolve({ name: '库', path: '/lib' })),
+  libraryCounts: vi.fn(() => Promise.resolve({ all: 0, root: 0, trash: 0, untagged: 0, uncategorized: 0 })),
   viewPreferences: vi.fn(() => Promise.resolve({})),
   itemSkeleton: vi.fn(() => Promise.resolve({ items: [], total_size: 0 })),
   folderList: vi.fn(() => Promise.resolve([])),
@@ -117,6 +118,19 @@ beforeEach(() => {
 });
 
 describe('启动相位机', () => {
+  it('磁盘目录树尚未返回时，首屏已订阅增量并可以浏览缓存', async () => {
+    let release!: (value: never[]) => void;
+    apiMocks.folderList.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+    const boot = mountBoot();
+    void boot.runBoot();
+    await flush();
+    expect(boot.phase.value).toBe('ready');
+    expect(env.connectEvents).toHaveBeenCalledBefore(apiMocks.itemSkeleton);
+    release([]);
+    await flush();
+    expect(apiMocks.itemSkeleton).toHaveBeenCalledTimes(1);
+  });
+
   it('Electron 无连接参数进 setup，浏览器进 error（初始判定先于轮询监听）', () => {
     env.initOk = false;
     env.hasShell = true;

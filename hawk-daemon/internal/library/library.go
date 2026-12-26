@@ -110,8 +110,9 @@ type Library struct {
 	deriveCtx    context.Context
 	deriveCancel context.CancelFunc
 
-	taskMu          sync.Mutex
-	lastTaskPublish time.Time
+	taskMu       sync.Mutex
+	taskProgress map[string]*taskProgressState
+	taskStopped  bool
 
 	folderNotifyMu      sync.Mutex
 	folderNotifyTimer   *time.Timer
@@ -137,8 +138,9 @@ type Library struct {
 
 // ThumbnailStats 是缩略图 worker 队列快照。
 type ThumbnailStats struct {
-	Pending int `json:"pending"`
-	Active  int `json:"active"`
+	Pending         int                  `json:"pending"`
+	Active          int                  `json:"active"`
+	ActiveResources []TaskActiveResource `json:"active_resources"`
 }
 
 // OpenLibrary 打开素材库：创建目录、读取配置、注水 SQLite、构建内存索引。
@@ -219,6 +221,7 @@ func (l *Library) Close() {
 	l.closeOnce.Do(func() {
 		close(l.stopCh)
 		l.stopFolderChanged()
+		l.stopTaskProgress()
 		l.scanRequestMu.Lock()
 		l.scanStopped = true
 		l.scanRequestMu.Unlock()
@@ -254,6 +257,11 @@ func (l *Library) Start() {
 func (l *Library) initialScan() {
 	if err := l.RunScan(scanOptions{}); err != nil {
 		l.Startup.Fail(err.Error())
+		return
+	}
+	// 续上次退出时未完成的宽高、调色板和视频元数据，不等首个周期。
+	if maintenanceInterval() > 0 {
+		l.runDerivedMaintenance()
 	}
 }
 
