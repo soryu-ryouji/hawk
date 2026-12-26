@@ -1,5 +1,7 @@
 // npm run build 后执行 node tools/grid-test.mjs。使用临时库与真实 Web 登录，不连接桌面端。
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { startTestWeb } from '../scripts/test-web-server.mjs';
 
@@ -177,6 +179,37 @@ try {
   assert.equal(await page.locator('.titlebar .search-box input').inputValue(), '');
   assert.deepEqual(errors, []);
   console.log('✓ 搜索建议跳转文件夹且不残留关键词');
+
+  const copies = await startTestWeb(
+    [
+      ['original.png', 96, 64, [10, 40, 80]],
+      ['album/sub.copy.PNG', 96, 64, [10, 40, 80]],
+    ],
+    ['album'],
+  );
+  const editor = await browser.newPage({ viewport: { width: 1440, height: 880 } });
+  try {
+    await copies.login(editor);
+    const original = path.join(copies.library, 'original.png');
+    const before = readFileSync(original);
+    const target = 'album/sub.copy.PNG';
+    const copy = editor.locator('.card').filter({ hasText: 'sub.copy.PNG' });
+    await copy.click({ button: 'right' });
+    await editor.getByText('编辑图片…', { exact: true }).click();
+    await editor.locator('[title="顺时针旋转 90°"]').click();
+    const saved = editor.waitForResponse('**/api/v1/item/replace');
+    await editor.locator('.save-btn').click();
+    assert.equal((await (await saved).json()).data.path, target);
+    assert.deepEqual(readFileSync(original), before);
+    const edited = readFileSync(path.join(copies.library, target));
+    // PNG 的 IHDR 宽高，验证磁盘与界面均更新，且只修改目标路径。
+    assert.deepEqual([edited.readUInt32BE(16), edited.readUInt32BE(20)], [64, 96]);
+    await copy.filter({ hasText: '64 × 96' }).waitFor({ timeout: 5000 });
+    console.log('✓ 旋转只写入指定副本，尺寸生成后自动刷新网格');
+  } finally {
+    await editor.close();
+    await copies.close();
+  }
 } finally {
   await browser?.close();
   await server.close();

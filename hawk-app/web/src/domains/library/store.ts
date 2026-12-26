@@ -553,8 +553,13 @@ export const useLibraryStore = defineStore('library', () => {
       lockedView.value = null;
       const keys = skeletonByKey.value;
       if (selection.value.some((key) => !keys.has(key))) selection.value = selection.value.filter((key) => keys.has(key));
-      for (const key of details.value.keys()) {
-        if (!keys.has(key) || invalidated.has(splitKey(key).id)) details.value.delete(key);
+      for (const [key, cached] of details.value) {
+        const row = keys.get(key);
+        // 旋转保存可能先返回 0×0，而派生完成事件早于新位置进入骨架。
+        // 只失效尺寸落后的详情，网格立即显示新骨架，视口按需补回调色板等属性。
+        if (!row || invalidated.has(row.id) || (row.width > 0 && row.height > 0 && (cached.width !== row.width || cached.height !== row.height))) {
+          details.value.delete(key);
+        }
       }
       for (const id of invalidated) {
         invalidatedDetailIds.delete(id);

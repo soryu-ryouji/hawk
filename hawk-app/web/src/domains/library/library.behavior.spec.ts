@@ -537,6 +537,23 @@ describe('加载竞争', () => {
     expect(store.loading).toBe(false);
   });
 
+  it('编辑后骨架先于详情拿到正确尺寸时只补查落后的条目', async () => {
+    const store = useLibraryStore();
+    const edited = detail('new', 'album/copy.png', { width: 64, height: 96 });
+    const key = itemKey(edited.id, edited.path);
+    const other = detail('old', 'original.png');
+    store.details.set(key, { ...edited, width: 0, height: 0 });
+    store.details.set(itemKey(other.id, other.path), other);
+    mocks.itemSkeleton.mockResolvedValueOnce({ items: [edited, other], total_size: 200 });
+    await store.reloadSkeleton();
+    expect(store.details.has(key)).toBe(false);
+    expect(store.skeleton[0].width).toBe(64);
+    mocks.itemList.mockResolvedValueOnce({ items: [edited], total: 1, offset: 0, limit: 1, total_size: 100 });
+    await store.ensureWindow(0, 2);
+    expect(mocks.itemList).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ids: ['new'] }));
+    expect(store.details.get(key)).toMatchObject({ width: 64, height: 96 });
+  });
+
   it('ensureWindow 丢弃骨架版本变化后的窗口响应', async () => {
     const store = useLibraryStore();
     store.skeleton = [skel('a', 'a.png'), skel('b', 'b.png')];
