@@ -42,7 +42,7 @@ main.go（CLI / 启动 / 信号）
 | `internal/library/upsert.go` | 单文件入库/移动/删除、元数据应用、回收站、索引体检 |
 | `internal/library/thumbnail.go` | WebP 512/1024 生成、缩略图 worker、调色板/宽高回写 |
 | `internal/library/video.go` | 视频任务队列、媒体信息回写、海报补图 |
-| `internal/media/discovery.go` / `runner.go` / `frame.go` | 定位并运行视频工具，校验和解码输出帧。Windows 默认调用 [hawk-media.exe](../../tools/media-windows.cpp) |
+| `internal/media/discovery.go` / `runner.go` / `frame.go` | 定位并运行随包视频助手，校验和解码输出帧。Windows 调用 [Media Foundation](../../tools/media-windows.cpp)，macOS 调用 [AVFoundation](../../tools/media-macos.swift)，Linux 不可用 |
 | `internal/library/color.go` | CIELAB、ΔE、median-cut 调色板 |
 | `internal/library/taxonomy.go` / `taxonomy_ops.go` | 分类/标签注册表与级联迁移 |
 | `internal/library/views.go` | 视图排序偏好（`view.toml`） |

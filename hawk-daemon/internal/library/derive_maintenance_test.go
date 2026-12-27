@@ -185,7 +185,7 @@ func TestMaintenanceUsesCachedPreviewForMissingPalette(t *testing.T) {
 	}
 }
 
-func TestVideoThumbnailRepairReusesProbeAndPoster(t *testing.T) {
+func TestVideoThumbnailRepairReusesPoster(t *testing.T) {
 	lib := openTestLibrary(t)
 	hash := addVideoForTest(t, lib, "clip.mp4")
 	fake := &fakeMediaProcessor{available: true, probe: media.ProbeResult{DurationMS: 2400, VideoCodec: "h264", Width: 60, Height: 120}}
@@ -208,8 +208,8 @@ func TestVideoThumbnailRepairReusesProbeAndPoster(t *testing.T) {
 			t.Fatalf("%d thumbnail not repaired", size)
 		}
 	}
-	if fake.probeCalls != 1 || fake.posterCalls != 2 {
-		t.Fatalf("probe calls = %d, poster calls = %d", fake.probeCalls, fake.posterCalls)
+	if fake.extractCalls != 2 {
+		t.Fatalf("extract calls = %d", fake.extractCalls)
 	}
 	if err := os.WriteFile(lib.thumbnailPath(hash, previewSize), []byte("bad"), 0o600); err != nil {
 		t.Fatal(err)

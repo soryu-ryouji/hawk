@@ -131,7 +131,7 @@ tag 本身不是空 Release：只有完整门禁与三平台构建全部成功�
 - 五个桌面产物与五个 sha256 边车齐全，缺少边车时存量客户端无法自动更新。
 - Windows Electron 包的 `resources/hawk-daemon/` 包含 `hawk-daemon.exe` 和 `hawk-media.exe`，更新脚本为 `resources/update.ps1`。CI 检查压缩包中两个程序齐全且没有 `ffmpeg.exe` 或 `ffprobe.exe`。Electron 自带的 `ffmpeg.dll` 保留。
 - Windows 原生包包含 `hawk.exe`、`hawk-daemon.exe` 和 `hawk-media.exe`。
-- Linux 和 macOS 包随 daemon 分发 `ffmpeg`、`ffprobe`、许可证和来源说明。
+- macOS 包的 `Resources/hawk-daemon/` 包含 `hawk-daemon` 和 AVFoundation 版 `hawk-media`；Linux 包只包含 `hawk-daemon`，不自动生成视频信息和海报。任何平台都不随 daemon 分发独立的 FFmpeg 或 FFprobe 命令行工具。
 - stable 客户端在「设置 → 更新」能发现并完成新版本安装。
 - nightly 客户端切到 stable 后，可按正式版 semver 获取更新。
 

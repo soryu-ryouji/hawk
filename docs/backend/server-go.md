@@ -24,7 +24,7 @@ hawk 素材管理后端，Go 实现（`hawk-daemon/`）。纯局域网：只提�
 | 哈希 | `zeebo/blake3` | item id = BLAKE3 hex（存储契约） |
 | 图像解码/缩放 | stdlib + `golang.org/x/image` + `disintegration/imaging` | Lanczos |
 | WebP 编码 | `gen2brain/webp` | cgo-free，q80 |
-| 视频探测/海报 | Windows 使用 Media Foundation，macOS 和 Linux 使用 FFprobe 和 FFmpeg | 独立进程，支持取消，限制执行时间和输出大小 |
+| 视频探测/海报 | Windows 使用 Media Foundation，macOS 使用 AVFoundation；Linux 不自动派生 | 独立进程，支持取消，限制执行时间和输出大小 |
 | TOML | `pelletier/go-toml/v2` | 配置与小型注册表 |
 | 锁密码 | `golang.org/x/crypto/argon2` | Argon2id PHC，兼容旧 Rust 数据 |
 
@@ -44,9 +44,9 @@ go build -o hawk-daemon.exe .     # 产物 hawk-daemon(.exe)
 go test ./...                     # 单元/行为/API 测试
 ```
 
-Windows 本地开发需要在 Visual Studio 或 Build Tools 中安装 MSVC x64 和 Windows SDK。在仓库根目录运行 `node tools/build-media.mjs hawk-daemon/hawk-media.exe`，将视频工具放到 daemon 旁边。
+Windows 本地开发需要在 Visual Studio 或 Build Tools 中安装 MSVC x64 和 Windows SDK；macOS 需要 Xcode 或 Command Line Tools，视频助手目标系统为 macOS 13 或更高版本。在仓库根目录运行 `node tools/build-media.mjs hawk-daemon/hawk-media.exe`（macOS 去掉 `.exe`），将视频助手放到 daemon 旁边。
 
-Windows 默认只使用 daemon 同目录的 `hawk-media.exe`，不搜索 `PATH`。需要改用外部工具时，将 `HAWK_FFMPEG` 和 `HAWK_FFPROBE` 同时设为有效的可执行文件路径。macOS 和 Linux 可分别指定这两个路径，未指定时依次检查 daemon 目录和 `PATH`。
+Windows 和 macOS 只使用 daemon 同目录的 `hawk-media(.exe)`，不搜索 `PATH`，也不读取 FFmpeg 环境变量。Linux 不提供视频派生助手，视频保持待派生状态，不影响原文件播放。
 
 运行协议：
 
@@ -70,7 +70,7 @@ hawk-daemon openapi              # 打印 openapi.json
 
 以下命令在仓库根目录执行。视频测试需先在 `hawk-app` 目录执行 `npm ci` 安装依赖，默认使用 `hawk-daemon/` 中的服务程序，也可通过 `HAWK_DAEMON_EXE` 指定。
 
-Windows 上运行 [tools/fetch-ffmpeg.ps1](../../tools/fetch-ffmpeg.ps1) 准备样本生成工具，或将 `HAWK_MEDIA_TOOLS_DIR` 指向已有的 FFmpeg 目录。测试只用 FFmpeg 生成样本，随后在隔离的环境中验证 daemon 仅靠同目录的 `hawk-media.exe` 生成海报。macOS 和 Linux 测试需在 `HAWK_MEDIA_TOOLS_DIR` 内同时提供 `ffmpeg` 和 `ffprobe`。
+视频测试只用 FFmpeg 生成样本，它不是产品构建或运行时依赖。Windows 可运行 [tools/fetch-ffmpeg.ps1](../../tools/fetch-ffmpeg.ps1)，其他平台可将 `HAWK_MEDIA_TOOLS_DIR` 指向已有的 FFmpeg 目录。Windows 和 macOS 在隔离的 `PATH` 中验证 daemon 仅靠同目录的 `hawk-media(.exe)` 生成海报；Linux 验证不运行派生工具且原视频播放正常。
 
 ```bash
 go -C hawk-daemon test ./... -count=1
@@ -84,7 +84,7 @@ node tools/video-smoke.mjs        # 视频信息、旋转方向、两档海报�
 
 Electron 主进程的开发态直接运行 `hawk-daemon/hawk-daemon(.exe)`（`HAWK_DAEMON_EXE` 环境变量可覆盖）。
 打包与 CI 经 `scripts/build-server.mjs`（`go build`，按 RID 设置 `GOOS/GOARCH`，`CGO_ENABLED=0`）。
-Windows 打包时自动编译 `hawk-media.exe`。macOS 和 Linux 打包时将 `HAWK_MEDIA_TOOLS_DIR` 指向含 `ffmpeg` 和 `ffprobe` 的目录，上一级目录需含上游 `LICENSE`。视频工具随 daemon 同目录分发。
+Windows 打包时自动编译 `hawk-media.exe`，macOS 自动编译 `hawk-media`，均无需 FFmpeg。Linux 只分发 daemon。
 
 ## OpenAPI
 

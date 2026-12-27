@@ -3,17 +3,12 @@ package media
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
-	"math"
 	"os/exec"
-	"strconv"
 	"strings"
 	"time"
-
-	"golang.org/x/image/bmp"
 )
 
 var (
@@ -27,10 +22,10 @@ const (
 	stderrLimit        = 64 << 10
 )
 
-// 一次提取元数据和封面。仅补图时，known 提供已保存的元数据。
+// 一次提取元数据和封面。
 type Processor interface {
 	Available() bool
-	Extract(ctx context.Context, input string, known *ProbeResult) (ProbeResult, image.Image, error)
+	Extract(ctx context.Context, input string) (ProbeResult, image.Image, error)
 }
 
 // Runner 直接执行工具，不经过 shell。
@@ -58,123 +53,15 @@ type ProbeResult struct {
 	Rotation   int
 }
 
-type probeDocument struct {
-	Streams []struct {
-		CodecType string            `json:"codec_type"`
-		CodecName string            `json:"codec_name"`
-		Width     int               `json:"width"`
-		Height    int               `json:"height"`
-		Duration  string            `json:"duration"`
-		Tags      map[string]string `json:"tags"`
-		SideData  []struct {
-			Rotation float64 `json:"rotation"`
-		} `json:"side_data_list"`
-		Disposition struct {
-			AttachedPic int `json:"attached_pic"`
-		} `json:"disposition"`
-	} `json:"streams"`
-	Format struct {
-		Duration string `json:"duration"`
-	} `json:"format"`
-}
-
-func (r *Runner) Probe(ctx context.Context, input string) (ProbeResult, error) {
-	if r.Tools.FFprobe == "" {
-		return ProbeResult{}, ErrToolUnavailable
-	}
-	stdout, stderr, err := r.run(ctx, r.Tools.FFprobe,
-		"-v", "error", "-show_format", "-show_streams", "-of", "json", "-i", input)
-	if err != nil {
-		return ProbeResult{}, fmt.Errorf("ffprobe: %w%s", err, formatStderr(stderr))
-	}
-	var doc probeDocument
-	if err := json.Unmarshal(stdout, &doc); err != nil {
-		return ProbeResult{}, fmt.Errorf("ffprobe JSON: %w", err)
-	}
-	var result ProbeResult
-	result.DurationMS = durationMillis(doc.Format.Duration)
-	for _, stream := range doc.Streams {
-		switch stream.CodecType {
-		case "video":
-			if result.VideoCodec != "" || stream.Disposition.AttachedPic != 0 {
-				continue
-			}
-			result.VideoCodec = stream.CodecName
-			result.Width, result.Height = stream.Width, stream.Height
-			if result.DurationMS == 0 {
-				result.DurationMS = durationMillis(stream.Duration)
-			}
-			for _, sideData := range stream.SideData {
-				result.Rotation = normalizeRotation(int(math.Round(sideData.Rotation)))
-			}
-			if rotate, err := strconv.Atoi(stream.Tags["rotate"]); err == nil && result.Rotation == 0 {
-				result.Rotation = normalizeRotation(rotate)
-			}
-		case "audio":
-			if !result.HasAudio {
-				result.HasAudio = true
-				result.AudioCodec = stream.CodecName
-			}
-		}
-	}
-	if result.VideoCodec == "" || result.Width <= 0 || result.Height <= 0 {
-		return ProbeResult{}, errors.New("ffprobe: 没有可显示的视频流")
-	}
-	if result.Rotation == 90 || result.Rotation == 270 {
-		result.Width, result.Height = result.Height, result.Width
-	}
-	return result, nil
-}
-
-func durationMillis(raw string) int64 {
-	seconds, err := strconv.ParseFloat(raw, 64)
-	if err != nil || math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds <= 0 {
-		return 0
-	}
-	return int64(math.Round(seconds * 1000))
-}
-
-func normalizeRotation(rotation int) int {
-	rotation %= 360
-	if rotation < 0 {
-		rotation += 360
-	}
-	return rotation
-}
-
-func (r *Runner) Extract(ctx context.Context, input string, known *ProbeResult) (ProbeResult, image.Image, error) {
+func (r *Runner) Extract(ctx context.Context, input string) (ProbeResult, image.Image, error) {
 	if !r.Available() {
 		return ProbeResult{}, nil, ErrToolUnavailable
 	}
-	if r.Tools.Native != "" {
-		stdout, stderr, err := r.run(ctx, r.Tools.Native, input)
-		if err != nil {
-			return ProbeResult{}, nil, fmt.Errorf("hawk-media: %w%s", err, formatStderr(stderr))
-		}
-		return decodeFrame(stdout)
-	}
-	if known == nil {
-		result, err := r.Probe(ctx, input)
-		if err != nil {
-			return ProbeResult{}, nil, err
-		}
-		known = &result
-	}
-	seek := "0"
-	if known.DurationMS > 1000 {
-		seek = "1"
-	}
-	// 用无损像素交给同一套 WebP 编码和缓存逻辑，避免二次有损编码。
-	stdout, stderr, err := r.run(ctx, r.Tools.FFmpeg,
-		"-nostdin", "-v", "error", "-ss", seek,
-		"-i", input, "-frames:v", "1", "-an",
-		"-vf", "scale=w='if(gt(iw,ih),min(iw,1024),-2)':h='if(gt(iw,ih),-2,min(ih,1024))'",
-		"-pix_fmt", "bgr24", "-c:v", "bmp", "-f", "image2pipe", "pipe:1")
+	stdout, stderr, err := r.run(ctx, r.Tools.Native, input)
 	if err != nil {
-		return *known, nil, fmt.Errorf("ffmpeg: %w%s", err, formatStderr(stderr))
+		return ProbeResult{}, nil, fmt.Errorf("hawk-media: %w%s", err, formatStderr(stderr))
 	}
-	img, err := bmp.Decode(bytes.NewReader(stdout))
-	return *known, img, err
+	return decodeFrame(stdout)
 }
 
 func (r *Runner) run(ctx context.Context, tool string, args ...string) ([]byte, []byte, error) {

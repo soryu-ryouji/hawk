@@ -15,13 +15,11 @@ import (
 )
 
 type fakeMediaProcessor struct {
-	mu          sync.Mutex
-	available   bool
-	probe       media.ProbeResult
-	probeErr    error
-	posterErr   error
-	probeCalls  int
-	posterCalls int
+	mu           sync.Mutex
+	available    bool
+	probe        media.ProbeResult
+	err          error
+	extractCalls int
 }
 
 func (f *fakeMediaProcessor) Available() bool {
@@ -30,19 +28,12 @@ func (f *fakeMediaProcessor) Available() bool {
 	return f.available
 }
 
-func (f *fakeMediaProcessor) Extract(_ context.Context, _ string, known *media.ProbeResult) (media.ProbeResult, image.Image, error) {
+func (f *fakeMediaProcessor) Extract(_ context.Context, _ string) (media.ProbeResult, image.Image, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if known == nil {
-		f.probeCalls++
-		if f.probeErr != nil {
-			return media.ProbeResult{}, nil, f.probeErr
-		}
-		known = &f.probe
-	}
-	f.posterCalls++
-	if f.posterErr != nil {
-		return *known, nil, f.posterErr
+	f.extractCalls++
+	if f.err != nil {
+		return media.ProbeResult{}, nil, f.err
 	}
 	img := image.NewRGBA(image.Rect(0, 0, 60, 120))
 	for y := 0; y < 120; y++ {
@@ -50,7 +41,7 @@ func (f *fakeMediaProcessor) Extract(_ context.Context, _ string, known *media.P
 			img.Set(x, y, color.RGBA{R: 30, G: 100, B: 200, A: 255})
 		}
 	}
-	return *known, img, nil
+	return f.probe, img, nil
 }
 
 func addVideoForTest(t *testing.T, lib *Library, rel string) string {
@@ -107,7 +98,7 @@ func TestVideoDeriveReadyRotationPersistenceAndSkeleton(t *testing.T) {
 func TestFailedVideoIsTerminalUntilManualRefresh(t *testing.T) {
 	lib := openTestLibrary(t)
 	hash := addVideoForTest(t, lib, "video.mkv")
-	lib.Media = &fakeMediaProcessor{available: true, probeErr: errors.New("invalid video")}
+	lib.Media = &fakeMediaProcessor{available: true, err: errors.New("invalid video")}
 	lib.runVideoDerive(deriveJob{Hash: hash})
 	item, _ := lib.Index.ItemSnapshot(hash)
 	if item.Media == nil || item.Media.Status != MediaFailed {
@@ -144,7 +135,7 @@ func TestFailedVideoIsTerminalUntilManualRefresh(t *testing.T) {
 func TestUnavailableMediaToolsWaitWithoutMutatingOrRetrying(t *testing.T) {
 	lib := openTestLibrary(t)
 	hash := addVideoForTest(t, lib, "pending.mp4")
-	fake := &fakeMediaProcessor{available: false, probeErr: media.ErrToolUnavailable}
+	fake := &fakeMediaProcessor{available: false, err: media.ErrToolUnavailable}
 	lib.Media = fake
 	lib.runVideoDerive(deriveJob{Hash: hash})
 	dto, _ := lib.Index.GetDTO(hash)
@@ -159,7 +150,7 @@ func TestUnavailableMediaToolsWaitWithoutMutatingOrRetrying(t *testing.T) {
 
 	fake.mu.Lock()
 	fake.available = true
-	fake.probeErr = nil
+	fake.err = nil
 	fake.mu.Unlock()
 	lib.runDerivedMaintenance()
 	if got := derivePending(lib.videoQueue); got != 1 {

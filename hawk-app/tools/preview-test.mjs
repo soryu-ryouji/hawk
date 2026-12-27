@@ -1,11 +1,12 @@
-// 先构建 Web 和 daemon，用 tools/fetch-ffmpeg.ps1 或 HAWK_MEDIA_TOOLS_DIR 准备测试视频生成工具。
+// 先构建 Web 和 daemon；FFmpeg 仅用于生成测试视频，可用 HAWK_MEDIA_TOOLS_DIR 指定。
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { videoTestTools } from '../../tools/video-smoke.mjs';
 import { startTestWeb } from '../scripts/test-web-server.mjs';
 
-const { daemonEnv, generate } = videoTestTools(path.resolve(import.meta.dirname, '../resources/hawk-daemon'));
+const { daemonEnv, generate, nativeMedia } = videoTestTools(path.resolve(import.meta.dirname, '../resources/hawk-daemon'));
+assert(nativeMedia, '视频派生预览测试仅支持 Windows 和 macOS');
 
 const server = await startTestWeb([], [], daemonEnv);
 let browser;

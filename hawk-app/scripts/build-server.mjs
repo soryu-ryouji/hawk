@@ -29,6 +29,9 @@ if (!target) {
   console.error(`未知平台 ${process.platform}-${process.arch}，请显式传入 RID`);
   process.exit(1);
 }
+if ((target.goos === 'windows' && process.platform !== 'win32') || (target.goos === 'darwin' && process.platform !== 'darwin')) {
+  throw new Error(`${target.goos} 原生视频助手需要在对应系统上构建`);
+}
 
 const ext = target.goos === 'windows' ? '.exe' : '';
 const out = path.join(root, 'resources', 'hawk-daemon');
@@ -42,17 +45,9 @@ execFileSync('go', ['build', '-trimpath', '-ldflags', '-s -w', '-o', built, '.']
   env: { ...process.env, CGO_ENABLED: '0', GOOS: target.goos, GOARCH: target.goarch },
 });
 
-if (target.goos === 'windows') {
+if (target.goos === 'windows' || target.goos === 'darwin') {
   const script = path.join(root, '..', 'tools', 'build-media.mjs');
-  execFileSync(process.execPath, [script, path.join(out, 'hawk-media.exe')], { stdio: 'inherit' });
-} else {
-  const toolsDir = process.env.HAWK_MEDIA_TOOLS_DIR ?? '';
-  for (const name of ['ffmpeg', 'ffprobe']) {
-    const source = path.join(toolsDir, name);
-    if (!fs.existsSync(source)) throw new Error(`缺少 ${source}，请设置 HAWK_MEDIA_TOOLS_DIR`);
-    fs.copyFileSync(source, path.join(out, name));
-  }
-  fs.copyFileSync(path.join(toolsDir, '..', 'LICENSE'), path.join(out, 'ffmpeg-LICENSE.txt'));
-  fs.copyFileSync(path.join(root, '..', 'licenses', 'FFmpeg-SOURCE.txt'), path.join(out, 'ffmpeg-SOURCE.txt'));
+  const helper = target.goos === 'windows' ? 'hawk-media.exe' : 'hawk-media';
+  execFileSync(process.execPath, [script, path.join(out, helper), target.goarch], { stdio: 'inherit' });
 }
-console.log(`已发布 ${target.goos}/${target.goarch} 服务和视频工具 → resources/hawk-daemon`);
+console.log(`已发布 ${target.goos}/${target.goarch} 服务${target.goos === 'linux' ? '' : '和视频工具'} → resources/hawk-daemon`);

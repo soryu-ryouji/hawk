@@ -186,7 +186,7 @@ npm run build
 npm run pack            # 前端 + Go daemon + electron-builder
 ```
 
-`scripts/build-server.mjs` 将 Go 服务和视频工具放在 `resources/hawk-daemon/`，打包时由 electron-builder 的 `extraResources` 收录。Windows 构建机需要 MSVC x64 和 Windows SDK，用于编译调用 Media Foundation 的 `hawk-media.exe`。Electron 自带的 `ffmpeg.dll` 保留。macOS 和 Linux 通过 `HAWK_MEDIA_TOOLS_DIR` 提供 FFmpeg 和 FFprobe。开发态使用的 daemon 和视频工具见[后端构建与运行](../backend/server-go.md#构建与运行)。
+`scripts/build-server.mjs` 将 Go 服务和平台视频工具放在 `resources/hawk-daemon/`，打包时由 electron-builder 的 `extraResources` 收录。Windows 构建机需要 MSVC x64 和 Windows SDK，用于编译调用 Media Foundation 的 `hawk-media.exe`；macOS 构建机需要 Xcode 或 Command Line Tools，用 `swiftc` 编译调用 AVFoundation 的 `hawk-media`，目标系统为 macOS 13 或更高版本。Linux 只携带 daemon，不自动生成视频信息和海报。Electron 自带的 `ffmpeg.dll` 是 Electron 内部组件，不属于 Hawk 的视频派生工具。开发态使用的 daemon 和视频工具见[后端构建与运行](../backend/server-go.md#构建与运行)。
 
 视频播放由浏览器直接请求原文件，远程另存为使用主进程流式下载。
 
