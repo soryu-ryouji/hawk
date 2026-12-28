@@ -139,9 +139,18 @@ internal sealed class BrowserListener : IDisposable
         using var call = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, target.Session.Token);
         if (!item) call.CancelAfter(TimeSpan.FromSeconds(30));
         var api = target.Session.IntegrationApi;
-        if (list) return (200, new { status = "success", data = await api.Get<Folder>("folder/list", call.Token) });
-        if (upload != null) await api.Upload(upload, call.Token);
-        else await api.Post("folder/create", new { name }, call.Token);
-        return (200, new { status = "success" });
+        try
+        {
+            if (list) return (200, new { status = "success", data = await api.Get<Folder>("folder/list", call.Token) });
+            if (upload != null) await api.Upload(upload, call.Token);
+            else await api.Post("folder/create", new { name }, call.Token);
+            return (200, new { status = "success" });
+        }
+        catch (HawkApi.LockedException e)
+        {
+            return Fail(403, item
+                ? "内容已锁定，可能已收藏相同素材。请在 Hawk 解锁后检查素材库和回收站。扩展不共享桌面解锁状态。"
+                : e.Message);
+        }
     }
 }

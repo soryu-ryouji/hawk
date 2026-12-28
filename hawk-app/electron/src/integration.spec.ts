@@ -78,6 +78,31 @@ describe('本机插件集成', () => {
     expect(received).toEqual(bytes);
   });
 
+  it('插件入库被内容锁拒绝时提示核对已有素材，不透传解锁票据或锁内信息', async () => {
+    const info = await currentTarget();
+    const body = new FormData();
+    body.append('file', new Blob(['sample']));
+    const headers = { Authorization: 'Bearer ' + info.token, 'X-Hawk-Target': info.target_id, 'X-Hawk-Unlock': 'untrusted' };
+    upstream.mockResolvedValueOnce(Response.json({ status: 'error', error: { code: 'LOCKED', message: 'private/file' } }, { status: 403 }));
+    const response = await fetch(base + '/items', { method: 'POST', body, headers });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({
+      status: 'error',
+      error: { message: '内容已锁定，可能已收藏相同素材。请在 Hawk 解锁后检查素材库和回收站。扩展不共享桌面解锁状态。' },
+    });
+    expect(upstream).toHaveBeenCalledOnce();
+    expect(new Headers(upstream.mock.calls[0][1].headers).has('X-Hawk-Unlock')).toBe(false);
+  });
+
+  it('上传权限不足和文件夹上锁时保留各自的错误', async () => {
+    const info = await currentTarget();
+    upstream.mockResolvedValueOnce(Response.json({ status: 'error', error: { code: 'READ_ONLY', message: '当前连接没有导入权限' } }, { status: 403 }));
+    await expect(uploadItem(info, { file: new Blob(['sample']) })).rejects.toThrow('当前连接没有导入权限');
+    upstream.mockResolvedValueOnce(Response.json({ status: 'error', error: { code: 'LOCKED', message: '文件夹已锁定' } }, { status: 403 }));
+    await expect(createFolder(info, 'test')).rejects.toThrow('文件夹已锁定');
+    expect(upstream).toHaveBeenCalledTimes(2);
+  });
+
   it('通过两个环回服务转发超过 256 MiB 的视频并释放临时文件', { timeout: 30_000 }, async () => {
     await using temp = await mkdtempDisposable(join(tmpdir(), 'hawk-integration-test-'));
     vi.stubEnv('TEMP', temp.path);

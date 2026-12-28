@@ -98,6 +98,60 @@ public partial class DaemonTests
     }
 
     [Fact]
+    public async Task BrowserRejectsLockedDuplicatesEvenWhenDesktopIsUnlocked()
+    {
+        using var local = await Open();
+        using var integration = new BrowserIntegration();
+        integration.SetTarget(local);
+        integration.SetEnabled(true);
+        using var client = Extension(integration);
+        await Authorize(client);
+
+        const string locked = "私密收藏";
+        const string other = "公开收藏";
+        const string original = "https://x.com/artist/status/98765/video/1";
+        const string password = "测试口令";
+        var api = local.Api;
+        var token = local.Token;
+        await api.Post("folder/create", new { name = locked }, token);
+        await api.Post("folder/create", new { name = other }, token);
+        await api.Post("lock/set", new { dimension = "folder", name = locked, password }, token);
+
+        var video = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "frame.mp4"));
+        async Task<HttpResponseMessage> Save(string folder, string website)
+        {
+            using var form = new MultipartFormDataContent();
+            form.Add(new ByteArrayContent(video), "file", "blob");
+            form.Add(new StringContent(folder), "folder_path");
+            form.Add(new StringContent(website), "website");
+            return await client.PostAsync("items", form);
+        }
+
+        async Task RejectDuplicate(string folder)
+        {
+            using var reply = await Save(folder, "https://x.com/another/status/12345/video/1");
+            Assert.Equal(HttpStatusCode.Forbidden, reply.StatusCode);
+            const string message = "内容已锁定，可能已收藏相同素材。请在 Hawk 解锁后检查素材库和回收站。扩展不共享桌面解锁状态。";
+            // 锁定响应只给操作提示，不能包含已收藏素材的路径、标识或来源。
+            Assert.Equal(JsonSerializer.Serialize(new { status = "error", error = new { message } }), await reply.Content.ReadAsStringAsync());
+        }
+
+        using var first = await Save(locked, original);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal("{\"status\":\"success\"}", await first.Content.ReadAsStringAsync());
+        await RejectDuplicate(locked);
+
+        Assert.True(await api.Unlock(new Dimension("folder", locked), password, token));
+        Assert.False(local.IntegrationApi.HasUnlockTicket);
+        await RejectDuplicate(locked);
+        await RejectDuplicate(other);
+        Assert.Empty(Directory.GetFiles(Path.Combine(Root, other)));
+        var asset = Assert.Single((await new LibraryBrowser(local).Load(true))!.Items);
+        Assert.Equal(locked + "/" + asset.Id + ".mp4", asset.Path);
+        Assert.Equal(original, (await api.DetailAsync(asset.Key, token)).Url);
+    }
+
+    [Fact]
     public async Task BrowserForwardsLargeVideoWithSourceAndUnchangedBytes()
     {
         using var local = await Open();
