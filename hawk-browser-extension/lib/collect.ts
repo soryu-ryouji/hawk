@@ -12,10 +12,12 @@ let nextBatchItem = 0;
 
 export function showBatchProgress(id: number, task: SaveProgress) {
   const label = activeDialog?.querySelector<HTMLElement>(`[data-batch="${id}"]`);
-  if (!label || task.stage === 'done' || task.stage === 'error') return;
+  if (!label) return;
   const { title, detail, percent } = describeProgress(task);
+  label.dataset.stage = task.stage;
   label.textContent = title + (percent === undefined ? '' : ' ' + percent + '%');
   if (detail) label.append(document.createElement('br'), detail);
+  if (task.stage === 'paused') label.append(document.createElement('br'), '在 hawk 扩展中继续');
 }
 
 function candidate(element: MediaElement) {
@@ -213,6 +215,7 @@ export function collectPage(targetId: string) {
     all.disabled = large.disabled = save.disabled = destination.disabled = true;
     let done = 0;
     let failed = 0;
+    let cancelled = 0;
     let lastError = '';
     status.textContent = '正在保存 0 / ' + total;
     // 小批并发，关闭面板后不再派发新任务。成功项退出选择，失败项可直接重试。
@@ -223,6 +226,7 @@ export function collectPage(targetId: string) {
         const label = document.createElement('span');
         const batchItem = ++nextBatchItem;
         label.dataset.batch = String(batchItem);
+        entry.button.title = '';
         entry.button.append(label);
         try {
           const result = (await browser.runtime.sendMessage({
@@ -231,12 +235,15 @@ export function collectPage(targetId: string) {
             folderPath: selectedPath,
             targetId,
             batchItem,
-          })) as {
-            error?: string;
-          };
+          })) as { error?: string; cancelled?: boolean } | undefined;
+          if (!result) throw new Error('扩展后台连接已断开，请重试。');
           if (result.error) throw new Error(result.error);
-          entry.button.disabled = true;
-          entry.button.setAttribute('aria-pressed', 'false');
+          if (result.cancelled) {
+            cancelled++;
+          } else {
+            entry.button.disabled = true;
+            entry.button.setAttribute('aria-pressed', 'false');
+          }
         } catch (e) {
           failed++;
           lastError = e instanceof Error ? e.message : String(e);
@@ -250,7 +257,9 @@ export function collectPage(targetId: string) {
     // 连续处理多份视频和动图时，避免同时在内存中展开多个大文件。
     if (queue.some(({ source }) => source.kind !== 'image')) await worker();
     else await Promise.all([worker(), worker(), worker()]);
-    status.textContent = '已保存 ' + (done - failed) + ' 项' + (failed ? '，' + failed + ' 项失败 · ' + lastError : '');
+    status.textContent = '已保存 ' + (done - failed - cancelled) + ' 项'
+      + (cancelled ? '，已取消 ' + cancelled + ' 项' : '')
+      + (failed ? '，' + failed + ' 项失败 · ' + lastError : '');
     grid.inert = false;
     destination.disabled = large.disabled = false;
     refresh();

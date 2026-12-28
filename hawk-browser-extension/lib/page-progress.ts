@@ -1,8 +1,8 @@
 import { browser } from 'wxt/browser';
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { showBatchProgress } from './collect';
-import { PAGE_PROGRESS, type SaveProgress } from './save-progress';
-import { progressCard } from './progress-view';
+import { PAGE_PROGRESS } from './save-progress';
+import { progressCard, trackProgress } from './progress-view';
 import styles from './progress-view.css?raw';
 
 let stack: HTMLDivElement | undefined;
@@ -32,6 +32,12 @@ function showCard(card: HTMLElement) {
         box-shadow: 0 8px 26px #0004;
       }
       .hawk-progress strong::before { content: "hawk"; color: #a8c6ff; margin-right: 10px; }
+      .hawk-progress[data-stage="paused"]::after {
+        content: "在 hawk 扩展中点“继续”";
+        grid-column: 1 / -1;
+        color: #b0b9ca;
+        font-size: 12px;
+      }
       .hawk-progress button {
         grid-area: 1 / 3;
         color: #afb9cd;
@@ -70,15 +76,16 @@ function watch(port: Browser.runtime.Port) {
     view?.card.remove();
     if (stack && !stack.childElementCount) clearStack();
   }
-  port.onMessage.addListener((task: SaveProgress) => {
+  const progress = trackProgress((task) => {
     if (task.batchItem !== undefined) return showBatchProgress(task.batchItem, task);
-    finished = task.stage === 'done' || task.stage === 'error';
+    if (finished) window.clearTimeout(timer);
+    finished = task.stage === 'done' || task.stage === 'error' || task.stage === 'cancelled';
     if (!view) {
       view = progressCard();
       const close = document.createElement('button');
       close.textContent = '×';
       close.setAttribute('aria-label', '隐藏保存进度');
-      close.onclick = () => { hide(); port.disconnect(); };
+      close.onclick = () => { progress.stop(); hide(); port.disconnect(); };
       view.card.append(close);
       const { card } = view;
       // 快速保存沿用系统通知，避免网页上闪过进度条。
@@ -94,7 +101,9 @@ function watch(port: Browser.runtime.Port) {
       timer = window.setTimeout(hide, task.stage === 'error' ? 5000 : 1600);
     }
   });
+  port.onMessage.addListener(progress.update);
   port.onDisconnect.addListener(() => {
+    progress.stop();
     if (!finished) hide();
   });
 }

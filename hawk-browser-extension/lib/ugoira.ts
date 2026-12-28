@@ -1,21 +1,18 @@
 import { applyPalette, frameDelay, GIFEncoder, quantize } from '@techsquidtv/gifenc';
 import { unzipSync } from 'fflate';
-import { downloadBlob, stageProgress, type OnProgress } from './download-progress.ts';
+import { stageProgress, type OnProgress } from './download-progress.ts';
 import { artworkSite } from './originals.ts';
+import { downloadFile, fetchMetadata, withTimeout, type DownloadOptions } from './resume.ts';
 
 type Frame = { file: string; delay: number };
 const archiveLimit = 64 * 1024 * 1024;
 const gifLimit = 128 * 1024 * 1024;
 
-async function readFrames(id: string, pageUrl?: string, onProgress?: OnProgress) {
+async function readFrames(id: string, pageUrl?: string, onProgress?: OnProgress, options?: DownloadOptions) {
   if (!/^\d+$/.test(id)) throw new Error('无效的 Pixiv 作品编号');
   const onPixiv = pageUrl && artworkSite(URL.parse(pageUrl)?.hostname ?? '') === 'pixiv';
-  const response = await fetch(`https://www.pixiv.net/ajax/illust/${id}/ugoira_meta`, {
-    credentials: onPixiv ? 'include' : 'omit',
-    redirect: 'error',
-    signal: AbortSignal.timeout(30_000),
-  });
-  const result = response.ok && await response.json().catch(() => null) as {
+  const result = await fetchMetadata(`https://www.pixiv.net/ajax/illust/${id}/ugoira_meta`,
+    onPixiv ? 'include' : 'omit', withTimeout(30_000, options?.signal), '无法读取 Pixiv 动图，请确认登录状态和作品权限') as {
     error?: boolean;
     body?: { originalSrc?: string; frames?: Frame[] };
   } | null;
@@ -30,17 +27,15 @@ async function readFrames(id: string, pageUrl?: string, onProgress?: OnProgress)
     !/^\d+\.(?:jpe?g|png|webp|gif)$/i.test(frame?.file) || !Number.isFinite(frame.delay) || frame.delay <= 0 || frame.delay > 655350)) {
     throw new Error('Pixiv 动图帧列表或时长无效');
   }
-  const archive = await fetch(url.href, { credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(120_000) });
-  if (archive.status !== 200) throw new Error(`Pixiv 动图下载失败（HTTP ${archive.status}）`);
-  if (Number(archive.headers.get('Content-Length')) > archiveLimit) {
-    await archive.body?.cancel();
-    throw new Error('Pixiv 动图帧包超过 64 MiB');
-  }
-  const blob = await downloadBlob(archive, onProgress);
+  const blob = await downloadFile(url.href, 'Pixiv 动图下载失败', {
+    signal: withTimeout(120_000, options?.signal), cache: options?.cache, onProgress, limit: archiveLimit,
+  });
   if (blob.size > archiveLimit) throw new Error('Pixiv 动图帧包超过 64 MiB');
   const names = new Set(frames.map((frame) => frame.file));
   let size = 0;
-  const files = unzipSync(new Uint8Array(await blob.arrayBuffer()), {
+  const data = await blob.arrayBuffer();
+  options?.signal.throwIfAborted();
+  const files = unzipSync(new Uint8Array(data), {
     // 只展开元数据指定的图片，在解压器分配缓冲前限制总大小。
     filter(entry) {
       if (!names.delete(entry.name)) return false;
@@ -54,16 +49,18 @@ async function readFrames(id: string, pageUrl?: string, onProgress?: OnProgress)
 }
 
 /** 按站点指定的播放顺序逐帧解码，避免同时持有整部动画的位图。 */
-export async function downloadUgoira(id: string, pageUrl?: string, onProgress?: OnProgress): Promise<Blob> {
-  const { frames, files } = await readFrames(id, pageUrl, onProgress);
+export async function downloadUgoira(id: string, pageUrl?: string, onProgress?: OnProgress, options?: DownloadOptions): Promise<Blob> {
+  const { frames, files } = await readFrames(id, pageUrl, onProgress, options);
   const report = stageProgress('convert', onProgress, frames.length);
   const gif = GIFEncoder();
   let context: OffscreenCanvasRenderingContext2D | null = null;
   let elapsed = 0;
   for (const [index, { file, delay }] of frames.entries()) {
+    options?.signal.throwIfAborted();
     const bitmap = await createImageBitmap(new Blob([files[file]!]));
     const { width, height } = bitmap;
     try {
+      options?.signal.throwIfAborted();
       if (width * height > 8_388_608) throw new Error('Pixiv 动图分辨率过大');
       context ??= new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
       if (!context) throw new Error('浏览器无法创建动图画布');
@@ -90,6 +87,7 @@ export async function downloadUgoira(id: string, pageUrl?: string, onProgress?: 
     if (gif.bytesView().length >= gifLimit) throw new Error('转换后的 GIF 超过 128 MiB');
     report(index + 1, index + 1 === frames.length);
   }
+  options?.signal.throwIfAborted();
   gif.finish();
   return new Blob([gif.takeBytes()], { type: 'image/gif' });
 }

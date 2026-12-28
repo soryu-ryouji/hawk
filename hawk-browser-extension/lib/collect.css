@@ -94,8 +94,16 @@ button:disabled {
   inset: 3px 3px auto;
   height: 118px;
   align-content: center;
+  box-sizing: border-box;
+  padding: 5px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
   background: #101522d9;
   font-variant-numeric: tabular-nums;
+}
+.images [data-stage='paused'],
+.images [data-stage='retrying'] {
+  color: #f0cb93;
 }
 .images img,
 .images canvas {

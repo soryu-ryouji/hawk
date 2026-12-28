@@ -1,11 +1,67 @@
 @import '../../lib/progress-view.css';
 
-#progress:not(:empty) {
+#tasks-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+#task-count {
+  padding: 0 7px;
+  border-radius: 10px;
+  font-size: 11px;
+  background: #3b4250;
+  color: #d3e2ff;
+}
+#progress {
   display: grid;
-  max-height: 280px;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: 284px;
   overflow: auto;
-  gap: 6px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  gap: 8px;
   margin: 0 0 12px;
+}
+.task-footer {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.task-info {
+  flex: 1;
+  min-width: 0;
+}
+.task-info span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-info .destination {
+  color: #b0b9ca;
+}
+.actions {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+.actions button {
+  padding: 5px 10px;
+  background: #314c7b;
+  color: #ebf2ff;
+}
+.actions button[data-action='cancel'] {
+  background: #343b48;
+  color: #d9dfea;
+}
+.actions button[data-action='cancel']:hover {
+  background: #5b3536;
+  color: #ffd0cb;
 }
 body {
   margin: 0;
@@ -18,7 +74,7 @@ body {
     sans-serif;
 }
 main {
-  width: 284px;
+  width: 320px;
   padding: 16px;
 }
 header,
@@ -45,6 +101,10 @@ button:disabled {
 }
 button:enabled:hover {
   filter: brightness(1.12);
+}
+button:focus-visible {
+  outline: 2px solid #a8c6ff;
+  outline-offset: 2px;
 }
 #check {
   background: #37373a;

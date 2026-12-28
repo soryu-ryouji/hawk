@@ -1,12 +1,10 @@
 // 后台下载网页素材，经本机 hawk-app 或 hawk-win 保存。内容脚本只接收目录和显示信息。
 import { browser } from 'wxt/browser';
-import { uploadItem, createFolder, fetchFolderList, currentTarget } from '../lib/api';
+import { createFolder, fetchFolderList, currentTarget } from '../lib/api';
 import { recentFolders, type FolderView } from '../lib/folders';
 import { notify } from '../lib/notify';
-import { downloadMedia } from '../lib/download';
-import { mediaSource, type MediaGroup, type MediaSource } from '../lib/media';
-import { pixivPages } from '../lib/originals';
-import { PAGE_PROGRESS, POPUP_PROGRESS, type SaveProgress, type SaveStep } from '../lib/save-progress';
+import { mediaSource, type MediaSource } from '../lib/media';
+import { installDownloads, type SaveOptions } from '../lib/save-manager';
 
 const MENU_ID = 'hawk-save-image';
 const VIDEO_MENU_ID = 'hawk-save-video';
@@ -103,6 +101,7 @@ async function createRootFolder(name: string, expected?: string) {
 }
 
 export default defineBackground(() => {
+  const saveMedia = installDownloads(ensureRefererRewrite, recordUsage);
   browser.runtime.onInstalled.addListener(() => {
     browser.contextMenus.create({
       id: MENU_ID,
@@ -163,30 +162,7 @@ export default defineBackground(() => {
       return;
     }
   });
-
-  // 弹窗随开随关，只保留进行中的任务，不记录网址、文件或保存历史。
-  browser.runtime.onConnect.addListener((port) => {
-    if (port.name !== POPUP_PROGRESS) return;
-    popups.add(port);
-    port.onDisconnect.addListener(() => popups.delete(port));
-    for (const task of active.values()) sendProgress(port, task);
-  });
 });
-
-const active = new Map<string, SaveProgress>();
-const popups = new Set<Browser.runtime.Port>();
-
-function sendProgress(port: Browser.runtime.Port, task: SaveProgress) {
-  // 关闭网页或弹窗可能先于断开事件，不能因此中止保存。
-  try { port.postMessage(task); } catch { /* 视图已关闭 */ }
-}
-
-function connectPage({ tab, documentId, frameId }: Browser.runtime.MessageSender) {
-  if (tab?.id === undefined) return;
-  try {
-    return browser.tabs.connect(tab.id, { name: PAGE_PROGRESS, ...(documentId ? { documentId } : { frameId: frameId ?? 0 }) });
-  } catch { /* 浏览器菜单可能来自不允许注入内容脚本的页面 */ }
-}
 
 function messageType(message: unknown): unknown {
   return typeof message === 'object' && message !== null ? (message as { type?: unknown }).type : undefined;
@@ -195,13 +171,6 @@ function messageType(message: unknown): unknown {
 function isMessageOfType(message: unknown, type: string): boolean {
   return messageType(message) === type;
 }
-
-type SaveOptions = {
-  folderPath?: string;
-  targetId?: string;
-  batchItem?: number;
-  group?: MediaGroup;
-};
 
 function isSaveMessage(message: unknown): message is SaveOptions & { source: MediaSource } {
   return messageType(message) === SAVE_MESSAGE && typeof (message as { source?: MediaSource }).source?.url === 'string';
@@ -213,87 +182,6 @@ function isCreateMessage(message: unknown, type: string): message is { type: str
 
 function isNotifyMessage(message: unknown): message is { type: string; message: string } {
   return messageType(message) === NOTIFY_MESSAGE && typeof (message as { message?: unknown }).message === 'string';
-}
-
-async function groupItems(source: MediaSource, group: MediaGroup) {
-  if (group.site === 'x') return group.items;
-  const pages = await pixivPages(source.url, source.pageUrl);
-  return pages.map((url): MediaSource => ({ kind: 'image', url, pageUrl: source.pageUrl }));
-}
-
-function isVideo(item: MediaSource) {
-  return item.kind === 'x-video' || item.kind === 'pixiv-video';
-}
-
-async function saveMedia(source: MediaSource, { folderPath, targetId, batchItem, group }: SaveOptions, sender: Browser.runtime.MessageSender) {
-  const id = crypto.randomUUID();
-  let page = connectPage(sender);
-  page?.onDisconnect.addListener(() => {
-    void browser.runtime.lastError;
-    page = undefined;
-  });
-  let items = [source];
-  let index = 0;
-  let saved = 0;
-  function report(step: SaveStep) {
-    const task: SaveProgress = { id, kind: items[index]?.kind ?? source.kind, index: index + 1, count: items.length, batchItem, ...step };
-    if (step.stage === 'done' || step.stage === 'error') active.delete(id);
-    else active.set(id, task);
-    if (page) sendProgress(page, task);
-    for (const popup of popups) sendProgress(popup, task);
-  }
-  let keepAlive: ReturnType<typeof setInterval> | undefined;
-  try {
-    report({ stage: 'prepare' });
-    // 先锁定本次拖放的库和目录，整组共用这个目标。每次上传都由桌面端核对目标标识。
-    let target = await currentTarget(targetId);
-    if (group) items = await groupItems(source, group);
-    // 只在含视频的任务期间按 Chrome 的建议重置 MV3 后台空闲计时。
-    if (import.meta.env.MANIFEST_VERSION === 3 && items.some(isVideo)) {
-      keepAlive = setInterval(() => void browser.runtime.getPlatformInfo(), 25_000);
-    }
-    let failure = '';
-    for (const [position, item] of items.entries()) {
-      index = position;
-      if (group) report({ stage: 'prepare' });
-      try {
-        await ensureRefererRewrite(item.kind === 'ugoira' ? 'https://i.pximg.net/' : item.url);
-        const file = await downloadMedia(item, report);
-        report({ stage: 'save', size: file.size });
-        // 下载期间短期凭证可能过期。仍绑定首次选中的库，避免切库后传输大文件。
-        if (isVideo(item)) target = await currentTarget(target.target_id);
-        await uploadItem(target, { file, website: item.pageUrl, folder_path: folderPath });
-        saved++;
-      } catch (e) {
-        if (!group) throw e;
-        failure = `第 ${index + 1} 项失败，${e instanceof Error ? e.message : String(e)}`;
-        // 单个媒体失效时继续其余项，断开连接或换库时停止。
-        try {
-          await currentTarget(target.target_id);
-        } catch (error) {
-          failure = error instanceof Error ? error.message : String(error);
-          break;
-        }
-      }
-    }
-    if (saved && folderPath) {
-      await recordUsage(target.target_id, folderPath).catch(() => {});
-    }
-    const destination = target.label + (folderPath ? ' / ' + folderPath : '');
-    const summary = group ? `整组已保存 ${saved} / ${items.length} 项到 ${destination}` : '已保存到 ' + destination;
-    report(failure ? { stage: 'error', saved, error: failure } : { stage: 'done', saved });
-    if (batchItem === undefined) await notify(failure ? summary + ' · ' + failure : summary).catch(() => {});
-    if (failure) return { error: failure };
-    return {};
-  } catch (e) {
-    const error = e instanceof Error ? e.message : String(e);
-    report({ stage: 'error', saved, error });
-    if (batchItem === undefined) await notify('保存失败：' + error).catch(() => {});
-    return { error };
-  } finally {
-    clearInterval(keepAlive);
-    page?.disconnect();
-  }
 }
 
 // ---------- 防盗链 Referer 改写 ----------

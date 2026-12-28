@@ -2,7 +2,8 @@ import { browser } from 'wxt/browser';
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { artworkFromUrl, artworkSite } from './originals';
 import { mediaSource, pixivPageId, type MediaSource } from './media';
-import { xVideoPosterKey, xVideoSource } from './x-video';
+import { xVideoKey, xVideoPost, xVideoPosterKey, xVideoSource } from './x-video';
+import { linkedVideo } from './x-post';
 import styles from './save-button.css?raw';
 
 const site = artworkSite(location.hostname);
@@ -87,9 +88,28 @@ export function pageSource(element: MediaElement, e?: MouseEvent): MediaSource |
   const url = element.currentSrc || element.src;
   let link = element.closest('a') ?? (e?.target instanceof Element ? e.target.closest('a') : null);
   if (site === 'x' && (video || xVideoPosterKey(url))) {
-    const article = element.closest('article,[data-testid="tweet"]');
-    link ??= article?.querySelector('time')?.closest('a') ?? article?.querySelector<HTMLAnchorElement>('a[href*="/status/"]') ?? null;
-    return mediaSource(xVideoSource(element) ?? url, location.href, link?.href, video ? element.poster : url);
+    const article = element.closest(xPostSelector);
+    const explicit = xVideoPost(link?.href ?? '')?.index ? link?.href : undefined;
+    const time = Array.from(article?.querySelectorAll('time') ?? []).find((node) => node.closest(xPostSelector) === article);
+    const permalink = xVideoPost(link?.href ?? '') ? link : time?.closest('a');
+    link = permalink ?? article?.querySelector<HTMLAnchorElement>('a[href*="/status/"]') ?? null;
+    const mp4 = xVideoSource(element);
+    if (video && !mp4) {
+      const dialog = element.closest('[role="dialog"],dialog');
+      const owner = article ?? dialog ?? document;
+      const ambiguous = !explicit && Array.from(owner.querySelectorAll('video')).some((other) =>
+        other !== element && other.closest(xPostSelector) === article && other.checkVisibility({ visibilityProperty: true, opacityProperty: true }));
+      if (!ambiguous) {
+        const post = xVideoPost(permalink?.href ?? '');
+        const detail = xVideoPost(location.href);
+        const page = explicit ?? (detail?.index && (!post || detail.id === post.id) ? location.href : permalink?.href ?? location.href);
+        const selected = linkedVideo(element, page, !!post || (!article && !!detail?.index));
+        if (selected) return selected;
+      }
+    }
+    // 自定义封面、blob 和占位图没有可核对的媒体 ID，不能把它们作为视频封面交给后台。
+    const poster = video ? (xVideoPosterKey(element.poster) ? element.poster : '') : url;
+    return mediaSource(mp4 ?? url, location.href, link?.href, poster);
   }
   if (!url && !video) return null;
   return mediaSource(url, location.href, link?.href, video ? element.poster : undefined);
@@ -97,6 +117,25 @@ export function pageSource(element: MediaElement, e?: MouseEvent): MediaSource |
 
 export function pageMedia() {
   return document.querySelectorAll<MediaElement>(site === 'pixiv' ? 'img,video,main canvas,figure canvas' : site === 'x' ? 'img,video' : 'img');
+}
+
+// 悬停、按下和提交之间播放器可能才拿到 MP4。只接受同一媒体更新的地址。
+export function currentSource(element: MediaElement, source: MediaSource, event?: MouseEvent) {
+  if (!element.isConnected) return;
+  const latest = pageSource(element, event);
+  if (!latest || latest.kind !== source.kind) return;
+  if (latest.kind === 'x-video' && source.kind === 'x-video' && xVideoKey(latest.url)) {
+    const previous = xVideoPost(source.pageUrl);
+    const next = xVideoPost(latest.pageUrl);
+    if (previous && next && (previous.id !== next.id || (previous.index && next.index && previous.index !== next.index))) return;
+    const expected = xVideoPosterKey(source.poster) ?? xVideoKey(source.url);
+    if (expected) return xVideoKey(latest.url) === expected ? { ...latest, pageUrl: source.pageUrl } : undefined;
+    if (!(element instanceof HTMLVideoElement) || !source.url || (element.currentSrc || element.src) !== source.url) return;
+    if (previous && next?.id === previous.id && (!previous.index || previous.index === next.index)) return latest;
+  }
+  if (latest.pageUrl !== source.pageUrl) return;
+  if ('poster' in latest && 'poster' in source && source.poster) return latest.poster === source.poster ? latest : undefined;
+  return latest.url === source.url ? latest : undefined;
 }
 
 /** 只响应当前悬停的作品，不扫描时间线，也不预取媒体。 */
@@ -151,16 +190,20 @@ export function installSaveButton(ctx: ContentScriptContext) {
       event.preventDefault();
       event.stopPropagation();
       // 虚拟滚动可能回收卡片或在原位换图，不能把旧按钮投到新图片上。
-      const latest = element.isConnected && pageSource(element, e);
-      if (!latest || latest.kind !== source.kind || latest.pageUrl !== source.pageUrl) return hide();
-      if ('poster' in latest && 'poster' in source && source.poster) {
-        if (latest.poster !== source.poster) return hide();
-      } else if (latest.url !== source.url) return hide();
+      const latest = currentSource(element, source, e);
+      if (!latest) return hide();
       button.disabled = true;
       button.textContent = '保存中';
       try {
         const result = await browser.runtime.sendMessage({ type: 'hawk:save-media', source: latest });
+        if (!result) throw new Error('扩展后台连接已断开，请重试。');
         if (result.error) throw new Error(result.error);
+        if (result.cancelled) {
+          button.disabled = false;
+          button.textContent = '保存';
+          button.title = '保存到 hawk 当前库的根目录';
+          return;
+        }
         button.textContent = '已保存';
         button.title = '已保存到 hawk';
       } catch (error) {

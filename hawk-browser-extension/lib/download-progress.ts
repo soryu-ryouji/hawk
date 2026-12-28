@@ -2,15 +2,15 @@ export type DownloadProgress = { stage: 'download' | 'convert'; loaded: number; 
 export type OnProgress = (progress: DownloadProgress) => void;
 
 // 每个阶段立即显示起点、首次进展和终点。其余更新限频，避免每个网络块都跨进程发消息。
-export function stageProgress(stage: DownloadProgress['stage'], onProgress?: OnProgress, total?: number) {
-  let previous = 0;
-  let reportedAt = 0;
-  onProgress?.({ stage, loaded: 0, total });
+export function stageProgress(stage: DownloadProgress['stage'], onProgress?: OnProgress, total?: number, initial = 0) {
+  let previous = initial;
+  let reportedAt = -Infinity;
+  onProgress?.({ stage, loaded: initial, total });
   return (loaded: number, done = false) => {
     if (!onProgress) return;
     const mismatch = total !== undefined && (loaded > total || (done && loaded !== total));
     const now = performance.now();
-    if (!mismatch && (loaded === previous || (previous > 0 && !done && now - reportedAt < 180))) return;
+    if (!mismatch && (loaded === previous || (!done && now - reportedAt < 180))) return;
     if (mismatch) total = undefined;
     previous = loaded;
     reportedAt = now;

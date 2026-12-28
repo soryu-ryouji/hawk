@@ -94,6 +94,32 @@ test('没有封面的 blob 仅接受当前播放器的唯一视频，不从帖�
   assert.equal(xVideoSource(video), undefined);
 });
 
+test('读取同帖外层、播放器嵌套字段和 source 标签，列表地址仅用来核对媒体', () => {
+  const video = Object.assign(new EventTarget(), { src: 'blob:https://x.com/player', poster });
+  video.addEventListener(requestVideo, ({ detail }) => {
+    video.dispatchEvent(new CustomEvent(responseVideo, { detail: playerMp4(video, detail) }));
+  });
+  const video_info = { variants: [{ url: high }, { url: other, bitrate: 999 }] };
+  for (const props of [{ video: { video_info } }, { source: { progressiveSrc: high } }, { mediaEntity: { video_info } }]) {
+    video.__reactFiber$mock = { memoizedProps: props };
+    assert.equal(xVideoSource(video), high);
+  }
+  video.__reactFiber$mock = {
+    memoizedProps: { tweet: { id_str: '123' } },
+    return: { memoizedProps: { tweet: { legacy: { id_str: '123', entities: { media: [{ video_info }] } } } } },
+  };
+  assert.equal(xVideoSource(video), high);
+  video.poster = '';
+  video.src = 'https://video.twimg.com/ext_tw_video/12345/pu/pl/main.m3u8';
+  assert.equal(xVideoSource(video), high);
+  video.__reactFiber$mock = {};
+  assert.equal(xVideoSource(video), undefined);
+  video.querySelectorAll = () => [{ src: high }, { src: other }];
+  assert.equal(xVideoSource(video), high);
+  video.src = 'blob:https://x.com/player';
+  assert.equal(xVideoSource(video), undefined);
+});
+
 test('直链可用，页面事件与后台均拒绝不可信、错视频和分片地址', async () => {
   const video = new EventTarget();
   video.src = low;

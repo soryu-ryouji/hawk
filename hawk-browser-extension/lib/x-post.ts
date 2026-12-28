@@ -1,37 +1,49 @@
 import type { MediaSource } from './media.ts';
 import { artworkFromUrl } from './originals.ts';
-import { gifUrl, highestMp4, playerFiber, tweetContent, xPostLink, xVideoKey, xVideoPosterKey, xVideoSource } from './x-video.ts';
+import { gifUrl, highestMp4, playerData, streamKey, tweetContent, xPostLink, xVideoKey, xVideoPost, xVideoPosterKey, xVideoSource } from './x-video.ts';
 
 export const requestPost = 'hawk:x-post-request';
 export const responsePost = 'hawk:x-post-response';
 
-type Post = { id?: string; link?: string; items: { url: string; poster?: string }[] };
+export type Post = { id?: string; link?: string; items: { url: string; poster?: string }[] };
+
+/** 播放器组件和已加载的帖子用相同的规则提取媒体，不保留原始帖子。 */
+export function projectPost({ id, media }: ReturnType<typeof tweetContent>): Post | undefined {
+  if (!Array.isArray(media) || !media.length || media.length > 4) return;
+  const items: Post['items'] = [];
+  for (const item of media) {
+    const src = item?.media_url_https;
+    const key = xVideoPosterKey(src);
+    if (key || item?.video_info || item?.type === 'video' || item?.type === 'animated_gif') {
+      const variants = item?.video_info?.variants;
+      const mp4 = key?.startsWith('tweet_video:') ? gifUrl(key) : highestMp4(key ?? '', [variants]);
+      // 播放列表仅用来标识缺少 MP4 的原因，不下载列表及分片。
+      const playlist = !mp4 && Array.isArray(variants) ? variants.find((v) =>
+        streamKey(v?.url) && (!key || streamKey(v.url) === key))?.url : undefined;
+      const poster = key ? src! : '';
+      const url = mp4 ?? playlist ?? poster;
+      if (!url) return;
+      items.push({ url, poster });
+    } else {
+      if (!src || artworkFromUrl(src)?.site !== 'x') return;
+      items.push({ url: src });
+    }
+  }
+  return { id, link: xPostLink(media[0]?.expanded_url)?.base, items };
+}
 
 /** 仅投影最近一层帖子的媒体字段。引用帖与外层帖的实体列表始终分开。 */
-export function componentPost(element: Element): Post | undefined {
-  let fiber = playerFiber(element);
-  for (let depth = 0; fiber && depth < 48; depth++, fiber = fiber.return) {
-    const tweet = fiber.memoizedProps?.tweet;
-    if (!tweet) continue;
-    const { id, media } = tweetContent(tweet);
-    if (!Array.isArray(media) || !media.length || media.length > 4) return;
-    const items: Post['items'] = [];
-    for (const item of media) {
-      const src = item?.media_url_https;
-      const key = xVideoPosterKey(src);
-      if (key || item?.video_info || item?.type === 'video' || item?.type === 'animated_gif') {
-        if (src && !key) return;
-        const mp4 = key?.startsWith('tweet_video:') ? gifUrl(key) : highestMp4(key ?? '', [item.video_info?.variants]);
-        if (!mp4 && !src) return;
-        // 只有流媒体时仍保留这一项，供保存时报告失败，禁止改存封面。
-        items.push({ url: mp4 ?? src!, poster: src ?? '' });
-      } else {
-        if (!src || artworkFromUrl(src)?.site !== 'x') return;
-        items.push({ url: src });
-      }
-    }
-    return { id, link: xPostLink(media[0]?.expanded_url)?.base, items };
+export function componentPost(element: Element, posts?: ReadonlyMap<string, Post>, requestedId?: string): Post | undefined {
+  let first: Post | undefined;
+  for (const { post } of playerData(element)) {
+    if (!post) continue;
+    requestedId = post.id;
+    const projected = projectPost(post);
+    if (!projected) continue;
+    if (projected.items.every((item) => item.poster === undefined || xVideoKey(item.url))) return projected;
+    first ??= projected;
   }
+  return (requestedId && posts?.get(requestedId)) || first;
 }
 
 function photoKey(url: string) {
@@ -57,12 +69,46 @@ function checkedMedia(post: Post, pageUrl: string, selected: string) {
       if (!sources.has(key)) sources.set(key, { kind: 'image', url, pageUrl: base + '/photo/' + (index + 1) });
     } else {
       if (typeof poster !== 'string') return;
-      const key = poster ? xVideoPosterKey(poster) : xVideoKey(url);
-      if (!key || (url !== poster && xVideoKey(url) !== key)) return;
+      const urlKey = xVideoKey(url) ?? streamKey(url);
+      const key = poster ? xVideoPosterKey(poster) : urlKey;
+      if (!key || (url !== poster && urlKey !== key)) return;
       if (!sources.has(key)) sources.set(key, { kind: 'x-video', url, poster, pageUrl: base + '/video/' + (index + 1) });
     }
   }
   if (sources.has(selected)) return Array.from(sources.values());
+}
+
+function readPost(element: Element, id?: string) {
+  let result: Post | undefined;
+  const receive = (event: Event) => {
+    const detail = (event as CustomEvent<string>).detail;
+    if (typeof detail !== 'string' || detail.length > 65536) return;
+    try {
+      result = JSON.parse(detail);
+    } catch {
+      // 非法页面响应不参与收集。
+    }
+  };
+  element.addEventListener(responsePost, receive);
+  element.dispatchEvent(new CustomEvent(requestPost, { detail: id }));
+  element.removeEventListener(responsePost, receive);
+  return result;
+}
+
+/** 无媒体键时，按同帖的明确序号或唯一媒体定位。仅在网页能独立确认帖号时按帖号查询索引。 */
+export function linkedVideo(element: HTMLVideoElement, pageUrl: string, confirmed = false) {
+  const link = xVideoPost(pageUrl);
+  if (!link) return;
+  const post = readPost(element, confirmed ? link.id : undefined);
+  if (!post || (post.id ?? xPostLink(post.link)?.id) !== link.id || !Array.isArray(post.items)) return;
+  const index = link.index ?? (post.items.length === 1 ? 1 : undefined);
+  if (!index) return;
+  const item = post.items[index - 1];
+  const key = xVideoKey(item?.url) ?? streamKey(item?.url);
+  const expected = xVideoPosterKey(element.poster) ?? streamKey(element.currentSrc || element.src);
+  if (!key || item?.poster === undefined || (expected && key !== expected)) return;
+  return checkedMedia(post, pageUrl, key)?.find((source) =>
+    source.kind === 'x-video' && xVideoPost(source.pageUrl)?.index === index && source.url === item.url);
 }
 
 export function xPostMedia(element: HTMLVideoElement | HTMLImageElement, pageUrl: string): MediaSource[] | undefined {
@@ -70,18 +116,6 @@ export function xPostMedia(element: HTMLVideoElement | HTMLImageElement, pageUrl
   const poster = 'poster' in element ? element.poster : src;
   const selected = photoKey(src) ?? xVideoPosterKey(poster) ?? xVideoKey(src) ?? (!poster && xVideoKey(xVideoSource(element)));
   if (!selected) return;
-  let result: MediaSource[] | undefined;
-  const receive = (event: Event) => {
-    const detail = (event as CustomEvent<string>).detail;
-    if (typeof detail !== 'string' || detail.length > 65536) return;
-    try {
-      result = checkedMedia(JSON.parse(detail), pageUrl, selected);
-    } catch {
-      // 非法页面响应不参与收集。
-    }
-  };
-  element.addEventListener(responsePost, receive);
-  element.dispatchEvent(new CustomEvent(requestPost));
-  element.removeEventListener(responsePost, receive);
-  return result;
+  const post = readPost(element, xPostLink(pageUrl)?.id);
+  if (post) return checkedMedia(post, pageUrl, selected);
 }

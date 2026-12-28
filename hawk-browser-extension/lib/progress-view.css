@@ -1,4 +1,5 @@
 .hawk-progress {
+  --progress-color: #729fff;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -23,6 +24,9 @@
 .hawk-progress small:empty { display: none; }
 .hawk-progress[data-stage="done"] strong { color: #85e3b5; }
 .hawk-progress[data-stage="error"] strong { color: #ffab9f; }
+.hawk-progress[data-stage="cancelled"] strong { color: #bdc6d9; }
+.hawk-progress:is([data-stage="paused"], [data-stage="retrying"]) { --progress-color: #deb67c; }
+.hawk-progress:is([data-stage="paused"], [data-stage="retrying"]) :is(strong, b) { color: #f0cb93; }
 .hawk-progress progress {
   grid-column: 1 / -1;
   appearance: none;
@@ -32,11 +36,11 @@
   border: 0;
   overflow: hidden;
   background: #373e50;
-  accent-color: #729fff;
+  accent-color: var(--progress-color);
 }
 .hawk-progress progress::-webkit-progress-bar { background: transparent; }
-.hawk-progress progress::-webkit-progress-value { background: #729fff; border-radius: 4px; }
-.hawk-progress progress::-moz-progress-bar { background: #729fff; border-radius: 4px; }
+.hawk-progress progress::-webkit-progress-value { background: var(--progress-color); border-radius: 4px; }
+.hawk-progress progress::-moz-progress-bar { background: var(--progress-color); border-radius: 4px; }
 .hawk-progress progress:indeterminate {
   background: linear-gradient(90deg, #373e50 30%, #729fff 50%, #373e50 70%) 50% / 240% 100%;
 }

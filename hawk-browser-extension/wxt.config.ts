@@ -15,6 +15,8 @@ export default defineConfig({
       'contextMenus',
       'storage',
       'notifications',
+      // 将未完成的大视频保存在扩展自己的 IndexedDB 中，避免按站点配额提前中断或被逐出。
+      ...(browser === 'safari' ? [] : (['unlimitedStorage'] as const)),
       ...(browser === 'firefox'
         ? (['webRequest', 'webRequestBlocking'] as const)
         : browser === 'safari'

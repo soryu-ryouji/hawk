@@ -6,13 +6,14 @@ export type FolderNode = Schema['FolderNode'];
 export type Target = Schema['IntegrationStatus'] & { base: string };
 
 let lastPort: number | undefined;
+export class TargetUnavailableError extends Error {}
 
 async function probe(port: number): Promise<Target | null> {
   const base = `http://127.0.0.1:${port}/integration/v1`;
   const res = await fetch(base + '/status', { redirect: 'error', signal: AbortSignal.timeout(800) }).catch(() => null);
   if (!res) return null;
   const result = await res.json().catch(() => null) as (Schema['IntegrationStatusResponse'] & {error?: {message?: string}}) | null;
-  if (res.status === 503 && result?.error?.message) throw new Error(result.error.message);
+  if (res.status === 503 && result?.error?.message) throw new TargetUnavailableError(result.error.message);
   const data = result?.data;
   if (!res.ok || result?.status !== 'success' || !data?.target_id || !data.token || typeof data.label !== 'string') return null;
   lastPort = port;
@@ -25,7 +26,7 @@ export async function currentTarget(expected?: string): Promise<Target> {
     // 桌面端原端口重启时，缓存连接可能刚好失效。重新探测也要覆盖该端口。
     target = await probe(port);
   }
-  if (!target) throw new Error('未找到本机 hawk，请确认新版桌面端已启动');
+  if (!target) throw new TargetUnavailableError('未找到本机 hawk，请确认新版桌面端已启动');
   if (expected && expected !== target.target_id) throw new Error('素材库已切换，请重新选择保存位置');
   return target;
 }

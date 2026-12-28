@@ -11,7 +11,8 @@ import { installProgress } from '../lib/page-progress';
 import { openFolderPicker } from '../lib/folder-picker';
 import type { FolderView } from '../lib/folders';
 import { dragEnabled, quickSave } from '../lib/preferences';
-import { mediaFromEvent, pageSource, installSaveButton, type MediaElement } from '../lib/page-media';
+import { currentSource, mediaFromEvent, pageSource, installSaveButton, type MediaElement } from '../lib/page-media';
+import { xVideoKey } from '../lib/x-video';
 import type { MediaGroup, MediaSource } from '../lib/media';
 import { dragGroup } from '../lib/post-group';
 
@@ -32,6 +33,7 @@ const FOLDER_ICON =
 let surface: ShadowRoot | null = null;
 let panel: HTMLDivElement | null = null;
 let drag: {
+  element: MediaElement;
   source: MediaSource;
   group?: MediaGroup;
   container: Element;
@@ -167,6 +169,7 @@ function beginDrag(e: PointerEvent | DragEvent, element: MediaElement) {
   const source = pageSource(element, e);
   if (!source) return;
   drag = {
+    element,
     source,
     group: dragGroup(element, source),
     container: modal instanceof HTMLDialogElement ? modal : document.documentElement,
@@ -588,7 +591,10 @@ function drop(e: MouseEvent) {
     window.setTimeout(() => window.removeEventListener('click', cancelClick, true), 0);
   }
   const group = e.shiftKey || target.hasAttribute('data-group') ? drag.group : undefined;
-  const save = { source: drag.source, group, targetId: lastFolders?.key };
+  const source = !group && drag.source.kind === 'x-video' && !xVideoKey(drag.source.url)
+    ? currentSource(drag.element, drag.source) ?? drag.source
+    : drag.source;
+  const save = { source, group, targetId: lastFolders?.key };
   const { path, action } = target.dataset;
   if (path !== undefined) {
     cleanup();

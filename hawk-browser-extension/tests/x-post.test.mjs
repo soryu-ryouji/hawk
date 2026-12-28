@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { componentPost, requestPost, responsePost, xPostMedia } from '../lib/x-post.ts';
+import { componentPost, linkedVideo, requestPost, responsePost, xPostMedia } from '../lib/x-post.ts';
 import { playerMp4, requestVideo, responseVideo, resolveXVideo } from '../lib/x-video.ts';
 
 const id = '1840000000000000001';
@@ -46,6 +46,24 @@ test('只渲染一张时也能从所选组件取得整帖图、视频与 GIF，�
   const noPoster = element({ tweet, source: { variants: [{ src: low }] } }, { src: 'blob:https://x.com/example', poster: '' });
   assert.deepEqual(xPostMedia(noPoster, 'https://x.com/home'), expected);
   assert.deepEqual(xPostMedia(element({ tweet }, { src: gif.media_url_https }), base), expected);
+});
+
+test('无封面独立播放器须同时匹配帖号、混排序号及视频分组，拒绝错帖和其他格', () => {
+  const selected = element({ tweet: { id_str: id } }, { src: 'blob:https://x.com/selected', poster: '' });
+  const parent = selected.__reactFiber$mock.return;
+  parent.return = { memoizedProps: { tweet: { rest_id: id, mediaDetails: [photo, video] } } };
+  assert.equal(linkedVideo(selected, base + '/video/2')?.url, high);
+  assert.equal(linkedVideo(selected, base + '/video/1'), undefined);
+  assert.equal(linkedVideo(selected, base + '/video/3'), undefined);
+  assert.equal(linkedVideo(selected, base), undefined);
+  assert.equal(linkedVideo(selected, base.replace(id, '456') + '/video/2'), undefined);
+  selected.src = 'https://video.twimg.com/ext_tw_video/777/pu/pl/test.m3u8';
+  assert.equal(linkedVideo(selected, base + '/video/2'), undefined);
+  selected.src = 'blob:https://x.com/selected';
+  parent.memoizedProps.tweet.id_str = '123';
+  assert.equal(linkedVideo(selected, base + '/video/2'), undefined);
+  const noId = element({ tweet: { extended_entities: { media: [video] } } }, { src: selected.src, poster: '' });
+  assert.equal(linkedVideo(noId, base + '/video/1'), undefined);
 });
 
 test('转发解析原帖，明确的来源优先。引用帖仅保留自身素材，不继续合并外层帖子', () => {
