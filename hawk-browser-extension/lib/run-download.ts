@@ -53,8 +53,9 @@ export async function runDownload(job: DownloadJob, signal: AbortSignal, report:
     job.expandPixiv = false;
     await storeJob(job);
   }
+  const alreadySaved = new Set(job.saved);
   for (let index = job.index; index < job.items.length; index++) {
-    if (job.saved.includes(index)) continue;
+    if (alreadySaved.has(index)) continue;
     signal.throwIfAborted();
     const item = job.items[index]!;
     if (job.index !== index) {

@@ -48,8 +48,8 @@ test('只渲染一张时也能从所选组件取得整帖图、视频与 GIF，�
   assert.deepEqual(xPostMedia(element({ tweet }, { src: gif.media_url_https }), base), expected);
 });
 
-test('X 长图组从首图识别全部媒体，保留第 5 至 20 项的图片和视频页码', () => {
-  for (const count of [5, 6, 7, 10, 20]) {
+test('X 长轮播从首图识别整组，超过 20 项或页面响应超过 64 KiB 仍保留末项的图片和视频页码', () => {
+  for (const count of [5, 7, 20, 21, 100, 1500]) {
     const media = Array.from({ length: count }, (_, n) => n === 0 ? photo :
       { type: 'photo', media_url_https: 'https://pbs.twimg.com/media/Album' + (n + 1) + '.jpg' });
     const props = { tweet: { id_str: id, extended_entities: { media } } };
@@ -64,12 +64,16 @@ test('X 长图组从首图识别全部媒体，保留第 5 至 20 项的图片�
   }
 });
 
-test('拒绝越界的 X 媒体序号及过长的页面事件，不截取前 20 张冒充整组', () => {
-  for (const number of ['0', '01', '-1', '1.5', '21', '999']) {
+test('拒绝不合法或无法精确表示的 X 媒体序号', () => {
+  for (const number of ['0', '01', '-1', '1.5', '9007199254740993', '9'.repeat(400)]) {
     assert.equal(xPostLink(base + '/video/' + number), undefined);
     assert.equal(xPostLink(base + '/photo/' + number), undefined);
   }
-  const media = Array.from({ length: 21 }, (_, index) => index ? { media_url_https: 'https://pbs.twimg.com/media/Extra' + index + '.png' } : photo);
+});
+
+test('长轮播仍逐项核对来源，末项是外站地址时整组无效', () => {
+  const media = Array.from({ length: 25 }, (_, index) => index ? { media_url_https: 'https://pbs.twimg.com/media/Extra' + index + '.png' } : photo);
+  media.push({ media_url_https: 'https://example.org/media/Other.jpg' });
   assert.equal(componentPost(element({ tweet: { id_str: id, extended_entities: { media } } })), undefined);
   const target = Object.assign(new EventTarget(), { src: preview });
   target.addEventListener(requestPost, () => {

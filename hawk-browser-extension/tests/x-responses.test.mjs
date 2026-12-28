@@ -38,11 +38,11 @@ test('纯图片帖从同帖外层或页面索引取完整顺序，缩略列表�
 });
 
 test('轮播列表可来自 mediaItems 或 media_entities2，包含其他帖子链接的列表不会被合并', () => {
-  const photos = Array.from({ length: 7 }, (_, i) => ({
+  const photos = Array.from({ length: 120 }, (_, i) => ({
     type: 'photo', media_url_https: 'https://pbs.twimg.com/media/Slide' + i + '.jpg',
     expanded_url: 'https://x.com/artist/status/' + id + '/photo/' + (i + 1),
   }));
-  const preview = { id_str: id, extended_entities: { media: photos.slice(0, 4) } };
+  const preview = { id_str: id, extended_entities: { media: photos.slice(0, 20) } };
   const carousel = { rest_id: id, media_entities2: photos };
   const expected = photos.map((photo) => ({ url: photo.media_url_https }));
   for (const props of [

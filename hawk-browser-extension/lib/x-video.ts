@@ -4,16 +4,14 @@ function secureUrl(value?: string) {
   if (url?.protocol === 'https:' && !url.username && !url.password && !url.port) return url;
 }
 
-/** 同一条 X 帖子的图片和视频共用一套序号，轮播最多 20 项。 */
-export const xMediaLimit = 20;
-
+/** 同一条 X 帖子的图片和视频共用一套从 1 开始的序号。 */
 export function xPostLink(postUrl?: string) {
   const url = secureUrl(postUrl);
   if (!url || !/^(?:(?:www|mobile)\.)?(?:twitter|x)\.com$/.test(url.hostname)) return;
   const match = /^(\/(?:\w+|i\/web)\/status\/(\d+))(?:\/(photo|video)\/([1-9]\d*))?\/?$/.exec(url.pathname);
   if (!match) return;
   const index = match[4] ? Number(match[4]) : undefined;
-  if (index !== undefined && index > xMediaLimit) return;
+  if (index !== undefined && !Number.isSafeInteger(index)) return;
   return { base: url.origin + match[1], id: match[2]!, kind: match[3], index };
 }
 

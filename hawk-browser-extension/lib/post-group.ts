@@ -2,7 +2,7 @@ import type { MediaGroup, MediaSource } from './media';
 import { artworkFromUrl, artworkSite } from './originals';
 import { pageSource, xPostSelector, type MediaElement } from './page-media';
 import { xPostMedia } from './x-post';
-import { xMediaLimit, xPostLink, xVideoKey, xVideoPosterKey } from './x-video';
+import { xPostLink, xVideoKey, xVideoPosterKey } from './x-video';
 
 function mediaKey(source: MediaSource) {
   if (source.kind === 'x-video') return xVideoPosterKey(source.poster) ?? xVideoKey(source.url);
@@ -22,8 +22,7 @@ function itemLink(element: Element) {
 
 /** 从按下到打开面板，轮播可能才加载完整列表或切换清晰度。只接纳同帖、同图的更完整分组。 */
 export function refreshPhotoGroup(element: MediaElement, source: MediaSource, previous?: MediaGroup) {
-  if (source.kind !== 'image' || !(element instanceof HTMLImageElement) || !element.isConnected ||
-      previous?.site === 'pixiv' || previous?.items.length === xMediaLimit) return previous;
+  if (source.kind !== 'image' || !(element instanceof HTMLImageElement) || !element.isConnected || previous?.site === 'pixiv') return previous;
   const selected = artworkFromUrl(source.url);
   if (selected?.site !== 'x') return previous;
   const current = artworkFromUrl(element.currentSrc || element.src);
@@ -46,8 +45,8 @@ export function dragGroup(element: MediaElement, source: MediaSource): MediaGrou
   const timestamp = owner?.querySelector('time');
   const post = itemLink(element) ?? (timestamp?.closest(xPostSelector) === owner ? xPostLink(timestamp?.closest('a')?.href) : undefined)
     ?? xPostLink(source.pageUrl);
-  const items = xPostMedia(element, post?.base ?? source.pageUrl, selected);
-  if (items && items.length > 1 && !items.some((item) => item.kind === 'x-video' && !xVideoKey(item.url))) return { site: 'x', items };
+  const media = xPostMedia(element, post?.base ?? source.pageUrl, selected);
+  const items = media && media.length > 1 ? media : undefined;
 
   const visible = new Map<string, MediaSource>();
   const positions = new Map<string, number>();
@@ -55,6 +54,9 @@ export function dragGroup(element: MediaElement, source: MediaSource): MediaGrou
   const nodes = owner?.querySelectorAll<HTMLImageElement | HTMLVideoElement>('img,video') ??
     (post ? document.querySelectorAll<HTMLImageElement | HTMLVideoElement>(
       `a[href*="/status/${post.id}/photo/"] img,a[href*="/status/${post.id}/video/"] video`) : []);
+  if (items && nodes.length <= items.length && !items.some((item) => item.kind === 'x-video' && !xVideoKey(item.url))) {
+    return { site: 'x', items };
+  }
   for (const node of nodes) {
     if (node.closest(xPostSelector) !== owner) continue;
     const link = itemLink(node);
@@ -66,20 +68,31 @@ export function dragGroup(element: MediaElement, source: MediaSource): MediaGrou
     if (link?.index) positions.set(key, link.index);
     if (!visible.has(key) || xVideoKey(item.url)) visible.set(key, item);
   }
-  if (items && items.length > 1) {
-    for (const item of items) {
-      if (item.kind !== 'x-video' || xVideoKey(item.url)) continue;
-      const video = visible.get(mediaKey(item) ?? '');
-      if (video && xVideoKey(video.url)) item.url = video.url;
-    }
-    return { site: 'x', items };
-  }
-  if (!visible.has(selected) || visible.size < 2 || visible.size > xMediaLimit) return;
-  // DOM 顺序可能和原始页码不同。已有链接占用的序号不能分配给其他素材。
   const occupied = new Set(positions.values());
-  if (occupied.size !== positions.size) return;
-  const free = Array.from({ length: xMediaLimit }, (_, n) => n + 1).filter((index) => !occupied.has(index));
-  for (const key of visible.keys()) if (!positions.has(key)) positions.set(key, free.shift()!);
+  if (items) {
+    let covered = 0;
+    for (const item of items) {
+      const key = mediaKey(item);
+      if (!key) continue;
+      const preview = visible.get(key);
+      if (!preview) continue;
+      covered++;
+      if (item.kind === 'x-video' && !xVideoKey(item.url) && xVideoKey(preview.url)) item.url = preview.url;
+      visible.set(key, item);
+    }
+    // 组件可能只有部分预览。页面列表更长、覆盖原列表且每项都有同帖的独立页码时才采用。
+    if (!post || visible.size <= items.length || covered !== items.length || occupied.size !== visible.size) {
+      return { site: 'x', items };
+    }
+  }
+  if (!visible.has(selected) || visible.size < 2 || occupied.size !== positions.size) return;
+  // DOM 顺序可能和原始页码不同。已有链接占用的序号不能分配给其他素材。
+  let next = 1;
+  for (const key of visible.keys()) {
+    if (positions.has(key)) continue;
+    while (occupied.has(next)) next++;
+    positions.set(key, next++);
+  }
   const group = Array.from(visible).sort(([a], [b]) => positions.get(a)! - positions.get(b)!).map(([key, item]) => {
     const type = item.kind === 'image' ? 'photo' : 'video';
     return post ? { ...item, pageUrl: `${post.base}/${type}/${positions.get(key)}` } : item;

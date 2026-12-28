@@ -1,6 +1,6 @@
 import type { MediaSource } from './media.ts';
 import { artworkFromUrl } from './originals.ts';
-import { gifUrl, highestMp4, playerData, streamKey, tweetContent, xMediaLimit, xPostLink, xVideoKey, xVideoPost, xVideoPosterKey, xVideoSource } from './x-video.ts';
+import { gifUrl, highestMp4, playerData, streamKey, tweetContent, xPostLink, xVideoKey, xVideoPost, xVideoPosterKey, xVideoSource } from './x-video.ts';
 
 export const requestPost = 'hawk:x-post-request';
 export const responsePost = 'hawk:x-post-response';
@@ -9,7 +9,7 @@ export type Post = { id?: string; link?: string; items: { url: string; poster?: 
 
 /** 播放器组件和已加载的帖子用相同的规则提取媒体，不保留原始帖子。 */
 export function projectPost({ id, media }: ReturnType<typeof tweetContent>): Post | undefined {
-  if (!Array.isArray(media) || !media.length || media.length > xMediaLimit) return;
+  if (!Array.isArray(media) || !media.length) return;
   const items: Post['items'] = [];
   for (const item of media) {
     const src = item?.media_url_https;
@@ -48,11 +48,17 @@ export function completePost(first: Post | undefined, next: Post | undefined) {
   if (!next || !first.id || next.id !== first.id) return first;
   const [full, partial] = first.items.length >= next.items.length ? [first, next] : [next, first];
   const keys = new Set(full.items.map(itemKey));
-  if (!partial.items.every((item) => keys.has(itemKey(item)))) return first;
+  const videos = new Map<string, string>();
+  for (const item of partial.items) {
+    if (!keys.has(itemKey(item))) return first;
+    const key = item.poster !== undefined && xVideoKey(item.url);
+    if (key && !videos.has(key)) videos.set(key, item.url);
+  }
+  if (!videos.size) return full;
   const items = full.items.map((item) => {
     if (item.poster === undefined || xVideoKey(item.url)) return item;
-    const video = partial.items.find((other) => xVideoKey(other.url) === itemKey(item));
-    return video ? { ...item, url: video.url } : item;
+    const url = videos.get(itemKey(item) ?? '');
+    return url ? { ...item, url } : item;
   });
   return { ...full, items };
 }
@@ -79,7 +85,7 @@ function photoKey(url: string) {
 
 /** 页面事件可被网页伪造，隔离脚本必须重新核对媒体域名、所选媒体及帖子编号。 */
 function checkedMedia(post: Post, pageUrl: string, selected: string) {
-  if (!Array.isArray(post?.items) || !post.items.length || post.items.length > xMediaLimit) return;
+  if (!Array.isArray(post?.items) || !post.items.length) return;
   const page = xPostLink(pageUrl);
   const link = xPostLink(post.link);
   const id = post.id ?? link?.id ?? page?.id;
@@ -108,7 +114,7 @@ function readPost(element: Element, id?: string) {
   let result: Post | undefined;
   const receive = (event: Event) => {
     const detail = (event as CustomEvent<string>).detail;
-    if (typeof detail !== 'string' || detail.length > 65536) return;
+    if (typeof detail !== 'string') return;
     try {
       result = JSON.parse(detail);
     } catch {

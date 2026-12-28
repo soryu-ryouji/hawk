@@ -46,8 +46,8 @@ export async function testGroups({ page, dom, getWorker, uploads, waitUntil, sta
     try { await dragTo(selector); } finally { await page.keyboard.up('Shift'); }
   }
   const requests = () => worker.evaluate(() => groupRequests.splice(0));
-  async function summary(pattern) {
-    await waitUntil(() => worker.evaluate(() => summaries.length), '没有整组结果通知');
+  async function summary(pattern, timeout) {
+    await waitUntil(() => worker.evaluate(() => summaries.length), '没有整组结果通知', timeout);
     const results = await worker.evaluate(() => summaries.splice(0));
     assert.equal(results.length, 1);
     assert.match(results[0], pattern);
@@ -94,7 +94,7 @@ export async function testGroups({ page, dom, getWorker, uploads, waitUntil, sta
     const count = files.length;
     const zone = await dragTo('.hawk-drop-group');
     assert.match(zone.text, new RegExp(`保存整组 · ${count} 项`));
-    await summary(new RegExp(`${count} / ${count} 项`));
+    await summary(new RegExp(`${count} / ${count} 项`), Math.max(10_000, count * 1000));
     assert.deepEqual(await requests(), files.map((file) => {
       const [key, format] = file.split('.');
       return `${photos}${key}?format=${format}&name=orig`;
@@ -103,12 +103,14 @@ export async function testGroups({ page, dom, getWorker, uploads, waitUntil, sta
   }
 
   const firstFour = ['Album_A.png', 'Album_B.jpg', 'Album_C.jpg', 'Album_D.png'];
+  const fullAlbum = [...firstFour];
+  for (let n = 5; n <= 25; n++) fullAlbum.push(`Album_${n}.${n % 2 ? 'jpg' : 'png'}`);
   const graphUrl = 'https://x.com/i/api/graphql/GroupSmoke/TweetDetail';
   const nearby = `<article><a href="${neighbor}"><time>today</time></a>
     <a href="${neighbor}/photo/1"><img src="${photos}Neighbor?format=jpg&name=small"></a></article>`;
   for (const { url, files, loaded } of [
     { url: xPage, files: firstFour, loaded: 1 },
-    { url: album, files: [...firstFour, 'Album_E.jpg', 'Album_F.png', 'Album_G.jpg'], loaded: 4 },
+    { url: album, files: fullAlbum, loaded: 4 },
   ]) {
     const entries = [photoEntry(neighborId, ['Neighbor.jpg']), photoEntry(albumId, files)];
     await page.route(graphUrl, (route) => route.fulfill({ json: {
@@ -127,33 +129,54 @@ export async function testGroups({ page, dom, getWorker, uploads, waitUntil, sta
     console.log(`PASS  X 从首图拖动整组，组件仅有 ${loaded} 张时按 TweetDetail 保存同帖 ${files.length} 张原图，不混入邻帖`);
   }
 
-  // 轮播只挂载首图。按下时能读到两张，随后更新预览分辨率并把剩余项交给轮播组件。
-  const slides = [...firstFour, 'Album_E.jpg', 'Album_F.png', 'Album_G.jpg'];
-  await open(album, `<article><a href="${album}"><time>today</time></a>
-    <div data-testid="tweetPhoto"><a href="${album}/photo/1" draggable="false">
-      <img id="source" draggable="false" src="${photos}Album_A?format=webp&name=small">
-    </a></div></article>`);
-  await page.locator('#source').evaluate((image, result) => {
-    const all = result.legacy.extended_entities.media;
-    const props = { tweet: { rest_id: result.rest_id, media_entities2: all.slice(0, 2) } };
-    image.__reactFiber$mock = { memoizedProps: props };
-    image.addEventListener('pointerdown', () => {
-      props.mediaItems = all;
-      image.src = image.src.replace('small', 'large');
-    }, { once: true });
-  }, photoEntry(albumId, slides).content.itemContent.tweet_results.result);
-  await saveAlbum(slides);
-  console.log('PASS  X 轮播仅挂载首图，按下时 2 项，预览更换清晰度后整组按顺序保存 7 项');
+  // 轮播只挂载首图。预览清晰度和列表长度在按下后变化，已有 20 项时也要重新核对。
+  for (const [loaded, slides] of [[2, fullAlbum.slice(0, 7)], [20, fullAlbum]]) {
+    await open(album, `<article><a href="${album}"><time>today</time></a>
+      <div data-testid="tweetPhoto"><a href="${album}/photo/1" draggable="false">
+        <img id="source" draggable="false" src="${photos}Album_A?format=webp&name=small">
+      </a></div></article>`);
+    const result = photoEntry(albumId, slides).content.itemContent.tweet_results.result;
+    await page.locator('#source').evaluate((image, { result, loaded }) => {
+      const all = result.legacy.extended_entities.media;
+      const props = { tweet: { rest_id: result.rest_id, media_entities2: all.slice(0, loaded) } };
+      image.__reactFiber$mock = { memoizedProps: props };
+      image.addEventListener('pointerdown', () => {
+        props.mediaItems = all;
+        image.src = image.src.replace('small', 'large');
+      }, { once: true });
+    }, { result, loaded });
+    await saveAlbum(slides);
+    console.log(`PASS  X 轮播仅挂载首图，按下时 ${loaded} 项，预览更换清晰度后整组按顺序保存 ${slides.length} 项`);
+  }
 
-  // 重新打开页面，只有 DOM。第 2 到 19 张倒序排列，最后一张没有链接，须补齐第 20 个序号。
-  const numbers = Array.from({ length: 20 }, (_, i) => i + 1);
-  const gallery = [1, ...numbers.slice(1, -1).reverse(), 20].map((n) => {
+  // 只有 DOM。中间各图按页码倒序排列，超过 20 的链接也须参与排序，最后一张没有链接。
+  const numbers = Array.from({ length: 31 }, (_, i) => i + 1);
+  const gallery = [1, ...numbers.slice(1, -1).reverse(), numbers.length].map((n) => {
     const image = `<img ${n === 1 ? 'id="source"' : ''} src="${photos}Gallery_${n}?format=jpg&name=small">`;
-    return n === 20 ? `<div>${image}</div>` : `<a href="${album}/photo/${n}">${image}</a>`;
+    return n === numbers.length ? `<div>${image}</div>` : `<a href="${album}/photo/${n}">${image}</a>`;
   });
   await open(album, `<article><a href="${album}"><time>today</time></a>${gallery.join('')}</article>`);
   await saveAlbum(numbers.map((n) => `Gallery_${n}.jpg`));
-  console.log('PASS  X 仅按页面链接整理 20 张乱序图片，补齐末项序号并逐张保留来源');
+  console.log(`PASS  X 仅按页面链接整理 ${numbers.length} 张乱序图片，补齐末项序号并逐张保留来源`);
+
+  // 组件只给出 20 张预览。页面链接不能确认所有新增项时，不把无关图片拼入现有列表。
+  const previews = numbers.slice(0, 20).map((n) => `Gallery_${n}.jpg`);
+  await page.locator('#source').evaluate((image, tweet) => {
+    image.__reactFiber$mock = { memoizedProps: { tweet } };
+  }, photoEntry(albumId, previews).content.itemContent.tweet_results.result);
+  await startDrag();
+  const [partial] = await dom.wait('.hawk-drop-group');
+  assert.match((await dom.details(partial)).text, /保存整组 · 20 项/);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await page.locator('article > div > img').evaluate((image, href) => {
+    const link = document.createElement('a');
+    link.href = href;
+    image.replaceWith(link);
+    link.append(image);
+  }, album + '/photo/' + numbers.length);
+  await saveAlbum(numbers.map((n) => `Gallery_${n}.jpg`));
+  console.log('PASS  X 组件只有 20 张预览，全部页码确认属于同帖后按页面列表保存 31 张');
 
   // 内层组件仅有第三张，页面中实际挂载了乱序的三张图。不要从首张的链接推断其他格的序号。
   const tiles = [3, 1, 2].map((n) =>
