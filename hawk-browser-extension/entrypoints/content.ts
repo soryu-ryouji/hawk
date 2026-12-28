@@ -10,6 +10,7 @@ import { collectPage } from '../lib/collect';
 import { openFolderPicker } from '../lib/folder-picker';
 import type { FolderView } from '../lib/folders';
 import { dragEnabled, quickSave } from '../lib/preferences';
+import { imageFromEvent, imageSource, installOriginalButton } from '../lib/page-image';
 
 const SAVE_MESSAGE = 'hawk:save-image';
 const GET_FOLDERS_MESSAGE = 'hawk:get-folders';
@@ -29,6 +30,7 @@ let surface: ShadowRoot | null = null;
 let panel: HTMLDivElement | null = null;
 let drag: {
   src: string;
+  pageUrl: string;
   container: Element;
   startX: number;
   startY: number;
@@ -77,6 +79,7 @@ export default defineContentScript({
       return Promise.resolve(true);
     });
     ctx.onInvalidated(cancelPendingSave);
+    installOriginalButton(ctx);
     ctx.addEventListener(
       document,
       'contextmenu',
@@ -84,14 +87,9 @@ export default defineContentScript({
         if (!quickOn || !e.isTrusted || !e.altKey || e.button !== 2) return;
         const img = imageFromEvent(e);
         if (!img) return;
-        const url = img.currentSrc || img.src;
         e.preventDefault();
         e.stopPropagation();
-        void browser.runtime.sendMessage({
-          type: SAVE_MESSAGE,
-          url,
-          pageUrl: location.href,
-        });
+        void browser.runtime.sendMessage({ type: SAVE_MESSAGE, ...imageSource(img, e) });
       },
       { capture: true },
     );
@@ -139,25 +137,13 @@ export default defineContentScript({
   },
 });
 
-function imageFromEvent(e: MouseEvent) {
-  const path = e.composedPath();
-  let img = path.find((el) => el instanceof HTMLImageElement);
-  // 站点可能让图片忽略指针事件，由外层链接接管。只认按下位置内的图片，保留文字链接拖动。
-  if (!img) {
-    const link = path.find((el) => el instanceof HTMLAnchorElement);
-    img = link && Array.from(link.querySelectorAll('img')).find((image) => {
-      const rect = image.getBoundingClientRect();
-      return e.clientX >= rect.left && e.clientX < rect.right && e.clientY >= rect.top && e.clientY < rect.bottom;
-    });
-  }
-  return img && (img.currentSrc || img.src) ? img : null;
-}
-
 function beginDrag(e: PointerEvent | DragEvent, image: HTMLImageElement) {
   // 模态框外的节点无法接收输入。面板必须属于当前看图弹窗，即使它位于 Shadow DOM 内。
   const modal = e.composedPath().find((el) => el instanceof HTMLDialogElement && el.matches(':modal'));
+  const { url, pageUrl } = imageSource(image, e);
   drag = {
-    src: image.currentSrc || image.src,
+    src: url,
+    pageUrl,
     container: modal instanceof HTMLDialogElement ? modal : document.documentElement,
     startX: e.clientX,
     startY: e.clientY,
@@ -557,7 +543,7 @@ function drop(e: MouseEvent) {
     window.addEventListener('click', cancelClick, { capture: true, once: true });
     window.setTimeout(() => window.removeEventListener('click', cancelClick, true), 0);
   }
-  const save = { url: drag.src, pageUrl: location.href, targetId: lastFolders?.key };
+  const save = { url: drag.src, pageUrl: drag.pageUrl, targetId: lastFolders?.key };
   const { path, action } = target.dataset;
   if (path !== undefined) {
     cleanup();

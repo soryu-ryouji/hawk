@@ -3,6 +3,7 @@ import { browser } from 'wxt/browser';
 import { uploadItem, createFolder, fetchFolderList, currentTarget } from '../lib/api';
 import { recentFolders, type FolderView } from '../lib/folders';
 import { notify } from '../lib/notify';
+import { downloadImage, sourcePage } from '../lib/originals';
 
 const MENU_ID = 'hawk-save-image';
 const SAVE_MESSAGE = 'hawk:save-image';
@@ -110,7 +111,8 @@ export default defineBackground(() => {
     if (info.menuItemId !== MENU_ID || !info.srcUrl) {
       return;
     }
-    void saveImage(info.srcUrl, tab?.url);
+    const pageUrl = info.pageUrl || tab?.url;
+    void saveImage(info.srcUrl, pageUrl && sourcePage(info.srcUrl, pageUrl, info.linkUrl));
   });
 
   // Firefox(MV2) 无 DNR：webRequest blocking 改写防盗链站点的 Referer
@@ -182,20 +184,16 @@ async function saveImage(srcUrl: string, pageUrl?: string, folderPath?: string, 
       throw new Error('不支持的图片地址');
     }
     await ensureRefererRewrite(srcUrl);
-    const res = await fetch(srcUrl, {
-      credentials: 'omit',
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!res.ok) throw new Error('扩展下载失败：HTTP ' + res.status + '（' + new URL(srcUrl).host + '）');
+    const { file, original } = await downloadImage(srcUrl, pageUrl);
     await uploadItem(target, {
-      file: await res.blob(),
+      file,
       website: pageUrl,
       folder_path: folderPath,
     });
     if (folderPath) {
       await recordUsage(target.target_id, folderPath).catch(() => {});
     }
-    if (!silent) await notify('已保存到 ' + target.label + (folderPath ? ' / ' + folderPath : '')).catch(() => {});
+    if (!silent) await notify((original ? '原图已保存到 ' : '已保存到 ') + target.label + (folderPath ? ' / ' + folderPath : '')).catch(() => {});
     return {};
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);

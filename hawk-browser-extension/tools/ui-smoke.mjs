@@ -6,6 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '../../hawk-app/node_modules/playwright-core/index.mjs';
+import { testTimeline } from './timeline-smoke.mjs';
 
 const extensionRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const artifactRoot = path.join(extensionRoot, '.tmp');
@@ -670,6 +671,7 @@ try {
   });
   await expectRootDrop('网页用模态弹窗展示大图时，投放面板仍可见且能接收图片');
   assert.equal(uploads.length, beforeGestures + 6, '每次投放应只保存一次');
+  await testTimeline({ context, page, dom, getWorker, uploads, waitUntil, dragTo, collectPage });
   assert.deepEqual(errors, []);
 } catch (error) {
   if (page) await page.screenshot({ path: path.join(artifactRoot, 'ui-smoke-failure.png') }).catch(() => {});

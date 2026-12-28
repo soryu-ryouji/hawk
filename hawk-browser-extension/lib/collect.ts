@@ -1,6 +1,8 @@
 import { browser } from 'wxt/browser';
 import { openFolderPicker } from './folder-picker';
 import { findFolder, type FolderView } from './folders';
+import { artworkFromUrl } from './originals';
+import { imageSource } from './page-image';
 import styles from './collect.css?raw';
 
 let activeDialog: HTMLDialogElement | undefined;
@@ -8,12 +10,15 @@ let activeDialog: HTMLDialogElement | undefined;
 // 仅在用户主动打开时枚举当前页面已加载的图，不读取其他标签页或跨域 iframe。
 export function collectPage(targetId: string) {
   if (activeDialog?.isConnected && activeDialog.open) return;
-  const sources = new Map<string, HTMLImageElement>();
+  const sources = new Map<string, { image: HTMLImageElement; original: boolean }>();
   for (const image of document.images) {
     const url = image.currentSrc || image.src;
-    if (image.naturalWidth && /^(https?:\/\/|data:image\/)/i.test(url)) sources.set(url, image);
+    if (!image.naturalWidth || !/^(https?:\/\/|data:image\/)/i.test(url)) continue;
+    const art = artworkFromUrl(url);
+    const key = art?.site === 'pixiv' ? 'pixiv:' + art.id + ':' + art.page : art ? 'x:' + art.id : url;
+    const existing = sources.get(key);
+    if (!existing || existing.image.naturalWidth < image.naturalWidth) sources.set(key, { image, original: !!art });
   }
-  const pageUrl = location.href;
   const host = document.createElement('div');
   const shadow = host.attachShadow({ mode: 'closed' });
   const dialog = document.createElement('dialog');
@@ -41,14 +46,15 @@ export function collectPage(targetId: string) {
   let folderPath = '';
   let choosingFolder = false;
   let folderPickerAbort: AbortController | null = null;
-  const entries = Array.from(sources, ([url, image]) => {
+  const entries = Array.from(sources.values(), ({ image, original }) => {
+    const { url, pageUrl } = imageSource(image);
     const button = document.createElement('button');
     const preview = document.createElement('img');
     preview.loading = 'lazy';
     preview.referrerPolicy = 'no-referrer';
     preview.src = url;
     preview.alt = image.alt;
-    button.append(preview, image.naturalWidth + ' × ' + image.naturalHeight);
+    button.append(preview, original ? '原图' : image.naturalWidth + ' × ' + image.naturalHeight);
     button.setAttribute('aria-pressed', 'false');
     button.onclick = () => {
       button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
@@ -57,6 +63,8 @@ export function collectPage(targetId: string) {
     grid.append(button);
     return {
       url,
+      pageUrl,
+      original,
       button,
       short: Math.min(image.naturalWidth, image.naturalHeight),
     };
@@ -69,10 +77,12 @@ export function collectPage(targetId: string) {
   }
   function refresh() {
     const total = visible().length;
-    const n = selected().length;
+    const selection = selected();
+    const n = selection.length;
     all.textContent = n === total && n ? '取消全选' : '全选';
     all.disabled = total === 0;
     count.textContent = '已选 ' + n + ' / ' + total;
+    save.textContent = n && selection.every((item) => item.original) ? '保存原图' : '保存';
     save.disabled = !n || destination.disabled;
   }
   function updateDestination() {
@@ -174,7 +184,7 @@ export function collectPage(targetId: string) {
           const result = (await browser.runtime.sendMessage({
             type: 'hawk:save-image',
             url: entry.url,
-            pageUrl,
+            pageUrl: entry.pageUrl,
             folderPath: selectedPath,
             targetId,
             silent: true,

@@ -1,0 +1,35 @@
+:host {
+  all: initial;
+}
+.hawk-original-save {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 92px;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border: 1px solid rgb(255 255 255 / 22%);
+  border-radius: 8px;
+  background: rgb(20 24 32 / 90%);
+  box-shadow: 0 2px 8px #0004;
+  color: white;
+  font: 600 12px/18px system-ui, 'Microsoft YaHei', sans-serif;
+  cursor: pointer;
+}
+.hawk-original-save::before {
+  content: '';
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.hawk-original-save:enabled:hover {
+  background: #315ed0;
+}
+.hawk-original-save:disabled {
+  cursor: default;
+}
