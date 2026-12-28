@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { artworkFromUrl, downloadImage, sourcePage } from '../lib/originals.ts';
+import { artworkFromUrl, downloadImage, pixivPages, sourcePage } from '../lib/originals.ts';
 
 const xThumb = 'https://pbs.twimg.com/media/Abc_D-9?format=webp&name=360x360';
 const pixivThumb = 'https://i.pximg.net/c/250x250_80_a2/custom-thumb/img/2025/02/13/01/02/03/98765_p1_custom1200.jpg';
@@ -74,6 +74,52 @@ test('Pixiv 缺页、错页、其他作品、非原图或不可信地址均拒�
     await assert.rejects(downloadImage(pixivThumb, pixivPage), /第 2 张/);
     assert.equal(request.mock.callCount(), 1);
   }
+});
+
+test('从 Pixiv 第二张拖整组时只查询一次，保留页序和原始格式，逐张下载无需再次查询', async (t) => {
+  const endpoint = 'https://www.pixiv.net/ajax/illust/98765/pages';
+  const originals = [pixivOriginal.replace('p1.png', 'p0.jpg'), pixivOriginal, pixivOriginal.replace('p1.png', 'p2.webp')];
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push([url, options.credentials]);
+    assert.equal(options.redirect, 'error');
+    return url === endpoint ? Response.json({ error: false, body: originals.map((original) => ({ urls: { original } })) }) : image();
+  });
+  const pages = await pixivPages(pixivThumb, pixivPage);
+  assert.deepEqual(pages, originals);
+  assert.deepEqual(calls, [[endpoint, 'include']]);
+  for (const page of pages) await downloadImage(page, pixivPage);
+  assert.deepEqual(calls, [[endpoint, 'include'], ...originals.map((url) => [url, 'omit'])]);
+});
+
+test('Pixiv 整组校验覆盖所有页，拒绝缺页、错页、预览图、错作品和外部地址，单张只校验所选页', async (t) => {
+  const first = pixivOriginal.replace('p1', 'p0');
+  const second = { urls: { original: pixivOriginal } };
+  let body;
+  const request = t.mock.method(globalThis, 'fetch', async (url) => url === pixivOriginal ? image() : Response.json({ body }));
+  for (body of [
+    [], [{ urls: { original: first } }], [null, second], [second, second],
+    [{ urls: { original: pixivThumb.replace('p1', 'p0') } }, second],
+    [{ urls: { original: first.replace('98765', '44444') } }, second],
+    [{ urls: { original: first.replace('i.pximg.net', 'i.pximg.net.example.com') } }, second],
+  ]) {
+    request.mock.resetCalls();
+    await assert.rejects(pixivPages(pixivOriginal, pixivPage), /第 [12] 张/);
+    assert.equal(request.mock.callCount(), 1);
+  }
+  body = [null, second];
+  assert.equal((await downloadImage(pixivThumb, pixivPage)).type, 'image/png');
+});
+
+test('非 Pixiv 插画不能触发整组请求，作品查询失败时不尝试下载缩略图', async (t) => {
+  const request = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 403 }));
+  for (const src of [xThumb, pixivOriginal.replace('_p1', '_ugoira0'), 'https://example.test/98765_p1.jpg']) {
+    await assert.rejects(pixivPages(src, pixivPage), /无法识别/);
+  }
+  assert.equal(request.mock.callCount(), 0);
+  await assert.rejects(pixivPages(pixivThumb, 'https://example.test/'), /403/);
+  assert.equal(request.mock.callCount(), 1);
+  assert.equal(request.mock.calls[0].arguments[1].credentials, 'omit');
 });
 
 test('拒绝访问、限流、返回登录页或空文件时不再下载缩略图', async (t) => {

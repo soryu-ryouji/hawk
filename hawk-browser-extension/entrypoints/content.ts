@@ -11,7 +11,8 @@ import { openFolderPicker } from '../lib/folder-picker';
 import type { FolderView } from '../lib/folders';
 import { dragEnabled, quickSave } from '../lib/preferences';
 import { mediaFromEvent, pageSource, installSaveButton, type MediaElement } from '../lib/page-media';
-import type { MediaSource } from '../lib/media';
+import type { MediaGroup, MediaSource } from '../lib/media';
+import { dragGroup } from '../lib/post-group';
 
 const SAVE_MESSAGE = 'hawk:save-media';
 const GET_FOLDERS_MESSAGE = 'hawk:get-folders';
@@ -31,6 +32,7 @@ let surface: ShadowRoot | null = null;
 let panel: HTMLDivElement | null = null;
 let drag: {
   source: MediaSource;
+  group?: MediaGroup;
   container: Element;
   startX: number;
   startY: number;
@@ -42,7 +44,7 @@ let drag: {
 let dragThumb: HTMLDivElement | null = null;
 let hover: HTMLElement | null = null;
 let scrollTimer: number | undefined;
-type PendingSave = { source: MediaSource; targetId?: string };
+type PendingSave = { source: MediaSource; group?: MediaGroup; targetId?: string };
 
 /** 投到后续选择区后待保存的图片（命名或完整选择期间保留） */
 let pendingSave: PendingSave | null = null;
@@ -160,6 +162,7 @@ function beginDrag(e: PointerEvent | DragEvent, element: MediaElement) {
   if (!source) return;
   drag = {
     source,
+    group: dragGroup(element, source),
     container: modal instanceof HTMLDialogElement ? modal : document.documentElement,
     startX: e.clientX,
     startY: e.clientY,
@@ -176,6 +179,7 @@ function createSurface() {
   injectStyles(surface);
   drag.container.appendChild(host);
   window.addEventListener('keydown', onKeyDown, true);
+  window.addEventListener('keyup', onShift, true);
 }
 
 /** 用离屏小缩略图替换原生拖拽残影：元素须真实渲染（不能 display:none/opacity:0），
@@ -248,7 +252,7 @@ function onDragOver(e: DragEvent) {
   if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
 }
 
-function trackDrag({ clientX: x, clientY: y }: MouseEvent) {
+function trackDrag({ clientX: x, clientY: y, shiftKey }: MouseEvent) {
   if (!drag) return;
   if (!panel) {
     if (Math.hypot(x - drag.startX, y - drag.startY) < DRAG_THRESHOLD) return;
@@ -256,6 +260,7 @@ function trackDrag({ clientX: x, clientY: y }: MouseEvent) {
     showPanel(x, y);
   }
   drag.point = { x, y };
+  if (drag.group) panel?.classList.toggle('hawk-group-mode', shiftKey);
   return highlight();
 }
 
@@ -303,12 +308,17 @@ function positionPanel(el: HTMLElement, x: number, y: number) {
   const height = el.offsetHeight;
   const flip = x > window.innerWidth / 2;
   if (flip) el.style.flexDirection = 'row-reverse';
-  const left = flip ? x - width + 52 : x - 52;
+  // 将指针锚在投放区中部，给跨过阈值后继续移动的鼠标留出余量。
+  const anchor = el.querySelector<HTMLElement>('.hawk-drop-zone')!;
+  const offset = anchor.offsetLeft + anchor.offsetWidth / 2;
+  const left = x - offset;
   el.style.left = Math.max(margin, Math.min(left, window.innerWidth - width - margin)) + 'px';
-  el.style.top = Math.max(margin, Math.min(y - 36, window.innerHeight - height - margin)) + 'px';
+  el.style.top = Math.max(margin, Math.min(y - anchor.offsetTop - anchor.offsetHeight / 2, window.innerHeight - height - margin)) + 'px';
 }
 
 function showPanel(x: number, y: number) {
+  const group = drag?.group;
+  const groupLabel = group?.site === 'x' ? `保存整组 · ${group.items.length} 项` : '保存整组';
   foldersLoaded = false;
   panel = document.createElement('div');
   panel.className = 'hawk-drop-panel';
@@ -318,15 +328,23 @@ function showPanel(x: number, y: number) {
   panel.addEventListener('scroll', highlight, true);
   panel.style.visibility = 'hidden'; // 先渲染量尺寸，定位后再显示，避免闪烁
   panel.innerHTML = `
-    <div class="hawk-drop-zone" data-path="">
-      <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
-      </svg>
-      <span class="hawk-drop-zone-title">保存到 hawk</span>
-      <small class="hawk-drop-target">根目录</small>
+    <div class="hawk-drop-root">
+      <div class="hawk-drop-zone" data-path="">
+        ${FOLDER_ICON}
+        <span class="hawk-drop-zone-title">${group ? '仅保存当前项' : '保存到 hawk'}</span>
+        ${group ? `<span class="hawk-drop-shift-title">${groupLabel}</span>` : ''}
+        <small class="hawk-drop-target">根目录</small>
+      </div>
+      ${group ? `<div class="hawk-drop-group" data-path="" data-group>
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+          <rect x="7" y="3" width="14" height="14" rx="2"/><path d="M3 7v12a2 2 0 0 0 2 2h12M11 10h6m-3-3v6"/>
+        </svg>
+        <span class="hawk-drop-zone-title">${groupLabel}</span>
+        <small>${group.site === 'pixiv' ? '作品全部页 · ' : ''}根目录</small>
+      </div>` : ''}
     </div>
     <div class="hawk-drop-lists">
-      <div class="hawk-drop-recent-title">最近使用</div>
+      <div class="hawk-drop-recent-title">最近使用${group ? '<span class="hawk-group-tip">按住 Shift 保存整组</span>' : ''}</div>
       <div class="hawk-drop-rows" data-action="choose">
         <div class="hawk-drop-hint">加载中…</div>
       </div>
@@ -338,6 +356,12 @@ function showPanel(x: number, y: number) {
 
   // 量出实际尺寸后锚定到指针处，再显示
   positionPanel(panel, x, y);
+  // 靠近窗口底部时面板会向上展开，确保首次松手仍命中单项区。
+  if (group) {
+    const root = panel.querySelector<HTMLElement>('.hawk-drop-root')!;
+    const bounds = root.getBoundingClientRect();
+    if (y > bounds.top + bounds.height / 2) root.style.flexDirection = 'column-reverse';
+  }
   panel.style.visibility = '';
 
   // 先画上次的目录占位，再拉这次的实时目录替换
@@ -462,8 +486,8 @@ async function enterFolderPicker() {
     cleanup();
     void browser.runtime.sendMessage({
       type: SAVE_MESSAGE,
+      ...pending,
       targetId,
-      source: pending.source,
       ...(folderPath ? { folderPath } : {}),
     });
   } catch (e) {
@@ -522,8 +546,8 @@ async function submitNaming(name: string) {
     });
     await browser.runtime.sendMessage({
       type: SAVE_MESSAGE,
+      ...pending,
       targetId,
-      source: pending.source,
       folderPath: name,
     });
   } catch (e) {
@@ -557,7 +581,8 @@ function drop(e: MouseEvent) {
     window.addEventListener('click', cancelClick, { capture: true, once: true });
     window.setTimeout(() => window.removeEventListener('click', cancelClick, true), 0);
   }
-  const save = { source: drag.source, targetId: lastFolders?.key };
+  const group = e.shiftKey || target.hasAttribute('data-group') ? drag.group : undefined;
+  const save = { source: drag.source, group, targetId: lastFolders?.key };
   const { path, action } = target.dataset;
   if (path !== undefined) {
     cleanup();
@@ -583,10 +608,16 @@ function cleanup() {
   panel = null;
   host?.remove();
   window.removeEventListener('keydown', onKeyDown, true);
+  window.removeEventListener('keyup', onShift, true);
+}
+
+function onShift(e: KeyboardEvent) {
+  if (drag?.group && e.key === 'Shift') panel?.classList.toggle('hawk-group-mode', e.shiftKey);
 }
 
 /** Esc 取消本次拖拽保存（HTML5 拖拽无法编程取消，只能收起面板并忽略 drop） */
 function onKeyDown(e: KeyboardEvent) {
+  onShift(e);
   if (!choosingFolder && !e.isComposing && e.key === 'Escape') {
     cancelPendingSave();
   }
@@ -633,25 +664,57 @@ function injectStyles(root: ShadowRoot) {
   color: #d6d9de;
   font: 14px/1.5 system-ui, 'Segoe UI', 'Microsoft YaHei', sans-serif;
 }
-/* 左：大投放区（Eagle 式），随右栏高度撑开 */
-.hawk-drop-zone {
+.hawk-drop-root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 43%;
+  min-width: 0;
+}
+.hawk-drop-zone,
+.hawk-drop-group {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  width: 43%;
-  min-width:0;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
   border: 1.5px dashed #3a4150;
   border-radius: 10px;
   color: #8a8f98;
   text-align: center;
 }
-.hawk-drop-zone-title {
+.hawk-drop-zone svg {
+  width: 64px;
+  height: 64px;
+  stroke-width: 1.2;
+}
+.hawk-drop-root:has(.hawk-drop-group) .hawk-drop-zone svg {
+  width: 38px;
+  height: 38px;
+}
+.hawk-drop-group {
+  flex: .8;
+  gap: 7px;
+  background: #1f283a;
+  border-color: #445c8b;
+  color: #a9c5ff;
+}
+.hawk-drop-zone-title, .hawk-drop-shift-title {
   font-size: 15px;
   color: #d6d9de;
 }
-.hawk-drop-zone small {
+.hawk-drop-shift-title, .hawk-group-mode .hawk-drop-zone .hawk-drop-zone-title {
+  display: none;
+}
+.hawk-group-mode .hawk-drop-shift-title { display: block; }
+.hawk-drop-group .hawk-drop-zone-title, .hawk-drop-shift-title {
+  color: #d8e5ff;
+  font-weight: 600;
+}
+.hawk-drop-root small {
   max-width: 94%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -666,10 +729,23 @@ function injectStyles(root: ShadowRoot) {
   min-width:0;
 }
 .hawk-drop-recent-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
   padding: 0 10px 4px;
   color: #737984;
   font-size: 11px;
   font-weight: 600;
+}
+.hawk-group-tip {
+  color: #aec7ff;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #26334c;
+}
+.hawk-group-mode .hawk-group-tip {
+  background: #3365ce;
+  color: white;
 }
 .hawk-drop-rows {
   flex: 1;

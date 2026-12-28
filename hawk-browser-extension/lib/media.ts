@@ -10,6 +10,9 @@ export type MediaSource = {
   | { kind: 'x-video' | 'pixiv-video'; poster: string }
 );
 
+// X 在鼠标按下时记录当前帖的媒体。Pixiv 在确认投放后才按作品编号获取全部页。
+export type MediaGroup = { site: 'x'; items: MediaSource[] } | { site: 'pixiv' };
+
 // 动图的列表图常常只有作品编号和 square/master 后缀，没有普通插画的 _p0。
 export function ugoiraId(src: string) {
   if (!/^https:\/\/i(?:-cf|-f)?\.pximg\.net\//i.test(src)) return;

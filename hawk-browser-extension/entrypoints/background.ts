@@ -4,7 +4,8 @@ import { uploadItem, createFolder, fetchFolderList, currentTarget } from '../lib
 import { recentFolders, type FolderView } from '../lib/folders';
 import { notify } from '../lib/notify';
 import { downloadMedia } from '../lib/download';
-import { mediaSource, type MediaSource } from '../lib/media';
+import { mediaSource, type MediaGroup, type MediaSource } from '../lib/media';
+import { pixivPages } from '../lib/originals';
 
 const MENU_ID = 'hawk-save-image';
 const VIDEO_MENU_ID = 'hawk-save-video';
@@ -147,7 +148,7 @@ export default defineBackground(() => {
   // 拖拽保存：content script 经消息转发图片地址 / 索取与新建文件夹
   browser.runtime.onMessage.addListener((message: unknown) => {
     if (isSaveMessage(message)) {
-      return saveMedia(message.source, message.folderPath, message.targetId, message.silent === true);
+      return saveMedia(message.source, message);
     }
     if (isMessageOfType(message, GET_FOLDERS_MESSAGE)) {
       // cacheOnly：面板首屏，只回上次的快照，不做网络请求
@@ -171,13 +172,14 @@ function isMessageOfType(message: unknown, type: string): boolean {
   return messageType(message) === type;
 }
 
-function isSaveMessage(message: unknown): message is {
-  type: string;
-  source: MediaSource;
+type SaveOptions = {
   folderPath?: string;
   targetId?: string;
   silent?: boolean;
-} {
+  group?: MediaGroup;
+};
+
+function isSaveMessage(message: unknown): message is SaveOptions & { source: MediaSource } {
   return messageType(message) === SAVE_MESSAGE && typeof (message as { source?: MediaSource }).source?.url === 'string';
 }
 
@@ -189,20 +191,44 @@ function isNotifyMessage(message: unknown): message is { type: string; message: 
   return messageType(message) === NOTIFY_MESSAGE && typeof (message as { message?: unknown }).message === 'string';
 }
 
-async function saveMedia(source: MediaSource, folderPath?: string, expected?: string, silent = false) {
+async function groupItems(source: MediaSource, group: MediaGroup) {
+  if (group.site === 'x') return group.items;
+  const pages = await pixivPages(source.url, source.pageUrl);
+  return pages.map((url): MediaSource => ({ kind: 'image', url, pageUrl: source.pageUrl }));
+}
+
+async function saveMedia(source: MediaSource, { folderPath, targetId, silent, group }: SaveOptions = {}) {
   try {
-    const target = await currentTarget(expected);
-    await ensureRefererRewrite(source.kind === 'ugoira' ? 'https://i.pximg.net/' : source.url);
-    const file = await downloadMedia(source);
-    await uploadItem(target, {
-      file,
-      website: source.pageUrl,
-      folder_path: folderPath,
-    });
-    if (folderPath) {
+    // 先锁定本次拖放的库和目录，整组共用这个目标。每次上传都由桌面端核对目标标识。
+    const target = await currentTarget(targetId);
+    const items = group ? await groupItems(source, group) : [source];
+    let saved = 0;
+    let failure = '';
+    for (const [index, item] of items.entries()) {
+      try {
+        await ensureRefererRewrite(item.kind === 'ugoira' ? 'https://i.pximg.net/' : item.url);
+        const file = await downloadMedia(item);
+        await uploadItem(target, { file, website: item.pageUrl, folder_path: folderPath });
+        saved++;
+      } catch (e) {
+        if (!group) throw e;
+        failure = `第 ${index + 1} 项失败，${e instanceof Error ? e.message : String(e)}`;
+        // 单个媒体失效时继续其余项，断开连接或换库时停止。
+        try {
+          await currentTarget(target.target_id);
+        } catch (error) {
+          failure = error instanceof Error ? error.message : String(error);
+          break;
+        }
+      }
+    }
+    if (saved && folderPath) {
       await recordUsage(target.target_id, folderPath).catch(() => {});
     }
-    if (!silent) await notify('已保存到 ' + target.label + (folderPath ? ' / ' + folderPath : '')).catch(() => {});
+    const destination = target.label + (folderPath ? ' / ' + folderPath : '');
+    const summary = group ? `整组已保存 ${saved} / ${items.length} 项到 ${destination}` : '已保存到 ' + destination;
+    if (!silent) await notify(failure ? summary + ' · ' + failure : summary).catch(() => {});
+    if (failure) return { error: failure };
     return {};
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);

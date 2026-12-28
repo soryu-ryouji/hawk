@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from '../../hawk-app/node_modules/playwright-core/index.mjs';
 import { testTimeline } from './timeline-smoke.mjs';
 import { testMotion } from './motion-smoke.mjs';
+import { testGroups } from './group-smoke.mjs';
 
 const extensionRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const artifactRoot = path.join(extensionRoot, '.tmp');
@@ -675,6 +676,8 @@ try {
   assert.equal(uploads.length, beforeGestures + 6, '每次投放应只保存一次');
   await testTimeline({ context, page, dom, getWorker, uploads, waitUntil, dragTo, collectPage });
   await testMotion({ page, dom, getWorker, uploads, waitUntil, dragTo, collectPage });
+  await testGroups({ page, dom, getWorker, uploads, waitUntil, startDrag, dragTo, search, artifactRoot,
+    switchLibrary: () => { activeTargetId = switchedTargetId; } });
   assert.deepEqual(errors, []);
 } catch (error) {
   if (page) await page.screenshot({ path: path.join(artifactRoot, 'ui-smoke-failure.png') }).catch(() => {});

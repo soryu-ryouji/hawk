@@ -44,8 +44,9 @@ export function sourcePage(src: string, pageUrl: string, linkUrl?: string) {
   return pageUrl;
 }
 
-async function pixivOriginal(art: Extract<Artwork, { site: 'pixiv' }>, pageUrl: string | undefined, signal: AbortSignal) {
-  // 缩略图扩展名不代表原文件格式。通过作品页列表取得所选页的真实地址。
+type PixivPage = { urls?: { original?: string } };
+
+async function fetchPixivPages(art: Extract<Artwork, { site: 'pixiv' }>, pageUrl: string | undefined, signal: AbortSignal) {
   const onPixiv = pageUrl && artworkSite(URL.parse(pageUrl)?.hostname ?? '') === 'pixiv';
   const res = await fetch('https://www.pixiv.net/ajax/illust/' + art.id + '/pages', {
     credentials: onPixiv ? 'include' : 'omit',
@@ -53,13 +54,29 @@ async function pixivOriginal(art: Extract<Artwork, { site: 'pixiv' }>, pageUrl: 
     signal,
   });
   if (!res.ok) throw new Error('无法读取 Pixiv 作品（HTTP ' + res.status + '），请确认已登录且有权查看原图');
-  const result = await res.json().catch(() => null) as { error?: boolean; body?: { urls?: { original?: string } }[] } | null;
-  const url = !result?.error && Array.isArray(result?.body) && result.body[art.page]?.urls?.original;
+  const result = await res.json().catch(() => null) as { error?: boolean; body?: PixivPage[] } | null;
+  if (result?.error || !Array.isArray(result?.body) || art.page >= result.body.length) {
+    throw new Error('未找到 Pixiv 作品第 ' + (art.page + 1) + ' 张，请确认登录状态和作品权限');
+  }
+  return result.body;
+}
+
+// 同一作品各页的原始格式可能不同。逐项核对作品编号和页码，不从缩略图拼接地址。
+function pixivOriginal(page: PixivPage | undefined, id: string, index: number) {
+  const url = page?.urls?.original;
   if (typeof url === 'string' && url.startsWith('https://')) {
     const original = artworkFromUrl(url);
-    if (original?.site === 'pixiv' && original.original && original.id === art.id && original.page === art.page) return url;
+    if (original?.site === 'pixiv' && original.original && original.id === id && original.page === index) return url;
   }
-  throw new Error('未找到 Pixiv 作品第 ' + (art.page + 1) + ' 张的原图，请确认登录状态和作品权限');
+  throw new Error('未找到 Pixiv 作品第 ' + (index + 1) + ' 张的原图，请确认登录状态和作品权限');
+}
+
+/** 整组保存前一次取得并验证全部页，原图地址可直接交给单张下载流程。 */
+export async function pixivPages(src: string, pageUrl: string): Promise<string[]> {
+  const art = artworkFromUrl(src);
+  if (art?.site !== 'pixiv') throw new Error('无法识别 Pixiv 插画');
+  const pages = await fetchPixivPages(art, pageUrl, AbortSignal.timeout(30_000));
+  return Array.from(pages, (page, index) => pixivOriginal(page, art.id, index));
 }
 
 /** 所有保存入口都在用户提交后才发起原图请求。识别到作品时禁止用预览图代替原图。 */
@@ -74,7 +91,11 @@ export async function downloadImage(src: string, pageUrl?: string) {
     // 时间线 WebP 和 JPEG 预览可能来自 PNG。只切换原图格式，不降低尺寸。
     if (res.status === 404) res = await fetch(original(art.format === 'jpg' ? 'png' : 'jpg'), options);
   } else {
-    const url = art && !art.original ? await pixivOriginal(art, pageUrl, signal) : src;
+    let url = src;
+    if (art && !art.original) {
+      const pages = await fetchPixivPages(art, pageUrl, signal);
+      url = pixivOriginal(pages[art.page], art.id, art.page);
+    }
     res = await fetch(url, options);
   }
   if (!res.ok) throw new Error((art ? '原图' : '图片') + '下载失败：HTTP ' + res.status + '（' + new URL(src).host + '）');
