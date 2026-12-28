@@ -115,6 +115,11 @@ async function startServers() {
 
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==', 'base64');
   fixtureServer = http.createServer((request, response) => {
+    if (request.url === '/changed') {
+      response.writeHead(404);
+      response.end();
+      return;
+    }
     if (request.url === '/image.png') {
       response.writeHead(200, { 'content-type': 'image/png', 'content-length': png.length });
       response.end(png);
@@ -199,7 +204,7 @@ function domDriver(cdp, mouse) {
           return {
             text: this.textContent,
             name: this.querySelector('.folder-name, .hawk-drop-row-name, .destination-name')?.textContent,
-            parent: this.querySelector('.folder-parent')?.textContent,
+            parent: this.querySelector('.folder-parent, .hawk-drop-row small')?.textContent,
             path: this.getAttribute('data-path'),
             disabled: this.disabled,
             x: rect.x, y: rect.y, width: rect.width, height: rect.height
@@ -237,11 +242,12 @@ try {
   const fixtureOrigin = await startServers();
   const testExtension = path.join(temporaryRoot, 'extension');
   await fs.cp(path.join(extensionRoot, '.output/chrome-mv3'), testExtension, { recursive: true });
-  const backgroundPath = path.join(testExtension, 'background.js');
-  let background = await fs.readFile(backgroundPath, 'utf8');
-  assert(background.includes('27401') && background.includes('27410'), '临时扩展中未找到正式端口常量');
-  background = background.replaceAll('27401', String(testPort)).replaceAll('27410', String(testPort + 9));
-  await fs.writeFile(backgroundPath, background);
+  for await (const file of fs.glob(['background.js', 'chunks/*.js'], { cwd: testExtension })) {
+    const filePath = path.join(testExtension, file);
+    const source = await fs.readFile(filePath, 'utf8');
+    if (file === 'background.js') assert(source.includes('27401') && source.includes('27410'), '临时扩展中未找到正式端口常量');
+    await fs.writeFile(filePath, source.replaceAll('27401', String(testPort)).replaceAll('27410', String(testPort + 9)));
+  }
 
   context = await chromium.launchPersistentContext(path.join(temporaryRoot, 'profile'), {
     executablePath: await chromiumExecutable(),
@@ -257,6 +263,21 @@ try {
   await page.goto(`${fixtureOrigin}/`, { waitUntil: 'networkidle' });
   await page.waitForFunction(() => document.querySelector('#source')?.naturalWidth > 0);
   const worker = await getWorker();
+  // 当前标签是扩展页时没有内容脚本，切回普通页面后重新连接应能区分页面与桌面端状态。
+  const popup = await context.newPage();
+  await popup.goto(new URL('/popup.html', worker.url()).href);
+  await popup.locator('#status[data-kind="ok"]').waitFor();
+  assert.match(await popup.locator('#status').textContent(), /UI 测试库/);
+  await popup.locator('#error:visible').waitFor();
+  assert.match(await popup.locator('#error').textContent(), /当前页面未加载 hawk/);
+  assert(await popup.locator('#collect').isDisabled());
+  await page.bringToFront();
+  await popup.locator('#check').evaluate((button) => button.click());
+  await popup.locator('#collect:enabled').waitFor();
+  assert(await popup.locator('#error').isHidden());
+  await popup.close();
+  console.log('PASS  弹窗区分页面未加载与桌面端连接，刷新状态后恢复收集');
+
   await worker.evaluate(async (id) => {
     await chrome.storage.local.set({
       [`folderLastUse:${id}`]: { '灵感/冬季': 200, '归档/冬季': 100 },
@@ -265,13 +286,16 @@ try {
 
   const cdp = await context.newCDPSession(page);
   const dom = domDriver(cdp, page.mouse);
-  async function dragTo(selector, requiredSelector) {
+  async function startDrag() {
     const source = await page.locator('#source').boundingBox();
     assert(source, '测试图片不在视口中');
     await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
     await page.mouse.down();
     await page.mouse.move(source.x + source.width / 2 + 130, source.y + source.height / 2 + 50, { steps: 14 });
     await dom.wait('.hawk-drop-panel');
+  }
+  async function dragTo(selector, requiredSelector) {
+    await startDrag();
     if (requiredSelector) await dom.wait(requiredSelector);
     const nodes = await dom.wait(selector);
     await cdp.send('DOM.scrollIntoViewIfNeeded', { nodeId: nodes[0] });
@@ -289,33 +313,39 @@ try {
 
   const recentTarget = await dragTo('.hawk-drop-row[data-path="灵感/冬季"]');
   assert.equal(recentTarget.name, '冬季');
+  assert.equal(recentTarget.parent, '灵感');
   assert(!recentTarget.text.includes('灵感/冬季'));
   await waitUntil(() => uploads.length === 1, '最近文件夹拖拽未保存');
   const recent = await dom.all('.hawk-drop-row');
   assert.equal(recent.length, 0, '保存后面板应关闭');
   assert.equal(uploads[0].folderPath, '灵感/冬季');
   assert(uploads[0].bytes > 0);
-  console.log('PASS  最近文件夹只按名称投放，保存仍提交完整路径');
+  console.log('PASS  最近文件夹显示名称及上级，保存提交完整路径');
 
   await dragTo('.hawk-drop-choose');
   await dom.wait('.folder-picker[data-ready="true"]');
   assert.equal((await dom.all('.folder-picker footer')).length, 0, '文件夹列表不应预留快捷键说明栏');
+  assert.equal((await dom.all('.folder-row[data-path="灵感/2026"]')).length, 0, '首次打开应只展示顶层和最近项');
+  await dom.click('.folder-row[data-path="灵感"] .folder-disclosure');
+  await dom.click('.folder-row[data-path="灵感/2026"] .folder-disclosure');
   const poster = (await dom.wait('.folder-row[data-path="灵感/2026/海报"]'))[0];
   const posterDetails = await dom.details(poster);
   assert.equal(posterDetails.name, '海报');
   assert.equal(posterDetails.parent, '2026');
   assert(!posterDetails.text.includes('灵感/2026/海报'));
   await page.screenshot({ path: path.join(artifactRoot, 'ui-smoke-picker.png') });
-  await dom.click('.folder-row[data-path="灵感/2026"] .folder-disclosure');
+  await dom.click('.collapse-all');
+  assert.equal((await dom.all('.folder-row[data-path="灵感/2026"]')).length, 0);
+  await dom.click('.folder-row[data-path="灵感"] .folder-disclosure');
   assert.equal((await dom.all('.folder-row[data-path="灵感/2026/海报"]')).length, 0);
   await waitUntil(async () => {
     const value = await worker.evaluate(async (id) => {
-      const stored = await chrome.storage.local.get('folderPickerCollapsed');
-      return stored.folderPickerCollapsed?.[id] ?? [];
+      const key = `folderPickerExpanded:${id}`;
+      return (await chrome.storage.local.get(key))[key] ?? [];
     }, targetId);
-    return value.includes('灵感/2026');
+    return value.includes('灵感') && !value.includes('灵感/2026');
   }, '折叠状态未持久化');
-  console.log('PASS  完整树显示名称与直接父级，折叠状态持久化');
+  console.log('PASS  初始仅顶层，按需展开、一键收起和按库记忆分支');
 
   await search('冬季');
   const matches = await dom.wait('.folder-row[data-kind="folder"]', 2);
@@ -339,8 +369,14 @@ try {
   }, '首次使用的目录未记录最近时间');
   await dragTo('.hawk-drop-choose', '.hawk-drop-row[data-path="新收藏"]');
   await dom.wait('.folder-picker[data-ready="true"]');
+  await dom.wait('.folder-row[data-path="灵感/2026"]');
   assert.equal((await dom.all('.folder-row[data-path="灵感/2026/海报"]')).length, 0, '重新打开后折叠状态丢失');
-  await search('海报');
+  await search('灵感/不存在');
+  assert.equal((await dom.all('.folder-row')).length, 0, '路径搜索不应提供无效的新建项');
+  await search('灵感 海报');
+  const posterResult = await dom.details((await dom.wait('.folder-row[data-kind="folder"]'))[0]);
+  assert.equal(posterResult.parent, '灵感 › 2026');
+  await search('2026/海报');
   await dom.click('.folder-row[data-path="灵感/2026/海报"]');
   await waitUntil(() => uploads.length === 3, '深层文件夹选择未保存');
   assert.equal(uploads[2].folderPath, '灵感/2026/海报');
@@ -364,7 +400,7 @@ try {
   async function collectPage() {
     await (await getWorker()).evaluate(async ({ tabId: id, targetId: idTarget }) => {
       await chrome.tabs.sendMessage(id, { type: 'hawk:collect-page', targetId: idTarget });
-    }, { tabId, targetId });
+    }, { tabId, targetId: activeTargetId });
   }
   await collectPage();
   await dom.wait('.destination:not([disabled])');
@@ -379,6 +415,15 @@ try {
   const destinationDetails = await dom.details(selectedDestination);
   assert.equal(destinationDetails.name, '冬季');
   assert(!destinationDetails.text.includes('归档/冬季'));
+  await dom.click('.destination');
+  await dom.wait('.folder-picker[data-ready="true"]');
+  await dom.wait('.folder-row.active[data-path="归档/冬季"][aria-level="2"]');
+  await page.keyboard.press('ArrowLeft');
+  await dom.wait('.folder-row.active[data-path="归档"]');
+  await page.keyboard.press('ArrowRight');
+  await dom.wait('.folder-row.active[data-path="归档/冬季"]');
+  await page.keyboard.press('Escape');
+  await waitUntil(async () => (await dom.all('.folder-picker')).length === 0, '未退出批量选择器');
   await dom.click('.save');
   await waitUntil(() => uploads.length === 5, '批量收集未保存到所选目录');
   assert.equal(uploads[4].folderPath, '归档/冬季');
@@ -451,9 +496,11 @@ try {
   assert.equal((await dom.all('.hawk-drop-panel')).length, 0, '取消新建等待后面板未关闭');
   console.log('PASS  新建等待期间可通过 Esc 取消后续保存');
 
-  await (await getWorker()).evaluate(() => chrome.storage.local.remove('folderPickerCollapsed'));
+  await (await getWorker()).evaluate((id) => chrome.storage.local.remove(`folderPickerExpanded:${id}`), targetId);
   await dragTo('.hawk-drop-choose');
   await dom.wait('.folder-picker[data-ready="true"]');
+  await dom.click('.folder-row[data-path="灵感"] .folder-disclosure');
+  await dom.click('.folder-row[data-path="灵感/2026"] .folder-disclosure');
   await dom.click('.folder-row[data-path="灵感/2026"] .folder-disclosure');
   await page.keyboard.press('ArrowDown');
   const nextActive = await dom.details((await dom.wait('.folder-row.active'))[0]);
@@ -480,6 +527,150 @@ try {
   await waitUntil(async () => (await dom.all('dialog.empty')).length === 0, '空面板关闭失败');
   assert.deepEqual(errors, []);
   console.log('PASS  空页面仅显示状态，隐藏选择和保存控件');
+
+  // 不通过 CDP 把目标滚进视口。拖着图片停在最近列表边缘，等最后一行移到指针下。
+  const projects = Array.from({ length: 1200 }, (_, i) => folder(`项目 ${i + 1}`, `图库/项目 ${i + 1}`));
+  library.children.push(folder('图库', '图库', projects));
+  activeTargetId = '1234567890abcdef';
+  await (await getWorker()).evaluate(async ({ id, paths }) => {
+    await chrome.storage.local.remove('integrationFolders');
+    await chrome.storage.local.set({
+      [`folderLastUse:${id}`]: Object.fromEntries(paths.map((path, i) => [path, 16 - i])),
+    });
+  }, { id: activeTargetId, paths: projects.slice(0, 16).map((item) => item.path) });
+  await page.reload({ waitUntil: 'networkidle' });
+  const beforeScroll = uploads.length;
+  await startDrag();
+  await dom.wait('.hawk-drop-row', 16);
+  const listRect = await dom.details((await dom.wait('.hawk-drop-rows'))[0]);
+  await page.mouse.move(listRect.x + 80, listRect.y + listRect.height - 15, { steps: 12 });
+  await dom.wait('.hawk-drop-row.hawk-drop-over[data-path="图库/项目 16"]');
+  await page.screenshot({ path: path.join(artifactRoot, 'ui-smoke-drag.png') });
+  await page.mouse.up();
+  await waitUntil(() => uploads.length === beforeScroll + 1, '边缘滚动后投放未保存');
+  assert.equal(uploads[beforeScroll].folderPath, '图库/项目 16');
+  console.log('PASS  拖拽停在最近列表边缘自动滚动，可投到第 16 项');
+
+  await dragTo('.hawk-drop-choose');
+  await dom.wait('.folder-picker[data-ready="true"]');
+  await dom.click('.folder-row[data-path="图库"] .folder-disclosure');
+  assert((await dom.all('.folder-row')).length < 100, '大目录不应一次创建所有子行');
+  const list = await dom.details((await dom.wait('.folder-list'))[0]);
+  await page.mouse.move(list.x + 100, list.y + 100);
+  await page.mouse.wheel(0, 3000);
+  await dom.wait('.folder-row[data-path="图库/项目 80"]');
+  await dom.click('.collapse-all');
+  await search('图库/项目 1');
+  const exact = await dom.details((await dom.wait('.folder-row.active'))[0]);
+  assert.equal(exact.path, '图库/项目 1', '最近使用的部分匹配不能盖过完整路径');
+  await search('图库 1200');
+  await page.keyboard.press('Enter');
+  await waitUntil(() => uploads.length === beforeScroll + 2, '末尾子目录搜索未保存');
+  assert.equal(uploads[beforeScroll + 1].folderPath, '图库/项目 1200');
+  console.log('PASS  1200 个子目录分批渲染，收起后直接搜索并保存到末项');
+
+  await collectPage();
+  await dom.click('.destination:not([disabled])');
+  await dom.wait('.folder-picker[data-ready="true"]');
+  await search('图库/项目 1200');
+  await page.keyboard.press('Enter');
+  await waitUntil(async () => (await dom.all('.folder-picker')).length === 0, '选择保存位置后未关闭');
+  await dom.click('.destination');
+  await dom.wait('.folder-row.active[data-path="图库/项目 1200"]');
+  assert((await dom.all('.folder-row')).length < 100, '重新选择不应一次创建原位置前的所有子行');
+  console.log('PASS  批量收集重新打开时可定位到末项，首屏仍按需渲染');
+
+  await page.reload({ waitUntil: 'networkidle' });
+  const image = page.locator('#source');
+  const beforeGestures = uploads.length;
+  await image.evaluate((img) => {
+    img.draggable = false;
+    img.onclick = () => { img.dataset.clicked = 'true'; };
+    const text = document.createElement('div');
+    text.id = 'text';
+    text.textContent = '网页自己的拖动项';
+    text.draggable = true;
+    text.ondragend = () => { text.dataset.finished = 'true'; };
+    document.body.append(text);
+  });
+  async function startGesture(locator, distance) {
+    const { x, y, width, height } = await locator.boundingBox();
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width / 2 + distance, y + height / 2, { steps: 12 });
+  }
+  await image.click();
+  assert.equal(await image.getAttribute('data-clicked'), 'true', '普通点击应留给网页');
+  await startGesture(image, 20);
+  assert.equal((await dom.all('.hawk-drop-panel')).length, 0, '短距离移动误触发了投放面板');
+  await page.mouse.up();
+  await startGesture(image, 130);
+  await dom.wait('.hawk-drop-panel');
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  assert.equal((await dom.all('.hawk-drop-panel')).length, 0, 'Esc 未收起投放面板');
+  const text = page.locator('#text');
+  await startGesture(text, 130);
+  assert.equal((await dom.all('.hawk-drop-panel')).length, 0, '非图片拖动误触发了投放面板');
+  await page.mouse.up();
+  await waitUntil(async () => (await text.getAttribute('data-finished')) === 'true', '网页自己的拖拽未完成');
+  assert.equal(uploads.length, beforeGestures, '点击、短移、取消或非图片拖动误保存了图片');
+  console.log('PASS  保留普通点击和网页非图片拖动，短移和 Esc 不保存');
+
+  async function expectRootDrop(label) {
+    const count = uploads.length;
+    await dragTo('.hawk-drop-zone');
+    await waitUntil(() => uploads.length === count + 1, label + '未保存');
+    assert.equal(uploads[count].folderPath, '');
+    assert(uploads[count].bytes > 0);
+    assert.equal((await dom.all('.hawk-drop-panel')).length, 0);
+    console.log('PASS  ' + label);
+  }
+  await expectRootDrop('draggable=false 图片可投放到根目录');
+  await image.evaluate((img) => {
+    img.dataset.clicked = 'false';
+    img.addEventListener('pointerdown', (event) => {
+      img.setPointerCapture(event.pointerId);
+      img.src = '/changed';
+    }, { once: true });
+  });
+  await expectRootDrop('页面捕获鼠标并替换图片时保存按下时的图片');
+  assert.equal(await image.getAttribute('data-clicked'), 'false', '投放后误触发原图点击');
+  await image.evaluate((img) => {
+    img.src = '/image.png';
+    img.draggable = true;
+    img.addEventListener('dragstart', (event) => event.preventDefault(), { once: true });
+    return img.decode();
+  });
+  await expectRootDrop('网页取消 dragstart 后仍可投放');
+  await image.evaluate((img) => {
+    const link = document.createElement('a');
+    link.href = '#details';
+    link.style.cssText = img.style.cssText;
+    img.style.position = 'static';
+    img.style.pointerEvents = 'none';
+    img.replaceWith(link);
+    link.append(img);
+  });
+  await expectRootDrop('链接接管鼠标事件的图片仍可投放');
+  await image.evaluate((img) => {
+    img.style.position = 'absolute';
+    img.style.pointerEvents = '';
+    const host = document.createElement('div');
+    img.parentElement.replaceWith(host);
+    host.attachShadow({ mode: 'open' }).append(img);
+  });
+  await expectRootDrop('开放 Shadow DOM 内的图片可投放');
+  await image.evaluate((img) => {
+    const viewer = document.createElement('dialog');
+    viewer.style.cssText = 'width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; border: 0; padding: 0; transform: translateZ(0)';
+    document.body.append(viewer);
+    viewer.append(img);
+    viewer.showModal();
+  });
+  await expectRootDrop('网页用模态弹窗展示大图时，投放面板仍可见且能接收图片');
+  assert.equal(uploads.length, beforeGestures + 6, '每次投放应只保存一次');
+  assert.deepEqual(errors, []);
 } catch (error) {
   if (page) await page.screenshot({ path: path.join(artifactRoot, 'ui-smoke-failure.png') }).catch(() => {});
   throw error;

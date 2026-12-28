@@ -21,17 +21,30 @@ for (const [id, item] of [
   control.addEventListener('change', () => void item.setValue(control.checked));
 }
 
+async function sendToPage(message: { type: 'hawk:page-ready' } | { type: 'hawk:collect-page'; targetId: string }) {
+  try {
+    const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+    if (tab?.id !== undefined && (await browser.tabs.sendMessage(tab.id, message, { frameId: 0 })) === true) return true;
+  } catch {
+    // 安装前打开的标签页或受浏览器限制的页面没有内容脚本。
+  }
+  error.hidden = false;
+  error.textContent = '当前页面未加载 hawk。请刷新网页，并确认扩展有权访问此网站。';
+  return false;
+}
+
 async function refreshStatus() {
   check.disabled = collect.disabled = true;
   error.hidden = true;
   status.dataset.kind = 'wait';
   status.textContent = '检查连接中…';
+  const ready = sendToPage({ type: 'hawk:page-ready' });
   try {
     const target = await currentTarget();
     targetId = target.target_id;
     status.textContent = '保存到 ' + target.label;
     status.dataset.kind = 'ok';
-    collect.disabled = false;
+    collect.disabled = !(await ready);
   } catch (e) {
     status.textContent = e instanceof Error ? e.message : String(e);
     status.dataset.kind = 'err';
@@ -42,19 +55,7 @@ async function refreshStatus() {
 
 collect.addEventListener('click', async () => {
   collect.disabled = true;
-  try {
-    const [tab] = await browser.tabs.query({
-      active: true,
-      currentWindow: true,
-    });
-    if (tab?.id === undefined) throw new Error();
-    await browser.tabs.sendMessage(tab.id, { type: 'hawk:collect-page', targetId }, { frameId: 0 });
-    window.close();
-  } catch {
-    error.hidden = false;
-    error.textContent = '请在普通网页中使用。刚安装扩展时，请先刷新网页。';
-    collect.disabled = false;
-  }
+  if (await sendToPage({ type: 'hawk:collect-page', targetId })) window.close();
 });
 check.addEventListener('click', refreshStatus);
 void refreshStatus();

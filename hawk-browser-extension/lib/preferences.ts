@@ -7,7 +7,7 @@ export const quickSave = storage.defineItem('local:quickSave', {
   fallback: false,
 });
 
-/** 各素材库在完整文件夹选择器中折叠的路径。 */
-export const folderPickerCollapsed = storage.defineItem<Record<string, string[]>>('local:folderPickerCollapsed', {
-  fallback: {},
-});
+/** 默认仅显示顶层，每个库独立记住用户展开的分支。 */
+export function folderPickerExpanded(key: string) {
+  return storage.defineItem<string[]>(`local:folderPickerExpanded:${key}`, { fallback: [] });
+}

@@ -5,7 +5,6 @@ import {
   folderEntries,
   recentFolders,
   searchFolderEntries,
-  visibleFolderEntries,
 } from '../lib/folders.ts';
 
 function folder(name, path = name, children = []) {
@@ -51,29 +50,43 @@ test('recentFolders 跨层级按时间排序，忽略已删除目录并限制数
     ['灵感/2026/海报', '归档/冬季', '灵感', '未使用'],
   );
   assert.deepEqual(
-    recentFolders(fixture(), usage, 2).map((node) => node.path),
-    ['灵感/2026/海报', '归档/冬季'],
+    recentFolders(fixture(), usage, 2),
+    [{ name: '海报', path: '灵感/2026/海报' }, { name: '冬季', path: '归档/冬季' }],
   );
 });
 
-test('visibleFolderEntries 折叠时保留节点自身并隐藏全部后代', () => {
-  const entries = visibleFolderEntries(fixture(), new Set(['灵感']));
-  assert.deepEqual(
-    entries.map(({ node }) => node.path),
-    ['灵感', '归档', '归档/冬季', '未使用'],
-  );
+test('目录树默认只展示顶层，仅访问展开分支，收起祖先时隐藏后代', () => {
+  const paths = (...expanded) => folderEntries(fixture(), new Set(expanded)).map(({ node }) => node.path);
+  assert.deepEqual(paths(), ['灵感', '归档', '未使用']);
+  assert.deepEqual(paths('归档', '灵感/2026'), ['灵感', '归档', '归档/冬季', '未使用']);
+  assert.deepEqual(paths('灵感'), ['灵感', '灵感/冬季', '灵感/2026', '归档', '未使用']);
+  assert.deepEqual(paths('灵感', '灵感/2026').slice(2, 4), ['灵感/2026', '灵感/2026/海报']);
 });
 
-test('searchFolderEntries 按当前名称搜索，不把完整路径当作显示文本', () => {
+test('同名结果保留父目录，单独搜索父目录不会列出全部后代', () => {
+  const entries = folderEntries(fixture());
   assert.deepEqual(
-    searchFolderEntries(fixture(), ' 冬季 ').map(({ node, parent }) => [node.name, parent?.name]),
+    searchFolderEntries(entries, ' 冬季 ').map(({ node, parent }) => [node.name, parent?.name]),
     [
       ['冬季', '灵感'],
       ['冬季', '归档'],
     ],
   );
-  assert.deepEqual(searchFolderEntries(fixture(), 'HAOKU').map(({ node }) => node.path), []);
-  assert.deepEqual(searchFolderEntries(fixture(), '灵感/2026').map(({ node }) => node.path), []);
+  assert.deepEqual(searchFolderEntries(entries, '灵感').map(({ node }) => node.path), ['灵感']);
+  assert.deepEqual(searchFolderEntries(entries, '灵感/2026').map(({ node }) => node.path), ['灵感/2026']);
+  assert.deepEqual(searchFolderEntries(entries, '灵感/').map(({ node }) => node.path), ['灵感/冬季', '灵感/2026']);
+});
+
+test('路径搜索支持多词、大小写和 Windows 路径分隔符', () => {
+  const root = fixture();
+  root.children.push(folder('Design', 'Design', [folder('冬季', 'Design/冬季')]));
+  const entries = folderEntries(root);
+  const paths = (keyword) => searchFolderEntries(entries, keyword).map(({ node }) => node.path);
+  assert.deepEqual(paths(' 灵感   海报 '), ['灵感/2026/海报']);
+  assert.deepEqual(paths('冬季 归档'), ['归档/冬季']);
+  assert.deepEqual(paths('design\\冬季'), ['Design/冬季']);
+  assert.deepEqual(paths('灵感/不存在'), []);
+  assert.deepEqual(paths('  '), []);
 });
 
 test('findFolder 用于选中项显示短名称', () => {

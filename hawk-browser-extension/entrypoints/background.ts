@@ -1,6 +1,6 @@
 // 后台下载网页图片，经本机 hawk-app 或 hawk-win 保存。内容脚本只接收目录和显示信息。
 import { browser } from 'wxt/browser';
-import { uploadItem, createFolder, fetchFolderList, currentTarget, type FolderNode } from '../lib/api';
+import { uploadItem, createFolder, fetchFolderList, currentTarget } from '../lib/api';
 import { recentFolders, type FolderView } from '../lib/folders';
 import { notify } from '../lib/notify';
 
@@ -14,19 +14,17 @@ const NOTIFY_MESSAGE = 'hawk:notify';
 type FolderUsage = Record<string, number>;
 const USAGE_KEY = 'folderLastUse';
 
-let foldersCache: { key: string; folders: FolderNode; recent: FolderNode[]; at: number } | null = null;
+let foldersCache: FoldersSnapshot | null = null;
 let foldersVersion = 0;
 const FOLDERS_CACHE_TTL = 30_000;
 
-type FoldersResult = FolderView;
-
 /** 同一目标、同一失效代次的并发面板请求共用一次目录查询。 */
-let foldersPending: { key: string; version: number; promise: Promise<FoldersResult> } | null = null;
+let foldersPending: { key: string; version: number; promise: Promise<FolderView> } | null = null;
 
 /** 面板首屏快照：MV3 后台空闲 30 秒就被回收，内存缓存随之消失——
  *  落一份到 storage.local，面板一打开就能拿旧树先画，再等这次的实际请求替换。
  *  只做首屏、不承担正确性：放一天以上就不再拿来画，避免展示远古目录 */
-interface FoldersSnapshot extends FoldersResult {
+interface FoldersSnapshot extends FolderView {
   at: number;
 }
 
@@ -64,7 +62,7 @@ async function recordUsage(id: string, path: string) {
 }
 
 /** 原树保持服务端顺序；最近列表单独按保存时间排序，供拖拽面板与选择器共用。 */
-async function getFolders(): Promise<FoldersResult> {
+async function getFolders(): Promise<FolderView> {
   const target = await currentTarget();
   const key = target.target_id;
   if (foldersCache?.key === key && Date.now() - foldersCache.at < FOLDERS_CACHE_TTL) {
@@ -79,8 +77,8 @@ async function getFolders(): Promise<FoldersResult> {
     const result = { key, folders: root, recent, targetLabel: target.label };
     // 查询期间保存或新建已使结果过期：可返回给原调用方，但不能写回缓存或被后续请求复用。
     if (version === foldersVersion) {
-      foldersCache = { key, folders: root, recent, at };
-      void browser.storage.local.set({ [SNAPSHOT_KEY]: { ...result, at } }).catch(() => {});
+      foldersCache = { ...result, at };
+      void browser.storage.local.set({ [SNAPSHOT_KEY]: foldersCache }).catch(() => {});
     }
     return result;
   })();
