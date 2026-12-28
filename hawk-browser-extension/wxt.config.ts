@@ -7,7 +7,7 @@ export default defineConfig({
   suppressWarnings: { firefoxDataCollection: true },
   manifest: ({ browser }) => ({
     name: 'hawk 图片收集',
-    description: '保存网页图片到 hawk 素材库',
+    description: '保存网页图片、X 和 Pixiv 的视频与动图到 hawk 素材库',
     // 防盗链站点（如 pixiv 的 i.pximg.net）校验 Referer，而 service worker 的 fetch
     // 无法设置跨源 Referer（fetch 规范禁止），需请求头改写能力：Chrome/Safari 用
     // declarativeNetRequest；Firefox(MV2) 不支持 DNR，用 webRequest blocking

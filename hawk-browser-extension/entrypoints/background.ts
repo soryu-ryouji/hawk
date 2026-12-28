@@ -1,12 +1,14 @@
-// 后台下载网页图片，经本机 hawk-app 或 hawk-win 保存。内容脚本只接收目录和显示信息。
+// 后台下载网页素材，经本机 hawk-app 或 hawk-win 保存。内容脚本只接收目录和显示信息。
 import { browser } from 'wxt/browser';
 import { uploadItem, createFolder, fetchFolderList, currentTarget } from '../lib/api';
 import { recentFolders, type FolderView } from '../lib/folders';
 import { notify } from '../lib/notify';
-import { downloadImage, sourcePage } from '../lib/originals';
+import { downloadMedia } from '../lib/download';
+import { mediaSource, type MediaSource } from '../lib/media';
 
 const MENU_ID = 'hawk-save-image';
-const SAVE_MESSAGE = 'hawk:save-image';
+const VIDEO_MENU_ID = 'hawk-save-video';
+const SAVE_MESSAGE = 'hawk:save-media';
 const GET_FOLDERS_MESSAGE = 'hawk:get-folders';
 const CREATE_FOLDER_MESSAGE = 'hawk:create-folder';
 const NOTIFY_MESSAGE = 'hawk:notify';
@@ -102,17 +104,28 @@ export default defineBackground(() => {
   browser.runtime.onInstalled.addListener(() => {
     browser.contextMenus.create({
       id: MENU_ID,
-      title: '保存图片到 hawk',
+      title: '保存到 hawk',
       contexts: ['image'],
+    });
+    browser.contextMenus.create({
+      id: VIDEO_MENU_ID,
+      title: '保存到 hawk',
+      contexts: ['video'],
+      documentUrlPatterns: ['https://*.x.com/*', 'https://*.twitter.com/*', 'https://*.pixiv.net/*'],
     });
   });
 
-  browser.contextMenus.onClicked.addListener((info, tab) => {
-    if (info.menuItemId !== MENU_ID || !info.srcUrl) {
-      return;
+  browser.contextMenus.onClicked.addListener(async (info, tab) => {
+    const video = info.menuItemId === VIDEO_MENU_ID;
+    if (!video && (info.menuItemId !== MENU_ID || !info.srcUrl)) return;
+    const src = info.srcUrl ?? '';
+    const pageUrl = info.frameUrl || info.pageUrl || tab?.url || '';
+    let source = mediaSource(src, pageUrl, info.linkUrl, video ? '' : undefined);
+    if (source.kind === 'x-video' && tab?.id !== undefined) {
+      const selected = await browser.tabs.sendMessage(tab.id, { type: 'hawk:menu-source', src }, { frameId: info.frameId ?? 0 }).catch(() => null);
+      if (selected?.kind === 'x-video') source = selected;
     }
-    const pageUrl = info.pageUrl || tab?.url;
-    void saveImage(info.srcUrl, pageUrl && sourcePage(info.srcUrl, pageUrl, info.linkUrl));
+    await saveMedia(source);
   });
 
   // Firefox(MV2) 无 DNR：webRequest blocking 改写防盗链站点的 Referer
@@ -134,7 +147,7 @@ export default defineBackground(() => {
   // 拖拽保存：content script 经消息转发图片地址 / 索取与新建文件夹
   browser.runtime.onMessage.addListener((message: unknown) => {
     if (isSaveMessage(message)) {
-      return saveImage(message.url, message.pageUrl, message.folderPath, message.targetId, message.silent === true);
+      return saveMedia(message.source, message.folderPath, message.targetId, message.silent === true);
     }
     if (isMessageOfType(message, GET_FOLDERS_MESSAGE)) {
       // cacheOnly：面板首屏，只回上次的快照，不做网络请求
@@ -160,13 +173,12 @@ function isMessageOfType(message: unknown, type: string): boolean {
 
 function isSaveMessage(message: unknown): message is {
   type: string;
-  url: string;
-  pageUrl?: string;
+  source: MediaSource;
   folderPath?: string;
   targetId?: string;
   silent?: boolean;
 } {
-  return messageType(message) === SAVE_MESSAGE && typeof (message as { url?: unknown }).url === 'string';
+  return messageType(message) === SAVE_MESSAGE && typeof (message as { source?: MediaSource }).source?.url === 'string';
 }
 
 function isCreateMessage(message: unknown, type: string): message is { type: string; value: string; targetId?: string } {
@@ -177,17 +189,14 @@ function isNotifyMessage(message: unknown): message is { type: string; message: 
   return messageType(message) === NOTIFY_MESSAGE && typeof (message as { message?: unknown }).message === 'string';
 }
 
-async function saveImage(srcUrl: string, pageUrl?: string, folderPath?: string, expected?: string, silent = false) {
+async function saveMedia(source: MediaSource, folderPath?: string, expected?: string, silent = false) {
   try {
     const target = await currentTarget(expected);
-    if (!srcUrl.startsWith('data:image/') && !/^https?:\/\//.test(srcUrl)) {
-      throw new Error('不支持的图片地址');
-    }
-    await ensureRefererRewrite(srcUrl);
-    const file = await downloadImage(srcUrl, pageUrl);
+    await ensureRefererRewrite(source.kind === 'ugoira' ? 'https://i.pximg.net/' : source.url);
+    const file = await downloadMedia(source);
     await uploadItem(target, {
       file,
-      website: pageUrl,
+      website: source.pageUrl,
       folder_path: folderPath,
     });
     if (folderPath) {

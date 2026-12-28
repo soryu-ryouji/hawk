@@ -102,7 +102,7 @@ Electron 退出
 
 本机环回端口默认使用 27371。Electron 以进程令牌调用管理接口，为当前 API 同源的图片和事件流补充 Bearer。健康检查和 OpenAPI 文档公开。API 地址中不携带登录凭证。详见[权限与凭证](backend/access-control.md)。
 
-hawk-app 和 hawk-win 默认在 `127.0.0.1:27401–27410` 中选择一个空闲端口提供插件服务，桌面端可在「设置 → 插件」随时启停。插件从本机取得当前库标识、显示名和短期 token，将网页图片下载成 Blob 后通过 multipart 交给本机桌面端。桌面端核对目标并只转发允许的字段，远程设备地址和 AccessKey 留在桌面端。详见[插件接口](backend/server-rest-api-v1.md#浏览器插件集成)。
+hawk-app 和 hawk-win 默认在 `127.0.0.1:27401–27410` 中选择一个空闲端口提供插件服务，桌面端可在「设置 → 插件」随时启停。插件从本机取得当前库标识、显示名和短期 token，将图片（含 GIF）或 MP4 视频以 Blob 形式通过 multipart 交给本机桌面端。桌面端核对目标并只转发允许的字段，远程设备地址和 AccessKey 留在桌面端。详见[插件接口](backend/server-rest-api-v1.md#浏览器插件集成)。
 
 ### 桌面插件和本地索引
 

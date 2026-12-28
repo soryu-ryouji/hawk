@@ -2,7 +2,10 @@ package api
 
 import (
 	"bytes"
+	"encoding/binary"
+	"image"
 	"image/color"
+	"image/gif"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -16,6 +19,92 @@ import (
 
 	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/library"
 )
+
+func testMP4(t *testing.T) []byte {
+	t.Helper()
+	// 16×16 纯黑单帧静音视频，文件头在前，最后一个 box 是 mdat。
+	video, err := os.ReadFile("testdata/frame.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return video
+}
+
+func TestAnonymousVideoFormat(t *testing.T) {
+	video := testMP4(t)
+	mdat := bytes.Index(video, []byte("mdat")) - 4
+	empty := bytes.Clone(video[:mdat+8])
+	binary.BigEndian.PutUint32(empty[mdat:], 8)
+	extended := bytes.Clone(video[:mdat])
+	extended = append(extended, 0, 0, 0, 1, 'm', 'd', 'a', 't')
+	extended = binary.BigEndian.AppendUint64(extended, uint64(len(video)-mdat+8))
+	extended = append(extended, video[mdat+8:]...)
+	oversized := bytes.Clone(video)
+	binary.BigEndian.PutUint32(oversized[bytes.Index(video, []byte("trak"))-4:], uint32(len(video)))
+	for _, tc := range []struct {
+		name string
+		data []byte
+		want string
+	}{
+		{"video", video, "mp4"},
+		{"extended size", extended, "mp4"},
+		{"header only", video[:binary.BigEndian.Uint32(video)], ""},
+		{"audio track", bytes.Replace(video, []byte("vide"), []byte("soun"), 1), ""},
+		{"other container", bytes.Replace(video, []byte("isom"), []byte("qt  "), 1), ""},
+		{"missing sample table", bytes.Replace(video, []byte("stbl"), []byte("free"), 1), ""},
+		{"empty media", empty, ""},
+		{"truncated media", video[:len(video)-1], ""},
+		{"truncated extended box", extended[:mdat+10], ""},
+		{"oversized child", oversized, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := library.UploadExtension(bytes.NewReader(tc.data)); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAnonymousMediaUpload(t *testing.T) {
+	server, lib, token := setupAPI(t)
+	httpServer := httptest.NewServer(server.Handler())
+	defer httpServer.Close()
+	var animation bytes.Buffer
+	frame := image.NewPaletted(image.Rect(0, 0, 2, 2), color.Palette{color.Black, color.White})
+	if err := gif.EncodeAll(&animation, &gif.GIF{Image: []*image.Paletted{frame, frame}, Delay: []int{5, 8}}); err != nil {
+		t.Fatal(err)
+	}
+	const website = "https://example.org/post"
+	for _, tc := range []struct {
+		ext, kind string
+		data      []byte
+	}{
+		{"mp4", "video", testMP4(t)},
+		{"gif", "image", animation.Bytes()},
+	} {
+		fields := url.Values{"folder_path": {"收藏"}, "website": {website}}
+		status, reply := sendFile(t, httpServer.URL, "upload", token, "blob", tc.data, fields)
+		if status != http.StatusOK {
+			t.Fatalf("%s upload=%d %v", tc.ext, status, reply)
+		}
+		item := reply["data"].(map[string]any)["item"].(map[string]any)
+		id := item["id"].(string)
+		path := "收藏/" + id + "." + tc.ext
+		if item["path"] != path || item["resource_kind"] != tc.kind || item["url"] != website {
+			t.Fatalf("unexpected media item: %v", item)
+		}
+		saved, err := os.ReadFile(filepath.Join(lib.Paths.Root, path))
+		if err != nil || !bytes.Equal(saved, tc.data) {
+			t.Fatalf("%s upload bytes changed: %v", tc.ext, err)
+		}
+		if tc.ext == "mp4" {
+			status, reply = sendFile(t, httpServer.URL, "replace", token, "blob", tc.data, url.Values{"id": {id}, "path": {path}})
+			if status != http.StatusBadRequest || reply["error"].(map[string]any)["code"] != CodeUnsupportedFormat {
+				t.Fatalf("image replace accepted MP4: %d %v", status, reply)
+			}
+		}
+	}
+}
 
 func TestLocalImportAndReplaceHTTP(t *testing.T) {
 	server, lib, token := setupAPI(t)

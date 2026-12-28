@@ -1171,7 +1171,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 仅桌面端 Electron 环回服务。接收二进制图片及来源网页、目标目录，请求体上限 256 MiB。 */
+        /** 仅桌面端环回服务。接收图片或 MP4 视频及来源网页、目标目录，请求体上限 256 MiB。 */
         post: operations["integration_add_item"];
         delete?: never;
         options?: never;
@@ -1730,7 +1730,7 @@ export interface components {
         IntegrationItem: {
             /**
              * Format: binary
-             * @description 网页图片原始字节。桌面端忽略客户端文件名，由 daemon 识别格式并以内容哈希命名
+             * @description 网页图片（含 GIF）或 MP4 视频的二进制内容。桌面端忽略客户端文件名，由 daemon 识别格式并以内容哈希命名
              */
             file: Blob;
             website?: string;
@@ -2006,7 +2006,7 @@ export interface components {
             categories?: string[];
             /**
              * Format: binary
-             * @description 文件名取末段。有扩展名时按扩展名入库，无扩展名时识别图像格式并默认以内容哈希命名
+             * @description 文件名取末段。有扩展名时按扩展名入库，无扩展名时识别图像或 MP4 视频并默认以内容哈希命名
              */
             file: Blob;
             /** @description 目标文件夹（库内相对路径，缺省库根；不存在自动创建） */

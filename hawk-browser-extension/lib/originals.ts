@@ -8,7 +8,7 @@ export function artworkSite(host: string) {
   return null;
 }
 
-/** 只识别作品图，头像、头图、视频封面等保持网页提供的地址。 */
+/** 只识别静态作品图。视频封面和动图由 media.ts 单独处理。 */
 export function artworkFromUrl(src: string): Artwork | null {
   if (!/^https?:\/\//i.test(src)) return null;
   const url = URL.parse(src);

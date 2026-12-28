@@ -2,26 +2,62 @@ import { browser } from 'wxt/browser';
 import { openFolderPicker } from './folder-picker';
 import { findFolder, type FolderView } from './folders';
 import { artworkFromUrl } from './originals';
-import { imageSource } from './page-image';
+import { pageMedia, pageSource, type MediaElement } from './page-media';
+import { xVideoPosterKey } from './x-video';
 import styles from './collect.css?raw';
 
 let activeDialog: HTMLDialogElement | undefined;
 
-// 仅在用户主动打开时枚举当前页面已加载的图，不读取其他标签页或跨域 iframe。
+function candidate(element: MediaElement) {
+  const source = pageSource(element);
+  if (!source) return;
+  const { url } = source;
+  if (source.kind === 'ugoira') {
+    return { source, key: 'ugoira:' + source.id, caption: 'Pixiv · 动图', small: false, rank: element instanceof HTMLImageElement ? 1 : 0 };
+  }
+  if (source.kind !== 'image') {
+    const key = xVideoPosterKey(source.poster) ?? (url || source.poster);
+    if (!key) return;
+    const caption = source.kind === 'pixiv-video' ? 'Pixiv · 视频' : key.startsWith('tweet_video:') ? 'X · GIF' : 'X · 视频';
+    return { source, key, caption, small: false, rank: Number(element instanceof HTMLVideoElement) + (url.includes('.mp4') ? 2 : 0) };
+  }
+  if (!(element instanceof HTMLImageElement) || !element.naturalWidth || !/^(https?:\/\/|data:image\/)/i.test(url)) return;
+  const art = artworkFromUrl(url);
+  const key = art?.site === 'pixiv' ? 'pixiv:' + art.id + ':' + art.page : art ? 'x:' + art.id : url;
+  const caption = art?.site === 'pixiv' ? `Pixiv · 第 ${art.page + 1} 张` : art ? 'X' : element.naturalWidth + ' × ' + element.naturalHeight;
+  const small = !art && Math.min(element.naturalWidth, element.naturalHeight) < 200;
+  return { source, key, caption, small, rank: element.naturalWidth };
+}
+
+// 收集面板只用网页已有的预览，不加载视频或动图帧包。
+function previewFor(element: MediaElement) {
+  if (element instanceof HTMLImageElement || (element instanceof HTMLVideoElement && element.poster)) {
+    const preview = document.createElement('img');
+    preview.loading = 'lazy';
+    preview.referrerPolicy = 'no-referrer';
+    preview.src = element instanceof HTMLImageElement ? element.currentSrc || element.src : element.poster;
+    preview.alt = element instanceof HTMLImageElement ? element.alt : '';
+    return preview;
+  }
+  const frame = document.createElement('canvas');
+  const width = element instanceof HTMLVideoElement ? element.videoWidth : element.width;
+  const height = element instanceof HTMLVideoElement ? element.videoHeight : element.height;
+  if (width && height) {
+    const scale = Math.min(1, 300 / Math.max(width, height));
+    frame.width = Math.max(1, Math.round(width * scale));
+    frame.height = Math.max(1, Math.round(height * scale));
+    frame.getContext('2d')?.drawImage(element, 0, 0, frame.width, frame.height);
+  }
+  return frame;
+}
+
 export function collectPage(targetId: string) {
   if (activeDialog?.isConnected && activeDialog.open) return;
-  const sources = new Map<string, { image: HTMLImageElement; caption: string; small: boolean }>();
-  for (const image of document.images) {
-    const url = image.currentSrc || image.src;
-    if (!image.naturalWidth || !/^(https?:\/\/|data:image\/)/i.test(url)) continue;
-    const art = artworkFromUrl(url);
-    const key = art?.site === 'pixiv' ? 'pixiv:' + art.id + ':' + art.page : art ? 'x:' + art.id : url;
-    const existing = sources.get(key);
-    if (existing && existing.image.naturalWidth >= image.naturalWidth) continue;
-    // 作品图的预览尺寸与入库尺寸不同，标明来源和页码，方便辨认多图作品。
-    const caption = art?.site === 'pixiv' ? `Pixiv · 第 ${art.page + 1} 张` : art ? 'X' : image.naturalWidth + ' × ' + image.naturalHeight;
-    const small = !art && Math.min(image.naturalWidth, image.naturalHeight) < 200;
-    sources.set(key, { image, caption, small });
+  const sources = new Map<string, NonNullable<ReturnType<typeof candidate>> & { element: MediaElement }>();
+  for (const element of pageMedia()) {
+    const item = candidate(element);
+    if (!item || (sources.get(item.key)?.rank ?? -1) >= item.rank) continue;
+    sources.set(item.key, { ...item, element });
   }
   const host = document.createElement('div');
   const shadow = host.attachShadow({ mode: 'closed' });
@@ -30,7 +66,7 @@ export function collectPage(targetId: string) {
   style.textContent = styles;
   shadow.append(style, dialog);
   dialog.innerHTML = `
-    <header><strong>收集本页图片</strong><button class="close" aria-label="关闭">×</button></header>
+    <header><strong>收集本页素材</strong><button class="close" aria-label="关闭">×</button></header>
     <div class="toolbar"><button class="all">全选</button>
       <label title="隐藏短边不足 200 px 的图片，保留已识别的 X 和 Pixiv 作品"><input type="checkbox" class="large" /> 隐藏小图</label>
       <span class="count" aria-live="polite"></span>
@@ -50,15 +86,9 @@ export function collectPage(targetId: string) {
   let folderPath = '';
   let choosingFolder = false;
   let folderPickerAbort: AbortController | null = null;
-  const entries = Array.from(sources.values(), ({ image, caption, small }) => {
-    const { url, pageUrl } = imageSource(image);
+  const entries = Array.from(sources.values(), ({ source, element, caption, small }) => {
     const button = document.createElement('button');
-    const preview = document.createElement('img');
-    preview.loading = 'lazy';
-    preview.referrerPolicy = 'no-referrer';
-    preview.src = url;
-    preview.alt = image.alt;
-    button.append(preview, caption);
+    button.append(previewFor(element), caption);
     button.setAttribute('aria-pressed', 'false');
     button.onclick = () => {
       button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
@@ -66,8 +96,7 @@ export function collectPage(targetId: string) {
     };
     grid.append(button);
     return {
-      url,
-      pageUrl,
+      source,
       button,
       small,
     };
@@ -113,7 +142,7 @@ export function collectPage(targetId: string) {
   activeDialog = dialog;
   if (!entries.length) {
     dialog.classList.add('empty');
-    status.textContent = '本页暂无可收集的图片';
+    status.textContent = '本页暂无可收集的素材';
     return;
   }
   refresh();
@@ -183,9 +212,8 @@ export function collectPage(targetId: string) {
         if (!entry) return;
         try {
           const result = (await browser.runtime.sendMessage({
-            type: 'hawk:save-image',
-            url: entry.url,
-            pageUrl: entry.pageUrl,
+            type: 'hawk:save-media',
+            source: entry.source,
             folderPath: selectedPath,
             targetId,
             silent: true,
@@ -203,8 +231,10 @@ export function collectPage(targetId: string) {
         status.textContent = '正在保存 ' + ++done + ' / ' + total;
       }
     }
-    await Promise.all([worker(), worker(), worker()]);
-    status.textContent = '已保存 ' + (done - failed) + ' 张' + (failed ? '，' + failed + ' 张失败 · ' + lastError : '');
+    // 连续处理多份视频和动图时，避免同时在内存中展开多个大文件。
+    if (queue.some(({ source }) => source.kind !== 'image')) await worker();
+    else await Promise.all([worker(), worker(), worker()]);
+    status.textContent = '已保存 ' + (done - failed) + ' 项' + (failed ? '，' + failed + ' 项失败 · ' + lastError : '');
     grid.inert = false;
     destination.disabled = large.disabled = false;
     refresh();

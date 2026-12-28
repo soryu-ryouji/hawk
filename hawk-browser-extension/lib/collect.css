@@ -88,7 +88,8 @@ button:disabled {
   background: #202022;
   overflow: hidden;
 }
-.images img {
+.images img,
+.images canvas {
   display: block;
   width: 100%;
   height: 118px;

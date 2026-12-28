@@ -197,7 +197,7 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
 | POST | `/integration/v1/folders` | 传入 `name`，在根目录创建文件夹 |
 | POST | `/integration/v1/items` | 用 `multipart/form-data` 提交一个二进制 `file`，可选 `folder_path`、`website` |
 
-状态接口仅限环回 Host，响应禁用缓存，不开放 CORS。服务信任本机进程。有权访问本机服务的扩展可获得插件凭证，凭证在内存中每 30 分钟轮换。其余接口要求 `Authorization: Bearer <token>` 和 `X-Hawk-Target: <target_id>`。目标变化返回 409，插件提示重新选择位置。建目录使用 JSON，图片使用 multipart，两者都需要 `Content-Length`，成功只返回 `{"status":"success"}`。主进程只接受表中列出的字段，拒绝重复字段。图片请求上限为 256 MiB。主进程忽略上传文件名，使用不带扩展名的 `blob` 文件名转交 `item/upload`。插件无法指定上游 URL、凭证或本地文件路径。
+状态接口仅限环回 Host，响应禁用缓存，不开放 CORS。服务信任本机进程。有权访问本机服务的扩展可获得插件凭证，凭证在内存中每 30 分钟轮换。其余接口要求 `Authorization: Bearer <token>` 和 `X-Hawk-Target: <target_id>`。目标变化返回 409，插件提示重新选择位置。建目录使用 JSON，上传图片（含 GIF）或 MP4 视频使用 multipart，两者都需要 `Content-Length`，成功只返回 `{"status":"success"}`。主进程只接受表中列出的字段，拒绝重复字段。整个上传请求体上限为 256 MiB。主进程忽略上传文件名，使用不带扩展名的 `blob` 文件名转交 `item/upload`。插件无法指定上游 URL、凭证或本地文件路径。
 
 ### health
 
@@ -794,7 +794,7 @@ Item 对象，并附带 `already_existed` / `skipped` 标志：
 
 Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口。支持本机管理员和局域网 AccessKey。重名、去重与 `item/add` 相同，文件时间取入库时刻。
 
-表单仅接受一个非空 `file`。带扩展名的文件按末段文件名的扩展名入库，支持库允许的非图片素材。无扩展名的文件必须是可识别的图像，服务端从内容推断扩展名，默认用 BLAKE3 哈希命名。插件重复收藏同一张图时可命中同一路径。
+表单仅接受一个非空 `file`。带扩展名的文件按末段文件名的扩展名入库，支持库允许的非图片素材。无扩展名的文件必须是可识别的图像（含 GIF）或含视频轨和媒体数据的 MP4，纯音频和只有初始化信息的 MP4 会被拒绝。服务端从内容推断扩展名，默认用 BLAKE3 哈希命名。插件重复收藏同一份素材时可命中同一路径。
 
 #### 请求（multipart/form-data）
 

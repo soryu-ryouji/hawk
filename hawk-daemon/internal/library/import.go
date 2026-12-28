@@ -11,6 +11,17 @@ import (
 	"time"
 )
 
+// UploadExtension 仅用于无扩展名的上传。图片替换仍须通过图像解码器校验。
+func UploadExtension(src io.ReadSeeker) string {
+	if ext := ImageExtension(src); ext != "" {
+		return ext
+	}
+	if isMP4Video(src) {
+		return "mp4"
+	}
+	return ""
+}
+
 // ImageExtension 只探测图像头，复用缩略图模块注册的解码器。
 func ImageExtension(src io.Reader) string {
 	_, format, err := image.DecodeConfig(src)

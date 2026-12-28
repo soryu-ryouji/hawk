@@ -10,9 +10,10 @@ import { collectPage } from '../lib/collect';
 import { openFolderPicker } from '../lib/folder-picker';
 import type { FolderView } from '../lib/folders';
 import { dragEnabled, quickSave } from '../lib/preferences';
-import { imageFromEvent, imageSource, installSaveButton } from '../lib/page-image';
+import { mediaFromEvent, pageSource, installSaveButton, type MediaElement } from '../lib/page-media';
+import type { MediaSource } from '../lib/media';
 
-const SAVE_MESSAGE = 'hawk:save-image';
+const SAVE_MESSAGE = 'hawk:save-media';
 const GET_FOLDERS_MESSAGE = 'hawk:get-folders';
 const CREATE_FOLDER_MESSAGE = 'hawk:create-folder';
 const NOTIFY_MESSAGE = 'hawk:notify';
@@ -29,8 +30,7 @@ const FOLDER_ICON =
 let surface: ShadowRoot | null = null;
 let panel: HTMLDivElement | null = null;
 let drag: {
-  src: string;
-  pageUrl: string;
+  source: MediaSource;
   container: Element;
   startX: number;
   startY: number;
@@ -42,7 +42,7 @@ let drag: {
 let dragThumb: HTMLDivElement | null = null;
 let hover: HTMLElement | null = null;
 let scrollTimer: number | undefined;
-type PendingSave = { url: string; pageUrl: string; targetId?: string };
+type PendingSave = { source: MediaSource; targetId?: string };
 
 /** 投到后续选择区后待保存的图片（命名或完整选择期间保留） */
 let pendingSave: PendingSave | null = null;
@@ -60,6 +60,7 @@ export default defineContentScript({
     const [enabled, quick] = await Promise.all([dragEnabled.getValue(), quickSave.getValue()]);
     let dragOn = enabled;
     let quickOn = quick;
+    let menu: { src: string; source: MediaSource } | undefined;
     ctx.onInvalidated(
       dragEnabled.watch((value) => {
         dragOn = value;
@@ -74,6 +75,11 @@ export default defineContentScript({
     browser.runtime.onMessage.addListener((message: unknown) => {
       if (!message || typeof message !== 'object' || !('type' in message)) return;
       if (message.type === 'hawk:page-ready') return Promise.resolve(ctx.isValid);
+      if (message.type === 'hawk:menu-source' && menu && 'src' in message && message.src === menu.src) {
+        const { source } = menu;
+        menu = undefined;
+        return Promise.resolve(source);
+      }
       if (message.type !== 'hawk:collect-page' || !('targetId' in message) || typeof message.targetId !== 'string') return;
       collectPage(message.targetId);
       return Promise.resolve(true);
@@ -84,12 +90,22 @@ export default defineContentScript({
       document,
       'contextmenu',
       (e) => {
-        if (!quickOn || !e.isTrusted || !e.altKey || e.button !== 2) return;
-        const img = imageFromEvent(e);
-        if (!img) return;
+        if (!e.isTrusted) return;
+        menu = undefined;
+        const element = mediaFromEvent(e);
+        if (!element) return;
+        const source = pageSource(element, e);
+        if (!source) return;
+        if (!quickOn || !e.altKey || e.button !== 2) {
+          // 浏览器原生菜单只回传 blob: 地址，菜单打开时先记住该帧内选中的播放器及帖子。
+          if (source.kind === 'x-video' && !(element instanceof HTMLCanvasElement)) {
+            menu = { src: element.currentSrc || element.src, source };
+          }
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
-        void browser.runtime.sendMessage({ type: SAVE_MESSAGE, ...imageSource(img, e) });
+        void browser.runtime.sendMessage({ type: SAVE_MESSAGE, source });
       },
       { capture: true },
     );
@@ -97,17 +113,17 @@ export default defineContentScript({
     ctx.addEventListener(window, 'pointerdown', (e) => {
       if (!dragOn || pendingSave || !e.isTrusted || e.pointerType !== 'mouse' || e.button !== 0) return;
       if (drag) cleanup();
-      const image = imageFromEvent(e);
-      if (image) beginDrag(e, image);
+      const element = mediaFromEvent(e);
+      if (element) beginDrag(e, element);
     }, capture);
     ctx.addEventListener(window, 'dragstart', (e) => {
       if (!dragOn || pendingSave || !e.isTrusted) return;
-      const image = imageFromEvent(e);
-      if (!drag && image) beginDrag(e, image);
+      const element = mediaFromEvent(e);
+      if (!drag && element) beginDrag(e, element);
       if (!drag) return;
       drag.native = true;
       createSurface();
-      if (image) setDragThumbnail(e, image);
+      if (element instanceof HTMLImageElement) setDragThumbnail(e, element);
     }, capture);
     // 原生拖拽接管后浏览器会取消指针流；网页阻止 dragstart 时仍可收到鼠标移动。
     ctx.addEventListener(window, 'pointercancel', (e) => {
@@ -137,13 +153,13 @@ export default defineContentScript({
   },
 });
 
-function beginDrag(e: PointerEvent | DragEvent, image: HTMLImageElement) {
+function beginDrag(e: PointerEvent | DragEvent, element: MediaElement) {
   // 模态框外的节点无法接收输入。面板必须属于当前看图弹窗，即使它位于 Shadow DOM 内。
   const modal = e.composedPath().find((el) => el instanceof HTMLDialogElement && el.matches(':modal'));
-  const { url, pageUrl } = imageSource(image, e);
+  const source = pageSource(element, e);
+  if (!source) return;
   drag = {
-    src: url,
-    pageUrl,
+    source,
     container: modal instanceof HTMLDialogElement ? modal : document.documentElement,
     startX: e.clientX,
     startY: e.clientY,
@@ -447,8 +463,7 @@ async function enterFolderPicker() {
     void browser.runtime.sendMessage({
       type: SAVE_MESSAGE,
       targetId,
-      url: pending.url,
-      pageUrl: pending.pageUrl,
+      source: pending.source,
       ...(folderPath ? { folderPath } : {}),
     });
   } catch (e) {
@@ -508,8 +523,7 @@ async function submitNaming(name: string) {
     await browser.runtime.sendMessage({
       type: SAVE_MESSAGE,
       targetId,
-      url: pending.url,
-      pageUrl: pending.pageUrl,
+      source: pending.source,
       folderPath: name,
     });
   } catch (e) {
@@ -543,7 +557,7 @@ function drop(e: MouseEvent) {
     window.addEventListener('click', cancelClick, { capture: true, once: true });
     window.setTimeout(() => window.removeEventListener('click', cancelClick, true), 0);
   }
-  const save = { url: drag.src, pageUrl: drag.pageUrl, targetId: lastFolders?.key };
+  const save = { source: drag.source, targetId: lastFolders?.key };
   const { path, action } = target.dataset;
   if (path !== undefined) {
     cleanup();

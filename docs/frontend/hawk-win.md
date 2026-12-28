@@ -47,7 +47,7 @@ Windows 原生端以一次素材库连接为生命周期边界。主窗口持有
 
 [BrowserListener](../../hawk-win/Core/BrowserListener.cs) 实现已有的[四个插件接口](../backend/server-rest-api-v1.md#浏览器插件集成)。路径、设备地址和实际凭证留在客户端。服务用当前会话和库标识确定写入目标。切库或 SSE 断线时清空目标，重连后恢复。旧面板提交到已变更的目标会收到 409。后台同时运行两个客户端时，扩展优先使用上次探测到的端口。
 
-[BrowserUpload](../../hawk-win/Core/BrowserUpload.cs) 只接收图片、来源网址和目标目录。分段超过 128 KiB 时缓冲到临时文件，表单校验后再次核对当前库，通过同一会话的 `item/upload` 发送。使用无扩展名的 `blob` 让 daemon 识别格式、按哈希命名。导入和建目录复用常规 SSE 刷新流程。
+[BrowserUpload](../../hawk-win/Core/BrowserUpload.cs) 只接收图片（含 GIF）或 MP4 视频、来源网址和目标目录。分段超过 128 KiB 时缓冲到临时文件，表单校验后再次核对当前库，通过同一会话的 `item/upload` 发送。使用无扩展名的 `blob` 让 daemon 识别格式、按哈希命名。导入和建目录复用常规 SSE 刷新流程。
 
 ### 网站、插件与更新
 

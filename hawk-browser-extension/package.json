@@ -18,6 +18,8 @@
     "postinstall": "wxt prepare"
   },
   "dependencies": {
+    "@techsquidtv/gifenc": "^2.0.0",
+    "fflate": "^0.8.4",
     "wxt": "^0.21.4"
   },
   "devDependencies": {

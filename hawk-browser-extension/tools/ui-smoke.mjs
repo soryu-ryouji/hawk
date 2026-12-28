@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '../../hawk-app/node_modules/playwright-core/index.mjs';
 import { testTimeline } from './timeline-smoke.mjs';
+import { testMotion } from './motion-smoke.mjs';
 
 const extensionRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const artifactRoot = path.join(extensionRoot, '.tmp');
@@ -106,6 +107,7 @@ async function startServers() {
           folderPath: form.get('folder_path') ?? '',
           website: form.get('website'),
           bytes: file instanceof File ? file.size : 0,
+          media: file instanceof File && ['video/mp4', 'image/gif'].includes(file.type) ? Buffer.from(await file.arrayBuffer()) : undefined,
         });
         return json(response, { status: 'success' });
       }
@@ -519,7 +521,7 @@ try {
   await page.locator('#source').evaluate((image) => image.remove());
   await collectPage();
   const emptyStatus = await dom.details((await dom.wait('dialog.empty [role="status"]'))[0]);
-  assert.equal(emptyStatus.text, '本页暂无可收集的图片');
+  assert.equal(emptyStatus.text, '本页暂无可收集的素材');
   for (const selector of ['.toolbar', 'footer']) {
     const control = await dom.details((await dom.wait(`dialog.empty ${selector}`))[0]);
     assert.equal(control.height, 0, '空页面不应保留批量操作栏');
@@ -672,6 +674,7 @@ try {
   await expectRootDrop('网页用模态弹窗展示大图时，投放面板仍可见且能接收图片');
   assert.equal(uploads.length, beforeGestures + 6, '每次投放应只保存一次');
   await testTimeline({ context, page, dom, getWorker, uploads, waitUntil, dragTo, collectPage });
+  await testMotion({ page, dom, getWorker, uploads, waitUntil, dragTo, collectPage });
   assert.deepEqual(errors, []);
 } catch (error) {
   if (page) await page.screenshot({ path: path.join(artifactRoot, 'ui-smoke-failure.png') }).catch(() => {});

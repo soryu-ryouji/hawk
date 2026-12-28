@@ -99,10 +99,10 @@ func (s *Server) importItem(w http.ResponseWriter, r *http.Request, opts importO
 	hasSourceName := name != "" || library.ExtOf(filename) != ""
 	ext := library.ExtOf(filename)
 	if ext == "" {
-		// Blob 没有可信文件名。只接受可识别的图像，并以哈希作为缺省名。
-		ext = library.ImageExtension(file)
+		// 浏览器 Blob 没有可信文件名，按内容识别并以哈希作为缺省名。
+		ext = library.UploadExtension(file)
 		if ext == "" {
-			writeError(w, http.StatusBadRequest, CodeUnsupportedFormat, "无法识别图像格式")
+			writeError(w, http.StatusBadRequest, CodeUnsupportedFormat, "无法识别图像或 MP4 视频")
 			return
 		}
 	} else if name == "" {
