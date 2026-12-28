@@ -10,7 +10,7 @@ import { collectPage } from '../lib/collect';
 import { openFolderPicker } from '../lib/folder-picker';
 import type { FolderView } from '../lib/folders';
 import { dragEnabled, quickSave } from '../lib/preferences';
-import { imageFromEvent, imageSource, installOriginalButton } from '../lib/page-image';
+import { imageFromEvent, imageSource, installSaveButton } from '../lib/page-image';
 
 const SAVE_MESSAGE = 'hawk:save-image';
 const GET_FOLDERS_MESSAGE = 'hawk:get-folders';
@@ -79,7 +79,7 @@ export default defineContentScript({
       return Promise.resolve(true);
     });
     ctx.onInvalidated(cancelPendingSave);
-    installOriginalButton(ctx);
+    installSaveButton(ctx);
     ctx.addEventListener(
       document,
       'contextmenu',

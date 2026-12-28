@@ -7,7 +7,8 @@ export async function testTimeline({ context, page, dom, getWorker, uploads, wai
   const pixivPage = 'https://www.pixiv.net/';
   const pixivThumb = 'https://i.pximg.net/c/250x250_80_a2/img-master/img/2026/01/02/03/04/05/123456789_p1_square1200.jpg';
   const pixivOriginal = 'https://i.pximg.net/img-original/img/2026/01/02/03/04/05/123456789_p1.png';
-  const [thumb, original] = (await page.evaluate(() => [300, 1500].map((width) => {
+  const icon = 'https://www.pixiv.net/icon.png';
+  const [thumb, original] = (await page.evaluate(() => [180, 1500].map((width) => {
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = width * 2 / 3;
@@ -19,14 +20,14 @@ export async function testTimeline({ context, page, dom, getWorker, uploads, wai
   const pixivVariant = pixivThumb.replace('250x250_80_a2', '540x540_70').replace('square1200', 'master1200');
   await context.route('https://**/*', (route) => {
     const url = route.request().url();
-    if ([xThumb, pixivThumb, pixivVariant].includes(url)) return route.fulfill({ contentType: 'image/png', body: thumb });
+    if ([xThumb, pixivThumb, pixivVariant, icon].includes(url)) return route.fulfill({ contentType: 'image/png', body: thumb });
     if (url !== xPage && url !== pixivPage) return route.abort();
     const src = url === xPage ? xThumb : pixivThumb;
     const link = url === xPage ? '/hawk/status/123456789/photo/1' : '/artworks/123456789';
     return route.fulfill({
       contentType: 'text/html',
       body: `<!doctype html><body style="margin:80px"><a href="${link}"><img id="source" src="${src}" width="300" height="200"></a>
-        ${url === pixivPage ? '<img width="200" height="144" src="' + pixivVariant + '">' : ''}`,
+        ${url === pixivPage ? `<img width="200" height="144" src="${pixivVariant}"><img width="24" height="24" src="${icon}">` : ''}`,
     });
   });
   // 扩展后台的跨域请求不一定经过页面路由，显式拦截，避免测试触及真实图床和登录态。
@@ -53,12 +54,12 @@ export async function testTimeline({ context, page, dom, getWorker, uploads, wai
     };
   }, { bytes: [...original], pixivOriginal });
 
-  const button = '.hawk-original-save';
+  const button = '.hawk-save';
   async function hover(url) {
     await page.mouse.move(10, 10);
     await page.goto(url, { waitUntil: 'networkidle' });
     await page.locator('#source').hover();
-    assert.equal((await dom.details((await dom.wait(button))[0])).text.trim(), '保存原图');
+    assert.equal((await dom.details((await dom.wait(button))[0])).text.trim(), '保存');
   }
   async function expectOriginal(save) {
     const before = uploads.length;
@@ -92,11 +93,16 @@ export async function testTimeline({ context, page, dom, getWorker, uploads, wai
   await expectOriginal(() => dom.click(button));
   await collectPage();
   await dom.wait('.destination:enabled');
-  assert.equal((await dom.all('.images button')).length, 1, '同一张图的多个预览规格应合并');
-  await dom.click('.images button');
-  assert.equal((await dom.details((await dom.wait('.save'))[0])).text, '保存原图');
+  assert.equal((await dom.all('.images button')).length, 2, '同一张图的多个预览规格应合并，另保留普通图片');
+  await dom.click('.all');
+  assert.equal((await dom.details((await dom.wait('.save:enabled'))[0])).text, '保存');
+  await dom.click('.large');
+  const visible = await dom.all('.images button:not([hidden])');
+  assert.equal(visible.length, 1, '隐藏小图时只应过滤普通小图');
+  assert.equal((await dom.details(visible[0])).text, 'Pixiv · 第 2 张');
+  assert.equal((await dom.details((await dom.wait('.save:enabled'))[0])).text, '保存');
   await expectOriginal(() => dom.click('.save'));
-  console.log('PASS  悬停不预取，点击、拖拽、Alt + 右键和批量保存上传原图，Pixiv 按页取 PNG 并合并预览');
+  console.log('PASS  统一显示「保存」，点击、拖拽、Alt + 右键和批量保存上传原图，隐藏小图时保留 Pixiv 作品并按页取 PNG');
 
   await worker.evaluate(() => { globalThis.denyOriginal = true; });
   const before = uploads.length;

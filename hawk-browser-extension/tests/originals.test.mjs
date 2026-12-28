@@ -36,8 +36,7 @@ test('X 的 WebP 预览只尝试原始尺寸，在 404 时尝试另一种原图�
     assert.equal(options.credentials, 'omit');
     return calls.length === 1 ? new Response(null, { status: 404 }) : image();
   });
-  const { file, original } = await downloadImage(xThumb);
-  assert.equal(original, true);
+  const file = await downloadImage(xThumb);
   assert.equal(file.type, 'image/png');
   assert.deepEqual(calls, [
     'https://pbs.twimg.com/media/Abc_D-9?format=jpg&name=orig',
@@ -93,8 +92,8 @@ test('拒绝访问、限流、返回登录页或空文件时不再下载缩略�
 test('其他网站保留原始 URL、查询参数与来源页', async (t) => {
   const src = 'https://example.test/media/other.jpg?name=small&token=abc';
   const request = t.mock.method(globalThis, 'fetch', async () => image());
-  const { original } = await downloadImage(src);
-  assert.equal(original, false);
+  const file = await downloadImage(src);
+  assert.equal(file.type, 'image/png');
   assert.equal(request.mock.calls[0].arguments[0], src);
   assert.equal(sourcePage(src, 'https://example.test/', pixivPage), 'https://example.test/');
 });

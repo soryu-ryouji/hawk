@@ -10,14 +10,18 @@ let activeDialog: HTMLDialogElement | undefined;
 // 仅在用户主动打开时枚举当前页面已加载的图，不读取其他标签页或跨域 iframe。
 export function collectPage(targetId: string) {
   if (activeDialog?.isConnected && activeDialog.open) return;
-  const sources = new Map<string, { image: HTMLImageElement; original: boolean }>();
+  const sources = new Map<string, { image: HTMLImageElement; caption: string; small: boolean }>();
   for (const image of document.images) {
     const url = image.currentSrc || image.src;
     if (!image.naturalWidth || !/^(https?:\/\/|data:image\/)/i.test(url)) continue;
     const art = artworkFromUrl(url);
     const key = art?.site === 'pixiv' ? 'pixiv:' + art.id + ':' + art.page : art ? 'x:' + art.id : url;
     const existing = sources.get(key);
-    if (!existing || existing.image.naturalWidth < image.naturalWidth) sources.set(key, { image, original: !!art });
+    if (existing && existing.image.naturalWidth >= image.naturalWidth) continue;
+    // 作品图的预览尺寸与入库尺寸不同，标明来源和页码，方便辨认多图作品。
+    const caption = art?.site === 'pixiv' ? `Pixiv · 第 ${art.page + 1} 张` : art ? 'X' : image.naturalWidth + ' × ' + image.naturalHeight;
+    const small = !art && Math.min(image.naturalWidth, image.naturalHeight) < 200;
+    sources.set(key, { image, caption, small });
   }
   const host = document.createElement('div');
   const shadow = host.attachShadow({ mode: 'closed' });
@@ -28,7 +32,7 @@ export function collectPage(targetId: string) {
   dialog.innerHTML = `
     <header><strong>收集本页图片</strong><button class="close" aria-label="关闭">×</button></header>
     <div class="toolbar"><button class="all">全选</button>
-      <label><input type="checkbox" class="large" /> 短边至少 200 px</label>
+      <label title="隐藏短边不足 200 px 的图片，保留已识别的 X 和 Pixiv 作品"><input type="checkbox" class="large" /> 隐藏小图</label>
       <span class="count" aria-live="polite"></span>
     </div>
     <div class="images"></div>
@@ -46,7 +50,7 @@ export function collectPage(targetId: string) {
   let folderPath = '';
   let choosingFolder = false;
   let folderPickerAbort: AbortController | null = null;
-  const entries = Array.from(sources.values(), ({ image, original }) => {
+  const entries = Array.from(sources.values(), ({ image, caption, small }) => {
     const { url, pageUrl } = imageSource(image);
     const button = document.createElement('button');
     const preview = document.createElement('img');
@@ -54,7 +58,7 @@ export function collectPage(targetId: string) {
     preview.referrerPolicy = 'no-referrer';
     preview.src = url;
     preview.alt = image.alt;
-    button.append(preview, original ? '原图' : image.naturalWidth + ' × ' + image.naturalHeight);
+    button.append(preview, caption);
     button.setAttribute('aria-pressed', 'false');
     button.onclick = () => {
       button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
@@ -64,9 +68,8 @@ export function collectPage(targetId: string) {
     return {
       url,
       pageUrl,
-      original,
       button,
-      short: Math.min(image.naturalWidth, image.naturalHeight),
+      small,
     };
   });
   function visible() {
@@ -77,12 +80,10 @@ export function collectPage(targetId: string) {
   }
   function refresh() {
     const total = visible().length;
-    const selection = selected();
-    const n = selection.length;
+    const n = selected().length;
     all.textContent = n === total && n ? '取消全选' : '全选';
     all.disabled = total === 0;
     count.textContent = '已选 ' + n + ' / ' + total;
-    save.textContent = n && selection.every((item) => item.original) ? '保存原图' : '保存';
     save.disabled = !n || destination.disabled;
   }
   function updateDestination() {
@@ -98,7 +99,7 @@ export function collectPage(targetId: string) {
     refresh();
   };
   large.onchange = () => {
-    for (const { button, short } of entries) button.hidden = large.checked && short < 200;
+    for (const { button, small } of entries) button.hidden = large.checked && small;
     refresh();
   };
   dialog.querySelector('button')!.onclick = () => dialog.close();

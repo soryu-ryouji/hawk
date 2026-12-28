@@ -80,5 +80,5 @@ export async function downloadImage(src: string, pageUrl?: string) {
   if (!res.ok) throw new Error((art ? '原图' : '图片') + '下载失败：HTTP ' + res.status + '（' + new URL(src).host + '）');
   const file = await res.blob();
   if (art && (!file.size || !file.type.startsWith('image/'))) throw new Error('网站未返回有效原图，请稍后重试');
-  return { file, original: !!art };
+  return file;
 }

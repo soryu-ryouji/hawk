@@ -1,7 +1,7 @@
 import { browser } from 'wxt/browser';
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { artworkFromUrl, artworkSite, sourcePage } from './originals';
-import styles from './original-button.css?raw';
+import styles from './save-button.css?raw';
 
 const site = artworkSite(location.hostname);
 
@@ -29,7 +29,7 @@ export function imageSource(image: HTMLImageElement, e?: MouseEvent) {
 }
 
 /** 只响应当前悬停的作品，不扫描时间线、不改写网页图片，也不预取原图。 */
-export function installOriginalButton(ctx: ContentScriptContext) {
+export function installSaveButton(ctx: ContentScriptContext) {
   if (!site) return;
   let current: { host: HTMLElement; image: HTMLImageElement } | undefined;
   function hide() {
@@ -55,7 +55,7 @@ export function installOriginalButton(ctx: ContentScriptContext) {
     const rect = image.getBoundingClientRect();
     const left = Math.max(0, rect.left);
     const top = Math.max(0, rect.top);
-    if (Math.min(rect.right, innerWidth) - left < 108 || Math.min(rect.bottom, innerHeight) - top < 54) return;
+    if (Math.min(rect.right, innerWidth) - left < 96 || Math.min(rect.bottom, innerHeight) - top < 54) return;
 
     const source = imageSource(image, e);
     const host = document.createElement('div');
@@ -64,10 +64,10 @@ export function installOriginalButton(ctx: ContentScriptContext) {
     style.textContent = styles;
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'hawk-original-save';
+    button.className = 'hawk-save';
     button.popover = 'manual';
-    button.textContent = '保存原图';
-    button.title = '保存原图到 hawk 当前库的根目录';
+    button.textContent = '保存';
+    button.title = '保存到 hawk 当前库的根目录';
     button.style.left = left + 8 + 'px';
     button.style.top = top + 8 + 'px';
     root.append(style, button);
@@ -81,12 +81,12 @@ export function installOriginalButton(ctx: ContentScriptContext) {
       // 虚拟滚动可能回收卡片或在原位换图，不能把旧按钮投到新图片上。
       if (!image.isConnected || (image.currentSrc || image.src) !== source.url) return hide();
       button.disabled = true;
-      button.textContent = '保存中…';
+      button.textContent = '保存中';
       try {
         const result = await browser.runtime.sendMessage({ type: 'hawk:save-image', ...source });
         if (result.error) throw new Error(result.error);
         button.textContent = '已保存';
-        button.title = '原图已保存到 hawk';
+        button.title = '已保存到 hawk';
       } catch (error) {
         button.disabled = false;
         button.textContent = '重试';

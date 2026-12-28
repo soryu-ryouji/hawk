@@ -184,7 +184,7 @@ async function saveImage(srcUrl: string, pageUrl?: string, folderPath?: string, 
       throw new Error('不支持的图片地址');
     }
     await ensureRefererRewrite(srcUrl);
-    const { file, original } = await downloadImage(srcUrl, pageUrl);
+    const file = await downloadImage(srcUrl, pageUrl);
     await uploadItem(target, {
       file,
       website: pageUrl,
@@ -193,7 +193,7 @@ async function saveImage(srcUrl: string, pageUrl?: string, folderPath?: string, 
     if (folderPath) {
       await recordUsage(target.target_id, folderPath).catch(() => {});
     }
-    if (!silent) await notify((original ? '原图已保存到 ' : '已保存到 ') + target.label + (folderPath ? ' / ' + folderPath : '')).catch(() => {});
+    if (!silent) await notify('已保存到 ' + target.label + (folderPath ? ' / ' + folderPath : '')).catch(() => {});
     return {};
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
