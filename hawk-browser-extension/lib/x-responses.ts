@@ -23,7 +23,8 @@ export function indexPosts(posts: Map<string, Post>, response: unknown) {
     for (const child of Object.values(node)) {
       if (child && typeof child === 'object') pending.push(child);
     }
-    if (!tweet.rest_id || !tweet.legacy || (tweet.legacy.id_str && tweet.legacy.id_str !== tweet.rest_id)) continue;
+    if (!tweet.rest_id || (!tweet.legacy && !Array.isArray(tweet.media_entities2))) continue;
+    if (tweet.legacy?.id_str && tweet.legacy.id_str !== tweet.rest_id) continue;
     const content = tweetContent(tweet);
     if (typeof content.id !== 'string' || !/^\d+$/.test(content.id)) continue;
     const media = projectPost(content);

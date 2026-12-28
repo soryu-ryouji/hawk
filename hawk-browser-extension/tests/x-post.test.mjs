@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { componentPost, linkedVideo, requestPost, responsePost, xPostMedia } from '../lib/x-post.ts';
-import { playerMp4, requestVideo, responseVideo, resolveXVideo } from '../lib/x-video.ts';
+import { playerMp4, requestVideo, responseVideo, resolveXVideo, xPostLink } from '../lib/x-video.ts';
 
 const id = '1840000000000000001';
 const base = 'https://x.com/author/status/' + id;
@@ -46,6 +46,37 @@ test('只渲染一张时也能从所选组件取得整帖图、视频与 GIF，�
   const noPoster = element({ tweet, source: { variants: [{ src: low }] } }, { src: 'blob:https://x.com/example', poster: '' });
   assert.deepEqual(xPostMedia(noPoster, 'https://x.com/home'), expected);
   assert.deepEqual(xPostMedia(element({ tweet }, { src: gif.media_url_https }), base), expected);
+});
+
+test('X 长图组从首图识别全部媒体，保留第 5 至 20 项的图片和视频页码', () => {
+  for (const count of [5, 6, 7, 10, 20]) {
+    const media = Array.from({ length: count }, (_, n) => n === 0 ? photo :
+      { type: 'photo', media_url_https: 'https://pbs.twimg.com/media/Album' + (n + 1) + '.jpg' });
+    const props = { tweet: { id_str: id, extended_entities: { media } } };
+    const items = xPostMedia(element(props), base + '/photo/1');
+    assert.equal(items?.length, count);
+    const link = base + '/photo/' + count;
+    assert.equal(items.at(-1).pageUrl, link);
+    assert.equal(xPostLink(link + '?s=20')?.index, count);
+    media[count - 1] = video;
+    const player = element(props, { src: 'blob:https://x.com/player', poster: '' });
+    assert.equal(linkedVideo(player, base + '/video/' + count)?.url, high);
+  }
+});
+
+test('拒绝越界的 X 媒体序号及过长的页面事件，不截取前 20 张冒充整组', () => {
+  for (const number of ['0', '01', '-1', '1.5', '21', '999']) {
+    assert.equal(xPostLink(base + '/video/' + number), undefined);
+    assert.equal(xPostLink(base + '/photo/' + number), undefined);
+  }
+  const media = Array.from({ length: 21 }, (_, index) => index ? { media_url_https: 'https://pbs.twimg.com/media/Extra' + index + '.png' } : photo);
+  assert.equal(componentPost(element({ tweet: { id_str: id, extended_entities: { media } } })), undefined);
+  const target = Object.assign(new EventTarget(), { src: preview });
+  target.addEventListener(requestPost, () => {
+    const detail = JSON.stringify({ id, items: media.map((item) => ({ url: item.media_url_https })) });
+    target.dispatchEvent(new CustomEvent(responsePost, { detail }));
+  });
+  assert.equal(xPostMedia(target, base), undefined);
 });
 
 test('无封面独立播放器须同时匹配帖号、混排序号及视频分组，拒绝错帖和其他格', () => {

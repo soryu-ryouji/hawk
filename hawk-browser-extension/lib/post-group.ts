@@ -2,7 +2,7 @@ import type { MediaGroup, MediaSource } from './media';
 import { artworkFromUrl, artworkSite } from './originals';
 import { pageSource, xPostSelector, type MediaElement } from './page-media';
 import { xPostMedia } from './x-post';
-import { xPostLink, xVideoKey, xVideoPosterKey } from './x-video';
+import { xMediaLimit, xPostLink, xVideoKey, xVideoPosterKey } from './x-video';
 
 function mediaKey(source: MediaSource) {
   if (source.kind === 'x-video') return xVideoPosterKey(source.poster) ?? xVideoKey(source.url);
@@ -18,6 +18,21 @@ function itemLink(element: Element) {
   if (!cell || cell.matches(xPostSelector)) return;
   const links = cell.querySelectorAll<HTMLAnchorElement>(':scope > a[href*="/status/"]');
   if (links.length === 1) return xPostLink(links[0]?.href);
+}
+
+/** 从按下到打开面板，轮播可能才加载完整列表或切换清晰度。只接纳同帖、同图的更完整分组。 */
+export function refreshPhotoGroup(element: MediaElement, source: MediaSource, previous?: MediaGroup) {
+  if (source.kind !== 'image' || !(element instanceof HTMLImageElement) || !element.isConnected ||
+      previous?.site === 'pixiv' || previous?.items.length === xMediaLimit) return previous;
+  const selected = artworkFromUrl(source.url);
+  if (selected?.site !== 'x') return previous;
+  const current = artworkFromUrl(element.currentSrc || element.src);
+  if (current?.site !== 'x' || current.id !== selected.id) return previous;
+  const next = dragGroup(element, source);
+  if (next?.site !== 'x' || next.items.length <= (previous?.items.length ?? 0)) return previous;
+  const post = xPostLink(previous?.items[0]?.pageUrl ?? source.pageUrl);
+  if (post && post.id !== xPostLink(next.items[0]?.pageUrl)?.id) return previous;
+  return next;
 }
 
 /** 仅在当前帖子内查找，排除头像、相邻帖、嵌套的引用帖，合并同一视频的封面和播放器。 */
@@ -59,11 +74,11 @@ export function dragGroup(element: MediaElement, source: MediaSource): MediaGrou
     }
     return { site: 'x', items };
   }
-  if (!visible.has(selected) || visible.size < 2 || visible.size > 4) return;
+  if (!visible.has(selected) || visible.size < 2 || visible.size > xMediaLimit) return;
   // DOM 顺序可能和原始页码不同。已有链接占用的序号不能分配给其他素材。
   const occupied = new Set(positions.values());
   if (occupied.size !== positions.size) return;
-  const free = [1, 2, 3, 4].filter((index) => !occupied.has(index));
+  const free = Array.from({ length: xMediaLimit }, (_, n) => n + 1).filter((index) => !occupied.has(index));
   for (const key of visible.keys()) if (!positions.has(key)) positions.set(key, free.shift()!);
   const group = Array.from(visible).sort(([a], [b]) => positions.get(a)! - positions.get(b)!).map(([key, item]) => {
     const type = item.kind === 'image' ? 'photo' : 'video';

@@ -14,7 +14,7 @@ import { dragEnabled, quickSave } from '../lib/preferences';
 import { currentSource, mediaFromEvent, pageSource, installSaveButton, type MediaElement } from '../lib/page-media';
 import { xVideoKey } from '../lib/x-video';
 import type { MediaGroup, MediaSource } from '../lib/media';
-import { dragGroup } from '../lib/post-group';
+import { dragGroup, refreshPhotoGroup } from '../lib/post-group';
 
 const SAVE_MESSAGE = 'hawk:save-media';
 const GET_FOLDERS_MESSAGE = 'hawk:get-folders';
@@ -265,11 +265,7 @@ function trackDrag({ clientX: x, clientY: y, shiftKey }: MouseEvent) {
   if (!drag) return;
   if (!panel) {
     if (Math.hypot(x - drag.startX, y - drag.startY) < DRAG_THRESHOLD) return;
-    // 首图可能比整帖数据先显示。仅在首次展开时复查一次，虚拟列表换图后不重新分组。
-    if (!drag.group && drag.source.kind === 'image' && drag.element instanceof HTMLImageElement &&
-        drag.element.isConnected && (drag.element.currentSrc || drag.element.src) === drag.source.url) {
-      drag.group = dragGroup(drag.element, drag.source);
-    }
+    drag.group = refreshPhotoGroup(drag.element, drag.source, drag.group);
     createSurface();
     showPanel(x, y);
   }

@@ -4,12 +4,17 @@ function secureUrl(value?: string) {
   if (url?.protocol === 'https:' && !url.username && !url.password && !url.port) return url;
 }
 
-/** 帖子中的媒体序号从 1 开始，包括与视频混排的照片。 */
+/** 同一条 X 帖子的图片和视频共用一套序号，轮播最多 20 项。 */
+export const xMediaLimit = 20;
+
 export function xPostLink(postUrl?: string) {
   const url = secureUrl(postUrl);
   if (!url || !/^(?:(?:www|mobile)\.)?(?:twitter|x)\.com$/.test(url.hostname)) return;
-  const match = /^(\/(?:\w+|i\/web)\/status\/(\d+))(?:\/(photo|video)\/([1-4]))?\/?$/.exec(url.pathname);
-  if (match) return { base: url.origin + match[1], id: match[2]!, kind: match[3], index: match[4] ? Number(match[4]) : undefined };
+  const match = /^(\/(?:\w+|i\/web)\/status\/(\d+))(?:\/(photo|video)\/([1-9]\d*))?\/?$/.exec(url.pathname);
+  if (!match) return;
+  const index = match[4] ? Number(match[4]) : undefined;
+  if (index !== undefined && index > xMediaLimit) return;
+  return { base: url.origin + match[1], id: match[2]!, kind: match[3], index };
 }
 
 export function xVideoPost(postUrl: string) {
@@ -105,6 +110,7 @@ export type Tweet = {
   extended_entities?: { media?: Media[] };
   entities?: { media?: Media[] };
   mediaDetails?: Media[];
+  media_entities2?: Media[];
   legacy?: Tweet;
   retweeted_status?: Tweet;
   retweeted_status_result?: { result?: Tweet };
@@ -114,6 +120,7 @@ type Props = Video & Media & {
   video?: Video & Media;
   media?: Media;
   mediaEntity?: Media;
+  mediaItems?: Media[];
   tweet?: Tweet;
 };
 type Fiber = { memoizedProps?: Props; alternate?: Fiber; return?: Fiber };
@@ -165,9 +172,11 @@ export function tweetContent(tweet: Tweet) {
   let original = legacy.retweeted_status ?? legacy.retweeted_status_result?.result ?? tweet;
   if (original.__typename === 'TweetWithVisibilityResults' && original.tweet) original = original.tweet;
   const data = original.legacy ?? original;
+  const media = data.extended_entities?.media ?? data.mediaDetails ?? original.mediaDetails ?? data.entities?.media;
+  const carousel = original.media_entities2 ?? data.media_entities2;
   return {
     id: data.id_str ?? original.rest_id,
-    media: data.extended_entities?.media ?? data.mediaDetails ?? original.mediaDetails ?? data.entities?.media,
+    media: Array.isArray(carousel) && carousel.length > (media?.length ?? 0) ? carousel : media,
   };
 }
 

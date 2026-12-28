@@ -1,6 +1,6 @@
 import type { MediaSource } from './media.ts';
 import { artworkFromUrl } from './originals.ts';
-import { gifUrl, highestMp4, playerData, streamKey, tweetContent, xPostLink, xVideoKey, xVideoPost, xVideoPosterKey, xVideoSource } from './x-video.ts';
+import { gifUrl, highestMp4, playerData, streamKey, tweetContent, xMediaLimit, xPostLink, xVideoKey, xVideoPost, xVideoPosterKey, xVideoSource } from './x-video.ts';
 
 export const requestPost = 'hawk:x-post-request';
 export const responsePost = 'hawk:x-post-response';
@@ -9,7 +9,7 @@ export type Post = { id?: string; link?: string; items: { url: string; poster?: 
 
 /** 播放器组件和已加载的帖子用相同的规则提取媒体，不保留原始帖子。 */
 export function projectPost({ id, media }: ReturnType<typeof tweetContent>): Post | undefined {
-  if (!Array.isArray(media) || !media.length || media.length > 4) return;
+  if (!Array.isArray(media) || !media.length || media.length > xMediaLimit) return;
   const items: Post['items'] = [];
   for (const item of media) {
     const src = item?.media_url_https;
@@ -29,7 +29,13 @@ export function projectPost({ id, media }: ReturnType<typeof tweetContent>): Pos
       items.push({ url: src });
     }
   }
-  return { id, link: xPostLink(media[0]?.expanded_url)?.base, items };
+  const link = xPostLink(media[0]?.expanded_url);
+  const owner = id ?? link?.id;
+  if (owner && media.some((item) => {
+    const post = xPostLink(item?.expanded_url);
+    return post && post.id !== owner;
+  })) return;
+  return { id: owner, link: link?.base, items };
 }
 
 function itemKey(item: Post['items'][number]) {
@@ -54,11 +60,14 @@ export function completePost(first: Post | undefined, next: Post | undefined) {
 /** 仅投影最近一层帖子的媒体字段。引用帖与外层帖的实体列表始终分开。 */
 export function componentPost(element: Element, posts?: ReadonlyMap<string, Post>, requestedId?: string): Post | undefined {
   let result: Post | undefined;
-  for (const { post } of playerData(element)) {
-    if (!post) continue;
-    const projected = projectPost(post);
-    requestedId = post.id ?? xPostLink(projected?.link)?.id ?? requestedId;
+  for (const { props, post } of playerData(element)) {
+    // 轮播容器有时单独持有 mediaItems，子节点的 tweet 仅包含首图。
+    const projected = post && projectPost(post);
+    requestedId = post?.id ?? projected?.id ?? requestedId;
     if (projected) result = completePost(result, { ...projected, id: requestedId });
+    if (Array.isArray(props.mediaItems)) {
+      result = completePost(result, projectPost({ id: requestedId, media: props.mediaItems }));
+    }
   }
   return completePost(result, requestedId ? posts?.get(requestedId) : undefined);
 }
@@ -70,7 +79,7 @@ function photoKey(url: string) {
 
 /** 页面事件可被网页伪造，隔离脚本必须重新核对媒体域名、所选媒体及帖子编号。 */
 function checkedMedia(post: Post, pageUrl: string, selected: string) {
-  if (!Array.isArray(post?.items) || !post.items.length || post.items.length > 4) return;
+  if (!Array.isArray(post?.items) || !post.items.length || post.items.length > xMediaLimit) return;
   const page = xPostLink(pageUrl);
   const link = xPostLink(post.link);
   const id = post.id ?? link?.id ?? page?.id;

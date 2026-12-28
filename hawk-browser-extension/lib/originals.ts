@@ -1,5 +1,6 @@
 import type { OnProgress } from './download-progress.ts';
 import { downloadFile, fetchMetadata, HttpError, withTimeout, type DownloadOptions } from './resume.ts';
+import { xPostLink } from './x-video.ts';
 
 type Artwork =
   | { site: 'x'; id: string; format: 'jpg' | 'png' }
@@ -40,10 +41,8 @@ export function sourcePage(src: string, pageUrl: string, linkUrl?: string) {
   const art = artworkFromUrl(src);
   if (!art || art.site !== site) return pageUrl;
   if (art.site === 'pixiv') return 'https://www.pixiv.net/artworks/' + art.id;
-  const link = linkUrl && URL.parse(linkUrl);
-  if (link && link.protocol === 'https:' && artworkSite(link.hostname) === 'x' && /^\/\w+\/status\/\d+(?:\/photo\/\d+)?\/?$/.test(link.pathname)) {
-    return link.origin + link.pathname;
-  }
+  const link = xPostLink(linkUrl);
+  if (link && link.kind !== 'video') return link.index ? link.base + '/photo/' + link.index : link.base;
   return pageUrl;
 }
 

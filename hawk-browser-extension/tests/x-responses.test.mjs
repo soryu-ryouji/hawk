@@ -37,6 +37,27 @@ test('纯图片帖从同帖外层或页面索引取完整顺序，缩略列表�
   assert.deepEqual(componentPost(node, posts).items, [{ url: unrelated.media_url_https }]);
 });
 
+test('轮播列表可来自 mediaItems 或 media_entities2，包含其他帖子链接的列表不会被合并', () => {
+  const photos = Array.from({ length: 7 }, (_, i) => ({
+    type: 'photo', media_url_https: 'https://pbs.twimg.com/media/Slide' + i + '.jpg',
+    expanded_url: 'https://x.com/artist/status/' + id + '/photo/' + (i + 1),
+  }));
+  const preview = { id_str: id, extended_entities: { media: photos.slice(0, 4) } };
+  const carousel = { rest_id: id, media_entities2: photos };
+  const expected = photos.map((photo) => ({ url: photo.media_url_https }));
+  for (const props of [
+    { tweet: { ...carousel, legacy: preview } },
+    { tweet: preview, mediaItems: photos },
+    { mediaItems: photos },
+  ]) assert.deepEqual(componentPost({ __reactFiber$test: { memoizedProps: props } }, undefined, id)?.items, expected);
+  const posts = new Map();
+  indexPosts(posts, { data: { tweet_results: { result: carousel } } });
+  assert.deepEqual(posts.get(id)?.items, expected);
+  const mixed = [...photos, { ...photos[0], expanded_url: 'https://x.com/artist/status/123/photo/1' }];
+  const element = { __reactFiber$test: { memoizedProps: { mediaItems: mixed } } };
+  assert.equal(componentPost(element, undefined, id), undefined);
+});
+
 test('同帖视频短列表不覆盖完整混排，也不丢失已匹配到的 MP4', () => {
   const posts = new Map();
   const photo = { type: 'photo', media_url_https: 'https://pbs.twimg.com/media/Photo.jpg' };
