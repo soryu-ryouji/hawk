@@ -52,7 +52,7 @@ func (s *Server) readFileForm(w http.ResponseWriter, r *http.Request, allowed ..
 }
 
 func (f *fileForm) read(r *http.Request, cache string, allowed []string) error {
-	if r.ContentLength > maxRequestBytes {
+	if !isItemUpload(r) && r.ContentLength > maxRequestBytes {
 		return &http.MaxBytesError{Limit: maxRequestBytes}
 	}
 	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))

@@ -1,4 +1,9 @@
-import { request } from 'node:http';
+import { once } from 'node:events';
+import { openAsBlob } from 'node:fs';
+import { mkdtempDisposable, readdir, truncate, writeFile } from 'node:fs/promises';
+import { createServer, request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startIntegration } from './integration';
 import type { ConnectionDescriptor } from './ipc-contract';
@@ -16,6 +21,7 @@ let server: Awaited<ReturnType<typeof startIntegration>>;
 let target: (ConnectionDescriptor & { id: string }) | null;
 let base: string;
 const upstream = vi.fn();
+const send = globalThis.fetch;
 
 beforeEach(async () => {
   target = peer;
@@ -25,7 +31,6 @@ beforeEach(async () => {
   expect(address.address).toBe('127.0.0.1');
   expect(address.port).not.toBe(27401);
   base = `http://127.0.0.1:${address.port}/integration/v1`;
-  const send = globalThis.fetch;
   upstream.mockReset().mockImplementation(() => Response.json({ status: 'success', data: { children: [] } }));
   // 测试只访问自己的监听器，其他候选端口模拟未启动，避免接触正在运行的桌面端。
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
@@ -37,6 +42,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
@@ -53,6 +59,12 @@ describe('本机插件集成', () => {
     await fetchFolderList(info);
     await createFolder(info, '收藏');
     const bytes = new Uint8Array([0, 0xff, 0x80, 0x41]);
+    let received: Uint8Array | undefined;
+    upstream.mockImplementationOnce(async (_, { body }: { body: FormData }) => {
+      const file = body.get('file') as File;
+      received = new Uint8Array(await file.arrayBuffer());
+      return Response.json({ status: 'success' });
+    });
     await uploadItem(info, { file: new File([bytes], '不可信.png'), website: 'https://example.org', folder_path: '收藏' });
     expect(upstream.mock.calls.map(([url]) => url)).toEqual(['/folder/list', '/folder/create', '/item/upload'].map((path) => peer.api_base + '/api/v1' + path));
     expect(upstream.mock.calls[2][1]).toMatchObject({ method: 'POST', headers: { Authorization: 'Bearer test-key' }, redirect: 'error' });
@@ -63,7 +75,88 @@ describe('本机插件集成', () => {
     expect(form.get('folder_path')).toBe('收藏');
     const file = form.get('file') as File;
     expect(file.name).toBe('blob');
-    expect(new Uint8Array(await file.arrayBuffer())).toEqual(bytes);
+    expect(received).toEqual(bytes);
+  });
+
+  it('通过两个环回服务转发超过 256 MiB 的视频并释放临时文件', { timeout: 30_000 }, async () => {
+    await using temp = await mkdtempDisposable(join(tmpdir(), 'hawk-integration-test-'));
+    vi.stubEnv('TEMP', temp.path);
+    vi.stubEnv('TMPDIR', temp.path);
+    const size = 257 * 1024 ** 2;
+    const source = join(temp.path, 'video.mp4');
+    await writeFile(source, '1234ftyp');
+    await truncate(source, size);
+    let received = 0;
+    await using daemon = createServer((req, res) => {
+      req.on('data', (chunk) => (received += chunk.length));
+      req.on('end', () => res.end(JSON.stringify({ status: 'success' })));
+    });
+    daemon.listen(0, '127.0.0.1');
+    await once(daemon, 'listening');
+    const address = daemon.address();
+    if (!address || typeof address === 'string') throw new Error('缺少监听地址');
+    target = { ...peer, api_base: 'http://127.0.0.1:' + address.port };
+    upstream.mockImplementationOnce(send);
+    await uploadItem(await currentTarget(), { file: await openAsBlob(source), website: 'https://x.com/test/status/42' });
+    expect(received).toBeGreaterThan(size);
+    expect(received).toBeLessThan(size + 1024);
+    await expect.poll(() => readdir(temp.path)).toEqual(['video.mp4']);
+  });
+
+  it('接收上传只限制空闲时间，转发期间插件断开则取消请求', async () => {
+    expect(server.requestTimeout).toBe(0);
+    expect(server.headersTimeout).toBeGreaterThan(0);
+    expect(server.timeout).toBeGreaterThan(0);
+    const info = await currentTarget();
+    upstream.mockImplementationOnce((_, { signal }: { signal: AbortSignal }) => {
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    });
+    const controller = new AbortController();
+    const body = new FormData();
+    body.append('file', new Blob(['sample']));
+    const headers = { Authorization: 'Bearer ' + info.token, 'X-Hawk-Target': info.target_id };
+    const request = fetch(base + '/items', { method: 'POST', headers, body, signal: controller.signal });
+    await expect.poll(() => upstream.mock.calls.length).toBe(1);
+    const signal: AbortSignal = upstream.mock.calls[0][1].signal;
+    controller.abort();
+    await expect(request).rejects.toThrow();
+    await expect.poll(() => signal.aborted).toBe(true);
+    expect(upstream).toHaveBeenCalledOnce();
+  });
+
+  it('文件前后的文本字段按字节合计最多 1 MiB', async () => {
+    const info = await currentTarget();
+    const headers = { Authorization: 'Bearer ' + info.token, 'X-Hawk-Target': info.target_id };
+    const body = new FormData();
+    body.append('website', 'a'.repeat(1024 ** 2 - 3));
+    body.append('file', new Blob(['test']));
+    body.append('folder_path', '图');
+    expect((await fetch(base + '/items', { method: 'POST', headers, body })).status).toBe(200);
+    body.set('folder_path', '图x');
+    expect((await fetch(base + '/items', { method: 'POST', headers, body })).status).toBe(413);
+    expect(upstream).toHaveBeenCalledOnce();
+  });
+
+  it('截断表单、重复文件和无效字段不转发且清除已暂存的内容', async () => {
+    await using temp = await mkdtempDisposable(join(tmpdir(), 'hawk-integration-invalid-'));
+    vi.stubEnv('TEMP', temp.path);
+    vi.stubEnv('TMPDIR', temp.path);
+    const info = await currentTarget();
+    const headers = { Authorization: 'Bearer ' + info.token, 'X-Hawk-Target': info.target_id, 'Content-Type': 'multipart/form-data; boundary=x' };
+    const file = '--x\r\nContent-Disposition: form-data; name="file"; filename="ignored"\r\n\r\nbytes\r\n';
+    for (const body of [file, file + file + '--x--\r\n', file + '--x\r\nContent-Disposition: form-data; name="path"\r\n\r\nx\r\n--x--\r\n']) {
+      expect((await fetch(base + '/items', { method: 'POST', headers, body })).status).toBe(400);
+    }
+    expect(upstream).not.toHaveBeenCalled();
+    await expect.poll(() => readdir(temp.path)).toEqual([]);
+  });
+
+  it('暂存失败提示检查临时目录，不向素材库发请求', async () => {
+    await using temp = await mkdtempDisposable(join(tmpdir(), 'hawk-integration-missing-'));
+    vi.stubEnv('TEMP', join(temp.path, 'missing'));
+    vi.stubEnv('TMPDIR', join(temp.path, 'missing'));
+    await expect(uploadItem(await currentTarget(), { file: new Blob(['test']) })).rejects.toThrow('系统临时目录');
+    expect(upstream).not.toHaveBeenCalled();
   });
 
   it('同一端口切换库、断开和远端 401 均不重放写入', async () => {
@@ -73,6 +166,7 @@ describe('本机插件集成', () => {
     target = { ...local, id: '/second' };
     await expect(currentTarget(info.target_id)).rejects.toThrow('已切换');
     await expect(createFolder(info, 'x')).rejects.toThrow('已切换');
+    await expect(uploadItem(info, { file: new Blob(['test']) })).rejects.toThrow('已切换');
     target = null;
     await expect(currentTarget()).rejects.toThrow('等待连接恢复');
     expect(upstream).not.toHaveBeenCalled();

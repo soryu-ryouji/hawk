@@ -197,17 +197,28 @@ async function groupItems(source: MediaSource, group: MediaGroup) {
   return pages.map((url): MediaSource => ({ kind: 'image', url, pageUrl: source.pageUrl }));
 }
 
+function isVideo(item: MediaSource) {
+  return item.kind === 'x-video' || item.kind === 'pixiv-video';
+}
+
 async function saveMedia(source: MediaSource, { folderPath, targetId, silent, group }: SaveOptions = {}) {
+  let keepAlive: ReturnType<typeof setInterval> | undefined;
   try {
     // 先锁定本次拖放的库和目录，整组共用这个目标。每次上传都由桌面端核对目标标识。
-    const target = await currentTarget(targetId);
+    let target = await currentTarget(targetId);
     const items = group ? await groupItems(source, group) : [source];
+    // 只在含视频的任务期间按 Chrome 的建议重置 MV3 后台空闲计时。
+    if (import.meta.env.MANIFEST_VERSION === 3 && items.some(isVideo)) {
+      keepAlive = setInterval(() => void browser.runtime.getPlatformInfo(), 25_000);
+    }
     let saved = 0;
     let failure = '';
     for (const [index, item] of items.entries()) {
       try {
         await ensureRefererRewrite(item.kind === 'ugoira' ? 'https://i.pximg.net/' : item.url);
         const file = await downloadMedia(item);
+        // 下载期间短期凭证可能过期。仍绑定首次选中的库，避免切库后传输大文件。
+        if (isVideo(item)) target = await currentTarget(target.target_id);
         await uploadItem(target, { file, website: item.pageUrl, folder_path: folderPath });
         saved++;
       } catch (e) {
@@ -234,6 +245,8 @@ async function saveMedia(source: MediaSource, { folderPath, targetId, silent, gr
     const error = e instanceof Error ? e.message : String(e);
     if (!silent) await notify('保存失败：' + error).catch(() => {});
     return { error };
+  } finally {
+    clearInterval(keepAlive);
   }
 }
 

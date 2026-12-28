@@ -86,7 +86,14 @@ type Tweet = {
   retweeted_status?: Tweet;
   retweeted_status_result?: { result?: Tweet };
 };
-type Props = Video & Media & { source?: Video; video?: Video; media?: Media; tweet?: Tweet };
+type Props = Video & Media & {
+  source?: Video;
+  video?: Video;
+  media?: Media;
+  tweet?: Tweet;
+  progressiveSrc?: string;
+  downloadUrl?: string;
+};
 type Fiber = { memoizedProps?: Props; alternate?: Fiber; return?: Fiber };
 
 /** X 有时由播放器自行创建 video，React 节点在它的外层容器上。 */
@@ -145,8 +152,10 @@ export function playerMp4(element: Element, key: string) {
     const props = fiber.memoizedProps;
     if (!props) continue;
     groups.push(props.source?.variants, props.variants, props.video?.variants, props.video_info?.variants, props.media?.video_info?.variants);
-    // 无封面且只有 blob 地址时，只接受播放器自身明确指向同一媒体的一组规格。
-    if (!key && groups.some((variants) => Array.isArray(variants) && variants.length)) break;
+    // X 的播放器也可能只提供独立的 MP4 地址，当前播放地址仍是 blob 或 HLS。
+    if (props.progressiveSrc || props.downloadUrl) groups.push([{ url: props.progressiveSrc }, { url: props.downloadUrl }]);
+    // 无封面时只用最近一层含 MP4 的播放器规格。仅有 HLS 的内层不能遮住上层的 MP4。
+    if (!key && groups.some((variants) => Array.isArray(variants) && variants.some((v) => xVideoKey(v?.url ?? v?.src)))) break;
     if (!props.tweet) continue;
     const { media } = tweetContent(props.tweet);
     if (key && Array.isArray(media)) for (const item of media) groups.push(item?.video_info?.variants);

@@ -6,6 +6,9 @@ import { xVideoPosterKey, xVideoSource } from './x-video';
 import styles from './save-button.css?raw';
 
 const site = artworkSite(location.hostname);
+const playerSelector = '[data-testid="videoPlayer"],[data-testid="videoComponent"],figure';
+const xPlayerSelector = `${playerSelector},[data-testid="tweetPhoto"],:has(> video)`;
+export const xPostSelector = 'article,[data-testid="tweet"],[data-testid="quoteTweet"],div[role="link"]:has(time)';
 
 export type MediaElement = HTMLImageElement | HTMLVideoElement | HTMLCanvasElement;
 
@@ -14,20 +17,47 @@ function containsPoint(element: Element, e: MouseEvent) {
   return e.clientX >= rect.left && e.clientX < rect.right && e.clientY >= rect.top && e.clientY < rect.bottom;
 }
 
+function playerMedia(target: Element, e: MouseEvent) {
+  if (target instanceof HTMLVideoElement) return containsPoint(target, e) ? target : undefined;
+  if (site === 'x' && target.closest('[data-testid="tweetText"],input,textarea,[contenteditable="true"]')) return;
+  // X 可以把接收鼠标的图层放在播放器外。按坐标查找时只看当前帖，排除引用帖。
+  const post = site === 'x' ? target.closest(xPostSelector) : null;
+  const container = site === 'x'
+    ? post ?? target.closest(xPlayerSelector) ?? target.closest('[data-press-control],a[href*="/video/"]')?.parentElement
+    : target.closest(playerSelector);
+  if (!container) return;
+  const hit = (node: Element) => containsPoint(node, e) && (!post || node.closest(xPostSelector) === post);
+  for (const video of container.querySelectorAll('video')) {
+    if (hit(video)) return video;
+  }
+  if (site !== 'x') return;
+  for (const image of container.querySelectorAll<HTMLImageElement>('img[src*="_thumb/"]')) {
+    if (hit(image) && xVideoPosterKey(image.currentSrc || image.src)) return image;
+  }
+}
+
+function isPlayerControl(target: Element, media: HTMLVideoElement | HTMLImageElement, e: MouseEvent) {
+  if (target.closest('input,[role="slider"]')) return true;
+  const rect = media.getBoundingClientRect();
+  if (media instanceof HTMLVideoElement && media.controls && e.clientY > rect.bottom - 42) return true;
+  const button = target.closest(site === 'x' ? 'button,[role="button"]' : 'button');
+  if (!button) return false;
+  // X 的透明播放按钮覆盖主要画面，有时会留出底部控制栏。小按钮仍交给播放器。
+  const bounds = button.getBoundingClientRect();
+  return site !== 'x' || bounds.width < rect.width / 2 || bounds.height < rect.height / 2;
+}
+
 export function mediaFromEvent(e: MouseEvent): MediaElement | null {
   const path = e.composedPath();
   const target = path[0];
   if (site && target instanceof Element) {
-    // 播放器常用透明层接收鼠标事件。拖动进度条、音量滑块等控件时让网页自行处理。
-    const player = target.closest('[data-testid="videoPlayer"], [data-testid="videoComponent"], figure');
-    const video = target instanceof HTMLVideoElement ? target : player?.querySelector('video');
-    if (video && containsPoint(video, e)) {
-      if (e.type === 'pointerdown' && (target.closest('input,button,[role="slider"]') ||
-          (video.controls && e.clientY > video.getBoundingClientRect().bottom - 42))) return null;
-      return video;
+    const media = playerMedia(target, e);
+    if (media) {
+      if ((e.type === 'pointerdown' || e.type === 'dragstart') && isPlayerControl(target, media, e)) return null;
+      return media;
     }
     if (site === 'pixiv' && pixivPageId(location.href)) {
-      const canvas = target instanceof HTMLCanvasElement ? target : player?.querySelector('canvas');
+      const canvas = target instanceof HTMLCanvasElement ? target : target.closest(playerSelector)?.querySelector('canvas');
       if (canvas && canvas.closest('main,figure') && containsPoint(canvas, e)) return canvas;
     }
   }

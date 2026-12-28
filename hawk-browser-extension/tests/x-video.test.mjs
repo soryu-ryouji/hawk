@@ -64,6 +64,19 @@ test('播放器在上层容器，复用节点时读当前组件，无码率按�
   assert.equal(playerMp4(element, xVideoPosterKey(poster)), high);
 });
 
+test('播放器单独提供的 MP4 仍需匹配媒体 ID，不能混入外站、其他视频或 HLS', () => {
+  const key = xVideoPosterKey(poster);
+  const resolve = (props, id = key) => playerMp4({ __reactFiber$mock: { memoizedProps: props } }, id);
+  assert.equal(resolve({ progressiveSrc: low, downloadUrl: high }), high);
+  assert.equal(resolve({ progressiveSrc: low, variants: [{ url: high, bitrate: 2000000 }] }), high);
+  assert.equal(resolve({ progressiveSrc: low, downloadUrl: other }), low);
+  assert.equal(resolve({ progressiveSrc: low, downloadUrl: other }, ''), undefined);
+  assert.equal(resolve({ progressiveSrc: low.replace('.mp4', '.m3u8'), downloadUrl: high.replace('video.twimg.com', 'other.test') }), undefined);
+  const inner = { source: { variants: [{ url: low.replace('.mp4', '.m3u8') }] } };
+  const element = { __reactFiber$mock: { memoizedProps: inner, return: { memoizedProps: { progressiveSrc: high } } } };
+  assert.equal(playerMp4(element, ''), high);
+});
+
 test('没有封面的 blob 仅接受当前播放器的唯一视频，不从帖子猜选视频', async () => {
   const video = new EventTarget();
   video.src = 'blob:https://x.com/abc';

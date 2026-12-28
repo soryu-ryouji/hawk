@@ -118,6 +118,10 @@ export default defineContentScript({
       const element = mediaFromEvent(e);
       if (element) beginDrag(e, element);
     }, capture);
+    // 在浏览器开始选字或拖走已有选区前，让 X 视频使用指针手势。单击仍交给播放器。
+    ctx.addEventListener(window, 'mousedown', (e) => {
+      if (e.isTrusted && e.button === 0 && drag?.source.kind === 'x-video' && drag.pointerId !== undefined) e.preventDefault();
+    }, capture);
     ctx.addEventListener(window, 'dragstart', (e) => {
       if (!dragOn || pendingSave || !e.isTrusted) return;
       const element = mediaFromEvent(e);

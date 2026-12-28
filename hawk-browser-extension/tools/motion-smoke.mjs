@@ -87,17 +87,106 @@ export async function testMotion({ page, dom, getWorker, uploads, waitUntil, dra
   assert.deepEqual(await worker.evaluate(() => downloads), [mp4, mp4, mp4]);
   console.log('PASS  X 播放器覆盖层、blob、拖拽和批量保存，上传匹配封面的高码率 MP4');
 
+  // X 用铺满画面的透明按钮切换播放，实际 video 可能不接收指针事件。
+  await open(post, `<article><div style="position:relative;width:300px;height:200px">
+    <video width="300" height="200" src="blob:https://x.com/player" poster="${poster}"
+      style="pointer-events:none" preload="none"></video>
+    <div data-press-control style="position:absolute;inset:0">
+      <button id="source" style="position:absolute;inset:0 0 40px"
+        onclick="this.dataset.clicked='true'"></button>
+      <button id="mute" style="position:absolute;right:0;bottom:0;width:36px;height:36px">静音</button>
+      <div role="slider" style="position:absolute;left:0;bottom:0;width:240px;height:20px"></div>
+    </div></div></article>`);
+  await page.locator('video').evaluate((element, url) => {
+    element.__reactFiber$mock = { return: { memoizedProps: { progressiveSrc: url } } };
+  }, mp4);
+  const surface = page.locator('#source');
+  await surface.click();
+  assert.equal(await surface.getAttribute('data-clicked'), 'true', '普通点击应交给播放器');
+  await surface.evaluate((button) => delete button.dataset.clicked);
+  for (const selector of ['#mute', '[role="slider"]']) {
+    await page.locator(selector).hover();
+    await page.mouse.down();
+    await page.mouse.move(180, 180, { steps: 12 });
+    assert.equal((await dom.all('.hawk-drop-panel')).length, 0, '拖动控件不应打开面板');
+    await page.mouse.up();
+  }
+  assert.deepEqual(await save(() => dragTo('.hawk-drop-zone'), post), video);
+  assert.equal(await surface.getAttribute('data-clicked'), null, '拖动不应切换播放');
+  console.log('PASS  X 全画面播放按钮可拖动保存，保留单击、静音按钮和进度条操作');
+
+  await open(post, `<article style="font:16px/20px monospace">
+    <div data-testid="tweetText">This text in the post should still be selectable.</div>
+    <div style="position:relative;width:300px;height:200px">
+      <div data-testid="videoPlayer">
+        <video width="300" height="200" style="pointer-events:none" src="${mp4}" preload="none"></video>
+        <div id="source" style="position:absolute;inset:0;overflow:hidden;user-select:text">${'video overlay '.repeat(30)}</div>
+      </div>
+    </div>
+  </article>`);
+  const selectedText = () => page.evaluate(() => getSelection().toString());
+  async function selectText(selector, distance) {
+    const { x, y, height } = await page.locator(selector).boundingBox();
+    await page.mouse.move(x + 10, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + 10 + distance, y + height / 2, { steps: 10 });
+    await page.mouse.up();
+  }
+  await page.locator('#source').hover();
+  await dom.wait('.hawk-save');
+  await selectText('#source', 60);
+  assert.equal(await selectedText(), '', '从视频起拖时，在出现面板之前也不应选中文字');
+  await selectText('[data-testid="tweetText"]', 180);
+  assert.match(await selectedText(), /text in the post/, '正文依然可以选择');
+  await page.locator('#source').evaluate((layer) => {
+    // 播放器与文字层有独立的包装元素，按下时鼠标落在已有选区中。
+    layer.parentElement.after(layer);
+    getSelection().selectAllChildren(layer);
+    document.addEventListener('dragstart', () => { document.body.dataset.dragged = 'true'; });
+  });
+  const selection = await selectedText();
+  assert.match(selection, /video overlay/);
+  assert.deepEqual(await save(() => dragTo('.hawk-drop-zone'), post), video);
+  assert.equal(await selectedText(), selection, '不应清除已有选区');
+  assert.equal(await page.locator('body').getAttribute('data-dragged'), null, '不应拖出原生文本副本');
+  await selectText('[data-testid="tweetText"]', 180);
+  assert.match(await selectedText(), /text in the post/, '保存后应能重新选择正文');
+  console.log('PASS  X 从视频起拖不选中文字或拖走已有选区，正文仍可选中');
+
+  await open('https://x.com/home', `<article style="display:flex">
+    <video width="300" height="200" src="${gifMp4}" preload="none"></video>
+    <div style="position:relative;width:300px;height:200px">
+      <div data-testid="videoPlayer"><video width="300" height="200" src="${mp4}" preload="none"></video></div>
+      <a id="source" href="${post}/video/2" style="position:absolute;inset:0"></a>
+    </div></article>`);
+  assert.deepEqual(await save(() => dragTo('.hawk-drop-zone'), post + '/video/2'), video);
+  assert.equal(await worker.evaluate(() => downloads.at(-1)), mp4);
+  assert.equal(page.url(), 'https://x.com/home');
+  console.log('PASS  X 透明链接与播放器同级时拖动只保存指针下的视频');
+
+  await open(post, `<div data-testid="videoComponent" style="position:relative;width:300px;height:200px">
+    <img width="300" height="200" src="${poster}" style="pointer-events:none">
+    <button id="source" style="position:absolute;inset:0"></button>
+  </div>`);
+  await page.locator('img').evaluate((element, url) => {
+    element.__reactFiber$mock = { return: { memoizedProps: { downloadUrl: url } } };
+  }, mp4);
+  assert.deepEqual(await save(() => dragTo('.hawk-drop-zone'), post), video);
+  assert.equal(await worker.evaluate(() => downloads.at(-1)), mp4);
+  console.log('PASS  X 仅显示封面时从覆盖按钮起拖，上传匹配的 MP4');
+
   await open(post, `<img id="source" src="${gif}">`);
   await page.locator('#source').hover();
   assert.deepEqual(await save(click, post), video);
   assert.equal(await worker.evaluate(() => downloads.at(-1)), gifMp4);
   await open(post, `<img id="source" src="${poster}">`);
   const before = uploads.length;
+  const requests = await worker.evaluate(() => downloads.length);
   await page.locator('#source').hover();
   await click();
   await waitUntil(async () => (await dom.details((await dom.wait('.hawk-save'))[0])).text === '重试', '缺少视频时未提示重试');
   assert.equal(uploads.length, before);
-  assert.equal(await worker.evaluate(() => downloads.length), 4);
+  assert.equal(await worker.evaluate(() => downloads.length), requests);
   console.log('PASS  X GIF 保留 MP4，找不到视频时不上传封面');
 
   await open(art, `<main><figure><canvas id="source" width="300" height="200"></canvas></figure></main>`);

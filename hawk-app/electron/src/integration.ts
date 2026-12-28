@@ -1,13 +1,20 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
+import { openAsBlob } from 'node:fs';
+import { mkdtempDisposable, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { json } from 'node:stream/consumers';
+import { getMultipartBoundary, MaxTotalSizeExceededError, MultipartParseError, parseMultipartStream } from '@remix-run/multipart-parser/future';
 import type { components } from '../../web/src/shared/api/schema';
 import type { ConnectionDescriptor } from './ipc-contract';
 
 type Schema = components['schemas'];
 type Target = ConnectionDescriptor & { id: string };
 type Current = () => Target | null;
+
+const textLimit = 1024 ** 2;
 
 function targetId(target: Target): string {
   // 区分同一 daemon 端口打开的不同库。插件缓存中不保存磁盘路径或设备地址。
@@ -20,27 +27,40 @@ function fail(res: ServerResponse, status: number, message: string) {
   res.writeHead(status).end(JSON.stringify({ status: 'error', error: { message } }));
 }
 
-// 保留插件字段白名单，丢弃外部提供的文件名，统一由 daemon 按内容识别图像与命名。
-async function readBody(req: IncomingMessage, item: boolean): Promise<FormData | Schema['IntegrationFolder'] | null> {
+async function readBody(req: IncomingMessage, directory?: string): Promise<FormData | Schema['IntegrationFolder'] | null> {
   const length = Number(req.headers['content-length']);
-  if (!(length > 0 && length <= (item ? 256 * 1024 * 1024 : 8192))) return null;
+  if (!(length > 0)) return null;
   const contentType = req.headers['content-type'] ?? '';
   const mediaType = contentType.split(';')[0].trim().toLowerCase();
-  if (!item) {
-    if (mediaType !== 'application/json') return null;
+  if (!directory) {
+    if (mediaType !== 'application/json' || length > 8192) return null;
     const body = await json(req).catch(() => null);
     return body && typeof body === 'object' && 'name' in body && typeof body.name === 'string' && Object.keys(body).length === 1 ? { name: body.name } : null;
   }
   if (mediaType !== 'multipart/form-data') return null;
-  const form = await new Response(req, { headers: { 'Content-Type': contentType } }).formData().catch(() => null);
-  if (!form) return null;
+  const boundary = getMultipartBoundary(contentType);
+  if (!boundary) return null;
+  // 逐段暂存，避免 formData() 把整个视频读入主进程内存。提前拒绝非法字段时保留连接以返回错误。
+  const stream = ReadableStream.from(req.iterator({ destroyOnReturn: false }));
   const upload = new FormData();
-  for (const [key, value] of form) {
-    if (upload.has(key)) return null;
-    if (key === 'file' && typeof value !== 'string' && value.size > 0) {
-      upload.append(key, value, 'blob');
-    } else if ((key === 'website' || key === 'folder_path') && typeof value === 'string') {
-      upload.append(key, value);
+  let remaining = textLimit;
+  for await (const part of parseMultipartStream(stream, { boundary, maxFileSize: Infinity, maxTotalSize: Infinity, maxParts: 3 })) {
+    const key = part.name;
+    if (!key || upload.has(key) || !/^form-data\s*;/i.test(part.headers['content-disposition'] ?? '')) return null;
+    if (key === 'file' && part.filename !== undefined) {
+      const path = join(directory, 'blob');
+      await writeFile(path, part, { flag: 'wx' });
+      const file = await openAsBlob(path);
+      if (!file.size) return null;
+      upload.append(key, file, 'blob');
+    } else if ((key === 'website' || key === 'folder_path') && !part.isFile) {
+      const chunks: Uint8Array[] = [];
+      for await (const chunk of part) {
+        remaining -= chunk.byteLength;
+        if (remaining < 0) throw new MaxTotalSizeExceededError(textLimit);
+        chunks.push(chunk);
+      }
+      upload.append(key, Buffer.concat(chunks).toString('utf8'));
     } else {
       return null;
     }
@@ -70,7 +90,9 @@ function createIntegrationServer(current: Current): Server {
     if (!status && (!token || Date.now() >= expires || req.headers.authorization !== 'Bearer ' + token)) {
       return fail(res, 401, '插件凭证已失效，请重新操作');
     }
-    const body = status || list ? undefined : await readBody(req, item);
+    await using directory = item ? await mkdtempDisposable(join(tmpdir(), 'hawk-upload-')) : null;
+    const body = status || list ? undefined : await readBody(req, directory?.path);
+    if (res.destroyed) return;
     if (body === null) return fail(res, 400, '插件请求参数或长度无效');
 
     // 接收完请求再核对目标。此后只向本次确定的地址发送一次，切库不会重放写入。
@@ -87,10 +109,16 @@ function createIntegrationServer(current: Current): Server {
     }
     if (req.headers['x-hawk-target'] !== target_id) return fail(res, 409, '素材库已切换，请重新选择保存位置');
     const path = list ? '/folder/list' : item ? '/item/upload' : '/folder/create';
+    // 转发期间本机连接不再收数据。取消接收阶段的空闲计时，改为跟随插件断开而中止。
+    const transfer = item ? new AbortController() : null;
+    if (transfer) {
+      req.setTimeout(0);
+      res.once('close', () => transfer.abort());
+    }
     const upstream = await fetch(target.api_base + '/api/v1' + path, {
       method: req.method,
       redirect: 'error',
-      signal: AbortSignal.timeout(30_000),
+      signal: transfer?.signal ?? AbortSignal.timeout(30_000),
       headers: { Authorization: 'Bearer ' + target.credential, ...(body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}) },
       body: body instanceof FormData ? body : JSON.stringify(body),
     });
@@ -100,9 +128,16 @@ function createIntegrationServer(current: Current): Server {
     }
     res.end(JSON.stringify(list ? { status: 'success', data: result.data } : { status: 'success' }));
   }
-  return createServer((req, res) => {
-    void handle(req, res).catch(() => fail(res, 502, '无法连接当前素材库，请检查 hawk 的连接状态'));
-  });
+  // 正在传输的上传不设总时长，仅回收长时间没有数据的连接。
+  return createServer({ requestTimeout: 0, headersTimeout: 60_000 }, (req, res) => {
+    void handle(req, res).catch((error) => {
+      if (res.headersSent || res.destroyed) return;
+      if (error instanceof MaxTotalSizeExceededError) return fail(res, 413, '上传文本字段合计超过 1 MiB');
+      if (error instanceof MultipartParseError) return fail(res, 400, '插件请求参数或长度无效');
+      if (error?.syscall && error.path) return fail(res, 500, '暂存上传文件失败，请检查系统临时目录的空间和权限');
+      fail(res, 502, '无法连接当前素材库，请检查 hawk 的连接状态');
+    });
+  }).setTimeout(60_000);
 }
 
 /** 独立环回端口，避免和本机 daemon、局域网默认端口抢占。 */

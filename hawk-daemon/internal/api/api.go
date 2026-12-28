@@ -107,9 +107,14 @@ func (s *Server) recover(next http.Handler) http.Handler {
 
 const maxRequestBytes = 256 << 20
 
+// 仅流式入库不限制文件大小，表单元数据仍由 fileForm 单独限额。
+func isItemUpload(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.URL.Path == itemUploadPath
+}
+
 func (s *Server) bodyLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Body != nil {
+		if r.Body != nil && !isItemUpload(r) {
 			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
 		}
 		next.ServeHTTP(w, r)

@@ -1171,7 +1171,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 仅桌面端环回服务。接收图片或 MP4 视频及来源网页、目标目录，请求体上限 256 MiB。 */
+        /** 仅桌面端环回服务。接收图片或 MP4 视频及来源网页、目标目录。需要 Content-Length，文件不设固定大小上限，文本字段值合计不超过 1 MiB。 */
         post: operations["integration_add_item"];
         delete?: never;
         options?: never;
@@ -2000,7 +2000,7 @@ export interface components {
             tags?: string[] | null;
             url?: string | null;
         };
-        /** @description 上传单个文件及可选元数据。请求体上限 256 MiB，最多 1000 个表单部分，文本字段值合计不超过 1 MiB。 */
+        /** @description 上传单个文件及可选元数据。文件按流接收，不设固定大小上限。最多 1000 个表单部分，文本字段值合计不超过 1 MiB。 */
         ItemUploadForm: {
             /** @description 分类（可重复出现多次；缺省不设置） */
             categories?: string[];
@@ -4485,6 +4485,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SuccessOnly"];
                 };
+            };
+            /** @description 文本字段值合计超过 1 MiB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

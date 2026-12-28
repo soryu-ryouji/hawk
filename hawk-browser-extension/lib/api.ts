@@ -41,8 +41,10 @@ async function request(target: Target, path: '/folders' | '/items', body?: FormD
     },
     body: body instanceof FormData ? body : JSON.stringify(body),
   });
-  const result = await res.json() as { status: string; data?: FolderNode; error?: {message?: string} };
-  if (!res.ok || result.status !== 'success') throw new Error(result.error?.message || `hawk 请求失败（HTTP ${res.status}）`);
+  const result = await res.json().catch(() => null) as { status: string; data?: FolderNode; error?: {message?: string} } | null;
+  if (!res.ok || result?.status !== 'success') {
+    throw new Error(result?.error?.message || `hawk 请求失败（HTTP ${res.status}）`);
+  }
   return result.data;
 }
 

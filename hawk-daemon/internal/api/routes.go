@@ -9,6 +9,7 @@ import (
 const (
 	public         library.Capability = 0
 	startupPattern                    = "GET /api/v1/app/startup"
+	itemUploadPath                    = "/api/v1/item/upload"
 )
 
 // 方法、路径和能力一起注册。ServeMux 匹配后才鉴权，HEAD 与 GET 共用同一策略。
@@ -55,7 +56,7 @@ func (s *Server) apiRoutes() []route {
 		{"GET /api/v1/item/detail", library.CapRead, s.handleItemDetail},
 		{"GET /api/v1/item/count", library.CapRead, s.handleItemCount},
 		{"POST /api/v1/item/add", library.CapManage, s.handleItemAdd},
-		{"POST /api/v1/item/upload", library.CapImport, s.handleItemUpload},
+		{"POST " + itemUploadPath, library.CapImport, s.handleItemUpload},
 		{"POST /api/v1/item/update", library.CapEdit, s.handleItemUpdate},
 		{"POST /api/v1/item/batch_update", library.CapEdit, s.handleItemBatchUpdate},
 		{"POST /api/v1/item/delete", library.CapEdit, s.handleItemDelete},

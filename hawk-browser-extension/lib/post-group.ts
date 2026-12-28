@@ -1,10 +1,8 @@
 import type { MediaGroup, MediaSource } from './media';
 import { artworkFromUrl, artworkSite } from './originals';
-import { pageSource, type MediaElement } from './page-media';
+import { pageSource, xPostSelector, type MediaElement } from './page-media';
 import { xPostMedia } from './x-post';
 import { xPostLink, xVideoKey, xVideoPosterKey } from './x-video';
-
-const ownerSelector = 'article,[data-testid="tweet"],[data-testid="quoteTweet"],div[role="link"]:has(time)';
 
 function mediaKey(source: MediaSource) {
   if (source.kind === 'x-video') return xVideoPosterKey(source.poster) ?? xVideoKey(source.url);
@@ -25,9 +23,9 @@ export function dragGroup(element: MediaElement, source: MediaSource): MediaGrou
   if (site !== 'x' || element instanceof HTMLCanvasElement) return;
   const selected = mediaKey(source);
   if (!selected) return;
-  const owner = element.closest(ownerSelector);
+  const owner = element.closest(xPostSelector);
   const timestamp = owner?.querySelector('time');
-  const post = itemLink(element) ?? (timestamp?.closest(ownerSelector) === owner ? xPostLink(timestamp?.closest('a')?.href) : undefined)
+  const post = itemLink(element) ?? (timestamp?.closest(xPostSelector) === owner ? xPostLink(timestamp?.closest('a')?.href) : undefined)
     ?? xPostLink(source.pageUrl);
   const items = xPostMedia(element, post?.base ?? source.pageUrl);
   if (items?.length === 1) return;
@@ -36,7 +34,7 @@ export function dragGroup(element: MediaElement, source: MediaSource): MediaGrou
   const visible = new Map<string, MediaSource>();
   if (owner) {
     for (const node of owner.querySelectorAll<HTMLImageElement | HTMLVideoElement>('img,video')) {
-      if (node.closest(ownerSelector) !== owner) continue;
+      if (node.closest(xPostSelector) !== owner) continue;
       const link = itemLink(node);
       if (link && post && link.id !== post.id) continue;
       const item = node === element ? source : pageSource(node);

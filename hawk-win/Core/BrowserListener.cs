@@ -60,10 +60,8 @@ internal sealed class BrowserListener : IDisposable
         response.Headers["X-Content-Type-Options"] = "nosniff";
         try
         {
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-            deadline.CancelAfter(TimeSpan.FromSeconds(90));
             (int code, object result) reply;
-            try { reply = await Handle(context.Request, deadline.Token); }
+            try { reply = await Handle(context.Request, token); }
             catch (HttpRequestException e) when (e.StatusCode is >= HttpStatusCode.BadRequest)
             {
                 reply = Fail((int)e.StatusCode.Value, e.Message);
@@ -117,12 +115,14 @@ internal sealed class BrowserListener : IDisposable
         if (!status && !list && !item && route != ("POST", "/integration/v1/folders")) return Fail(404, "未知接口");
         if (!status && !Authorized(request.Headers["Authorization"])) return Fail(401, "插件凭证已失效，请重新操作");
 
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        if (!item) deadline.CancelAfter(TimeSpan.FromSeconds(90));
         using var upload = item ? new MultipartFormDataContent() : null;
         string? name = null;
         try
         {
-            if (upload != null) await BrowserUpload.ReadItem(request, upload, token);
-            else if (!status && !list) name = await BrowserUpload.FolderName(request, token);
+            if (upload != null) await BrowserUpload.ReadItem(request, upload, deadline.Token);
+            else if (!status && !list) name = await BrowserUpload.FolderName(request, deadline.Token);
         }
         catch (Exception e) when (e is JsonException or InvalidDataException or IOException or ArgumentException or FormatException)
         {
@@ -136,8 +136,8 @@ internal sealed class BrowserListener : IDisposable
         if (request.Headers["X-Hawk-Target"] != target.Id) return Fail(409, "素材库已切换，请重新选择保存位置");
         if (!list && !target.Session.CanImport) return Fail(403, "当前连接没有导入权限");
 
-        using var call = CancellationTokenSource.CreateLinkedTokenSource(token, target.Session.Token);
-        call.CancelAfter(TimeSpan.FromSeconds(30));
+        using var call = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, target.Session.Token);
+        if (!item) call.CancelAfter(TimeSpan.FromSeconds(30));
         var api = target.Session.IntegrationApi;
         if (list) return (200, new { status = "success", data = await api.Get<Folder>("folder/list", call.Token) });
         if (upload != null) await api.Upload(upload, call.Token);

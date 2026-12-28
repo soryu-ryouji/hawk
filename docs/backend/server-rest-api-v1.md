@@ -197,7 +197,9 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
 | POST | `/integration/v1/folders` | 传入 `name`，在根目录创建文件夹 |
 | POST | `/integration/v1/items` | 用 `multipart/form-data` 提交一个二进制 `file`，可选 `folder_path`、`website` |
 
-状态接口仅限环回 Host，响应禁用缓存，不开放 CORS。服务信任本机进程。有权访问本机服务的扩展可获得插件凭证，凭证在内存中每 30 分钟轮换。其余接口要求 `Authorization: Bearer <token>` 和 `X-Hawk-Target: <target_id>`。目标变化返回 409，插件提示重新选择位置。建目录使用 JSON，上传图片（含 GIF）或 MP4 视频使用 multipart，两者都需要 `Content-Length`，成功只返回 `{"status":"success"}`。主进程只接受表中列出的字段，拒绝重复字段。整个上传请求体上限为 256 MiB。主进程忽略上传文件名，使用不带扩展名的 `blob` 文件名转交 `item/upload`。插件无法指定上游 URL、凭证或本地文件路径。
+状态接口仅限环回 Host，响应禁用缓存，不开放 CORS。服务信任本机进程。有权访问本机服务的扩展可获得插件凭证，凭证在内存中每 30 分钟轮换。其余接口要求 `Authorization: Bearer <token>` 和 `X-Hawk-Target: <target_id>`。目标变化返回 409，插件提示重新选择位置。建目录使用 JSON，上传图片（含 GIF）或 MP4 视频使用 multipart，两者都需要 `Content-Length`，成功只返回 `{"status":"success"}`。
+
+桌面端只接受表中列出的字段，拒绝重复字段。上传文件不设大小上限。文本字段值合计上限为 1 MiB，超限返回 413。文件分块写入临时目录，接收完表单后再次核对目标库。桌面端忽略上传文件名，使用不带扩展名的 `blob` 文件名转交 `item/upload`，请求结束时清理临时文件。插件无法指定上游 URL、凭证或本地文件路径。
 
 ### health
 
@@ -811,7 +813,7 @@ Web、连接远程库的桌面端、iOS 分享扩展以及插件使用该接口�
 
 #### 响应
 
-与 `item/add` 相同，返回 `item`、`already_existed` 和 `skipped`。上传和替换的整个请求体上限均为 256 MiB，包含 multipart 边界和元数据。每个请求最多 1000 个表单部分，文本字段值合计不超过 1 MiB。仅 `tags` 与 `categories` 可重复，其他字段重复或出现未知字段返回 `400 INVALID_PARAM`。
+与 `item/add` 相同，返回 `item`、`already_existed` 和 `skipped`。`item/upload` 不限制上传文件的大小。`item/replace` 用于替换编辑后的图片，请求体（含边界和元数据）上限为 256 MiB，超限返回 `413 INVALID_PARAM`。每个请求最多 1000 个表单部分，文本字段值合计不超过 1 MiB。仅 `tags` 与 `categories` 可重复，其他字段重复或出现未知字段返回 `400 INVALID_PARAM`。
 
 ### update
 

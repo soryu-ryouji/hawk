@@ -7,7 +7,7 @@ namespace Hawk.Win.Core;
 
 internal static class BrowserUpload
 {
-    private const long MaxUpload = 256L * 1024 * 1024;
+    private const long MaxMetadata = 1L << 20;
 
     public static async Task<string> FolderName(HttpListenerRequest request, CancellationToken token)
     {
@@ -26,15 +26,16 @@ internal static class BrowserUpload
 
     public static async Task ReadItem(HttpListenerRequest request, MultipartFormDataContent upload, CancellationToken token)
     {
-        if (request.ContentLength64 is <= 0 or > MaxUpload ||
+        if (request.ContentLength64 <= 0 ||
             !MediaTypeHeaderValue.TryParse(request.ContentType, out var type) ||
             !string.Equals(type.MediaType, "multipart/form-data", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException();
         var boundary = type.Parameters.FirstOrDefault(p => p.Name.Equals("boundary", StringComparison.OrdinalIgnoreCase))?.Value?.Trim('"');
         if (string.IsNullOrEmpty(boundary) || boundary.Length > 128) throw new InvalidDataException();
 
-        var reader = new MultipartReader(boundary, request.InputStream);
+        var reader = new MultipartReader(boundary, request.InputStream, 64 * 1024);
         var fields = new HashSet<string>();
+        var remaining = MaxMetadata;
         while (await reader.ReadNextSectionAsync(token) is { } part)
         {
             if (!ContentDispositionHeaderValue.TryParse(part.ContentDisposition, out var header) ||
@@ -47,10 +48,22 @@ internal static class BrowserUpload
             // 接收完整表单后再决定投递目标。超过阈值的内容落临时文件，随 multipart 一起释放。
             var buffer = new FileBufferingReadStream(part.Body, 128 * 1024);
             var content = new StreamContent(buffer);
-            if (isFile) upload.Add(content, "file", "blob");
-            else upload.Add(content, name);
-            await buffer.CopyToAsync(Stream.Null, token);
-            if (isFile && buffer.Length == 0) throw new InvalidDataException();
+            if (isFile)
+            {
+                upload.Add(content, "file", "blob");
+                await buffer.CopyToAsync(Stream.Null, token);
+                if (buffer.Length == 0) throw new InvalidDataException();
+            }
+            else
+            {
+                upload.Add(content, name);
+                try { await buffer.DrainAsync(remaining, token); }
+                catch (InvalidDataException e) when (buffer.Length > remaining)
+                {
+                    throw new HttpRequestException("表单文本字段合计超过 1 MiB", e, HttpStatusCode.RequestEntityTooLarge);
+                }
+                remaining -= buffer.Length;
+            }
             buffer.Position = 0;
         }
         if (!fields.Contains("file")) throw new InvalidDataException();

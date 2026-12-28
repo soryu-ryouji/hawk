@@ -386,7 +386,7 @@ func TestUploadCacheCleanup(t *testing.T) {
 	}{
 		{"unknown size", -1, 0, http.StatusOK},
 		{"interrupted after file", -1, 10, http.StatusBadRequest},
-		{"too large", maxRequestBytes + 1, 0, http.StatusRequestEntityTooLarge},
+		{"large declared length", 5 << 30, 0, http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/item/upload", io.LimitReader(bytes.NewReader(body.Bytes()), int64(body.Len()-tc.trim)))
@@ -403,6 +403,18 @@ func TestUploadCacheCleanup(t *testing.T) {
 				t.Fatalf("staging files=%v err=%v", files, err)
 			}
 		})
+	}
+}
+
+func TestReplaceKeepsImageLimit(t *testing.T) {
+	server, _, token := setupAPI(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/item/replace", nil)
+	req.ContentLength = 256<<20 + 1
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	server.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusRequestEntityTooLarge || !bytes.Contains(w.Body.Bytes(), []byte("256 MiB")) {
+		t.Fatalf("replace limit: %d %s", w.Code, w.Body)
 	}
 }
 

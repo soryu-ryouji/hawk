@@ -33,11 +33,14 @@ internal sealed class HawkApi : IDisposable
         return true;
     }
 
-    private Task<HttpResponseMessage> SendRequest(HttpRequestMessage request, CancellationToken token,
+    private async Task<HttpResponseMessage> SendRequest(HttpRequestMessage request, CancellationToken token,
         HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead)
     {
         if (unlockTicket != null) request.Headers.Add("X-Hawk-Unlock", unlockTicket);
-        return http.SendAsync(request, completion, token);
+        // 上传沿用调用方和会话的取消令牌，避免按总耗时截断大文件。
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        if (request.Content is not MultipartFormDataContent) deadline.CancelAfter(TimeSpan.FromSeconds(60));
+        return await http.SendAsync(request, completion, deadline.Token).ConfigureAwait(false);
     }
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -57,7 +60,7 @@ internal sealed class HawkApi : IDisposable
         http = new HttpClient(handler)
         {
             BaseAddress = new Uri(address, "/api/v1/"),
-            Timeout = TimeSpan.FromSeconds(60)
+            Timeout = Timeout.InfiniteTimeSpan
         };
     }
 

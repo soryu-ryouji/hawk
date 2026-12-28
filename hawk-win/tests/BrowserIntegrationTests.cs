@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Hawk.Win.Core;
@@ -21,7 +22,8 @@ public partial class DaemonTests
 
     private static HttpClient Extension(BrowserIntegration integration)
     {
-        Assert.InRange(integration.Port!.Value, 27401, 27410);
+        Assert.True(integration.Port.HasValue, integration.Status);
+        Assert.InRange(integration.Port.Value, 27401, 27410);
         return new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
         {
             BaseAddress = new Uri($"http://127.0.0.1:{integration.Port}/integration/v1/"),
@@ -93,6 +95,65 @@ public partial class DaemonTests
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.GetAsync("folders")).StatusCode);
         integration.SetEnabled(false);
         Assert.Null(integration.Port);
+    }
+
+    [Fact]
+    public async Task BrowserForwardsLargeVideoWithSourceAndUnchangedBytes()
+    {
+        using var local = await Open();
+        using var integration = new BrowserIntegration();
+        integration.SetTarget(local);
+        integration.SetEnabled(true);
+        using var client = Extension(integration);
+        client.Timeout = TimeSpan.FromMinutes(2);
+        await Authorize(client);
+
+        const string website = "https://x.com/artist/status/98765/video/1";
+        const long size = 257L << 20;
+        using var video = File.Create(Path.Combine(temp.FullName, "video.mp4"));
+        video.Write(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "frame.mp4")));
+        // 大小为零的 free box 延伸到文件末尾，避免在内存中构造整段视频。
+        video.Write("\0\0\0\0free"u8);
+        video.SetLength(size);
+        video.Position = 0;
+        var expected = SHA256.HashData(video);
+        video.Position = 0;
+        using var form = new MultipartFormDataContent();
+        form.Add(new StreamContent(video), "file", "external.mp4");
+        form.Add(new StringContent(website), "website");
+        using var reply = await client.PostAsync("items", form);
+        Assert.True(reply.IsSuccessStatusCode, await reply.Content.ReadAsStringAsync());
+        var asset = Assert.Single((await new LibraryBrowser(local).Load(true))!.Items);
+        Assert.True(asset.IsVideo);
+        Assert.Equal(size, asset.Size);
+        Assert.Equal(asset.Id + ".mp4", asset.Path);
+        Assert.Equal(website, (await local.Api.DetailAsync(asset.Key, local.Token)).Url);
+        using var saved = File.OpenRead(Path.Combine(Root, asset.Path));
+        Assert.Equal(expected, SHA256.HashData(saved));
+    }
+
+    [Fact]
+    public async Task BrowserChecksTextFieldsEvenForRequestsOverTwoGiB()
+    {
+        using var local = await Open();
+        using var integration = new BrowserIntegration();
+        integration.SetTarget(local);
+        integration.SetEnabled(true);
+        using var client = Extension(integration);
+        await Authorize(client);
+
+        // 用文件长度声明大请求。前两个字段合计超限，读取到它们时就应返回，无须暂存整个文件。
+        using var video = File.Create(Path.Combine(temp.FullName, "large.mp4"));
+        video.SetLength((2L << 30) + 1);
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent(new string('x', 1 << 19)), "folder_path");
+        form.Add(new StringContent(new string('y', (1 << 19) + 1)), "website");
+        form.Add(new StreamContent(video), "file", "blob");
+        Assert.True(form.Headers.ContentLength > (2L << 30));
+        using var tooMuchText = await client.PostAsync("items", form);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooMuchText.StatusCode);
+        Assert.Contains("1 MiB", await tooMuchText.Content.ReadAsStringAsync());
+        Assert.Empty((await new LibraryBrowser(local).Load(true))!.Items);
     }
 
     [Fact]
