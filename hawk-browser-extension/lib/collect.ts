@@ -5,8 +5,18 @@ import { artworkFromUrl } from './originals';
 import { pageMedia, pageSource, type MediaElement } from './page-media';
 import { xVideoPosterKey } from './x-video';
 import styles from './collect.css?raw';
+import { describeProgress, type SaveProgress } from './save-progress';
 
 let activeDialog: HTMLDialogElement | undefined;
+let nextBatchItem = 0;
+
+export function showBatchProgress(id: number, task: SaveProgress) {
+  const label = activeDialog?.querySelector<HTMLElement>(`[data-batch="${id}"]`);
+  if (!label || task.stage === 'done' || task.stage === 'error') return;
+  const { title, detail, percent } = describeProgress(task);
+  label.textContent = title + (percent === undefined ? '' : ' ' + percent + '%');
+  if (detail) label.append(document.createElement('br'), detail);
+}
 
 function candidate(element: MediaElement) {
   const source = pageSource(element);
@@ -210,13 +220,17 @@ export function collectPage(targetId: string) {
       while (dialog.open) {
         const entry = queue.shift();
         if (!entry) return;
+        const label = document.createElement('span');
+        const batchItem = ++nextBatchItem;
+        label.dataset.batch = String(batchItem);
+        entry.button.append(label);
         try {
           const result = (await browser.runtime.sendMessage({
             type: 'hawk:save-media',
             source: entry.source,
             folderPath: selectedPath,
             targetId,
-            silent: true,
+            batchItem,
           })) as {
             error?: string;
           };
@@ -227,6 +241,8 @@ export function collectPage(targetId: string) {
           failed++;
           lastError = e instanceof Error ? e.message : String(e);
           entry.button.title = lastError;
+        } finally {
+          label.remove();
         }
         status.textContent = '正在保存 ' + ++done + ' / ' + total;
       }

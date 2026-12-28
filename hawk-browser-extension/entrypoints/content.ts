@@ -7,6 +7,7 @@
 // MV3 后台空闲 30 秒即被回收，内存缓存活不过一次间隔，落盘的快照避免了每次拖拽都要等一轮网络。
 import { browser } from 'wxt/browser';
 import { collectPage } from '../lib/collect';
+import { installProgress } from '../lib/page-progress';
 import { openFolderPicker } from '../lib/folder-picker';
 import type { FolderView } from '../lib/folders';
 import { dragEnabled, quickSave } from '../lib/preferences';
@@ -59,6 +60,7 @@ export default defineContentScript({
   allFrames: true, // iframe 里的图片也能拖：面板出现在图片所在的文档内
   runAt: 'document_start',
   async main(ctx) {
+    installProgress(ctx);
     const [enabled, quick] = await Promise.all([dragEnabled.getValue(), quickSave.getValue()]);
     let dragOn = enabled;
     let quickOn = quick;

@@ -212,4 +212,106 @@ export async function testMotion({ page, dom, getWorker, uploads, waitUntil, dra
   await page.locator('video').hover();
   assert.deepEqual(await save(click, art), video);
   console.log('PASS  Pixiv 列表与画布保存循环 GIF，实际解码两帧共 250 ms，视频直链保存 MP4');
+
+  await testProgress({ page, worker, dom, uploads, waitUntil, dragTo, collectPage, open, post, mp4, video });
+}
+
+async function testProgress({ page, worker, dom, uploads, waitUntil, dragTo, collectPage, open, post, mp4, video }) {
+  await open(post, `<video id="source" width="300" height="200" src="${mp4}" preload="none"></video>`);
+  const before = uploads.length;
+  const half = video.length / 2;
+  // 分别控制下载后半段与桌面端回执。文件仍通过真实 multipart 请求发送到临时服务。
+  await worker.evaluate(({ mp4, video, half }) => {
+    const original = globalThis.fetch;
+    const transfer = globalThis.progressTest = { restore: () => { globalThis.fetch = original; } };
+    globalThis.fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url === mp4) {
+        const headers = { 'Content-Type': 'video/mp4' };
+        if (!transfer.unknown) headers['Content-Length'] = String(video.length);
+        const body = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array(video.slice(0, half)));
+            transfer.finish = () => {
+              if (transfer.unknown) return controller.error(new Error('下载中断'));
+              controller.enqueue(new Uint8Array(video.slice(half)));
+              controller.close();
+            };
+          },
+        });
+        return new Response(body, { headers });
+      }
+      const response = await original(input, init);
+      if (url.endsWith('/integration/v1/items')) await new Promise((resolve) => { transfer.confirm = resolve; });
+      return response;
+    };
+  }, { mp4, video: [...video], half });
+
+  async function card(pattern) {
+    let text;
+    await waitUntil(async () => {
+      const [node] = await dom.all('.hawk-progress');
+      if (!node) return false;
+      const details = await dom.details(node);
+      text = details.text;
+      return details.width > 0 && details.height > 0 && pattern.test(text);
+    }, '进度卡片未显示 ' + pattern);
+    return text;
+  }
+  try {
+    await dragTo('.hawk-drop-zone');
+    assert.match(await card(/50\s*%/), /下载/);
+    await dom.wait('.hawk-progress progress[value="50"]:not([hidden])');
+    assert.equal(uploads.length, before, '下载未完成时不应上传');
+    // 中途打开扩展弹窗也能看到已有任务，切回网页仍在收取进度。
+    const popup = await page.context().newPage();
+    await popup.goto(new URL('/popup.html', worker.url()).href);
+    await popup.locator('#progress progress[value="50"]').waitFor();
+    await worker.evaluate(() => progressTest.finish());
+    await waitUntil(() => worker.evaluate(() => !!progressTest.confirm), '未收到入库请求');
+    await popup.locator('#progress [data-stage="save"]').waitFor();
+    await popup.close();
+    await page.bringToFront();
+    assert.doesNotMatch(await card(/入库/), /已保存|失败|%/);
+    await dom.wait('.hawk-progress progress:not([value]):not([hidden])');
+    assert.deepEqual(uploads[before].media, video);
+    await worker.evaluate(() => progressTest.confirm());
+    await card(/已保存/);
+    await waitUntil(async () => !(await dom.all('.hawk-progress')).length, '成功后进度卡片没有自动关闭');
+    console.log('PASS  X 下载一半显示 50%，入库等待回执，成功后自动关闭进度卡片');
+
+    await worker.evaluate(() => { progressTest.unknown = true; });
+    await dragTo('.hawk-drop-zone');
+    const unknown = await card(new RegExp(half + '\\s*(B|字节)'));
+    assert.match(unknown, /下载/);
+    assert.doesNotMatch(unknown, /%/);
+    await dom.wait('.hawk-progress progress:not([value]):not([hidden])');
+    await worker.evaluate(() => progressTest.finish());
+    assert.doesNotMatch(await card(/失败/), /已保存/);
+    assert.equal(uploads.length, before + 1, '中断的下载不能上传半个文件');
+    console.log('PASS  X 未知长度只显示已下载字节，下载中断显示失败');
+
+    await dom.click('.hawk-progress button');
+    await worker.evaluate(() => { progressTest.unknown = false; delete progressTest.confirm; });
+    await collectPage();
+    await dom.wait('.destination:enabled');
+    await dom.click('.all');
+    await dom.click('.save');
+    await waitUntil(async () => {
+      const [label] = await dom.all('.images [data-batch]');
+      return label && (await dom.details(label)).text.includes('50%');
+    }, '批量保存的素材未显示实时进度');
+    assert.equal((await dom.all('.hawk-progress')).length, 0);
+    await worker.evaluate(() => progressTest.finish());
+    await waitUntil(() => worker.evaluate(() => !!progressTest.confirm), '等待批量保存入库超时');
+    await worker.evaluate(() => progressTest.confirm());
+    await waitUntil(async () => !(await dom.all('.images [data-batch]')).length, '批量保存进度未清理');
+    assert.equal(uploads.length, before + 2);
+    console.log('PASS  保存中打开弹窗能同步任务，批量保存进度显示在对应的素材上');
+  } finally {
+    await worker.evaluate(() => {
+      progressTest.restore();
+      delete globalThis.progressTest;
+    });
+  }
 }

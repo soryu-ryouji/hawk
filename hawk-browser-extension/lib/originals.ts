@@ -1,3 +1,5 @@
+import { downloadBlob, type OnProgress } from './download-progress.ts';
+
 type Artwork =
   | { site: 'x'; id: string; format: 'jpg' | 'png' }
   | { site: 'pixiv'; id: string; page: number; original: boolean };
@@ -80,7 +82,7 @@ export async function pixivPages(src: string, pageUrl: string): Promise<string[]
 }
 
 /** 所有保存入口都在用户提交后才发起原图请求。识别到作品时禁止用预览图代替原图。 */
-export async function downloadImage(src: string, pageUrl?: string) {
+export async function downloadImage(src: string, pageUrl?: string, onProgress?: OnProgress) {
   const art = artworkFromUrl(src);
   const signal = AbortSignal.timeout(30_000);
   const options: RequestInit = { credentials: 'omit', redirect: art ? 'error' : 'follow', signal };
@@ -99,7 +101,7 @@ export async function downloadImage(src: string, pageUrl?: string) {
     res = await fetch(url, options);
   }
   if (!res.ok) throw new Error((art ? '原图' : '图片') + '下载失败：HTTP ' + res.status + '（' + new URL(src).host + '）');
-  const file = await res.blob();
+  const file = await downloadBlob(res, onProgress);
   if (art && (!file.size || !file.type.startsWith('image/'))) throw new Error('网站未返回有效原图，请稍后重试');
   return file;
 }

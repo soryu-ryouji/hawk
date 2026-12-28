@@ -122,6 +122,10 @@ export async function testGroups({ page, dom, getWorker, uploads, waitUntil, sta
   await worker.evaluate((url) => { globalThis.holdUrl = url; globalThis.failUrl = undefined; }, originals[1]);
   await dragTo('.hawk-drop-group');
   await waitUntil(() => worker.evaluate(() => !!globalThis.releaseGroup), '等待第二张请求超时');
+  const [progress] = await dom.wait('.hawk-progress[data-stage="prepare"]');
+  assert.match((await dom.details(progress)).text, /第 2 \/ 3 项/);
+  await dom.click('.hawk-progress[data-stage="prepare"] button');
+  assert.equal((await dom.all('.hawk-progress[data-stage="prepare"]')).length, 0);
   switchLibrary();
   await worker.evaluate(() => globalThis.releaseGroup());
   await summary(/1 \/ 3 项.*素材库已切换/);

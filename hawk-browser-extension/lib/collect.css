@@ -83,10 +83,19 @@ button:disabled {
   min-height: 0;
 }
 .images button {
+  position: relative;
   padding: 3px 3px 5px;
   font-size: 12px;
   background: #202022;
   overflow: hidden;
+}
+.images [data-batch]:not(:empty) {
+  position: absolute;
+  inset: 3px 3px auto;
+  height: 118px;
+  align-content: center;
+  background: #101522d9;
+  font-variant-numeric: tabular-nums;
 }
 .images img,
 .images canvas {

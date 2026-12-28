@@ -6,6 +6,7 @@ import { notify } from '../lib/notify';
 import { downloadMedia } from '../lib/download';
 import { mediaSource, type MediaGroup, type MediaSource } from '../lib/media';
 import { pixivPages } from '../lib/originals';
+import { PAGE_PROGRESS, POPUP_PROGRESS, type SaveProgress, type SaveStep } from '../lib/save-progress';
 
 const MENU_ID = 'hawk-save-image';
 const VIDEO_MENU_ID = 'hawk-save-video';
@@ -126,7 +127,7 @@ export default defineBackground(() => {
       const selected = await browser.tabs.sendMessage(tab.id, { type: 'hawk:menu-source', src }, { frameId: info.frameId ?? 0 }).catch(() => null);
       if (selected?.kind === 'x-video') source = selected;
     }
-    await saveMedia(source);
+    await saveMedia(source, {}, { tab, frameId: info.frameId });
   });
 
   // Firefox(MV2) 无 DNR：webRequest blocking 改写防盗链站点的 Referer
@@ -146,9 +147,9 @@ export default defineBackground(() => {
   }
 
   // 拖拽保存：content script 经消息转发图片地址 / 索取与新建文件夹
-  browser.runtime.onMessage.addListener((message: unknown) => {
+  browser.runtime.onMessage.addListener((message: unknown, sender) => {
     if (isSaveMessage(message)) {
-      return saveMedia(message.source, message);
+      return saveMedia(message.source, message, sender);
     }
     if (isMessageOfType(message, GET_FOLDERS_MESSAGE)) {
       // cacheOnly：面板首屏，只回上次的快照，不做网络请求
@@ -162,7 +163,30 @@ export default defineBackground(() => {
       return;
     }
   });
+
+  // 弹窗随开随关，只保留进行中的任务，不记录网址、文件或保存历史。
+  browser.runtime.onConnect.addListener((port) => {
+    if (port.name !== POPUP_PROGRESS) return;
+    popups.add(port);
+    port.onDisconnect.addListener(() => popups.delete(port));
+    for (const task of active.values()) sendProgress(port, task);
+  });
 });
+
+const active = new Map<string, SaveProgress>();
+const popups = new Set<Browser.runtime.Port>();
+
+function sendProgress(port: Browser.runtime.Port, task: SaveProgress) {
+  // 关闭网页或弹窗可能先于断开事件，不能因此中止保存。
+  try { port.postMessage(task); } catch { /* 视图已关闭 */ }
+}
+
+function connectPage({ tab, documentId, frameId }: Browser.runtime.MessageSender) {
+  if (tab?.id === undefined) return;
+  try {
+    return browser.tabs.connect(tab.id, { name: PAGE_PROGRESS, ...(documentId ? { documentId } : { frameId: frameId ?? 0 }) });
+  } catch { /* 浏览器菜单可能来自不允许注入内容脚本的页面 */ }
+}
 
 function messageType(message: unknown): unknown {
   return typeof message === 'object' && message !== null ? (message as { type?: unknown }).type : undefined;
@@ -175,7 +199,7 @@ function isMessageOfType(message: unknown, type: string): boolean {
 type SaveOptions = {
   folderPath?: string;
   targetId?: string;
-  silent?: boolean;
+  batchItem?: number;
   group?: MediaGroup;
 };
 
@@ -201,22 +225,41 @@ function isVideo(item: MediaSource) {
   return item.kind === 'x-video' || item.kind === 'pixiv-video';
 }
 
-async function saveMedia(source: MediaSource, { folderPath, targetId, silent, group }: SaveOptions = {}) {
+async function saveMedia(source: MediaSource, { folderPath, targetId, batchItem, group }: SaveOptions, sender: Browser.runtime.MessageSender) {
+  const id = crypto.randomUUID();
+  let page = connectPage(sender);
+  page?.onDisconnect.addListener(() => {
+    void browser.runtime.lastError;
+    page = undefined;
+  });
+  let items = [source];
+  let index = 0;
+  let saved = 0;
+  function report(step: SaveStep) {
+    const task: SaveProgress = { id, kind: items[index]?.kind ?? source.kind, index: index + 1, count: items.length, batchItem, ...step };
+    if (step.stage === 'done' || step.stage === 'error') active.delete(id);
+    else active.set(id, task);
+    if (page) sendProgress(page, task);
+    for (const popup of popups) sendProgress(popup, task);
+  }
   let keepAlive: ReturnType<typeof setInterval> | undefined;
   try {
+    report({ stage: 'prepare' });
     // 先锁定本次拖放的库和目录，整组共用这个目标。每次上传都由桌面端核对目标标识。
     let target = await currentTarget(targetId);
-    const items = group ? await groupItems(source, group) : [source];
+    if (group) items = await groupItems(source, group);
     // 只在含视频的任务期间按 Chrome 的建议重置 MV3 后台空闲计时。
     if (import.meta.env.MANIFEST_VERSION === 3 && items.some(isVideo)) {
       keepAlive = setInterval(() => void browser.runtime.getPlatformInfo(), 25_000);
     }
-    let saved = 0;
     let failure = '';
-    for (const [index, item] of items.entries()) {
+    for (const [position, item] of items.entries()) {
+      index = position;
+      if (group) report({ stage: 'prepare' });
       try {
         await ensureRefererRewrite(item.kind === 'ugoira' ? 'https://i.pximg.net/' : item.url);
-        const file = await downloadMedia(item);
+        const file = await downloadMedia(item, report);
+        report({ stage: 'save', size: file.size });
         // 下载期间短期凭证可能过期。仍绑定首次选中的库，避免切库后传输大文件。
         if (isVideo(item)) target = await currentTarget(target.target_id);
         await uploadItem(target, { file, website: item.pageUrl, folder_path: folderPath });
@@ -238,15 +281,18 @@ async function saveMedia(source: MediaSource, { folderPath, targetId, silent, gr
     }
     const destination = target.label + (folderPath ? ' / ' + folderPath : '');
     const summary = group ? `整组已保存 ${saved} / ${items.length} 项到 ${destination}` : '已保存到 ' + destination;
-    if (!silent) await notify(failure ? summary + ' · ' + failure : summary).catch(() => {});
+    report(failure ? { stage: 'error', saved, error: failure } : { stage: 'done', saved });
+    if (batchItem === undefined) await notify(failure ? summary + ' · ' + failure : summary).catch(() => {});
     if (failure) return { error: failure };
     return {};
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
-    if (!silent) await notify('保存失败：' + error).catch(() => {});
+    report({ stage: 'error', saved, error });
+    if (batchItem === undefined) await notify('保存失败：' + error).catch(() => {});
     return { error };
   } finally {
     clearInterval(keepAlive);
+    page?.disconnect();
   }
 }
 

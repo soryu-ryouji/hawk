@@ -1,12 +1,13 @@
 import { applyPalette, frameDelay, GIFEncoder, quantize } from '@techsquidtv/gifenc';
 import { unzipSync } from 'fflate';
+import { downloadBlob, stageProgress, type OnProgress } from './download-progress.ts';
 import { artworkSite } from './originals.ts';
 
 type Frame = { file: string; delay: number };
 const archiveLimit = 64 * 1024 * 1024;
 const gifLimit = 128 * 1024 * 1024;
 
-async function readFrames(id: string, pageUrl?: string) {
+async function readFrames(id: string, pageUrl?: string, onProgress?: OnProgress) {
   if (!/^\d+$/.test(id)) throw new Error('无效的 Pixiv 作品编号');
   const onPixiv = pageUrl && artworkSite(URL.parse(pageUrl)?.hostname ?? '') === 'pixiv';
   const response = await fetch(`https://www.pixiv.net/ajax/illust/${id}/ugoira_meta`, {
@@ -35,7 +36,7 @@ async function readFrames(id: string, pageUrl?: string) {
     await archive.body?.cancel();
     throw new Error('Pixiv 动图帧包超过 64 MiB');
   }
-  const blob = await archive.blob();
+  const blob = await downloadBlob(archive, onProgress);
   if (blob.size > archiveLimit) throw new Error('Pixiv 动图帧包超过 64 MiB');
   const names = new Set(frames.map((frame) => frame.file));
   let size = 0;
@@ -53,12 +54,13 @@ async function readFrames(id: string, pageUrl?: string) {
 }
 
 /** 按站点指定的播放顺序逐帧解码，避免同时持有整部动画的位图。 */
-export async function downloadUgoira(id: string, pageUrl?: string): Promise<Blob> {
-  const { frames, files } = await readFrames(id, pageUrl);
+export async function downloadUgoira(id: string, pageUrl?: string, onProgress?: OnProgress): Promise<Blob> {
+  const { frames, files } = await readFrames(id, pageUrl, onProgress);
+  const report = stageProgress('convert', onProgress, frames.length);
   const gif = GIFEncoder();
   let context: OffscreenCanvasRenderingContext2D | null = null;
   let elapsed = 0;
-  for (const { file, delay } of frames) {
+  for (const [index, { file, delay }] of frames.entries()) {
     const bitmap = await createImageBitmap(new Blob([files[file]!]));
     const { width, height } = bitmap;
     try {
@@ -86,6 +88,7 @@ export async function downloadUgoira(id: string, pageUrl?: string): Promise<Blob
     });
     elapsed += delay;
     if (gif.bytesView().length >= gifLimit) throw new Error('转换后的 GIF 超过 128 MiB');
+    report(index + 1, index + 1 === frames.length);
   }
   gif.finish();
   return new Blob([gif.takeBytes()], { type: 'image/gif' });

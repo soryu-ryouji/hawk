@@ -1,3 +1,12 @@
+@import '../../lib/progress-view.css';
+
+#progress:not(:empty) {
+  display: grid;
+  max-height: 280px;
+  overflow: auto;
+  gap: 6px;
+  margin: 0 0 12px;
+}
 body {
   margin: 0;
   color-scheme: dark;

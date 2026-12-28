@@ -1,12 +1,36 @@
 import { browser } from 'wxt/browser';
 import { currentTarget } from '../../lib/api';
 import { dragEnabled, quickSave } from '../../lib/preferences';
+import { POPUP_PROGRESS, type SaveProgress } from '../../lib/save-progress';
+import { progressCard } from '../../lib/progress-view';
 
 const status = document.querySelector<HTMLElement>('#status')!;
 const error = document.querySelector<HTMLElement>('#error')!;
 const check = document.querySelector<HTMLButtonElement>('#check')!;
 const collect = document.querySelector<HTMLButtonElement>('#collect')!;
 let targetId = '';
+
+const list = document.querySelector<HTMLElement>('#progress')!;
+const cards = new Map<string, ReturnType<typeof progressCard>>();
+const progress = browser.runtime.connect({ name: POPUP_PROGRESS });
+progress.onMessage.addListener((task: SaveProgress) => {
+  let view = cards.get(task.id);
+  if (!view) {
+    view = progressCard();
+    cards.set(task.id, view);
+    list.append(view.card);
+  }
+  view.update(task);
+  if (task.stage === 'done' || task.stage === 'error') {
+    cards.delete(task.id);
+    const { card } = view;
+    setTimeout(() => card.remove(), task.stage === 'error' ? 5000 : 1600);
+  }
+});
+progress.onDisconnect.addListener(() => {
+  cards.clear();
+  list.replaceChildren();
+});
 
 for (const [id, item] of [
   ['drag', dragEnabled],
