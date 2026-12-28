@@ -72,6 +72,80 @@ export async function testGroups({ page, dom, getWorker, uploads, waitUntil, sta
   assert.deepEqual(await requests(), [photo.replace('small', 'orig'), video, 'https://video.twimg.com/tweet_video/Loop.mp4']);
   console.log('PASS  X 从播放器覆盖层拖一次，保存同帖未渲染的照片、选中视频和 GIF，仅发一条通知');
 
+  // 两帖的 19 位 ID 仅末位不同。页面和内层组件都只有首图，完整顺序只在 TweetDetail 里。
+  const albumId = '1840000000000000001';
+  const neighborId = '1840000000000000002';
+  const album = 'https://x.com/artist/status/' + albumId;
+  const neighbor = 'https://x.com/artist/status/' + neighborId;
+  const photos = 'https://pbs.twimg.com/media/';
+  function photoEntry(id, files) {
+    const media = files.map((file, index) => ({
+      type: 'photo', media_url_https: photos + file, expanded_url: `https://x.com/artist/status/${id}/photo/${index + 1}`,
+    }));
+    const result = { __typename: 'Tweet', rest_id: id, legacy: {
+      id_str: id, entities: { media: media.slice(0, 1) }, extended_entities: { media },
+    } };
+    return { entryId: 'tweet-' + id, content: {
+      entryType: 'TimelineTimelineItem', itemContent: { itemType: 'TimelineTweet', tweet_results: { result } },
+    } };
+  }
+  const entries = [
+    photoEntry(neighborId, ['Neighbor.jpg']),
+    photoEntry(albumId, ['Album_A.png', 'Album_B.jpg', 'Album_C.jpg', 'Album_D.png']),
+  ];
+  const graphUrl = 'https://x.com/i/api/graphql/GroupSmoke/TweetDetail';
+  await page.route(graphUrl, (route) => route.fulfill({ json: {
+    data: { threaded_conversation_with_injections_v2: { instructions: [{ type: 'TimelineAddEntries', entries }] } },
+  } }), { times: 1 });
+  await open(xPage, `<article><a href="${album}"><time>today</time></a>
+    <a href="${album}/photo/1"><img id="source" src="${photos}Album_A?format=webp&name=small"></a></article>
+    <article><a href="${neighbor}"><time>today</time></a>
+    <a href="${neighbor}/photo/1"><img src="${photos}Neighbor?format=jpg&name=small"></a></article>`);
+  await page.locator('#source').evaluate(async (image, { albumId, graphUrl }) => {
+    const media = [{ type: 'photo', media_url_https: image.src, expanded_url: image.closest('a').href }];
+    image.__reactFiber$mock = { memoizedProps: { tweet: { id_str: albumId, entities: { media } } } };
+    await (await fetch(graphUrl)).json();
+  }, { albumId, graphUrl });
+  const albumStart = uploads.length;
+  const albumZone = await dragTo('.hawk-drop-group');
+  assert.match(albumZone.text, /保存整组 · 4 项/);
+  await summary(/4 \/ 4 项/);
+  assert.deepEqual(await requests(), [
+    photos + 'Album_A?format=png&name=orig', photos + 'Album_B?format=jpg&name=orig',
+    photos + 'Album_C?format=jpg&name=orig', photos + 'Album_D?format=png&name=orig',
+  ]);
+  assert.deepEqual(uploads.slice(albumStart).map((item) => item.website), [1, 2, 3, 4].map((n) => album + '/photo/' + n));
+  console.log('PASS  X 从单张 WebP 预览拖动整组，按同帖顺序保存四张 PNG 和 JPG 原图，不混入邻帖');
+
+  // 内层组件仅有第三张，页面中实际挂载了乱序的三张图。不要从首张的链接推断其他格的序号。
+  const tiles = [3, 1, 2].map((n) =>
+    `<a href="${album}/photo/${n}"><img ${n === 3 ? 'id="source"' : ''} src="${photos}Tile_${n}?format=jpg&name=small"></a>`);
+  await open(album, `<article>${tiles.join('')}
+    <a href="${neighbor}/photo/4"><img src="${photos}Wrong.jpg"></a>
+    <div data-testid="quoteTweet"><img src="${photos}Quote.jpg"></div></article>`);
+  await page.locator('#source').evaluate((image, id) => {
+    image.__reactFiber$mock = { memoizedProps: { tweet: { id_str: id, entities: {
+      media: [{ type: 'photo', media_url_https: image.src }],
+    } } } };
+  }, albumId);
+  assert.match((await dragTo('.hawk-drop-group')).text, /保存整组 · 3 项/);
+  await summary(/3 \/ 3 项/);
+  assert.deepEqual(await requests(), [1, 2, 3].map((n) => photos + 'Tile_' + n + '?format=jpg&name=orig'));
+  assert.deepEqual(uploads.slice(-3).map((item) => item.website), [1, 2, 3].map((n) => album + '/photo/' + n));
+  console.log('PASS  X 从第三张起拖时以同帖图片补充单张组件，按链接页码保存且排除相邻帖和引用帖');
+
+  await open(album + '/photo/2', `<img id="source" src="${photos}Album_B?format=jpg&name=small">`);
+  await page.locator('#source').evaluate((image, tweet) => {
+    image.addEventListener('pointerdown', () => {
+      image.__reactFiber$mock = { memoizedProps: { tweet } };
+    }, { once: true });
+  }, entries[1].content.itemContent.tweet_results.result);
+  assert.match((await dragTo('.hawk-drop-group')).text, /保存整组 · 4 项/);
+  await summary(/4 \/ 4 项/);
+  assert.equal((await requests()).length, 4);
+  assert.deepEqual(uploads.slice(-4).map((item) => item.website), [1, 2, 3, 4].map((n) => album + '/photo/' + n));
+  console.log('PASS  X 独立看图页按下鼠标后才加载列表，展开面板时仍可选择整组');
+
   await open(xPage, `<article><a href="${post}/photo/1"><img id="source" src="${photo}"></a>
     <img src="${photo.replace('small', 'large')}"><img src="${gif}">
     <div data-testid="quoteTweet"><img src="${photo.replace('Photo', 'Quote')}"></div>

@@ -182,7 +182,7 @@ export function* playerData(element: Element) {
     if (postId && post && post.id !== postId) return;
     yield { props, post };
     if (!post) continue;
-    if (!post.id || (Array.isArray(post.media) && post.media.some((item) => item?.video_info?.variants?.length))) return;
+    if (!post.id) return;
     postId = post.id;
   }
 }

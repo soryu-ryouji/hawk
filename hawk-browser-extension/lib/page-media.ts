@@ -6,7 +6,8 @@ import { xVideoKey, xVideoPost, xVideoPosterKey, xVideoSource } from './x-video'
 import { linkedVideo } from './x-post';
 import styles from './save-button.css?raw';
 
-const site = artworkSite(location.hostname);
+// WXT 在构建时也会加载入口依赖，此时还没有页面上下文。
+const site = artworkSite(globalThis.location?.hostname ?? '');
 const playerSelector = '[data-testid="videoPlayer"],[data-testid="videoComponent"],figure';
 const xPlayerSelector = `${playerSelector},[data-testid="tweetPhoto"],:has(> video)`;
 export const xPostSelector = 'article,[data-testid="tweet"],[data-testid="quoteTweet"],div[role="link"]:has(time)';

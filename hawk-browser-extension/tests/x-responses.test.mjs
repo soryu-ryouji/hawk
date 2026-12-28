@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { indexVideos, indexedMp4, isTweetResponse } from '../lib/x-responses.ts';
+import { indexPosts, indexedMp4, isTweetResponse } from '../lib/x-responses.ts';
 import { componentPost } from '../lib/x-post.ts';
 import { playerMp4, resolveXVideo, xVideoPosterKey, xVideoSource } from '../lib/x-video.ts';
 
@@ -15,6 +15,37 @@ const video = { type: 'video', media_url_https: poster, video_info: { variants: 
 ] } };
 const tweet = { rest_id: id, legacy: { id_str: id, extended_entities: { media: [video] }, full_text: '不保留正文' } };
 const wrapped = { __typename: 'TweetWithVisibilityResults', tweet };
+
+test('纯图片帖从同帖外层或页面索引取完整顺序，缩略列表不会覆盖整组', () => {
+  const photos = ['First', 'Second', 'Third', 'Last'].map((name) => ({
+    type: 'photo', media_url_https: 'https://pbs.twimg.com/media/' + name + '.jpg',
+  }));
+  const entry = (media) => ({ rest_id: id, legacy: { extended_entities: { media } } });
+  const node = { __reactFiber$mock: { memoizedProps: { tweet: {
+    id_str: id, entities: { media: [{ type: 'photo', media_url_https: 'https://pbs.twimg.com/media/Third?format=webp&name=small' }] },
+  } } } };
+  const expected = photos.map((item) => item.media_url_https);
+  node.__reactFiber$mock.return = { memoizedProps: { tweet: entry(photos) } };
+  assert.deepEqual(componentPost(node).items.map((item) => item.url), expected);
+  delete node.__reactFiber$mock.return;
+  const posts = new Map();
+  for (const media of [photos, photos.slice(0, 2), photos.slice(0, 1)]) indexPosts(posts, { data: entry(media) });
+  assert.deepEqual(componentPost(node, posts).items.map((item) => item.url), expected);
+  assert.deepEqual(componentPost({}, posts, id).items.map((item) => item.url), expected);
+  const unrelated = { ...photos[0], media_url_https: 'https://pbs.twimg.com/media/Unrelated.jpg' };
+  node.__reactFiber$mock.memoizedProps.tweet.entities.media = [unrelated];
+  assert.deepEqual(componentPost(node, posts).items, [{ url: unrelated.media_url_https }]);
+});
+
+test('同帖视频短列表不覆盖完整混排，也不丢失已匹配到的 MP4', () => {
+  const posts = new Map();
+  const photo = { type: 'photo', media_url_https: 'https://pbs.twimg.com/media/Photo.jpg' };
+  const hls = { ...video, video_info: { variants: [{ url: stream }] } };
+  for (const media of [[photo, hls], [video], [photo, hls]]) {
+    indexPosts(posts, { data: { rest_id: id, legacy: { extended_entities: { media } } } });
+  }
+  assert.deepEqual(posts.get(id).items, [{ url: photo.media_url_https }, { url: mp4, poster }]);
+});
 
 test('只检查 X 的帖子/时间线响应，排除私信、设置、外站与伪造 URL', () => {
   for (const url of [
@@ -37,7 +68,7 @@ test('从可见性包装提取视频，引用帖独立，不保留原帖和正�
   const quote = { rest_id: '777', legacy: { extended_entities: { media: [
     { ...video, media_url_https: poster.replace('/123/', '/456/'), video_info: { variants: [{ url: other }] } },
   ] } } };
-  indexVideos(posts, { data: { tweetResult: { result: {
+  indexPosts(posts, { data: { tweetResult: { result: {
     ...wrapped, tweet: { ...tweet, quoted_status_result: { result: quote } },
   } } } });
   assert.equal(posts.size, 2);
@@ -55,13 +86,13 @@ test('忽略错帖、异常数据和无关响应，页面索引有界', () => {
   const posts = new Map();
   const cyclic = {};
   cyclic.ref = cyclic;
-  indexVideos(posts, { data: cyclic });
+  indexPosts(posts, { data: cyclic });
   for (const response of [null, {}, { data: { ...tweet, rest_id: '222' } }, { data: { rest_id: '222', legacy: {} } }]) {
-    indexVideos(posts, response);
+    indexPosts(posts, response);
   }
   assert.equal(posts.size, 0);
   for (let n = 0; n < 150; n++) {
-    indexVideos(posts, { data: { rest_id: String(n), legacy: { extended_entities: { media: [video] } } } });
+    indexPosts(posts, { data: { rest_id: String(n), legacy: { extended_entities: { media: [video] } } } });
   }
   assert.equal(posts.size, 128);
   assert.ok(!posts.has('0') && posts.has('149'));

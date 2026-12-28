@@ -1,4 +1,4 @@
-import { projectPost, type Post } from './x-post.ts';
+import { completePost, projectPost, type Post } from './x-post.ts';
 import { tweetContent, xVideoKey, type Tweet } from './x-video.ts';
 
 // 只处理 X 已加载的帖子和时间线。按操作名过滤，不读取请求头、参数、私信或账号接口。
@@ -11,7 +11,7 @@ export function isTweetResponse(url: string) {
 }
 
 /** 索引限于当前页面。相邻帖、引用帖和转发的原帖分别按自身 ID 投影，不拼接媒体。 */
-export function indexVideos(posts: Map<string, Post>, response: unknown) {
+export function indexPosts(posts: Map<string, Post>, response: unknown) {
   const pending: unknown[] = [(response as { data?: unknown } | null)?.data];
   // XHR 的 JSON 对象也可能已经被页面处理过，不能假定仍是无环的 JSON 树。
   const seen = new WeakSet<object>();
@@ -25,10 +25,10 @@ export function indexVideos(posts: Map<string, Post>, response: unknown) {
     }
     if (!tweet.rest_id || !tweet.legacy || (tweet.legacy.id_str && tweet.legacy.id_str !== tweet.rest_id)) continue;
     const content = tweetContent(tweet);
-    if (typeof content.id !== 'string' || !/^\d+$/.test(content.id) || !Array.isArray(content.media) ||
-        !content.media.some((item) => item?.video_info?.variants?.length)) continue;
-    const post = projectPost(content);
-    if (!post || !post.items.some((item) => item.poster !== undefined && item.url !== item.poster)) continue;
+    if (typeof content.id !== 'string' || !/^\d+$/.test(content.id)) continue;
+    const media = projectPost(content);
+    if (!media || (media.items.length === 1 && media.items[0]!.poster === undefined)) continue;
+    const post = completePost(media, posts.get(content.id))!;
     posts.delete(content.id);
     posts.set(content.id, post);
     if (posts.size > 128) posts.delete(posts.keys().next().value!);
@@ -51,7 +51,7 @@ export function observeTweetResponses() {
     const request = fetch.apply(this, args);
     void request.then((response) => {
       if (response.ok && isTweetResponse(response.url)) {
-        return response.clone().json().then((body) => indexVideos(posts, body));
+        return response.clone().json().then((body) => indexPosts(posts, body));
       }
     }).catch(() => { /* 忽略请求失败、中止及非 JSON 响应。 */ });
     return request;
@@ -60,8 +60,8 @@ export function observeTweetResponses() {
   function read(this: XMLHttpRequest) {
     if (this.status !== 200 || !isTweetResponse(this.responseURL)) return;
     try {
-      if (this.responseType === 'json') indexVideos(posts, this.response);
-      if (!this.responseType || this.responseType === 'text') indexVideos(posts, JSON.parse(this.responseText));
+      if (this.responseType === 'json') indexPosts(posts, this.response);
+      if (!this.responseType || this.responseType === 'text') indexPosts(posts, JSON.parse(this.responseText));
     } catch { /* 空响应或无效的页面数据不影响播放器。 */ }
   }
   const send = XMLHttpRequest.prototype.send;

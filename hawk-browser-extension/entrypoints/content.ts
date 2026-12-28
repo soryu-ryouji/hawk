@@ -265,6 +265,11 @@ function trackDrag({ clientX: x, clientY: y, shiftKey }: MouseEvent) {
   if (!drag) return;
   if (!panel) {
     if (Math.hypot(x - drag.startX, y - drag.startY) < DRAG_THRESHOLD) return;
+    // 首图可能比整帖数据先显示。仅在首次展开时复查一次，虚拟列表换图后不重新分组。
+    if (!drag.group && drag.source.kind === 'image' && drag.element instanceof HTMLImageElement &&
+        drag.element.isConnected && (drag.element.currentSrc || drag.element.src) === drag.source.url) {
+      drag.group = dragGroup(drag.element, drag.source);
+    }
     createSurface();
     showPanel(x, y);
   }

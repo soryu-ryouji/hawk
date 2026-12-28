@@ -32,18 +32,35 @@ export function projectPost({ id, media }: ReturnType<typeof tweetContent>): Pos
   return { id, link: xPostLink(media[0]?.expanded_url)?.base, items };
 }
 
+function itemKey(item: Post['items'][number]) {
+  return item.poster === undefined ? photoKey(item.url) : xVideoPosterKey(item.poster) ?? xVideoKey(item.url) ?? streamKey(item.url);
+}
+
+/** 同一帖子可能先返回一张预览，再返回整组。仅选用覆盖已有媒体的完整列表，不拼接两组。 */
+export function completePost(first: Post | undefined, next: Post | undefined) {
+  if (!first) return next;
+  if (!next || !first.id || next.id !== first.id) return first;
+  const [full, partial] = first.items.length >= next.items.length ? [first, next] : [next, first];
+  const keys = new Set(full.items.map(itemKey));
+  if (!partial.items.every((item) => keys.has(itemKey(item)))) return first;
+  const items = full.items.map((item) => {
+    if (item.poster === undefined || xVideoKey(item.url)) return item;
+    const video = partial.items.find((other) => xVideoKey(other.url) === itemKey(item));
+    return video ? { ...item, url: video.url } : item;
+  });
+  return { ...full, items };
+}
+
 /** 仅投影最近一层帖子的媒体字段。引用帖与外层帖的实体列表始终分开。 */
 export function componentPost(element: Element, posts?: ReadonlyMap<string, Post>, requestedId?: string): Post | undefined {
-  let first: Post | undefined;
+  let result: Post | undefined;
   for (const { post } of playerData(element)) {
     if (!post) continue;
-    requestedId = post.id;
     const projected = projectPost(post);
-    if (!projected) continue;
-    if (projected.items.every((item) => item.poster === undefined || xVideoKey(item.url))) return projected;
-    first ??= projected;
+    requestedId = post.id ?? xPostLink(projected?.link)?.id ?? requestedId;
+    if (projected) result = completePost(result, { ...projected, id: requestedId });
   }
-  return (requestedId && posts?.get(requestedId)) || first;
+  return completePost(result, requestedId ? posts?.get(requestedId) : undefined);
 }
 
 function photoKey(url: string) {
@@ -111,10 +128,10 @@ export function linkedVideo(element: HTMLVideoElement, pageUrl: string, confirme
     source.kind === 'x-video' && xVideoPost(source.pageUrl)?.index === index && source.url === item.url);
 }
 
-export function xPostMedia(element: HTMLVideoElement | HTMLImageElement, pageUrl: string): MediaSource[] | undefined {
+export function xPostMedia(element: HTMLVideoElement | HTMLImageElement, pageUrl: string, resolvedKey?: string): MediaSource[] | undefined {
   const src = element.currentSrc || element.src;
   const poster = 'poster' in element ? element.poster : src;
-  const selected = photoKey(src) ?? xVideoPosterKey(poster) ?? xVideoKey(src) ?? (!poster && xVideoKey(xVideoSource(element)));
+  const selected = photoKey(src) ?? xVideoPosterKey(poster) ?? xVideoKey(src) ?? resolvedKey ?? (!poster && xVideoKey(xVideoSource(element)));
   if (!selected) return;
   const post = readPost(element, xPostLink(pageUrl)?.id);
   if (post) return checkedMedia(post, pageUrl, selected);

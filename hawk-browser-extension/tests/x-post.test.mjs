@@ -53,6 +53,8 @@ test('无封面独立播放器须同时匹配帖号、混排序号及视频分�
   const parent = selected.__reactFiber$mock.return;
   parent.return = { memoizedProps: { tweet: { rest_id: id, mediaDetails: [photo, video] } } };
   assert.equal(linkedVideo(selected, base + '/video/2')?.url, high);
+  assert.equal(xPostMedia(selected, base, 'ext_tw_video:12345')?.length, 2);
+  assert.equal(xPostMedia(selected, base, 'ext_tw_video:777'), undefined);
   assert.equal(linkedVideo(selected, base + '/video/1'), undefined);
   assert.equal(linkedVideo(selected, base + '/video/3'), undefined);
   assert.equal(linkedVideo(selected, base), undefined);
