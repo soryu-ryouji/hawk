@@ -15,6 +15,8 @@
 
 发布成功后会把 `nightly` 或 `v<version>` tag 同步回 Gitea（`tools/sync-gitea-tag.ps1`）。Gitea push mirror 以 `--mirror` 同步到 GitHub，会删除 GitHub 上 Gitea 不存在的 ref；只存在于 GitHub 的 release tag 会在下一次推送到 Gitea 时被删除，导致 Release 退回草稿、从 Releases 页面消失。
 
+如果上次发布中断，只剩 `nightly` 标签，下一次发布会自动清理旧标签并重建预发布，无需手动删标签。[发布脚本](../tools/publish-github-release.ps1) 按 [GitHub 引用 API](https://docs.github.com/en/rest/git/refs) 用 `GET /git/ref/tags/{tag}` 查询标签，用 `DELETE /git/refs/tags/{tag}` 删除标签。删除成功返回 HTTP 204。正式版上传失败时，仅清理本次发布新建的标签。
+
 每次运行构建并发布以下资产（发布时附各自的 `.sha256` 边车）：
 
 - `hawk-windows-x64.zip` 包含 Electron 桌面端、`hawk-daemon.exe` 和 `hawk-media.exe`。

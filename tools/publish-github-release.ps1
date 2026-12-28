@@ -94,9 +94,10 @@ if ($Channel -eq 'nightly') {
         Invoke-GitHubRequest -Method Delete -Uri "$api/releases/$releaseId" -AllowedStatus @(204, 404) | Out-Null
         Write-Host "已删除旧 nightly Release（id=$releaseId）"
     }
-    $tagRef = Invoke-GitHubRequest -Uri "$api/git/ref/tags/nightly" -AllowedStatus @(200, 404, 422)
+    # GitHub 查询引用用 /git/ref/，删除用 /git/refs/，仅 204 表示删除成功。
+    $tagRef = Invoke-GitHubRequest -Uri "$api/git/ref/tags/nightly" -AllowedStatus @(200, 404)
     if ($tagRef.StatusCode -eq 200) {
-        Invoke-GitHubRequest -Method Delete -Uri "$api/git/ref/tags/nightly" -AllowedStatus @(204, 422) | Out-Null
+        Invoke-GitHubRequest -Method Delete -Uri "$api/git/refs/tags/nightly" -AllowedStatus @(204) | Out-Null
         Write-Host '已删除旧 nightly tag'
     }
 } else {
@@ -164,7 +165,7 @@ try {
         }
         if (-not $tagExisted) {
             try {
-                Invoke-GitHubRequest -Method Delete -Uri "$api/git/ref/tags/$([uri]::EscapeDataString($tag))" -AllowedStatus @(204, 404, 422) | Out-Null
+                Invoke-GitHubRequest -Method Delete -Uri "$api/git/refs/tags/$([uri]::EscapeDataString($tag))" -AllowedStatus @(204) | Out-Null
                 Write-Host "已删除随 Release 新建的 tag $tag"
             } catch {
                 Write-Host "清理 tag $tag 失败：$($_.Exception.Message)"
