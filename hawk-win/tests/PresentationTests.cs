@@ -405,6 +405,12 @@ public class PresentationTests
             Assert.Single(panel.Sections.Items.Cast<object>());
             Assert.Equal(Visibility.Visible, panel.Network.Visibility);
             Layout(view, 960, 600);
+            panel.Search.Text = "开机自启动";
+            Assert.Single(panel.Sections.Items.Cast<object>());
+            Assert.Equal(Visibility.Visible, panel.Appearance.Visibility);
+            Assert.Equal("开机自启动", panel.StartAtLogin.Content);
+            Assert.Equal(Visibility.Collapsed, panel.StartAtLoginError.Visibility);
+            Assert.False(panel.StartAtLogin.IsEnabled); // 测试宿主不能注册为登录项。
             panel.Search.Text = "不存在的设置";
             Assert.Equal(Visibility.Visible, panel.NoResults.Visibility);
             panel.Search.Clear();

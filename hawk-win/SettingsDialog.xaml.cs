@@ -37,7 +37,7 @@ public partial class SettingsDialog : UserControl
         VisionModel.Text = settings.VisionModel;
         sections =
         [
-            new("外观", Icon("all"), "缩略图 尺寸 关闭 最小化 后台 任务栏 退出 预览 托盘 面板 布局 侧栏 检查器 栏宽", Appearance),
+            new("外观", Icon("all"), "缩略图 尺寸 关闭 最小化 后台 任务栏 退出 预览 托盘 开机自启动 开机启动 自动启动 登录 面板 布局 侧栏 检查器 栏宽", Appearance),
             new("隐藏项", Icon("eyeOff"), "全局 文件夹 分类 标签", Hiding),
             new("网络", Icon("globe"), "连接 局域网 访问 密钥 设备 端口 权限 切换 记住 自动连接 重连", Network),
             new("插件", Icon("inbox"), "浏览器 图片 收集 保存 扩展 采集 Chrome Firefox Safari 脚本 MCP AI 整理 模型", Plugins),
@@ -88,6 +88,7 @@ public partial class SettingsDialog : UserControl
         foreach (UIElement page in Pages.Children) page.Visibility = page == panel ? Visibility.Visible : Visibility.Collapsed;
         Feedback.Visibility = Visibility.Collapsed;
         Scroll.ScrollToTop();
+        if (panel == Appearance) ShowStartAtLogin();
         if (panel == Network)
         {
             if (session.Local && lan == null) LoadLan();
@@ -118,6 +119,35 @@ public partial class SettingsDialog : UserControl
 
     private void Smaller(object sender, RoutedEventArgs e) => preferences.TileHeight -= 8;
     private void Larger(object sender, RoutedEventArgs e) => preferences.TileHeight += 8;
+
+    private void ShowStartAtLogin()
+    {
+        try
+        {
+            StartAtLogin.IsEnabled = LoginItem.Current != null;
+            StartAtLogin.IsChecked = LoginItem.Current?.Enabled == true;
+            StartAtLoginError.Visibility = Visibility.Collapsed;
+        }
+        catch (Exception error)
+        {
+            StartAtLogin.IsEnabled = false;
+            StartAtLogin.IsChecked = false;
+            StartAtLoginError.Text = "无法读取开机自启动设置。" + error.Message;
+            StartAtLoginError.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void ChangeStartAtLogin(object sender, RoutedEventArgs e)
+    {
+        if (LoginItem.Current is not { } item) return;
+        Feedback.Visibility = Visibility.Collapsed;
+        var enabled = StartAtLogin.IsChecked == true;
+        try { item.Enabled = enabled; }
+        catch (Exception error) { Notify("无法更改开机自启动设置。" + error.Message, true); return; }
+        finally { ShowStartAtLogin(); }
+        if (StartAtLogin.IsEnabled && StartAtLogin.IsChecked != enabled)
+            Notify("开机自启动设置未生效，请检查 Windows 设置中的「应用 → 启动」。", true);
+    }
 
     private void ResetWidth(object sender, RoutedEventArgs e)
     {

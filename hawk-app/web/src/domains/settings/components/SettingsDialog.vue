@@ -31,7 +31,12 @@ import SettingsConnection from './SettingsConnection.vue';
 const emit = defineEmits<{ close: [] }>();
 
 const sections = [
-  { id: 'appearance', label: '外观', icon: 'settings', terms: '缩略图 尺寸 布局 自适应 等大 网格 检查器 关闭 预览 托盘' },
+  {
+    id: 'appearance',
+    label: '外观',
+    icon: 'settings',
+    terms: '缩略图 尺寸 布局 自适应 等大 网格 检查器 关闭 预览' + (hasShell ? ' 托盘 开机自启动 开机启动 自动启动 登录' : ''),
+  },
   { id: 'hiding', label: '隐藏项', icon: 'eyeOff', terms: '全局 文件夹 分类 标签' },
   { id: 'network', label: '网络', icon: 'globe', terms: '局域网 端口 高级 配对 网站 访问 密钥 设备 API', desktop: true },
   {

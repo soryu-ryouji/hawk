@@ -62,6 +62,9 @@
                                 </Button>
                                 <TextBlock Text="关闭行为" VerticalAlignment="Center"/>
                             </DockPanel>
+                            <Border Style="{StaticResource Rule}"/>
+                            <CheckBox x:Name="StartAtLogin" Content="开机自启动" Click="ChangeStartAtLogin"/>
+                            <TextBlock x:Name="StartAtLoginError" Style="{StaticResource Hint}" Foreground="LightSalmon" Visibility="Collapsed"/>
                         </StackPanel>
                     </Border>
                     <TextBlock Text="面板布局" Style="{StaticResource Subheading}" Margin="2,6,0,10"/>

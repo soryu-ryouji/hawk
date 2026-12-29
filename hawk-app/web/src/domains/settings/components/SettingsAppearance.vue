@@ -3,6 +3,7 @@
 import { onMounted, ref } from 'vue';
 import { ThumbSize, useLibraryStore } from '@/domains/library';
 import { usePreviewStore } from '@/domains/preview';
+import { ipcMessage } from '@/shared/connection';
 import { hasShell, shell } from '@/shared/lib/platform';
 import SelectBox from '@/shared/ui/SelectBox.vue';
 import Icon from '@/shared/ui/Icon.vue';
@@ -18,12 +19,35 @@ const closeOptions: { value: CloseAction; label: string }[] = [
   { value: 'tray', label: '关闭到托盘' },
 ];
 
-onMounted(() => {
+const openAtLogin = ref<boolean | null>();
+const pendingLogin = ref<boolean>();
+const loginError = ref('');
+
+onMounted(async () => {
   if (!hasShell) return;
   void shell.getCloseAction().then((v) => {
     closeAction.value = v;
   });
+  try {
+    openAtLogin.value = await shell.getOpenAtLogin();
+  } catch (error) {
+    loginError.value = `无法读取开机自启动设置：${ipcMessage(error)}`;
+  }
 });
+
+async function toggleOpenAtLogin(event: Event) {
+  const enabled = (event.target as HTMLInputElement).checked;
+  pendingLogin.value = enabled;
+  loginError.value = '';
+  try {
+    await shell.setOpenAtLogin(enabled);
+    openAtLogin.value = enabled;
+  } catch (error) {
+    loginError.value = ipcMessage(error);
+  } finally {
+    pendingLogin.value = undefined;
+  }
+}
 
 function onCloseActionChange(action: CloseAction) {
   closeAction.value = action;
@@ -56,6 +80,18 @@ function onCloseActionChange(action: CloseAction) {
 
     <section class="settings-group">
       <h3 class="pref-title">{{ hasShell ? '窗口与预览' : '预览' }}</h3>
+      <label v-if="hasShell" class="pref-check">
+        <input
+          id="settings-open-at-login"
+          type="checkbox"
+          role="switch"
+          :checked="pendingLogin ?? openAtLogin ?? false"
+          :disabled="openAtLogin == null || pendingLogin !== undefined"
+          @change="toggleOpenAtLogin"
+        />
+        开机自启动
+      </label>
+      <p v-if="loginError" class="settings-message error" role="alert">{{ loginError }}</p>
       <div v-if="hasShell" class="pref-row">
         <span id="settings-close-action" class="pref-label">关闭窗口时</span>
         <SelectBox

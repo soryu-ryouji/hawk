@@ -4,6 +4,7 @@ import { app, clipboard, dialog, ipcMain, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getMainWindow, setQuitting } from './window';
+import { getOpenAtLogin, setOpenAtLogin } from './auto-start';
 import { getCloseAction, getLibraryRoot, listLibraries, removeLibraryHistory, setCloseAction } from './app-config';
 import { openLibraryAt, pickLibrary, getStartedConn, getServerFailure, restartCurrent, retryServerPort } from './server';
 import { API_PORT_RANGE, getApiPort, setApiPort } from './app-config';
@@ -65,6 +66,9 @@ export function registerIpc(): void {
     }
     setCloseAction(action);
   });
+
+  ipcMain.handle(IPC.openAtLoginGet, () => getOpenAtLogin());
+  ipcMain.handle(IPC.openAtLoginSet, (_event, enabled: unknown) => setOpenAtLogin(enabled));
 
   ipcMain.handle(IPC.selectLibrary, async (): Promise<boolean> => {
     const selected = await pickLibrary();

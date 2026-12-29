@@ -57,6 +57,38 @@ describe('设置分区', () => {
     expect(wrapper.find('.settings-dialog footer').exists()).toBe(false);
   });
 
+  it('开机自启动可搜索，修改失败时恢复系统确认的状态', async () => {
+    vi.spyOn(shell, 'getOpenAtLogin').mockResolvedValue(true);
+    const save = vi.spyOn(shell, 'setOpenAtLogin').mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('系统未允许自启动'));
+    mount(SettingsDialog, { global: { plugins: [createPinia()] } });
+    await flushPromises();
+    const wrapper = new DOMWrapper(document.body);
+    await wrapper.get('.nav input').setValue('开机自启动');
+    expect(wrapper.get('.nav-item').text()).toBe('外观');
+    const toggle = wrapper.get<HTMLInputElement>('#settings-open-at-login');
+    expect(toggle.element.labels?.[0].textContent?.trim()).toBe('开机自启动');
+    expect(toggle.element.checked).toBe(true);
+    await toggle.setValue(false);
+    await flushPromises();
+    expect(save).toHaveBeenCalledExactlyOnceWith(false);
+    expect(toggle.element.checked).toBe(false);
+    await toggle.setValue(true);
+    await flushPromises();
+    expect(save).toHaveBeenLastCalledWith(true);
+    expect(toggle.element.checked).toBe(false);
+    expect(toggle.element.disabled).toBe(false);
+    expect(wrapper.get('[role=alert]').text()).toContain('系统未允许自启动');
+  });
+
+  it('无法读取启动项时禁止操作并提示原因', async () => {
+    vi.spyOn(shell, 'getOpenAtLogin').mockRejectedValue(new Error('拒绝访问'));
+    mount(SettingsDialog, { global: { plugins: [createPinia()] } });
+    await flushPromises();
+    const wrapper = new DOMWrapper(document.body);
+    expect(wrapper.get<HTMLInputElement>('#settings-open-at-login').element.disabled).toBe(true);
+    expect(wrapper.get('[role=alert]').text()).toContain('拒绝访问');
+  });
+
   it('按关键词进入对应网络页，标题和当前导航同步', async () => {
     const wrapper = await openNetwork('admin');
     const search = wrapper.get('.nav input');

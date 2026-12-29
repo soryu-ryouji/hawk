@@ -91,6 +91,8 @@ export const IPC = {
   aiSearch: 'hawk:ai-search',
   closeActionGet: 'hawk:close-action-get',
   closeActionSet: 'hawk:close-action-set',
+  openAtLoginGet: 'hawk:open-at-login-get',
+  openAtLoginSet: 'hawk:open-at-login-set',
   updateCheck: 'hawk:update-check',
   updateDownload: 'hawk:update-download',
   updateCancel: 'hawk:update-cancel',
@@ -357,6 +359,10 @@ export interface HawkShell {
   getCloseAction(): Promise<CloseAction>;
   /** 保存关窗行为偏好（config.toml；即改即生效，无需重启） */
   setCloseAction(action: CloseAction): Promise<void>;
+  /** 当前系统用户的开机自启动状态，开发态返回 null */
+  getOpenAtLogin(): Promise<boolean | null>;
+  /** 修改系统登录项并回读确认，未生效时拒绝 */
+  setOpenAtLogin(enabled: boolean): Promise<void>;
   /** 下载并校验上次检查到的更新（进度经 onUpdateProgress 推送；已就绪时幂等） */
   downloadUpdate(): Promise<void>;
   /** 取消进行中的下载（清半成品；无下载在跑时为空操作） */
