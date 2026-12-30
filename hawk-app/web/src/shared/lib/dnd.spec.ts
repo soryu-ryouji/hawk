@@ -15,8 +15,8 @@ afterEach(() => {
 
 it('原生多选拖回侧栏按库内素材处理，不再冒泡导入', () => {
   const keys = ['1\na.png', '2\nb.mp4'];
-  startNativeItemsDrag(keys, ['a.png', 'b.mp4']);
-  expect(shell.dragFiles).toHaveBeenCalledWith(['a.png', 'b.mp4']);
+  startNativeItemsDrag(keys, ['a.png', 'b.mp4'], 'token', 'data:image/png;base64,preview');
+  expect(shell.dragFiles).toHaveBeenCalledWith(['a.png', 'b.mp4'], 'token', 'data:image/png;base64,preview');
   const over = drag([]);
   expect(itemsDragOver(over)).toBe(true);
   expect(over.dataTransfer?.dropEffect).toBe('copy');

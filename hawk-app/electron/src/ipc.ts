@@ -211,7 +211,7 @@ export function registerIpc(): void {
       else cleanup();
     }
   });
-  ipcMain.on(IPC.dragFiles, (event, paths: unknown, remoteToken?: string) => {
+  ipcMain.on(IPC.dragFiles, (event, paths: unknown, remoteToken?: string, preview?: unknown) => {
     if (event.sender !== getMainWindow()?.webContents) return;
     if (remoteToken) {
       const drag = prepared;
@@ -224,7 +224,7 @@ export function registerIpc(): void {
         drag.files.every((file) => fs.existsSync(file))
       ) {
         event.sender.send(IPC.dragFiles, drag.files);
-        event.sender.startDrag({ file: drag.files[0], files: drag.files, icon: nativeImage.createFromPath(APP_ICON).resize({ width: 32 }) });
+        event.sender.startDrag({ file: drag.files[0], files: drag.files, icon: dragIcon(preview) });
       }
       return;
     }
@@ -242,7 +242,7 @@ export function registerIpc(): void {
       }
       // 系统拖回本窗口时仅携带 Files，供 preload 核对本次拖出的真实路径。
       event.sender.send(IPC.dragFiles, files);
-      event.sender.startDrag({ file: files[0], files, icon: nativeImage.createFromPath(APP_ICON).resize({ width: 32 }) });
+      event.sender.startDrag({ file: files[0], files, icon: dragIcon(preview) });
     } catch (error) {
       console.warn('无法拖出原文件', error);
     }
@@ -382,4 +382,16 @@ function parseSaveFileRequest(value: unknown): SaveFileRequest {
     throw new Error('无效的原文件保存请求');
   }
   return { id: request.id, path: request.path, filename: request.filename, unlock: request.unlock };
+}
+
+function dragIcon(preview: unknown) {
+  const prefix = 'data:image/png;base64,';
+  if (typeof preview === 'string' && preview.startsWith(prefix) && preview.length < 65536) {
+    const data = Buffer.from(preview.slice(prefix.length), 'base64');
+    if (data.length > 24 && data.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' && data.readUInt32BE(16) === 96 && data.readUInt32BE(20) === 96) {
+      const image = nativeImage.createFromBuffer(data);
+      if (!image.isEmpty()) return image;
+    }
+  }
+  return nativeImage.createFromPath(APP_ICON).resize({ width: 32 });
 }

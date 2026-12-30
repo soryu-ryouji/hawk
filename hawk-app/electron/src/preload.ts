@@ -53,9 +53,9 @@ const shell: HawkShell = {
   installUpdate: () => ipcRenderer.invoke(IPC.updateInstall),
   remoteCache: (request) => ipcRenderer.invoke(IPC.remoteCache, cloneForIpc(request)),
   prepareDrag: (items, unlock) => ipcRenderer.invoke(IPC.prepareDrag, cloneForIpc(items), unlock),
-  dragFiles: (paths, remoteToken) => {
+  dragFiles: (paths, remoteToken, preview) => {
     outgoingFiles.clear();
-    ipcRenderer.send(IPC.dragFiles, paths, remoteToken);
+    ipcRenderer.send(IPC.dragFiles, paths, remoteToken, preview);
   },
   isOutgoingFile: (file) => outgoingFiles.has(webUtils.getPathForFile(file)),
   showInFinder: (relPath) => ipcRenderer.invoke(IPC.showInFinder, relPath),

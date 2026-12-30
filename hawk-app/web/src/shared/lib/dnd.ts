@@ -18,12 +18,13 @@ function clearAfterRelease(e: MouseEvent) {
 function afterDrop() {
   setTimeout(clearNativeDrag, 0);
 }
-export function startNativeItemsDrag(keys: string[], paths: string[], remoteToken?: string) {
+export function startNativeItemsDrag(keys: string[], paths: string[], remoteToken?: string, preview?: string) {
   nativeKeys = [...keys];
   window.addEventListener('pointerdown', clearNativeDrag, true);
   window.addEventListener('mousemove', clearAfterRelease, true);
   window.addEventListener('drop', afterDrop, true);
-  if (remoteToken) shell.dragFiles(paths, remoteToken);
+  if (preview) shell.dragFiles(paths, remoteToken, preview);
+  else if (remoteToken) shell.dragFiles(paths, remoteToken);
   else shell.dragFiles(paths);
 }
 function nativeDrag(e: DragEvent) {
@@ -107,4 +108,40 @@ export function isFilesDrag(e: DragEvent): boolean {
  *  只能在 drop 处理器内同步调用（dataTransfer 生命周期所限），返回的 entry 可异步遍历 */
 export function droppedEntries(e: DragEvent): FileSystemEntry[] {
   return [...(e.dataTransfer?.items ?? [])].map((item) => item.webkitGetAsEntry()).filter((entry): entry is FileSystemEntry => entry !== null);
+}
+
+// 同一张画布用于等待原件期间的浮层和系统拖动图标，不再请求媒体。
+export function dragPreview(image: HTMLImageElement | null, count: number) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 96;
+  canvas.style.cssText = 'position:fixed;top:0;left:0;pointer-events:none;z-index:2147483647;opacity:.88';
+  const ctx = canvas.getContext('2d')!;
+  if (image?.naturalWidth && image.naturalHeight) {
+    const scale = 88 / Math.max(image.naturalWidth, image.naturalHeight);
+    const width = image.naturalWidth * scale,
+      height = image.naturalHeight * scale;
+    ctx.drawImage(image, (96 - width) / 2, (96 - height) / 2, width, height);
+  } else {
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(14, 22, 68, 52);
+    ctx.strokeStyle = 'white';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(24, 32, 48, 32);
+    ctx.beginPath();
+    ctx.moveTo(24, 58);
+    ctx.lineTo(39, 44);
+    ctx.lineTo(58, 64);
+    ctx.stroke();
+  }
+  if (count > 1) {
+    ctx.fillStyle = '#2563eb';
+    ctx.beginPath();
+    ctx.arc(77, 18, 17, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.fillStyle = 'white';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(count), 77, 23, 28);
+  }
+  return canvas;
 }

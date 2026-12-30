@@ -5,7 +5,7 @@ import { api } from '@/shared/api/endpoints';
 import { useImageSource } from '@/shared/composables/useImageSource';
 import { THUMBNAIL_LOAD_OPTIONS } from '@/shared/lib/imageLoader';
 import { thumbnailSizeFor } from '@/shared/lib/thumbnailSize';
-import { startNativeItemsDrag, startItemsDrag } from '@/shared/lib/dnd';
+import { dragPreview, startNativeItemsDrag, startItemsDrag } from '@/shared/lib/dnd';
 import { useLibraryStore } from '../store';
 import { hasShell, shell } from '@/shared/lib/platform';
 import { useConnectionLabel } from '@/shared/connection';
@@ -97,19 +97,28 @@ async function onDragStart(e: DragEvent) {
     return;
   }
   e.preventDefault();
+  const preview = dragPreview((e.currentTarget as HTMLElement).querySelector('img'), keys.length);
+  const icon = preview.toDataURL();
   const items = keys.map(splitKey);
   const paths = items.map((item) => item.path);
   if (!isLan.value) {
-    startNativeItemsDrag(keys, paths);
+    startNativeItemsDrag(keys, paths, undefined, icon);
     return;
   }
   const session = store.sessionId;
+  const position = (event: MouseEvent) => {
+    preview.style.transform = 'translate(' + (event.clientX + 12) + 'px,' + (event.clientY + 12) + 'px)';
+  };
+  position(e);
+  document.body.append(preview);
   let released = false;
   const cancel = () => {
+    preview.remove();
     released = true;
   };
   const moved = (event: MouseEvent) => {
     if (!(event.buttons & 1)) cancel();
+    else position(event);
   };
   window.addEventListener('mouseup', cancel, true);
   window.addEventListener('mousedown', cancel, true);
@@ -122,10 +131,11 @@ async function onDragStart(e: DragEvent) {
     if (session !== store.sessionId) return;
     if (!token) store.showToast('无法准备原文件，请检查连接和访问权限');
     else if (released) store.showToast('原文件已准备，请重新拖动');
-    else startNativeItemsDrag(keys, paths, token);
+    else startNativeItemsDrag(keys, paths, token, icon);
   } catch {
     if (session === store.sessionId) store.showToast('无法拖出原文件，请尝试另存为');
   } finally {
+    preview.remove();
     clearTimeout(hint);
     window.removeEventListener('mouseup', cancel, true);
     window.removeEventListener('mousedown', cancel, true);

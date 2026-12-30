@@ -341,7 +341,7 @@ export interface HawkShell {
   lanAddresses(): Promise<string[]>;
   remoteCache(request: RemoteCacheRequest): Promise<{ bytes: number; enabled: boolean; limitGB: number; directory: string; pinned?: boolean }>;
   prepareDrag(items: { id: string; path: string }[], unlock?: string): Promise<string | null>;
-  dragFiles(paths: string[], remoteToken?: string): void;
+  dragFiles(paths: string[], remoteToken?: string, preview?: string): void;
   isOutgoingFile(file: File): boolean;
   /** 在系统文件管理器中显示库内文件（相对路径） */
   showInFinder(relPath: string): Promise<void>;
