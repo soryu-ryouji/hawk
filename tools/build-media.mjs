@@ -85,7 +85,12 @@ if (process.platform === "darwin") {
     );
     fs.copyFileSync(path.join(work, "hawk-media.exe"), output);
   } finally {
-    fs.rmSync(work, { recursive: true, force: true });
+    // Windows 可能短暂占用刚生成的 exe。清理失败不应覆盖编译或复制结果。
+    try {
+      await fs.promises.rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (error) {
+      console.warn("[build-media] 临时目录清理失败：", error.message);
+    }
   }
 } else {
   throw new Error("hawk-media 仅支持在 Windows 或 macOS 上构建");
