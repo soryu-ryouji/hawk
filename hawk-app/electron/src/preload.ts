@@ -22,6 +22,11 @@ ipcRenderer.on(IPC.winCloseToTray, async () => {
   ipcRenderer.send(IPC.winReadyToHide);
 });
 
+let outgoingFiles = new Set<string>();
+ipcRenderer.on(IPC.dragFiles, (_event, paths: string[]) => {
+  outgoingFiles = new Set(paths);
+});
+
 const shell: HawkShell = {
   // 运行平台（darwin/win32/linux），前端据此区分系统称呼
   platform: process.platform,
@@ -46,6 +51,11 @@ const shell: HawkShell = {
   downloadUpdate: () => ipcRenderer.invoke(IPC.updateDownload),
   cancelUpdate: () => ipcRenderer.invoke(IPC.updateCancel),
   installUpdate: () => ipcRenderer.invoke(IPC.updateInstall),
+  dragFiles: (paths) => {
+    outgoingFiles.clear();
+    ipcRenderer.send(IPC.dragFiles, paths);
+  },
+  isOutgoingFile: (file) => outgoingFiles.has(webUtils.getPathForFile(file)),
   showInFinder: (relPath) => ipcRenderer.invoke(IPC.showInFinder, relPath),
   openFolder: (relPath) => ipcRenderer.invoke(IPC.openFolder, relPath),
   getCacheDir: () => ipcRenderer.invoke(IPC.cacheDirGet),

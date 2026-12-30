@@ -4,15 +4,18 @@ import { api } from '@/shared/api/endpoints';
 import { useImageSource } from '@/shared/composables/useImageSource';
 import { THUMBNAIL_LOAD_OPTIONS } from '@/shared/lib/imageLoader';
 import { thumbnailSizeFor } from '@/shared/lib/thumbnailSize';
-import { startItemsDrag } from '@/shared/lib/dnd';
+import { startNativeItemsDrag, startItemsDrag } from '@/shared/lib/dnd';
 import { useLibraryStore } from '../store';
-import { itemKey } from '../logic/viewLogic';
+import { hasShell } from '@/shared/lib/platform';
+import { useConnectionLabel } from '@/shared/connection';
+import { itemKey, splitKey } from '../logic/viewLogic';
 import { useLongPress } from '@/shared/composables/useLongPress';
 import { CARD_META_H } from '../logic/layout';
 import type { CardItem, Item, SkeletonItem } from '@/shared/types';
 import VideoBadges from './VideoBadges.vue';
 import Icon from '@/shared/ui/Icon.vue';
 
+const { isLan } = useConnectionLabel();
 const props = withDefaults(
   defineProps<{ item: SkeletonItem | Item; selected: boolean; width?: number; height?: number; pixelRatio: number; priority: 'normal' | 'low' | null }>(),
   {
@@ -88,6 +91,14 @@ const cardStyle = computed(() => ({
 function onDragStart(e: DragEvent) {
   if (!props.selected) {
     store.select(itemKey(props.item.id, props.item.path));
+  }
+  if (hasShell && !isLan.value && !store.isTrash && !store.editLocked) {
+    e.preventDefault();
+    startNativeItemsDrag(
+      store.selection,
+      store.selection.map((key) => splitKey(key).path),
+    );
+    return;
   }
   startItemsDrag(e, store.selection);
 }

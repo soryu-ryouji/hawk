@@ -97,6 +97,7 @@ export const IPC = {
   updateDownload: 'hawk:update-download',
   updateCancel: 'hawk:update-cancel',
   updateInstall: 'hawk:update-install',
+  dragFiles: 'hawk:drag-files',
   showInFinder: 'hawk:show-in-finder',
   openFolder: 'hawk:open-folder',
   cacheDirGet: 'hawk:cache-dir-get',
@@ -329,6 +330,9 @@ export interface HawkShell {
   retryServerPort(request: { mode: 'auto' } | { port: number }): Promise<string | null>;
   /** 本机局域网 IPv4 地址列表（设置面板展示用） */
   lanAddresses(): Promise<string[]>;
+  /** 以本地库相对路径发起系统文件拖拽 */
+  dragFiles(paths: string[]): void;
+  isOutgoingFile(file: File): boolean;
   /** 在系统文件管理器中显示库内文件（相对路径） */
   showInFinder(relPath: string): Promise<void>;
   /** 在系统文件管理器中打开库内文件夹本身（区别 showInFinder 的「定位到父级并选中」） */

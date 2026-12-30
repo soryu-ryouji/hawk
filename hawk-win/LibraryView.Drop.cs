@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using Hawk.Win.Core;
@@ -12,11 +13,29 @@ public partial class LibraryView
     private ListBoxItem? highlighted;
     private long lastScroll;
 
+    internal DataObject DragData(Asset[] items)
+    {
+        var data = new DataObject(dragFormat, "selection");
+        if (session.Root is not { } root) return data;
+        var paths = new List<string>();
+        foreach (var item in items)
+        {
+            if (Path.IsPathRooted(item.Path) || item.Path.Contains(':')) return data;
+            var file = Path.GetFullPath(item.Path, root);
+            var relative = Path.GetRelativePath(root, file);
+            if (relative.StartsWith(@"..\") || relative.StartsWith(@".hawk\", StringComparison.OrdinalIgnoreCase) || !File.Exists(file)) return data;
+            paths.Add(file);
+        }
+        data.SetData(DataFormats.FileDrop, paths.ToArray());
+        return data;
+    }
+
     private void StartDrag(Asset[] items)
     {
         if (!session.CanEdit || view.Trash || writing || previewing || modal != null || items.Length == 0) return;
         dragging = items;
-        try { DragDrop.DoDragDrop(GridView, new DataObject(dragFormat, "selection"), DragDropEffects.Move | DragDropEffects.Copy); }
+        // 仅允许系统复制。库内移动由 Organize 提交给 daemon，不能让资源管理器移走原件。
+        try { DragDrop.DoDragDrop(GridView, DragData(items), DragDropEffects.Copy); }
         finally { dragging = null; Highlight(null); }
     }
 
@@ -51,8 +70,7 @@ public partial class LibraryView
         if (target?.Scope is not (Scope.Folder or Scope.Tag or Scope.Category or Scope.Root)) target = null;
         var allowed = !writing && !previewing && modal == null && !view.Trash &&
             (internalDrag ? session.CanEdit && target != null : CanImport && (!sidebar || target != null));
-        var effect = internalDrag && target?.Scope is Scope.Root or Scope.Folder ? DragDropEffects.Move : DragDropEffects.Copy;
-        effect = allowed ? effect & allowedEffects : DragDropEffects.None;
+        var effect = allowed ? DragDropEffects.Copy & allowedEffects : DragDropEffects.None;
         Highlight(drop || effect == DragDropEffects.None ? null : row);
         if (!drop && sidebar && Environment.TickCount64 - lastScroll > 100 && Navigation.Items.Count > 0)
         {

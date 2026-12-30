@@ -6,7 +6,7 @@ import { useTaxonomyStore } from '@/domains/taxonomy';
 import { useContextMenu } from '@/shared/composables/useContextMenu';
 import { loadJSON, saveJSON, STORAGE_KEYS } from '@/shared/lib/persist';
 import { hasShell, isMac, shell } from '@/shared/lib/platform';
-import { filesDragOver, droppedEntries } from '@/shared/lib/dnd';
+import { filesDragOver, droppedEntries, readItemsDrop } from '@/shared/lib/dnd';
 import { useQuickAccessStore } from '../quickAccess';
 import Icon from '@/shared/ui/Icon.vue';
 import FolderTreeNode from './FolderTreeNode.vue';
@@ -172,7 +172,7 @@ function onFolderTreeDragOver(e: DragEvent) {
 }
 
 function onFolderTreeDrop(e: DragEvent) {
-  if (store.viewerMode) return;
+  if (store.viewerMode || readItemsDrop(e)) return;
   const entries = droppedEntries(e);
   const files = e.dataTransfer?.files ? [...e.dataTransfer.files] : [];
   if (entries.length === 0 && files.length === 0) {

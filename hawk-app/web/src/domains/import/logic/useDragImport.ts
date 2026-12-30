@@ -6,7 +6,7 @@
 import { useDropZone } from '@vueuse/core';
 import { useLibraryStore } from '@/domains/library';
 import { useImporterStore } from '@/domains/import';
-import { ITEMS_MIME, droppedEntries } from '@/shared/lib/dnd';
+import { ITEMS_MIME, droppedEntries, readItemsDrop } from '@/shared/lib/dnd';
 
 export function useDragImport() {
   const store = useLibraryStore();
@@ -15,7 +15,7 @@ export function useDragImport() {
   useDropZone(document, {
     onDrop: async (files, event) => {
       // 库内素材拖拽（拖到侧栏文件夹/分类/标签）：不是文件导入，静默忽略
-      if (event.dataTransfer?.types.includes(ITEMS_MIME)) {
+      if (readItemsDrop(event)) {
         return;
       }
       // 只读查看（局域网 viewer）的拒绝提示在 importer.importEntries 内统一给出

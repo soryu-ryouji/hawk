@@ -37,8 +37,7 @@ internal static class DragSmoke
                 view.UpdateLayout();
             }
             await Ready();
-            var data = new DataObject();
-            const DragDropEffects both = DragDropEffects.Copy | DragDropEffects.Move;
+            const DragDropEffects allowed = DragDropEffects.Copy;
             foreach (var (row, label) in new[] { (6, "目标"), (8, "参考"), (10, "风景") })
             {
                 view.GridView.Select(0);
@@ -48,11 +47,13 @@ internal static class DragSmoke
                 var item = Assert.IsType<ListBoxItem>(view.Navigation.ItemContainerGenerator.ContainerFromIndex(row));
                 Assert.Contains(label, item.DataContext.ToString());
                 var point = item.TranslatePoint(new Point(80, 14), view.Navigation);
-                var effect = row == 6 ? DragDropEffects.Move : DragDropEffects.Copy;
-                Assert.Equal(DragDropEffects.None, view.DragAt(new Point(-5, -5), both, selection, data, false));
-                Assert.Equal(effect, view.DragAt(point, both, selection, data, false));
+                var data = view.DragData(selection);
+                Assert.Equal(selection.Select(a => Path.GetFullPath(a.Path, root.FullName)), Assert.IsType<string[]>(data.GetData(DataFormats.FileDrop)));
+                const DragDropEffects effect = DragDropEffects.Copy;
+                Assert.Equal(DragDropEffects.None, view.DragAt(new Point(-5, -5), allowed, selection, data, false));
+                Assert.Equal(effect, view.DragAt(point, allowed, selection, data, false));
                 Assert.Equal("drop", item.Tag);
-                Assert.Equal(effect, view.DragAt(point, both, selection, data, true));
+                Assert.Equal(effect, view.DragAt(point, allowed, selection, data, true));
                 Assert.Null(item.Tag);
                 await Ready();
                 Assert.Equal(2, Directory.GetFiles(Path.Combine(root.FullName, "目标")).Length);

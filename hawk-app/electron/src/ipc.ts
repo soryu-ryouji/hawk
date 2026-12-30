@@ -1,6 +1,7 @@
 // 白名单 IPC：窗口控制、素材库选择/历史、局域网地址、文件管理器/剪贴板、退出。
 // 业务数据一律走 REST，不经 IPC（更新通道的注册在 updater.ts）。
-import { app, clipboard, dialog, ipcMain, shell } from 'electron';
+import { app, clipboard, dialog, ipcMain, nativeImage, shell } from 'electron';
+import { APP_ICON } from './paths';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getMainWindow, setQuitting } from './window';
@@ -149,6 +150,27 @@ export function registerIpc(): void {
 
   // 最近一次启动失败：daemon 端口占用会在页面订阅 IPC 之前退出，只靠推送会丢事件
   ipcMain.handle(IPC.serverErrorGet, () => getServerFailure());
+
+  ipcMain.on(IPC.dragFiles, (event, paths: unknown) => {
+    const root = getLibraryRoot();
+    if (event.sender !== getMainWindow()?.webContents || currentDescriptor()?.kind !== 'local' || !root || !Array.isArray(paths) || !paths.length) return;
+    try {
+      const base = fs.realpathSync(root);
+      const files: string[] = [];
+      for (const rel of paths) {
+        if (typeof rel !== 'string' || path.isAbsolute(rel) || rel.includes(':') || rel.split(/[\\/]/).includes('..')) return;
+        const file = path.resolve(base, rel);
+        const relative = path.relative(base, fs.realpathSync(file));
+        if (path.isAbsolute(relative) || /^(?:\.\.|\.hawk)(?:[\\/]|$)/i.test(relative) || !fs.lstatSync(file).isFile()) return;
+        files.push(file);
+      }
+      // 系统拖回本窗口时仅携带 Files，供 preload 核对本次拖出的真实路径。
+      event.sender.send(IPC.dragFiles, files);
+      event.sender.startDrag({ file: files[0], files, icon: nativeImage.createFromPath(APP_ICON).resize({ width: 32 }) });
+    } catch (error) {
+      console.warn('无法拖出原文件', error);
+    }
+  });
 
   ipcMain.handle(IPC.showInFinder, (_event, relPath: unknown) => {
     const abs = resolveLibraryPath(relPath);

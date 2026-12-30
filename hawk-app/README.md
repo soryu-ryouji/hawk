@@ -4,6 +4,10 @@
 
 [插件开发、AI 搜索和 Hawk MCP](../docs/frontend/plugins.md) · [示例源码](examples/orientation.hawk.js) · [接口类型](examples/hawk.d.ts)
 
+## 拖出原文件
+
+打开本地库，直接将图片或视频卡片拖到桌面、文件夹或支持文件拖放的应用。多选后从任一选中卡片拖出整组。拖到 Hawk 侧栏仍可移动到文件夹、追加分类或标签。局域网库请用右键「另存为」。
+
 ## 开发
 
 ```bash
