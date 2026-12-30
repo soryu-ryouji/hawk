@@ -18,7 +18,7 @@ import SuggestionDialog from './SuggestionDialog.vue';
 import PromptDialog from '@/shared/ui/PromptDialog.vue';
 import { isRotatableImage } from '@/shared/lib/imageEdit';
 import { saveItemToDisk } from '@/shared/lib/saveItem';
-import { useConnectionLabel } from '@/shared/connection';
+import { useConnectionLabel, ipcMessage } from '@/shared/connection';
 import { itemKey, selectionUniqueIds } from '../logic/viewLogic';
 import { useLayout } from '@/shared/composables/useLayout';
 import { firstRowAt, GRID_GAP, layoutRows, type LayoutRow } from '../logic/layout';
@@ -299,6 +299,31 @@ function onMenu(item: CardItem, e: MouseEvent) {
 
   if (items.length > 0) {
     menu.open(items, e);
+    if (hasShell && isLan.value && !store.isTrash && store.selection.length === 1) {
+      const opened = menu.state.openedAt;
+      const session = store.sessionId;
+      const target = { id: item.id, path: item.path };
+      void shell
+        .remoteCache({ action: 'status', ...target })
+        .then(({ enabled, pinned }) => {
+          if (!menu.state.visible || menu.state.openedAt !== opened || session !== store.sessionId || (!enabled && !pinned)) return;
+          const action = async () => {
+            if (session !== store.sessionId) return;
+            try {
+              if (!pinned) store.showToast('正在保存原文件…');
+              await shell.remoteCache({ action: pinned ? 'unpin' : 'pin', ...target });
+              if (session === store.sessionId) store.showToast(pinned ? '已取消始终保留' : '原文件已保留在此设备');
+            } catch (error) {
+              if (session === store.sessionId) store.showToast(ipcMessage(error));
+            }
+          };
+          items.splice(1, 0, { label: pinned ? '取消始终保留' : '始终保留在此设备', action });
+          menu.setItems([...items]);
+        })
+        .catch(() => {
+          /* 无法读取缓存状态时，保留原菜单。 */
+        });
+    }
   }
 }
 </script>

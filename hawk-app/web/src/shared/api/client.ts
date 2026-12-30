@@ -2,7 +2,8 @@
 // Electron 从主进程取得连接参数。局域网 Web 始终使用同源 Session Cookie。
 
 import { shallowRef } from 'vue';
-import { hasShell } from '@/shared/lib/platform';
+import { hasShell, shell } from '@/shared/lib/platform';
+import { cacheableMetadata, clearMetadataCache, digest, metadataEntry, setLockFree, setMetadataEnabled, switchMetadataScope } from './metadata-cache';
 
 interface ApiConfig {
   api: string;
@@ -71,6 +72,7 @@ export function unlockQueryValue(): string | null {
 /** server 重启后整体更换连接（主进程经 hawk:server-started 推送新地址/token）；
  *  票据是 daemon 内存态，重启即失效 → 同步清空 */
 export function configureApi(next: { api: string; credential: string }): void {
+  switchMetadataScope('');
   config = { ...next };
   clearUnlockTicket();
 }
@@ -86,7 +88,9 @@ export function apiConfig(): ApiConfig {
 export async function request<T>(method: string, path: string, opts?: { body?: unknown; query?: Record<string, string>; signal?: AbortSignal }): Promise<T> {
   const signal = opts?.signal;
   signal?.throwIfAborted();
-  const { api, credential } = apiConfig();
+  const current = apiConfig();
+  const { api, credential } = current;
+  const generation = unlockGeneration;
   const url = new URL(api + path);
   for (const [key, value] of Object.entries(opts?.query ?? {})) {
     url.searchParams.set(key, value);
@@ -94,6 +98,11 @@ export async function request<T>(method: string, path: string, opts?: { body?: u
 
   // FormData（multipart 上传）不做 JSON 序列化，让 fetch 自带 boundary 的 Content-Type
   const raw = opts?.body instanceof FormData ? opts.body : undefined;
+  const readable = cacheableMetadata(method, path);
+  const entry = hasShell && !hasUnlockTicket() && readable ? await metadataEntry(JSON.stringify([url.pathname, url.search, opts?.body])) : undefined;
+  signal?.throwIfAborted();
+  if (generation !== unlockGeneration || current !== config) throw new DOMException('连接已切换', 'AbortError');
+  if (entry && 'data' in entry) return entry.data as T;
   let res: Response | undefined;
   let envelope: { status: string; data?: T; error?: { code: string; message: string } } | null = null;
   try {
@@ -118,7 +127,29 @@ export async function request<T>(method: string, path: string, opts?: { body?: u
   }
   signal?.throwIfAborted();
   if (!res.ok || !envelope || envelope.status === 'error') {
+    if (res.status === 401 || res.status === 403) setLockFree(false);
     throw new ApiError(envelope?.error?.code ?? 'INTERNAL', envelope?.error?.message ?? `HTTP ${res.status}`, res.status);
+  }
+  if (hasShell && current === config && generation === unlockGeneration) {
+    if (path === '/api/v1/app/info' && (envelope.data as { channel?: string })?.channel === 'lan_peer') {
+      switchMetadataScope('');
+      try {
+        const [conn, status] = await Promise.all([shell.getConnection(), shell.remoteCache({ action: 'status' })]);
+        if (conn?.kind === 'lan' && conn.peer_id && conn.api_base === api && conn.credential === credential) {
+          const scope = await digest(JSON.stringify([conn.peer_id, credential]));
+          if (config === current && generation === unlockGeneration) {
+            switchMetadataScope(scope);
+            setMetadataEnabled(status.enabled);
+          }
+        }
+      } catch {
+        /* 本地缓存不可用不影响连接 */
+      }
+    } else if (path === '/api/v1/lock/list') {
+      const locks = envelope.data as { folders: string[]; categories: string[]; tags: string[]; unlocked: boolean };
+      setLockFree(!locks?.unlocked && locks?.folders?.length === 0 && locks.categories?.length === 0 && locks.tags?.length === 0);
+    } else if (!readable && method !== 'GET') void clearMetadataCache();
+    else entry?.save?.(envelope.data);
   }
   return envelope.data as T;
 }

@@ -1,4 +1,7 @@
 // 端点封装：与 server-rest-api-v1.md 一一对应。请求/响应字段均为 snake_case（契约）。
+import { digest } from './metadata-cache';
+import { hasShell } from '@/shared/lib/platform';
+import { useConnectionLabel } from '@/shared/connection';
 import { apiConfig, request, unlockQueryValue } from './client';
 import type { components } from './schema';
 import type {
@@ -15,6 +18,16 @@ import type {
   TagInfo,
   ViewPrefs,
 } from '@/shared/types';
+
+function mediaUrl(kind: 'thumbnail' | 'file', id: string, path?: string, size?: number) {
+  if (!hasShell || unlockQueryValue() || !/^[a-f0-9]{64}$/.test(id)) return null;
+  const peer = useConnectionLabel().peerId.value;
+  if (!peer) return null;
+  const params = new URLSearchParams({ id, peer });
+  if (path) params.set('path', path);
+  if (size) params.set('size', String(size));
+  return 'hawk-media://media/' + kind + '?' + params;
+}
 
 /** server 启动状态（GET /app/startup，浏览器无 IPC 时由前端轮询） */
 type StartupInfo = components['schemas']['StartupInfo'];
@@ -102,8 +115,18 @@ export const api = {
   /** 仅本机管理员可以让 daemon 按绝对路径读取本机文件。 */
   itemAddByPath: (path: string, opts?: Omit<Schema['ItemAddRequest'], 'path'>) =>
     request<Schema['ItemAddResponse']>('POST', '/api/v1/item/add', { body: { ...opts, path } }),
-  itemUpload: (file: File, opts?: Omit<Schema['ItemUploadForm'], 'file'>) =>
-    request<Schema['ItemAddResponse']>('POST', '/api/v1/item/upload', { body: fileForm({ ...opts, file }) }),
+  async itemUpload(file: File, opts?: Omit<Schema['ItemUploadForm'], 'file'>) {
+    const target = apiConfig();
+    const result = await request<Schema['ItemAddResponse']>('POST', '/api/v1/item/upload', { body: fileForm({ ...opts, file }) });
+    if (hasShell && result.item && target === apiConfig()) {
+      const url = mediaUrl('file', result.item.id, result.item.path);
+      if (url)
+        await digest(target.credential + ':media:' + result.item.id)
+          .then((proof) => fetch(url + '&proof=' + proof, { method: 'POST', body: file.slice(0, file.size, 'text/plain') }))
+          .catch(() => {});
+    }
+    return result;
+  },
   // undefined 键会被 JSON.stringify 省略,即「不更新该字段」;置空传空字符串/空数组
   itemUpdate: (id: string, patch: ItemPatch, path?: string) => request<Item>('POST', '/api/v1/item/update', { body: { id, path, ...patch } }),
   /** 批量更新;missing_ids 为内容不存在或移动失败的 id(其余字段照常应用);
@@ -158,6 +181,8 @@ export const api = {
   thumbnailUrl(id: string, size?: ThumbnailSize): string {
     const { api: base } = apiConfig();
     const unlock = unlockQueryValue();
+    const cached = mediaUrl('thumbnail', id, undefined, size);
+    if (cached) return cached;
     const sizeQuery = size ? `&size=${size}` : '';
     return `${base}/api/v1/item/thumbnail?id=${encodeURIComponent(id)}${sizeQuery}${unlock ? `&unlock=${encodeURIComponent(unlock)}` : ''}`;
   },
@@ -166,6 +191,8 @@ export const api = {
   fileUrl(id: string, path: string): string {
     const { api: base } = apiConfig();
     const unlock = unlockQueryValue();
+    const cached = mediaUrl('file', id, path);
+    if (cached) return cached;
     return `${base}/api/v1/item/file?id=${encodeURIComponent(id)}&path=${encodeURIComponent(path)}${unlock ? `&unlock=${encodeURIComponent(unlock)}` : ''}`;
   },
 };

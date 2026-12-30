@@ -97,6 +97,8 @@ export const IPC = {
   updateDownload: 'hawk:update-download',
   updateCancel: 'hawk:update-cancel',
   updateInstall: 'hawk:update-install',
+  remoteCache: 'hawk:remote-cache',
+  prepareDrag: 'hawk:prepare-drag',
   dragFiles: 'hawk:drag-files',
   showInFinder: 'hawk:show-in-finder',
   openFolder: 'hawk:open-folder',
@@ -234,6 +236,13 @@ export interface ConnectionState {
 }
 
 /** 连接描述符：前端唯一面对的连接语义（api_base + credential + 展示名）。 */
+export interface RemoteCacheRequest {
+  action: 'status' | 'clear' | 'configure' | 'choose' | 'pin' | 'unpin';
+  id?: string;
+  path?: string;
+  limitGB?: number;
+  enabled?: boolean;
+}
 export interface ConnectionDescriptor {
   api_base: string;
   credential: string;
@@ -330,8 +339,9 @@ export interface HawkShell {
   retryServerPort(request: { mode: 'auto' } | { port: number }): Promise<string | null>;
   /** 本机局域网 IPv4 地址列表（设置面板展示用） */
   lanAddresses(): Promise<string[]>;
-  /** 以本地库相对路径发起系统文件拖拽 */
-  dragFiles(paths: string[]): void;
+  remoteCache(request: RemoteCacheRequest): Promise<{ bytes: number; enabled: boolean; limitGB: number; directory: string; pinned?: boolean }>;
+  prepareDrag(items: { id: string; path: string }[]): Promise<string | null>;
+  dragFiles(paths: string[], remoteToken?: string): void;
   isOutgoingFile(file: File): boolean;
   /** 在系统文件管理器中显示库内文件（相对路径） */
   showInFinder(relPath: string): Promise<void>;

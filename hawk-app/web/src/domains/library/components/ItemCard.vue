@@ -6,7 +6,7 @@ import { THUMBNAIL_LOAD_OPTIONS } from '@/shared/lib/imageLoader';
 import { thumbnailSizeFor } from '@/shared/lib/thumbnailSize';
 import { startNativeItemsDrag, startItemsDrag } from '@/shared/lib/dnd';
 import { useLibraryStore } from '../store';
-import { hasShell } from '@/shared/lib/platform';
+import { hasShell, shell } from '@/shared/lib/platform';
 import { useConnectionLabel } from '@/shared/connection';
 import { itemKey, splitKey } from '../logic/viewLogic';
 import { useLongPress } from '@/shared/composables/useLongPress';
@@ -88,15 +88,36 @@ const cardStyle = computed(() => ({
  * 拖到侧栏（文件夹/分类/标签）的拖拽源。Eagle 语义：拖未选中的项 → 改为单选它；
  * 拖已选中的项 → 带动整个选择集。回收站视图禁止拖出（服务端也拒绝移动回收站文件）。
  */
+let remoteDrag: { keys: string[]; token?: string; expires: number } | undefined;
+function pointerDown(e: PointerEvent) {
+  longPress.down(e);
+  remoteDrag = undefined;
+  if (!hasShell || !isLan.value || store.isTrash || store.editLocked || e.button !== 0 || e.pointerType !== 'mouse') return;
+  const keys = props.selected ? [...store.selection] : [itemKey(props.item.id, props.item.path)];
+  const drag = (remoteDrag = { keys, token: undefined as string | undefined, expires: Date.now() + 5000 });
+  void shell
+    .prepareDrag(keys.map(splitKey))
+    .then((token) => {
+      if (token) drag.token = token;
+    })
+    .catch(() => {});
+}
 function onDragStart(e: DragEvent) {
   if (!props.selected) {
     store.select(itemKey(props.item.id, props.item.path));
   }
-  if (hasShell && !isLan.value && !store.isTrash && !store.editLocked) {
+  const drag = remoteDrag;
+  remoteDrag = undefined;
+  const token =
+    isLan.value && drag && Date.now() < drag.expires && drag.keys.length === store.selection.length && drag.keys.every((key, i) => key === store.selection[i])
+      ? drag.token
+      : undefined;
+  if (hasShell && (!isLan.value || token) && !store.isTrash && !store.editLocked) {
     e.preventDefault();
     startNativeItemsDrag(
       store.selection,
       store.selection.map((key) => splitKey(key).path),
+      token,
     );
     return;
   }
@@ -125,7 +146,7 @@ function onClick(e: MouseEvent) {
     @click="onClick"
     @dblclick="!$event.shiftKey && !$event.metaKey && !$event.ctrlKey && emit('open', item)"
     @contextmenu.prevent="emit('menu', item, $event)"
-    @pointerdown="longPress.down"
+    @pointerdown="pointerDown"
     @pointermove="longPress.move"
     @pointerup="longPress.end"
     @pointercancel="longPress.end"

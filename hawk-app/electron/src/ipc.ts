@@ -1,6 +1,9 @@
 // 白名单 IPC：窗口控制、素材库选择/历史、局域网地址、文件管理器/剪贴板、退出。
 // 业务数据一律走 REST，不经 IPC（更新通道的注册在 updater.ts）。
 import { app, clipboard, dialog, ipcMain, nativeImage, shell } from 'electron';
+import { randomUUID } from 'node:crypto';
+import { cacheAction, cachedOriginal } from './remote-cache';
+import type { RemoteCacheRequest, ConnectionDescriptor } from './ipc-contract';
 import { APP_ICON } from './paths';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -151,7 +154,79 @@ export function registerIpc(): void {
   // 最近一次启动失败：daemon 端口占用会在页面订阅 IPC 之前退出，只靠推送会丢事件
   ipcMain.handle(IPC.serverErrorGet, () => getServerFailure());
 
-  ipcMain.on(IPC.dragFiles, (event, paths: unknown) => {
+  ipcMain.handle(IPC.remoteCache, async (event, request: RemoteCacheRequest) => {
+    const target = currentDescriptor();
+    if (
+      !target?.remote ||
+      event.sender !== getMainWindow()?.webContents ||
+      !['status', 'clear', 'choose', 'configure', 'pin', 'unpin'].includes(request?.action)
+    )
+      throw new Error('请先连接远程素材库');
+    const { action, enabled, limitGB, id, path: rel } = request;
+    if (action === 'choose') {
+      const selected = await dialog.showOpenDialog({ title: '选择远程缓存目录', properties: ['openDirectory', 'createDirectory'] });
+      if (target !== currentDescriptor()) throw new Error('素材库已切换');
+      if (!selected.canceled && selected.filePaths[0]) return cacheAction(target, { action: 'configure', directory: selected.filePaths[0] });
+      return cacheAction(target, { action: 'status' });
+    }
+    if ((enabled !== undefined && typeof enabled !== 'boolean') || (limitGB !== undefined && (!Number.isFinite(limitGB) || limitGB <= 0 || limitGB > 65536)))
+      throw new Error('缓存设置无效');
+    if (
+      (action === 'pin' || action === 'unpin' || id !== undefined) &&
+      (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id) || typeof rel !== 'string' || !rel)
+    )
+      throw new Error('素材无效');
+    return cacheAction(target, { action, ...(enabled !== undefined ? { enabled } : {}), ...(limitGB !== undefined ? { limitGB } : {}), id, path: rel });
+  });
+
+  // 在按下鼠标时预检，dragstart 必须同步决定使用系统拖拽还是库内拖拽。
+  let prepared: { token: string; target: ConnectionDescriptor; files: string[]; expires: number } | undefined;
+  let generation = 0;
+  ipcMain.handle(IPC.prepareDrag, async (event, items: { id: string; path: string }[]) => {
+    const target = currentDescriptor();
+    if (!target?.remote || event.sender !== getMainWindow()?.webContents || !Array.isArray(items) || !items.length) return null;
+    const serial = ++generation;
+    prepared = undefined;
+    const files: string[] = [];
+    try {
+      for (let i = 0; i < items.length; i += 8) {
+        const batch = await Promise.all(
+          items
+            .slice(i, i + 8)
+            .map(({ id, path: rel }) =>
+              typeof id === 'string' && /^[a-f0-9]{64}$/.test(id) && typeof rel === 'string' ? cachedOriginal(target, id, rel) : null,
+            ),
+        );
+        if (serial !== generation || target !== currentDescriptor()) return null;
+        for (const file of batch) {
+          if (!file) return null;
+          files.push(file);
+        }
+      }
+      const token = randomUUID();
+      prepared = { token, target, files, expires: Date.now() + 5000 };
+      return token;
+    } catch {
+      return null;
+    }
+  });
+  ipcMain.on(IPC.dragFiles, (event, paths: unknown, remoteToken?: string) => {
+    if (event.sender !== getMainWindow()?.webContents) return;
+    if (remoteToken) {
+      const drag = prepared;
+      prepared = undefined;
+      if (
+        drag &&
+        drag.token === remoteToken &&
+        drag.target === currentDescriptor() &&
+        Date.now() < drag.expires &&
+        drag.files.every((file) => fs.existsSync(file))
+      ) {
+        event.sender.send(IPC.dragFiles, drag.files);
+        event.sender.startDrag({ file: drag.files[0], files: drag.files, icon: nativeImage.createFromPath(APP_ICON).resize({ width: 32 }) });
+      }
+      return;
+    }
     const root = getLibraryRoot();
     if (event.sender !== getMainWindow()?.webContents || currentDescriptor()?.kind !== 'local' || !root || !Array.isArray(paths) || !paths.length) return;
     try {

@@ -32,6 +32,8 @@ const noopShell: NonNullable<Window['hawkShell']> = {
   openLibraryFolder: async () => {},
   removeLibrary: async () => ({ current: null, libraries: [] }),
   lanAddresses: async () => [],
+  remoteCache: unavailableLanAdmin,
+  prepareDrag: async () => null,
   dragFiles: () => {},
   isOutgoingFile: () => false,
   showInFinder: async () => {},

@@ -126,6 +126,7 @@ internal sealed class LibraryBrowser(LibrarySession session)
     private async Task<Catalog> ReadCatalog(CancellationToken token)
     {
         var api = session.Api;
+        var locks = await api.Get<Hidden>("lock/list", token);
         var hidden = await api.Get<Hidden>("global_filter/list", token);
         async Task<(Scope Scope, int Count)> Count(Section entry)
         {
@@ -138,10 +139,9 @@ internal sealed class LibraryBrowser(LibrarySession session)
         var categories = api.Get<Taxon[]>("category/list", token);
         var tags = api.Get<Taxon[]>("tag/list", token);
         var counts = Task.WhenAll(SmartViews.Select(Count));
-        var locks = api.Get<Hidden>("lock/list", token);
         var sorts = api.Get<Dictionary<string, SortOrder>>("view/preferences", token);
-        await Task.WhenAll(info, tree, categories, tags, counts, locks, sorts);
+        await Task.WhenAll(info, tree, categories, tags, counts, sorts);
         return new Catalog(await info, await tree, await categories, await tags, hidden,
-            (await counts).ToDictionary(c => c.Scope, c => c.Count), await locks, await sorts);
+            (await counts).ToDictionary(c => c.Scope, c => c.Count), locks, await sorts);
     }
 }

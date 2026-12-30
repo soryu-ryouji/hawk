@@ -2,7 +2,9 @@
 // 存储分区（仅 Electron）：周期重扫、全局缓存目录迁移与索引体检。
 // 素材元数据固定使用 .hawk/metadata.db，不再提供 TOML/SQLite 双模式切换。
 // 缓存迁移为整体搬迁（先复制后删除），期间 server 重启（前端经 serverRestarting 切启动屏）。
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import { useConnectionLabel, ipcMessage } from '@/shared/connection';
+import { formatSize } from '@/shared/lib/format';
 import { shell } from '@/shared/lib/platform';
 import { useLibraryStore } from '@/domains/library';
 import { cleanupIndex, setPeriodicRescan } from '@/domains/library';
@@ -11,6 +13,42 @@ import DuplicateManager from './DuplicateManager.vue';
 const store = useLibraryStore();
 /** 当前连接是否 admin（远程浏览时隐藏库侧配置：只读 token 调管理端点只会 403） */
 const isAdmin = computed(() => store.role === 'admin');
+
+const { isLan, peerId } = useConnectionLabel();
+import { clearMetadataCache, setMetadataEnabled } from '@/shared/api/metadata-cache';
+const remote = ref<Awaited<ReturnType<typeof shell.remoteCache>>>();
+const remoteBusy = ref(false);
+const remoteError = ref('');
+const limit = ref(20);
+const confirmClear = ref(false);
+let revision = 0;
+async function cache(request: Parameters<typeof shell.remoteCache>[0]) {
+  const version = ++revision;
+  remoteBusy.value = true;
+  remoteError.value = '';
+  confirmClear.value = false;
+  try {
+    const status = await shell.remoteCache(request);
+    if (version !== revision) return;
+    if (request.action === 'configure') setMetadataEnabled(status.enabled);
+    if (request.action === 'clear' || !status.enabled) await clearMetadataCache(true);
+    remote.value = status;
+    limit.value = status.limitGB;
+  } catch (err) {
+    if (version === revision) remoteError.value = ipcMessage(err);
+  } finally {
+    if (version === revision) remoteBusy.value = false;
+  }
+}
+watch(
+  [isLan, peerId],
+  () => {
+    ++revision;
+    remote.value = undefined;
+    if (isLan.value) void cache({ action: 'status' });
+  },
+  { immediate: true },
+);
 
 const current = ref('');
 const error = ref('');
@@ -77,6 +115,39 @@ async function runCleanup() {
 
 <template>
   <div class="pane">
+    <section v-if="isLan" class="settings-group" :aria-busy="remoteBusy">
+      <h3 class="pref-title">远程素材库缓存</h3>
+      <template v-if="remote">
+        <label class="pref-check">
+          <input type="checkbox" :checked="remote.enabled" :disabled="remoteBusy" @click.prevent="cache({ action: 'configure', enabled: !remote.enabled })" />
+          在本机缓存远程素材
+        </label>
+        <div class="pref-row">
+          <span class="cache-path">{{ remote.directory }}</span>
+          <button class="pref-action" :disabled="remoteBusy" aria-label="更改远程缓存目录" @click="cache({ action: 'choose' })">更改…</button>
+        </div>
+        <form class="pref-row" @submit.prevent="cache({ action: 'configure', limitGB: limit })">
+          <label class="pref-label"
+            >空间上限 <input v-model.number="limit" class="cache-limit" type="number" min="1" step="1" required :disabled="remoteBusy" /> GB</label
+          >
+          <button class="pref-action" :disabled="remoteBusy || limit === remote.limitGB">应用</button>
+        </form>
+        <div class="pref-row">
+          <span class="pref-label">已用 {{ formatSize(remote.bytes) }}</span>
+          <button class="pref-action" :disabled="remoteBusy" @click="confirmClear = true">清理缓存…</button>
+        </div>
+        <p class="cache-path">空间不足时优先清理最久未使用的文件。右键素材选择「始终保留在此设备」可避免自动清理。</p>
+        <div v-if="confirmClear" class="migrate-confirm">
+          <p>清理本机缓存？远程原文件不受影响，下次使用时可能需要重新下载。</p>
+          <div class="actions-left">
+            <button class="danger" @click="cache({ action: 'clear' })">确认清理</button>
+            <button class="pref-action" @click="confirmClear = false">取消</button>
+          </div>
+        </div>
+      </template>
+      <p v-if="remoteError" class="settings-message error" role="alert">{{ remoteError }}</p>
+      <button v-if="!remote && !remoteBusy" class="pref-action" @click="cache({ action: 'status' })">重新读取</button>
+    </section>
     <section class="settings-group">
       <div class="pref-row">
         <div class="cache-location">
@@ -119,6 +190,11 @@ async function runCleanup() {
 </template>
 
 <style scoped>
+.cache-limit {
+  width: 6em;
+  margin: 0 4px;
+  text-align: right;
+}
 .cache-location {
   flex: 1;
   min-width: 0;

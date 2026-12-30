@@ -11,6 +11,8 @@ namespace Hawk.Win.Core;
 internal sealed class HawkApi : IDisposable
 {
     private readonly HttpClient http;
+    internal RemoteCache? Cache { get; set; }
+    private RemoteCache? ActiveCache => unlockTicket == null && Cache is { Enabled: true } ? Cache : null;
     private string? unlockTicket;
     private int unlockVersion;
 
@@ -19,6 +21,7 @@ internal sealed class HawkApi : IDisposable
     public bool Unlocked(Dimension entry) => unlockTicket != null;
     public void Relock(Dimension? entry = null)
     {
+        Cache?.Invalidate();
         unlockVersion++;
         unlockTicket = null;
     }
@@ -69,10 +72,66 @@ internal sealed class HawkApi : IDisposable
     public void Dispose() => http.Dispose();
 
     public Task<T> Get<T>(string path, CancellationToken token) =>
-        Send<T>(new HttpRequestMessage(HttpMethod.Get, path), token);
+        Query<T>(path, null, token);
 
     public Task<T> Post<T>(string path, object body, CancellationToken token) =>
-        Send<T>(new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body, options: Json) }, token);
+        Query<T>(path, body, token);
+
+    private volatile bool metadataAllowed;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> checkedKeys = new();
+    public event Action? CacheChanged;
+    private async Task<T> Query<T>(string path, object? body, CancellationToken token)
+    {
+        Task<T> Fetch() => Send<T>(body == null ? new HttpRequestMessage(HttpMethod.Get, path) :
+            new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body, options: Json) }, token);
+        if (path == "lock/list")
+        {
+            var locks = await Fetch().ConfigureAwait(false);
+            metadataAllowed = locks is Hidden { Folders.Length: 0, Tags.Length: 0, Categories.Length: 0 } && !HasUnlockTicket;
+            if (!metadataAllowed) Cache?.Invalidate();
+            return locks;
+        }
+        if (!metadataAllowed || ActiveCache is not { Settings.Metadata: true } cache ||
+            path.Split('?')[0] is not ("item/list" or "item/skeleton" or "item/detail" or "folder/list" or "tag/list" or "category/list")) return await Fetch().ConfigureAwait(false);
+        int version = cache.Revision;
+        var key = cache.MetadataKey(typeof(T).Name + "\n" + path + "\n" + JsonSerializer.Serialize(body, Json));
+        var bytes = await cache.Read(key, token).ConfigureAwait(false);
+        if (bytes != null && version == cache.Revision && metadataAllowed && cache == ActiveCache)
+        {
+            try
+            {
+                if (JsonSerializer.Deserialize<T>(bytes, Json) is { } hit)
+                {
+                    if (checkedKeys.TryAdd(key, 0)) _ = Refresh(bytes);
+                    return hit;
+                }
+            }
+            catch (JsonException) { }
+        }
+        var value = await Fetch().ConfigureAwait(false);
+        await cache.Put(key, JsonSerializer.SerializeToUtf8Bytes(value, Json), token, version).ConfigureAwait(false);
+        checkedKeys.TryAdd(key, 0);
+        return value;
+
+        async Task Refresh(byte[] previous)
+        {
+            try
+            {
+                var updated = JsonSerializer.SerializeToUtf8Bytes(await Fetch().ConfigureAwait(false), Json);
+                if (await cache.Put(key, updated, token, version).ConfigureAwait(false) && !previous.AsSpan().SequenceEqual(updated)) CacheChanged?.Invoke();
+            }
+            catch (Exception e) when (e is IOException or HttpRequestException or OperationCanceledException or ObjectDisposedException or JsonException)
+            {
+                checkedKeys.TryRemove(key, out _);
+                if (e is LockedException or HttpRequestException { StatusCode: HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized })
+                {
+                    metadataAllowed = false;
+                    cache.Invalidate();
+                    CacheChanged?.Invoke();
+                }
+            }
+        }
+    }
 
     public Task Delete(string path, CancellationToken token) => Send<JsonElement>(new HttpRequestMessage(HttpMethod.Delete, path), token);
 
@@ -93,7 +152,7 @@ internal sealed class HawkApi : IDisposable
 
     public Task Post(string path, object body, CancellationToken token) => Post<JsonElement>(path, body, token);
 
-    private async Task<T> Send<T>(HttpRequestMessage request, CancellationToken token)
+    private async Task<T> Send<T>(HttpRequestMessage request, CancellationToken token, Func<T, Task>? beforeDispose = null)
     {
         using (request)
         using (var result = await SendRequest(request, token).ConfigureAwait(false))
@@ -105,7 +164,10 @@ internal sealed class HawkApi : IDisposable
             if (response?.Error is { Code: "FILE_EXISTS" } exists) throw new ExistsException(exists.Message);
             if (!result.IsSuccessStatusCode || response?.Status != "success")
                 throw new HttpRequestException(response?.Error?.Message ?? $"HTTP {(int)result.StatusCode}", null, result.StatusCode);
-            return response.Data ?? throw new InvalidDataException("服务返回的数据为空。");
+            var data = response.Data ?? throw new InvalidDataException("服务返回的数据为空。");
+            if (request.Method != HttpMethod.Get && request.RequestUri?.AbsolutePath is not ("/api/v1/item/list" or "/api/v1/item/skeleton" or "/api/v1/item/playback")) Cache?.Invalidate();
+            if (beforeDispose != null) await beforeDispose(data).ConfigureAwait(false);
+            return data;
         }
     }
 
@@ -136,6 +198,7 @@ internal sealed class HawkApi : IDisposable
 
     public async Task<PlaybackSession> StartPlayback(Location item, CancellationToken token)
     {
+        if (await CachedOriginal(item, token) is { } local) return new("", new Uri(local), long.MaxValue);
         var grant = await Post<PlaybackGrant>("item/playback", new { item.Id, item.Path }, token);
         if (string.IsNullOrWhiteSpace(grant.Url) || !grant.Url.StartsWith("item/file?", StringComparison.Ordinal))
             throw new InvalidDataException("服务返回的播放地址无效。");
@@ -147,15 +210,27 @@ internal sealed class HawkApi : IDisposable
     }
 
     public Task DeletePlayback(string ticket, CancellationToken token) =>
-        Delete($"item/playback/{Uri.EscapeDataString(ticket)}", token);
+        ticket == "" ? Task.CompletedTask : Delete($"item/playback/{Uri.EscapeDataString(ticket)}", token);
 
     public async Task Download(Location item, Stream target, CancellationToken token)
     {
-        var path = $"item/file?id={Uri.EscapeDataString(item.Id)}&path={Uri.EscapeDataString(item.Path)}";
+        if (await CachedOriginal(item, token).ConfigureAwait(false) is { } cached)
+        {
+            await using var input = File.OpenRead(cached);
+            await input.CopyToAsync(target, token).ConfigureAwait(false);
+            return;
+        }
+        var cache = ActiveCache;
+        var path = OriginalUrl(item);
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
         using var response = await SendRequest(request, token, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         await response.Content.CopyToAsync(target, token).ConfigureAwait(false);
+        if (cache is { Settings.Videos: true } && target.CanRead && target.CanSeek)
+        {
+            target.Position = 0;
+            await cache.Put(RemoteCache.FileKey(item.Id), target, token).ConfigureAwait(false);
+        }
     }
 
     public Task<ImportResult> Import(string file, View view, bool local, CancellationToken token, bool skipExisting = true)
@@ -175,8 +250,59 @@ internal sealed class HawkApi : IDisposable
         return Upload(form, token);
     }
 
-    public Task<ImportResult> Upload(MultipartFormDataContent form, CancellationToken token) =>
-        Send<ImportResult>(new HttpRequestMessage(HttpMethod.Post, "item/upload") { Content = form }, token);
+    public Task<ImportResult> Upload(MultipartFormDataContent form, CancellationToken token)
+    {
+        var cache = ActiveCache;
+        return Send<ImportResult>(new HttpRequestMessage(HttpMethod.Post, "item/upload") { Content = form }, token, async result =>
+        {
+            if (cache is not { Settings.Uploads: true } || result.Item == null) return;
+            var file = form.FirstOrDefault(part => part.Headers.ContentDisposition?.Name?.Trim('"') == "file");
+            if (file == null) return;
+            try
+            {
+                var stream = await file.ReadAsStreamAsync(token).ConfigureAwait(false);
+                if (!stream.CanSeek || result.Item.Size > 0 && stream.Length != result.Item.Size) return;
+                stream.Position = 0;
+                await cache.Put(RemoteCache.FileKey(result.Item.Id), stream, token).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or OperationCanceledException or ObjectDisposedException) { }
+        });
+    }
+
+    private static string OriginalUrl(Location item) =>
+        $"item/file?id={Uri.EscapeDataString(item.Id)}&path={Uri.EscapeDataString(item.Path)}";
+
+    private async Task<bool> Validate(string path, long size, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Head, path);
+        using var response = await SendRequest(request, token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        return response.Content.Headers.ContentLength is not long expected || expected == size;
+    }
+
+    public async Task<string?> CachedOriginal(Location item, CancellationToken token)
+    {
+        var cache = ActiveCache;
+        if (cache?.Find(RemoteCache.FileKey(item.Id)) is not { } file) return null;
+        try { return await Validate(OriginalUrl(item), new FileInfo(file).Length, token).ConfigureAwait(false) && cache == ActiveCache && File.Exists(file) ? file : null; }
+        catch (FileNotFoundException) { return null; }
+    }
+
+    public async Task<bool> Keep(Location item, bool pin, CancellationToken token)
+    {
+        if (ActiveCache is not { } cache) return false;
+        if (await CachedOriginal(item, token).ConfigureAwait(false) == null)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, OriginalUrl(item));
+            using var response = await SendRequest(request, token, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            if (response.Content.Headers.ContentLength > cache.Limit) return false;
+            await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+            if (!await cache.Put(RemoteCache.FileKey(item.Id), stream, token).ConfigureAwait(false)) return false;
+        }
+        if (pin) cache.Pin(item.Id, true);
+        return true;
+    }
 
     internal const int ThumbnailRetries = 8;
     internal static TimeSpan ThumbnailRetryDelay(int attempt) => TimeSpan.FromMilliseconds(150 * (attempt + 1));
@@ -188,11 +314,26 @@ internal sealed class HawkApi : IDisposable
     {
         var escaped = Uri.EscapeDataString(id);
         var path = original ? $"item/file?id={escaped}" : $"item/thumbnail?id={escaped}&size=512";
+        var cache = ActiveCache;
+        var key = original ? RemoteCache.FileKey(id) : RemoteCache.ThumbKey(id);
+        if (cache?.Find(key) is { } file)
+        {
+            try
+            {
+                if (await Validate(path, new FileInfo(file).Length, token).ConfigureAwait(false) &&
+                    await cache.Read(key, token).ConfigureAwait(false) is { } cached) return cached;
+            }
+            catch (HttpRequestException e) when (!original && e.StatusCode == HttpStatusCode.NotFound) { return null; }
+            catch (FileNotFoundException) { }
+        }
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
         using var response = await SendRequest(request, token).ConfigureAwait(false);
         if (!original && response.StatusCode == HttpStatusCode.NotFound) return null;
         response.EnsureSuccessStatusCode();
-        return await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false);
+        var data = await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false);
+        if (cache != null && (original ? cache.Settings.Images : cache.Settings.Thumbnails))
+            await cache.Put(key, data, token).ConfigureAwait(false);
+        return data;
     }
 
     public async Task<byte[]> ImageBytes(string id, bool original, CancellationToken token)
@@ -216,7 +357,11 @@ internal sealed class HawkApi : IDisposable
         connected();
         await foreach (var item in SseParser.Create(stream).EnumerateAsync(token))
         {
-            if (item.EventType is not ("task.progress" or "lan.access.changed")) changed(item.EventType);
+            if (item.EventType == "task.progress") continue;
+            Cache?.Invalidate();
+            checkedKeys.Clear();
+            if (item.EventType is "locks.changed" or "lan.access.changed") metadataAllowed = false;
+            if (item.EventType != "lan.access.changed" || Cache != null) changed(item.EventType);
         }
     }
 }

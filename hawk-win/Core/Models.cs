@@ -2,7 +2,7 @@ namespace Hawk.Win.Core;
 
 // 仅投影 hawk-daemon/openapi.json 中客户端使用的字段。
 internal record Startup(string Status, string? Phase, int? Processed, int? Total, string? Message);
-internal record PeerInfo(string PeerId, string Name, string LibraryName, int Protocol);
+internal record PeerInfo(string PeerId, string Name, string LibraryName, int Protocol, string? TargetLibraryId = null);
 internal record AppInfo(string Role, string Channel);
 internal record LibraryInfo(string Name, string Path, ScanInfo? Scan = null);
 internal record CleanupResult(int Checked, int Removed);

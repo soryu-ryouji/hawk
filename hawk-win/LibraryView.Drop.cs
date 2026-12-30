@@ -30,13 +30,48 @@ public partial class LibraryView
         return data;
     }
 
-    private void StartDrag(Asset[] items)
+    private async void StartDrag(Asset[] items)
     {
-        if (!session.CanEdit || view.Trash || writing || previewing || modal != null || items.Length == 0) return;
+        if (dragging != null || !session.CanEdit || view.Trash || writing || previewing || modal != null || items.Length == 0) return;
         dragging = items;
         // 仅允许系统复制。库内移动由 Organize 提交给 daemon，不能让资源管理器移走原件。
-        try { DragDrop.DoDragDrop(GridView, DragData(items), DragDropEffects.Copy); }
-        finally { dragging = null; Highlight(null); }
+        DirectoryInfo? export = null;
+        try
+        {
+            var data = DragData(items);
+            if (session.Api.Cache is { Enabled: true } && !session.Api.HasUnlockTicket &&
+                items.All(item => (item.IsImage || item.IsVideo) && session.Api.Cache.Find(RemoteCache.FileKey(item.Id)) != null))
+            {
+                var paths = new List<string>();
+                export = Directory.CreateTempSubdirectory("hawk-drag-");
+                foreach (var item in items)
+                {
+                    if (item.FileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || item.FileName is "" or "." or "..") break;
+                    if (Path.GetExtension(item.FileName).ToLowerInvariant() is not (".jpg" or ".jpeg" or ".png" or ".gif" or ".bmp" or ".webp" or ".avif" or
+                        ".tif" or ".tiff" or ".heic" or ".heif" or ".mp4" or ".m4v" or ".mov" or ".webm" or ".mkv" or ".avi" or ".wmv" or ".flv")) break;
+                    var file = await session.Api.CachedOriginal(item.Key, session.Token);
+                    if (file == null) break;
+                    var directory = export.CreateSubdirectory(paths.Count.ToString());
+                    var copy = Path.Combine(directory.FullName, item.FileName);
+                    await Task.Run(() => File.Copy(file, copy), session.Token);
+                    paths.Add(copy);
+                }
+                if (System.Windows.Input.Mouse.LeftButton != System.Windows.Input.MouseButtonState.Pressed || session.Token.IsCancellationRequested) return;
+                if (paths.Count == items.Length) data.SetData(DataFormats.FileDrop, paths.ToArray());
+            }
+            if (!session.Token.IsCancellationRequested) DragDrop.DoDragDrop(GridView, data, DragDropEffects.Copy);
+        }
+        catch (Exception error) { ShowMessage(error.Message, true); }
+        finally
+        {
+            dragging = null;
+            Highlight(null);
+            if (export != null)
+            {
+                await Task.Delay(TimeSpan.FromMinutes(2));
+                try { export.Delete(true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        }
     }
 
     private void Highlight(ListBoxItem? row)

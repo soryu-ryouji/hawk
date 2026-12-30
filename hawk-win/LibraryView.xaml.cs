@@ -82,6 +82,7 @@ public partial class LibraryView : UserControl
         Reload(false);
         if (settings.EnabledPlugins.Length > 0) _ = plugins.Start();
         if (settings.UpdateChannel != "off" && Updates.Published) CheckForUpdate();
+        session.Api.CacheChanged += () => Dispatcher.InvokeAsync(() => { if (!session.Token.IsCancellationRequested) refreshTimer.Start(); });
         Watch();
     }
 
@@ -113,6 +114,7 @@ public partial class LibraryView : UserControl
                 }
                 catch (Exception e) when (e is IOException or HttpRequestException or OperationCanceledException) { }
                 token.ThrowIfCancellationRequested();
+                session.Api.Cache?.Invalidate();
                 integration.SetTarget(null);
                 Network.Visibility = Visibility.Visible;
                 if (session.Exited)

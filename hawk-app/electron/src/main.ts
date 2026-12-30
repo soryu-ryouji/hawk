@@ -2,7 +2,8 @@
 // 业务数据一律走 REST，不经 IPC（见 docs/architecture.md、docs/frontend/hawk-app.md）。
 // 模块划分：window（窗口/托盘）、server（hawk-daemon 进程管理）、app-config（用户配置）、
 // updater（应用更新）、lan（局域网地址）、ipc（白名单通道）。
-import { app, dialog } from 'electron';
+import { app, dialog, protocol } from 'electron';
+import { mediaResponse } from './remote-cache';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createTray, createWindow, loadMainPage, setQuitting, showMainWindow } from './window';
@@ -11,7 +12,7 @@ import { readConfig } from './app-config';
 import { registerPlugins } from './plugins';
 import { registerIpc } from './ipc';
 import { registerUpdaterIpc } from './updater';
-import { restoreLanSession } from './connections';
+import { integrationTarget, restoreLanSession } from './connections';
 
 // Electron 会话数据（localStorage/缓存等）走平台默认位置：appData 父目录 + 固定 hawk-app 子目录。
 // 不依赖运行时应用名的默认解析：打包版 productName=hawk 在 Linux 会把默认 userData 解析为
@@ -26,7 +27,15 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', showMainWindow);
 }
 
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'hawk-media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
+]);
 app.whenReady().then(async () => {
+  protocol.handle('hawk-media', (request) => {
+    const target = integrationTarget();
+    if (!target?.remote) return new Response(null, { status: 403 });
+    return mediaResponse(target, request);
+  });
   registerIpc();
   registerUpdaterIpc();
   createWindow();

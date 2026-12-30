@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { rename, rm } from 'node:fs/promises';
+import { rememberOriginal, cachedOriginal } from './remote-cache';
+import { copyFile, rename, rm } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import type { ConnectionDescriptor, SaveFileRequest } from './ipc-contract';
 
@@ -20,6 +21,14 @@ export async function downloadRemoteItem(
   if (request.unlock) url.searchParams.set('unlock', request.unlock);
   const partial = `${destination}.${randomUUID()}.part`;
   try {
+    if (!request.unlock) {
+      const file = await cachedOriginal(target, request.id, request.path).catch(() => null);
+      if (file) {
+        await copyFile(file, partial);
+        await rename(partial, destination);
+        return;
+      }
+    }
     const response = await fetchFile(url, {
       headers: { Authorization: `Bearer ${target.credential}` },
       redirect: 'error',
@@ -43,6 +52,7 @@ export async function downloadRemoteItem(
     }
     await pipeline(chunks(), createWriteStream(partial, { flags: 'wx' }));
     await rename(partial, destination);
+    if (!request.unlock) await rememberOriginal(target, request.id, request.path, destination).catch(() => {});
   } catch (error) {
     await rm(partial, { force: true }).catch(() => {});
     throw error;

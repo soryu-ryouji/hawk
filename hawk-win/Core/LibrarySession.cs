@@ -139,6 +139,10 @@ internal sealed class LibrarySession : IDisposable
         if (info.Channel != (Local ? "loopback" : "lan_peer"))
             throw new InvalidDataException("连接通道不匹配，请检查直连端口。");
         Peer = peer;
+        if (peer != null)
+        {
+            Api.Cache = IntegrationApi.Cache = new RemoteCache($"{peer.PeerId}\n{peer.TargetLibraryId ?? peer.LibraryName}\n{credential}\n{info.Role}");
+        }
         CanEdit = info.Role is "admin" or "editor";
         CanImport = CanEdit || info.Role == "importer";
     }

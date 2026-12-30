@@ -7,6 +7,60 @@ namespace Hawk.Win;
 
 public partial class SettingsDialog
 {
+    private async void ShowRemoteStorage()
+    {
+        if (session.Api.Cache is not { } cache) return;
+        RemoteStorage.Visibility = Visibility.Visible;
+        var options = cache.Settings;
+        DiskEnabled.IsChecked = options.Enabled;
+        DiskMetadata.IsChecked = options.Metadata;
+        DiskImages.IsChecked = options.Images;
+        DiskThumbs.IsChecked = options.Thumbnails;
+        DiskVideos.IsChecked = options.Videos;
+        DiskUploads.IsChecked = options.Uploads;
+        DiskLimit.Text = options.LimitGB.ToString();
+        DiskPath.Text = cache.Root;
+        try { DiskUsage.Text = "已占用 " + Asset.FormatSize(await Task.Run(cache.Usage)); }
+        catch (Exception error) { Notify(error.Message, true); }
+    }
+
+    private async void SaveRemoteSettings(object sender, RoutedEventArgs e)
+    {
+        if (session.Api.Cache is not { } cache) return;
+        if (!int.TryParse(DiskLimit.Text, out int limit)) { Notify("请输入整数容量。", true); return; }
+        try
+        {
+            var options = new RemoteCache.Options(DiskEnabled.IsChecked == true, limit, cache.Settings.Parent,
+                DiskMetadata.IsChecked == true, DiskThumbs.IsChecked == true, DiskImages.IsChecked == true,
+                DiskVideos.IsChecked == true, DiskUploads.IsChecked == true);
+            await Task.Run(() => cache.Configure(options));
+            ShowRemoteStorage();
+            Notify("缓存设置已保存");
+        }
+        catch (Exception error) { Notify(error.Message, true); }
+    }
+
+    private async void ChooseRemoteDirectory(object sender, RoutedEventArgs e)
+    {
+        if (session.Api.Cache is not { } cache) return;
+        var picker = new OpenFolderDialog { Title = "选择远程缓存父目录" };
+        if (picker.ShowDialog(Window.GetWindow(this)) != true || !Confirm("切换缓存目录？已有缓存和常驻文件仍留在原目录，不会迁移。")) return;
+        try
+        {
+            var options = cache.Settings with { Parent = picker.FolderName };
+            await Task.Run(() => cache.Configure(options));
+            ShowRemoteStorage();
+        }
+        catch (Exception error) { Notify(error.Message, true); }
+    }
+
+    private async void ClearRemoteCache(object sender, RoutedEventArgs e)
+    {
+        if (session.Api.Cache is not { } cache || !Confirm("清理当前库在本机的非常驻缓存？远程原件不会删除。")) return;
+        try { await Task.Run(() => cache.Trim(true)); ShowRemoteStorage(); }
+        catch (Exception error) { Notify(error.Message, true); }
+    }
+
     private void ChangeCache(object sender, RoutedEventArgs e)
     {
         var picker = new OpenFolderDialog { Title = "选择缓存父目录" };

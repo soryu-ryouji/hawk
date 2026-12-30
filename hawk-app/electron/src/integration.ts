@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
+import { rememberOriginal } from './remote-cache';
 import { openAsBlob } from 'node:fs';
 import { mkdtempDisposable, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -122,13 +123,21 @@ function createIntegrationServer(current: Current): Server {
       headers: { Authorization: 'Bearer ' + target.credential, ...(body && !(body instanceof FormData) ? { 'Content-Type': 'application/json' } : {}) },
       body: body instanceof FormData ? body : JSON.stringify(body),
     });
-    const result = (await upstream.json()) as { status: string; data?: Schema['FolderNode']; error?: { code?: string; message?: string } };
+    const result = (await upstream.json()) as {
+      status: string;
+      data?: Schema['FolderNode'] | Schema['ItemAddResponse'];
+      error?: { code?: string; message?: string };
+    };
     if (!upstream.ok || result.status !== 'success') {
       // 扩展不持有窗口的内容锁票据。不能据此断言文件已写到用户此次选择的目录。
       if (item && upstream.status === 403 && result.error?.code === 'LOCKED') {
         return fail(res, 403, '内容已锁定，可能已收藏相同素材。请在 Hawk 解锁后检查素材库和回收站。扩展不共享桌面解锁状态。');
       }
       return fail(res, upstream.ok ? 502 : upstream.status, result.error?.message || '素材库请求失败');
+    }
+    if (item && directory && target.remote && result.data && 'item' in result.data && result.data.item) {
+      const { id, path } = result.data.item;
+      await rememberOriginal(target, id, path, join(directory.path, 'blob')).catch(() => {});
     }
     res.end(JSON.stringify(list ? { status: 'success', data: result.data } : { status: 'success' }));
   }

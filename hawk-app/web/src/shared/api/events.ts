@@ -1,5 +1,6 @@
 // SSE 订阅：EventSource 断线自动重连；重连成功后回调 onReconnect 做全量对齐。
 import { watch } from 'vue';
+import { clearMetadataCache, setLockFree } from './metadata-cache';
 import { apiConfig, unlockQueryValue } from './client';
 import type { components } from './schema';
 import type { GlobalFilter, Item, LibraryInfo, Locks } from '@/shared/types';
@@ -72,12 +73,17 @@ export function connectEvents(handlers: EventHandlers): () => void {
       hadError = false;
     };
     connection.onerror = () => {
-      if (connection === source) hadError = true;
+      if (connection === source) {
+        hadError = true;
+        setLockFree(false);
+      }
     };
 
     const listen = <T>(type: string, fn: (data: T) => void) =>
       connection.addEventListener(type, (e) => {
         if (connection !== source) return;
+        if (type === 'locks.changed' || type === 'lan.access.changed') setLockFree(false);
+        else if (type !== 'task.progress') void clearMetadataCache();
         // 保留更新与删除、失效、锁定等事件的顺序。进度帧不打断同批更新。
         if (type !== 'item.updated' && type !== 'task.progress') flushUpdates();
         fn(JSON.parse((e as MessageEvent).data as string) as T);

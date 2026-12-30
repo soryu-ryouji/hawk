@@ -31,7 +31,7 @@ public partial class LibraryView
             if (!asset.IsImage)
             {
                 temporary = Path.Combine(Path.GetDirectoryName(picker.FileName)!, $".hawk-{Guid.NewGuid():N}.download");
-                await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
+                await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, true))
                     await session.Api.Download(asset.Key, output, session.Token);
                 File.Move(temporary, picker.FileName, true);
             }
@@ -56,6 +56,7 @@ public partial class LibraryView
         Write(async () =>
         {
             await session.Api.Post("item/refresh_thumbnail", new { asset.Id }, session.Token);
+            session.Api.Cache?.RemoveThumbnail(asset.Id);
             session.Images.Clear();
             GridView.SetHeight(settings.TileHeight);
             return "已提交缩略图刷新";

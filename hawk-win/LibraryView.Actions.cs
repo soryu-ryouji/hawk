@@ -91,6 +91,20 @@ public partial class LibraryView
             Add("预览", GridView.OpenPreview);
             if (item.IsImage) Add("复制图片", () => CopyImage(item));
             Add(item.IsVideo ? "视频另存为…" : item.IsImage ? "图片另存为…" : "素材另存为…", () => Export(item));
+            if (session.Api.Cache is { Enabled: true } cache && !session.Api.HasUnlockTicket && !view.Trash)
+            {
+                var pinned = cache.Pinned(item.Id);
+                Add(pinned ? "取消常驻此设备" : "始终保留在此设备", async () =>
+                {
+                    try
+                    {
+                        if (pinned) cache.Pin(item.Id, false);
+                        else if (!await session.Api.Keep(item.Key, true, session.Token)) throw new IOException("无法保存，请检查缓存容量和可用空间。");
+                        ShowMessage(pinned ? "已取消常驻" : "已保留在此设备");
+                    }
+                    catch (Exception error) { ShowMessage(error.Message, true); }
+                });
+            }
             if (item.IsImage && !view.Trash && session.CanEdit && Images.Editable(item.Path)) Add("编辑图片…", () => EditImage(item));
             if (session.Local && !view.Trash) Add("在资源管理器中显示", Editor.RevealItem);
             if (session.CanEdit && !view.Trash) Add("刷新缩略图", () => RefreshThumbnail(item));

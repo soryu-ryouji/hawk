@@ -196,6 +196,9 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
     private async Task ShowVideo(Asset item, CancellationToken token)
     {
         var poster = LoadPoster(item, token);
+        // 短视频首次播放即落盘；大文件保留原来的 Range 播放，不额外下载完整文件。
+        if (session.Api.Cache is { Enabled: true, Settings.Videos: true } cache && item.Size is > 0 and <= 16 * 1024 * 1024 &&
+            cache.Find(RemoteCache.FileKey(item.Id)) == null) await session.Api.Keep(item.Key, false, token);
         var started = await session.Api.StartPlayback(item.Key, token);
         if (token.IsCancellationRequested)
         {

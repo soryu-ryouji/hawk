@@ -63,6 +63,7 @@ public partial class SettingsDialog : UserControl
         Channel.SelectedValue = preferences.UpdateChannel;
         HidingHint.Text = session.CanEdit ? "隐藏项仍可被搜索到。" : "隐藏项仍可被搜索到。当前连接没有编辑权限。";
         if (catalog != null) ShowHidden(catalog.Hidden);
+        ShowRemoteStorage();
         if (session.Local)
         {
             Scanning.Visibility = Visibility.Visible;

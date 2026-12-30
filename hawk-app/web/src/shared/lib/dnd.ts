@@ -18,12 +18,13 @@ function clearAfterRelease(e: MouseEvent) {
 function afterDrop() {
   setTimeout(clearNativeDrag, 0);
 }
-export function startNativeItemsDrag(keys: string[], paths: string[]) {
+export function startNativeItemsDrag(keys: string[], paths: string[], remoteToken?: string) {
   nativeKeys = [...keys];
   window.addEventListener('pointerdown', clearNativeDrag, true);
   window.addEventListener('mousemove', clearAfterRelease, true);
   window.addEventListener('drop', afterDrop, true);
-  shell.dragFiles(paths);
+  if (remoteToken) shell.dragFiles(paths, remoteToken);
+  else shell.dragFiles(paths);
 }
 function nativeDrag(e: DragEvent) {
   return nativeKeys && e.dataTransfer?.types?.includes('Files');

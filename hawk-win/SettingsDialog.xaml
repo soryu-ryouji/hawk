@@ -231,6 +231,29 @@
                         <StackPanel>
                             <TextBlock x:Name="StorageName" TextTrimming="CharacterEllipsis"/>
                             <TextBlock x:Name="StorageInfo" Style="{StaticResource Hint}"/>
+                            <StackPanel x:Name="RemoteStorage" Visibility="Collapsed">
+                                <Border Style="{StaticResource Rule}"/>
+                                <CheckBox x:Name="DiskEnabled" Content="启用本机远程缓存"/>
+                                <WrapPanel Margin="0,8">
+                                    <CheckBox x:Name="DiskMetadata" Content="列表和详情" Margin="0,0,14,6"/>
+                                    <CheckBox x:Name="DiskThumbs" Content="缩略图" Margin="0,0,14,6"/>
+                                    <CheckBox x:Name="DiskImages" Content="原图" Margin="0,0,14,6"/>
+                                    <CheckBox x:Name="DiskVideos" Content="视频" Margin="0,0,14,6"/>
+                                    <CheckBox x:Name="DiskUploads" Content="保留本机上传的原文件"/>
+                                </WrapPanel>
+                                <WrapPanel>
+                                    <TextBlock Text="容量上限（GB）" VerticalAlignment="Center"/>
+                                    <TextBox x:Name="DiskLimit" Width="70" MaxLength="4" Margin="8,0"/>
+                                    <Button Content="应用" Click="SaveRemoteSettings"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="DiskUsage" Style="{StaticResource Hint}"/>
+                                <TextBlock x:Name="DiskPath" Style="{StaticResource Hint}" TextWrapping="Wrap"/>
+                                <WrapPanel>
+                                    <Button Content="更改目录…" Click="ChooseRemoteDirectory"/>
+                                    <Button Content="清理非常驻文件" Click="ClearRemoteCache" Margin="8,0"/>
+                                </WrapPanel>
+                                <TextBlock Text="缓存仅供当前连接使用。超限先清理最久未使用的文件，常驻文件除外。" Style="{StaticResource Hint}"/>
+                            </StackPanel>
                             <StackPanel x:Name="Scanning" Visibility="Collapsed">
                                 <Border Style="{StaticResource Rule}"/>
                                 <CheckBox x:Name="Periodic" Content="定期重新扫描" Click="ChangeScan"/>
