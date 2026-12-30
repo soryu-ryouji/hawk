@@ -9,3 +9,5 @@
 
 # 各子项目的构建产物由子项目自己的 .gitignore 管（hawk-daemon/、hawk-app/、
 # hawk-update/、hawk-browser-extension/、hawk-ios/、tools/），根目录只留跨项目条目
+
+.eta/
