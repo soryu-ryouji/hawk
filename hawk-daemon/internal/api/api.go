@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/auth"
@@ -69,12 +70,14 @@ type envelope struct {
 
 // Server 承载 HTTP 路由与共享状态。
 type Server struct {
-	Lib     *library.Library
-	Auth    *auth.Service
-	Mode    ListenerMode
-	WebDist string
-	LAN     *LANSupervisor
-	AI      *AIProvider
+	Lib         *library.Library
+	Auth        *auth.Service
+	Mode        ListenerMode
+	WebDist     string
+	LAN         *LANSupervisor
+	AI          *AIProvider
+	updateMu    sync.Mutex
+	updateState UpdateState
 }
 
 func NewServer(lib *library.Library, svc *auth.Service, mode ListenerMode, webDist string) *Server {

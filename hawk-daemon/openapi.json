@@ -4153,6 +4153,22 @@
           "order"
         ],
         "type": "object"
+      },
+      "UpdateApplyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "channel"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "enum": [
+              "stable",
+              "nightly"
+            ]
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -6271,7 +6287,7 @@
             "description": "OK"
           },
           "403": {
-          "description": "需要 admin 权限或全局内容锁密码错误（OLD_PASSWORD_REQUIRED）"
+            "description": "需要 admin 权限或全局内容锁密码错误（OLD_PASSWORD_REQUIRED）"
           }
         },
         "summary": "设置/修改锁（admin 限定；所有锁共用密码，新增锁需当前密码，改密需 old_password）。变更经 locks.changed 广播并作废旧票据",
@@ -6725,6 +6741,54 @@
           }
         },
         "security": []
+      }
+    },
+    "/api/v1/update/status": {
+      "get": {
+        "operationId": "updateStatus",
+        "summary": "获取本机整包更新状态",
+        "tags": [
+          "update"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "LocalAdmin": []
+          }
+        ]
+      }
+    },
+    "/api/v1/update/apply": {
+      "post": {
+        "operationId": "updateApply",
+        "summary": "下载并启动整包更新，仅限本机管理员",
+        "tags": [
+          "update"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateApplyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted"
+          }
+        },
+        "security": [
+          {
+            "LocalAdmin": []
+          }
+        ]
       }
     }
   },

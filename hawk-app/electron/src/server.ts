@@ -167,7 +167,15 @@ async function startServer(libPath: string, address: string, admin_token: string
     return undefined;
   });
   const child = spawn(command, spawnArgs, {
-    env: { ...process.env, HAWK_ADMIN_TOKEN: admin_token, HAWK_AI_TOKEN: '', HAWK_AI_PORT: '', ...bridge?.env },
+    env: {
+      ...process.env,
+      HAWK_ADMIN_TOKEN: admin_token,
+      HAWK_AI_TOKEN: '',
+      HAWK_AI_PORT: '',
+      HAWK_APP_DIR: path.dirname(process.execPath),
+      HAWK_UPDATE_SCRIPT: isDev ? path.join(APP_DIR, 'resources', 'update.ps1') : path.join(process.resourcesPath, 'update.ps1'),
+      ...bridge?.env,
+    },
     stdio: ['ignore', 'pipe', 'pipe'], // stdout 落日志文件（tracing info 级是远程排障主力），stderr 报错
     // GUI 进程拉起控制台子进程：不隐藏会在 Windows 上弹出黑窗口
     windowsHide: true,

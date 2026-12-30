@@ -96,6 +96,11 @@ func (s *Server) apiRoutes() []route {
 	}
 	// 仅在对应的监听器上开放登录与配对入口。
 	switch s.Mode {
+	case ModeLocal:
+		routes = append(routes,
+			route{"GET /api/v1/update/status", library.CapManage, s.handleUpdateStatus},
+			route{"POST /api/v1/update/apply", library.CapManage, s.handleUpdateApply},
+		)
 	case ModeWeb:
 		routes = append(routes,
 			route{"POST /api/v1/app/session", public, s.handleAppSession},
