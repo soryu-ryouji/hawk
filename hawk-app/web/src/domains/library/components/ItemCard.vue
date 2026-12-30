@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { unlockQueryValue } from '@/shared/api/client';
 import { api } from '@/shared/api/endpoints';
 import { useImageSource } from '@/shared/composables/useImageSource';
 import { THUMBNAIL_LOAD_OPTIONS } from '@/shared/lib/imageLoader';
@@ -88,40 +89,48 @@ const cardStyle = computed(() => ({
  * 拖到侧栏（文件夹/分类/标签）的拖拽源。Eagle 语义：拖未选中的项 → 改为单选它；
  * 拖已选中的项 → 带动整个选择集。回收站视图禁止拖出（服务端也拒绝移动回收站文件）。
  */
-let remoteDrag: { keys: string[]; token?: string; expires: number } | undefined;
-function pointerDown(e: PointerEvent) {
-  longPress.down(e);
-  remoteDrag = undefined;
-  if (!hasShell || !isLan.value || store.isTrash || store.editLocked || e.button !== 0 || e.pointerType !== 'mouse') return;
-  const keys = props.selected ? [...store.selection] : [itemKey(props.item.id, props.item.path)];
-  const drag = (remoteDrag = { keys, token: undefined as string | undefined, expires: Date.now() + 5000 });
-  void shell
-    .prepareDrag(keys.map(splitKey))
-    .then((token) => {
-      if (token) drag.token = token;
-    })
-    .catch(() => {});
-}
-function onDragStart(e: DragEvent) {
-  if (!props.selected) {
-    store.select(itemKey(props.item.id, props.item.path));
-  }
-  const drag = remoteDrag;
-  remoteDrag = undefined;
-  const token =
-    isLan.value && drag && Date.now() < drag.expires && drag.keys.length === store.selection.length && drag.keys.every((key, i) => key === store.selection[i])
-      ? drag.token
-      : undefined;
-  if (hasShell && (!isLan.value || token) && !store.isTrash && !store.editLocked) {
-    e.preventDefault();
-    startNativeItemsDrag(
-      store.selection,
-      store.selection.map((key) => splitKey(key).path),
-      token,
-    );
+async function onDragStart(e: DragEvent) {
+  if (!props.selected) store.select(itemKey(props.item.id, props.item.path));
+  const keys = [...store.selection];
+  if (!hasShell || store.isTrash || store.editLocked) {
+    startItemsDrag(e, keys);
     return;
   }
-  startItemsDrag(e, store.selection);
+  e.preventDefault();
+  const items = keys.map(splitKey);
+  const paths = items.map((item) => item.path);
+  if (!isLan.value) {
+    startNativeItemsDrag(keys, paths);
+    return;
+  }
+  const session = store.sessionId;
+  let released = false;
+  const cancel = () => {
+    released = true;
+  };
+  const moved = (event: MouseEvent) => {
+    if (!(event.buttons & 1)) cancel();
+  };
+  window.addEventListener('mouseup', cancel, true);
+  window.addEventListener('mousedown', cancel, true);
+  window.addEventListener('mousemove', moved, true);
+  const hint = setTimeout(() => {
+    if (!released && session === store.sessionId) store.showToast('正在准备原文件，请按住鼠标…');
+  }, 250);
+  try {
+    const token = await shell.prepareDrag(items, unlockQueryValue() ?? undefined);
+    if (session !== store.sessionId) return;
+    if (!token) store.showToast('无法准备原文件，请检查连接和访问权限');
+    else if (released) store.showToast('原文件已准备，请重新拖动');
+    else startNativeItemsDrag(keys, paths, token);
+  } catch {
+    if (session === store.sessionId) store.showToast('无法拖出原文件，请尝试另存为');
+  } finally {
+    clearTimeout(hint);
+    window.removeEventListener('mouseup', cancel, true);
+    window.removeEventListener('mousedown', cancel, true);
+    window.removeEventListener('mousemove', moved, true);
+  }
 }
 
 // 长按（触屏/笔）→ 菜单：iOS 长按不派发 contextmenu，这里是移动端条目菜单的入口；
@@ -146,7 +155,7 @@ function onClick(e: MouseEvent) {
     @click="onClick"
     @dblclick="!$event.shiftKey && !$event.metaKey && !$event.ctrlKey && emit('open', item)"
     @contextmenu.prevent="emit('menu', item, $event)"
-    @pointerdown="pointerDown"
+    @pointerdown="longPress.down"
     @pointermove="longPress.move"
     @pointerup="longPress.end"
     @pointercancel="longPress.end"

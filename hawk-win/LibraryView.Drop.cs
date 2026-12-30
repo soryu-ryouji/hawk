@@ -39,8 +39,7 @@ public partial class LibraryView
         try
         {
             var data = DragData(items);
-            if (session.Api.Cache is { Enabled: true } && !session.Api.HasUnlockTicket &&
-                items.All(item => (item.IsImage || item.IsVideo) && session.Api.Cache.Find(RemoteCache.FileKey(item.Id)) != null))
+            if (!session.Local && items.All(item => item.IsImage || item.IsVideo))
             {
                 var paths = new List<string>();
                 export = Directory.CreateTempSubdirectory("hawk-drag-");
@@ -49,11 +48,11 @@ public partial class LibraryView
                     if (item.FileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || item.FileName is "" or "." or "..") break;
                     if (Path.GetExtension(item.FileName).ToLowerInvariant() is not (".jpg" or ".jpeg" or ".png" or ".gif" or ".bmp" or ".webp" or ".avif" or
                         ".tif" or ".tiff" or ".heic" or ".heif" or ".mp4" or ".m4v" or ".mov" or ".webm" or ".mkv" or ".avi" or ".wmv" or ".flv")) break;
-                    var file = await session.Api.CachedOriginal(item.Key, session.Token);
-                    if (file == null) break;
+                    if (session.Token.IsCancellationRequested) return;
                     var directory = export.CreateSubdirectory(paths.Count.ToString());
                     var copy = Path.Combine(directory.FullName, item.FileName);
-                    await Task.Run(() => File.Copy(file, copy), session.Token);
+                    await using (var stream = new FileStream(copy, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, true))
+                        await session.Api.Download(item.Key, stream, session.Token);
                     paths.Add(copy);
                 }
                 if (System.Windows.Input.Mouse.LeftButton != System.Windows.Input.MouseButtonState.Pressed || session.Token.IsCancellationRequested) return;

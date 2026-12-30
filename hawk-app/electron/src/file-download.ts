@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { mkdir } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { rememberOriginal, cachedOriginal } from './remote-cache';
@@ -57,4 +59,27 @@ export async function downloadRemoteItem(
     await rm(partial, { force: true }).catch(() => {});
     throw error;
   }
+}
+
+// 每个位置使用独立子目录，保留同名素材和重命名后的文件名，不向系统暴露缓存路径。
+export async function stageDragFile(
+  target: ConnectionDescriptor,
+  item: { id: string; path: string },
+  directory: string,
+  unlock?: string,
+  fetchFile: typeof fetch = fetch,
+) {
+  const filename = path.win32.basename(item.path);
+  if (
+    !/^[a-f0-9]{64}$/.test(item.id) ||
+    /[<>:"|?*]/.test(filename) ||
+    [...filename].some((c) => c.charCodeAt(0) < 32) ||
+    /^(con|prn|aux|nul|com\d|lpt\d)\./i.test(filename) ||
+    !/[.](jpe?g|png|gif|webp|avif|bmp|tiff?|heic|heif|svg|ico|jxl|mp4|mov|m4v|webm|mkv|avi|wmv|flv|mpg|mpeg)$/i.test(filename)
+  )
+    throw new Error('不支持的文件名');
+  await mkdir(directory);
+  const destination = path.join(directory, filename);
+  await downloadRemoteItem(target, { id: item.id, path: item.path, filename, unlock }, destination, fetchFile);
+  return destination;
 }

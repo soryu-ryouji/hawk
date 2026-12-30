@@ -1,7 +1,7 @@
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { downloadRemoteItem } from './file-download';
+import { downloadRemoteItem, stageDragFile } from './file-download';
 import type { ConnectionDescriptor, SaveFileRequest } from './ipc-contract';
 
 const target: ConnectionDescriptor = {
@@ -61,4 +61,15 @@ describe('远程原文件下载', () => {
     await expect(downloadRemoteItem({ ...target, remote: false, kind: 'local' }, request, destination, fetchFile)).rejects.toThrow('仅远程');
     expect(fetchFile).toHaveBeenCalledOnce();
   });
+});
+
+it('只有缩略图时从远端准备原件，使用当前文件名', async () => {
+  const fetchFile = vi.fn(async () => new Response('original'));
+  const file = await stageDragFile(target, { id: 'a'.repeat(64), path: '目录/新名字.png' }, path.join(directory, '0'), undefined, fetchFile);
+  expect(path.basename(file)).toBe('新名字.png');
+  expect(await readFile(file, 'utf8')).toBe('original');
+  expect(fetchFile).toHaveBeenCalledWith(expect.objectContaining({ pathname: '/api/v1/item/file' }), expect.anything());
+});
+it('拒绝把非媒体文件放入系统拖出目录', async () => {
+  await expect(stageDragFile(target, { id: 'a'.repeat(64), path: 'a.png.exe' }, path.join(directory, '0'))).rejects.toThrow('文件名');
 });

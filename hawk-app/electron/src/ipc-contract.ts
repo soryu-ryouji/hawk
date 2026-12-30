@@ -340,7 +340,7 @@ export interface HawkShell {
   /** 本机局域网 IPv4 地址列表（设置面板展示用） */
   lanAddresses(): Promise<string[]>;
   remoteCache(request: RemoteCacheRequest): Promise<{ bytes: number; enabled: boolean; limitGB: number; directory: string; pinned?: boolean }>;
-  prepareDrag(items: { id: string; path: string }[]): Promise<string | null>;
+  prepareDrag(items: { id: string; path: string }[], unlock?: string): Promise<string | null>;
   dragFiles(paths: string[], remoteToken?: string): void;
   isOutgoingFile(file: File): boolean;
   /** 在系统文件管理器中显示库内文件（相对路径） */

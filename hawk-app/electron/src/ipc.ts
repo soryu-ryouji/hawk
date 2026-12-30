@@ -2,7 +2,7 @@
 // 业务数据一律走 REST，不经 IPC（更新通道的注册在 updater.ts）。
 import { app, clipboard, dialog, ipcMain, nativeImage, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { cacheAction, cachedOriginal } from './remote-cache';
+import { cacheAction } from './remote-cache';
 import type { RemoteCacheRequest, ConnectionDescriptor } from './ipc-contract';
 import { APP_ICON } from './paths';
 import fs from 'node:fs';
@@ -37,7 +37,7 @@ import type { LanPeer, LanKeyRequest, PutLanBody, SaveFileRequest } from './ipc-
 import { changeCacheParent, currentCacheParent } from './cache';
 import { lanAddresses } from './lan';
 import { IPC } from './ipc-contract';
-import { downloadRemoteItem } from './file-download';
+import { downloadRemoteItem, stageDragFile } from './file-download';
 
 export function registerIpc(): void {
   // 真正退出应用（启动错误屏的「退出 hawk」按钮）：置放行标志后退出，回收 server
@@ -179,35 +179,36 @@ export function registerIpc(): void {
     return cacheAction(target, { action, ...(enabled !== undefined ? { enabled } : {}), ...(limitGB !== undefined ? { limitGB } : {}), id, path: rel });
   });
 
-  // 在按下鼠标时预检，dragstart 必须同步决定使用系统拖拽还是库内拖拽。
   let prepared: { token: string; target: ConnectionDescriptor; files: string[]; expires: number } | undefined;
   let generation = 0;
-  ipcMain.handle(IPC.prepareDrag, async (event, items: { id: string; path: string }[]) => {
+  ipcMain.handle(IPC.prepareDrag, async (event, items: { id: string; path: string }[], unlock?: string) => {
     const target = currentDescriptor();
-    if (!target?.remote || event.sender !== getMainWindow()?.webContents || !Array.isArray(items) || !items.length) return null;
+    if (
+      !target?.remote ||
+      event.sender !== getMainWindow()?.webContents ||
+      !Array.isArray(items) ||
+      !items.length ||
+      (unlock !== undefined && typeof unlock !== 'string')
+    )
+      return null;
     const serial = ++generation;
     prepared = undefined;
     const files: string[] = [];
+    const dir = await fs.promises.mkdtemp(path.join(app.getPath('temp'), 'hawk-drag-'));
     try {
-      for (let i = 0; i < items.length; i += 8) {
-        const batch = await Promise.all(
-          items
-            .slice(i, i + 8)
-            .map(({ id, path: rel }) =>
-              typeof id === 'string' && /^[a-f0-9]{64}$/.test(id) && typeof rel === 'string' ? cachedOriginal(target, id, rel) : null,
-            ),
-        );
+      for (const item of items) {
+        files.push(await stageDragFile(target, item, path.join(dir, String(files.length)), unlock));
         if (serial !== generation || target !== currentDescriptor()) return null;
-        for (const file of batch) {
-          if (!file) return null;
-          files.push(file);
-        }
       }
       const token = randomUUID();
       prepared = { token, target, files, expires: Date.now() + 5000 };
       return token;
     } catch {
       return null;
+    } finally {
+      const cleanup = () => void fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+      if (prepared?.files === files) setTimeout(cleanup, 120000).unref();
+      else cleanup();
     }
   });
   ipcMain.on(IPC.dragFiles, (event, paths: unknown, remoteToken?: string) => {
