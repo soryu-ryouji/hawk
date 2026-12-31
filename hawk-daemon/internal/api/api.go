@@ -78,6 +78,7 @@ type Server struct {
 	AI          *AIProvider
 	updateMu    sync.Mutex
 	updateState UpdateState
+	updateOp    *updateOperation
 }
 
 func NewServer(lib *library.Library, svc *auth.Service, mode ListenerMode, webDist string) *Server {
