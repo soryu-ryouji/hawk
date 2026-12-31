@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,15 +13,32 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
+// UpdatePhase is the persisted lifecycle of an update operation.
+type UpdatePhase string
+
+const (
+	PhaseIdle        UpdatePhase = "idle"
+	PhaseChecking    UpdatePhase = "checking"
+	PhaseDownloading UpdatePhase = "downloading"
+	PhaseVerifying   UpdatePhase = "verifying"
+	PhaseInstalling  UpdatePhase = "installing"
+	PhaseStarted     UpdatePhase = "started"
+	PhaseSucceeded   UpdatePhase = "succeeded"
+	PhaseFailed      UpdatePhase = "failed"
+)
+
 type UpdateState struct {
-	State     string `json:"state"`
-	Channel   string `json:"channel,omitempty"`
-	Version   string `json:"version,omitempty"`
-	Error     string `json:"error,omitempty"`
-	StartedAt int64  `json:"started_at,omitempty"`
+	OperationID string      `json:"operation_id,omitempty"`
+	State       UpdatePhase `json:"state"`
+	Channel     string      `json:"channel,omitempty"`
+	Version     string      `json:"version,omitempty"`
+	Error       string      `json:"error,omitempty"`
+	StartedAt   int64       `json:"started_at,omitempty"`
+	FinishedAt  int64       `json:"finished_at,omitempty"`
 }
 type updateRequest struct {
 	Channel string `json:"channel"`
@@ -33,132 +51,243 @@ type githubRelease struct {
 	} `json:"assets"`
 }
 
-func (s *Server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
-	s.updateMu.Lock()
-	state := s.updateState
-	if state.State == "" {
-		state.State = "idle"
+// ReleaseProvider isolates release discovery from the operation state machine.
+type ReleaseProvider interface {
+	Release(channel string) (githubRelease, error)
+}
+type Verifier interface {
+	Verify(zip, checksumURL string) error
+}
+type Executor interface{ Execute(zip string) error }
+type Supervisor interface{ Stop() }
+type HealthChecker interface{ Healthy() error }
+type AuditStore interface {
+	Load() (UpdateState, error)
+	Save(UpdateState) error
+}
+
+type fileAuditStore struct{ path string }
+
+func (a fileAuditStore) Load() (UpdateState, error) {
+	b, e := os.ReadFile(a.path)
+	if os.IsNotExist(e) {
+		return UpdateState{State: PhaseIdle}, nil
 	}
-	s.updateMu.Unlock()
-	writeOK(w, state)
+	var s UpdateState
+	if e == nil {
+		e = json.Unmarshal(b, &s)
+	}
+	return s, e
+}
+func (a fileAuditStore) Save(s UpdateState) error {
+	if e := os.MkdirAll(filepath.Dir(a.path), 0700); e != nil {
+		return e
+	}
+	b, e := json.Marshal(s)
+	if e != nil {
+		return e
+	}
+	tmp := a.path + ".tmp"
+	if e = os.WriteFile(tmp, b, 0600); e != nil {
+		return e
+	}
+	return os.Rename(tmp, a.path)
+}
+
+type githubReleaseProvider struct{}
+
+func (githubReleaseProvider) Release(channel string) (githubRelease, error) {
+	u := "https://api.github.com/repos/soryu-ryouji/hawk/releases/latest"
+	if channel == "nightly" {
+		u = "https://api.github.com/repos/soryu-ryouji/hawk/releases/tags/nightly"
+	}
+	r, e := http.NewRequest(http.MethodGet, u, nil)
+	if e != nil {
+		return githubRelease{}, e
+	}
+	r.Header.Set("Accept", "application/vnd.github+json")
+	r.Header.Set("User-Agent", "hawk-daemon")
+	resp, e := http.DefaultClient.Do(r)
+	if e != nil {
+		return githubRelease{}, e
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return githubRelease{}, fmt.Errorf("Release 请求失败: HTTP %d", resp.StatusCode)
+	}
+	var rel githubRelease
+	e = json.NewDecoder(resp.Body).Decode(&rel)
+	return rel, e
+}
+
+type shaVerifier struct{}
+
+func (shaVerifier) Verify(zip, checksumURL string) error {
+	r, e := http.Get(checksumURL)
+	if e != nil {
+		return e
+	}
+	defer r.Body.Close()
+	if r.StatusCode != 200 {
+		return fmt.Errorf("Release 缺少 sha256 校验文件")
+	}
+	b, _ := io.ReadAll(r.Body)
+	expected := strings.ToLower(regexp.MustCompile("[0-9a-fA-F]{64}").FindString(string(b)))
+	f, e := os.Open(zip)
+	if e != nil {
+		return e
+	}
+	h := sha256.New()
+	_, e = io.Copy(h, f)
+	f.Close()
+	if e != nil {
+		return e
+	}
+	if expected == "" || hex.EncodeToString(h.Sum(nil)) != expected {
+		return fmt.Errorf("更新包 sha256 校验失败")
+	}
+	return nil
+}
+
+type processExecutor struct{}
+
+func (processExecutor) Execute(zip string) error { return launchUpdater(zip) }
+
+type updateOperation struct {
+	mu       sync.Mutex
+	state    UpdateState
+	store    AuditStore
+	provider ReleaseProvider
+	verifier Verifier
+	executor Executor
+}
+
+func (o *updateOperation) snapshot() UpdateState { o.mu.Lock(); defer o.mu.Unlock(); return o.state }
+func (o *updateOperation) transition(p UpdatePhase, version, message string) {
+	o.mu.Lock()
+	o.state.State = p
+	o.state.Version = version
+	o.state.Error = message
+	if p == PhaseFailed || p == PhaseSucceeded || p == PhaseStarted {
+		o.state.FinishedAt = time.Now().UnixMilli()
+	}
+	s := o.state
+	o.mu.Unlock()
+	_ = o.store.Save(s)
+}
+
+func newUpdateOperation(s *Server) *updateOperation {
+	store := fileAuditStore{filepath.Join(s.Lib.Paths.HawkDir, "update-operation.json")}
+	st, e := store.Load()
+	if e != nil || st.State == "" {
+		st = UpdateState{State: PhaseIdle}
+	}
+	if st.State != PhaseIdle && st.State != PhaseFailed && st.State != PhaseSucceeded && st.State != PhaseStarted {
+		st.State = PhaseFailed
+		st.Error = "更新进程在阶段 " + string(st.State) + " 中断"
+		st.FinishedAt = time.Now().UnixMilli()
+		_ = store.Save(st)
+	}
+	return &updateOperation{state: st, store: store, provider: githubReleaseProvider{}, verifier: shaVerifier{}, executor: processExecutor{}}
+}
+func (s *Server) getUpdateOperation() *updateOperation {
+	s.updateMu.Lock()
+	defer s.updateMu.Unlock()
+	if s.updateOp == nil {
+		s.updateOp = newUpdateOperation(s)
+	}
+	return s.updateOp
+}
+
+func (s *Server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
+	writeOK(w, s.getUpdateOperation().snapshot())
 }
 func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 	var req updateRequest
 	if err := decodeJSON(r, &req); err != nil || (req.Channel != "stable" && req.Channel != "nightly") {
-		writeError(w, http.StatusBadRequest, CodeInvalidParam, "channel must be stable or nightly")
+		writeError(w, 400, CodeInvalidParam, "channel must be stable or nightly")
 		return
 	}
-	s.updateMu.Lock()
-	if s.updateState.State != "" && s.updateState.State != "idle" && s.updateState.State != "failed" && s.updateState.State != "succeeded" {
-		s.updateMu.Unlock()
-		writeError(w, http.StatusConflict, CodeThrottled, "update already running")
+	o := s.getUpdateOperation()
+	o.mu.Lock()
+	if o.state.State != PhaseIdle && o.state.State != PhaseFailed && o.state.State != PhaseSucceeded && o.state.State != PhaseStarted {
+		o.mu.Unlock()
+		writeError(w, 409, CodeThrottled, "update already running")
 		return
 	}
-	s.updateState = UpdateState{State: "checking", Channel: req.Channel, StartedAt: time.Now().UnixMilli()}
-	s.updateMu.Unlock()
-	go s.runUpdate(req.Channel)
-	writeJSON(w, http.StatusAccepted, envelope{Status: "success", Data: map[string]string{"state": "checking"}})
+	id := newOperationID()
+	o.state = UpdateState{OperationID: id, State: PhaseChecking, Channel: req.Channel, StartedAt: time.Now().UnixMilli()}
+	st := o.state
+	o.mu.Unlock()
+	if err := o.store.Save(st); err != nil {
+		writeError(w, 500, CodeInternal, err.Error())
+		return
+	}
+	go s.runUpdate(o, req.Channel)
+	writeJSON(w, 202, envelope{Status: "success", Data: st})
 }
-func (s *Server) runUpdate(channel string) {
-	set := func(st, ver, msg string) {
-		s.updateMu.Lock()
-		s.updateState.State = st
-		s.updateState.Version = ver
-		s.updateState.Error = msg
-		s.updateMu.Unlock()
-	}
+func newOperationID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+func (s *Server) runUpdate(o *updateOperation, channel string) {
 	if runtime.GOOS != "windows" {
-		set("failed", "", "整包 updater 当前仅支持 Windows")
+		o.transition(PhaseFailed, "", "整包 updater 当前仅支持 Windows")
 		return
 	}
-	relURL := "https://api.github.com/repos/soryu-ryouji/hawk/releases/latest"
-	if channel == "nightly" {
-		relURL = "https://api.github.com/repos/soryu-ryouji/hawk/releases/tags/nightly"
-	}
-	req, _ := http.NewRequest(http.MethodGet, relURL, nil)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "hawk-daemon")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		set("failed", "", err.Error())
+	rel, e := o.provider.Release(channel)
+	if e != nil {
+		o.transition(PhaseFailed, "", e.Error())
 		return
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		set("failed", "", fmt.Sprintf("Release 请求失败: HTTP %d", resp.StatusCode))
-		return
-	}
-	var rel githubRelease
-	if err = json.NewDecoder(resp.Body).Decode(&rel); err != nil {
-		set("failed", "", err.Error())
-		return
-	}
-	var assetURL string
+	var asset string
 	for _, a := range rel.Assets {
 		if a.Name == "hawk-windows-x64.zip" {
-			assetURL = a.URL
-			break
+			asset = a.URL
 		}
 	}
-	if assetURL == "" {
-		set("failed", rel.TagName, "Release 缺少 hawk-windows-x64.zip")
+	if asset == "" {
+		o.transition(PhaseFailed, rel.TagName, "Release 缺少 hawk-windows-x64.zip")
 		return
 	}
-	set("downloading", rel.TagName, "")
-	tmpDir := filepath.Join(os.TempDir(), "hawk-update")
-	_ = os.MkdirAll(tmpDir, 0700)
-	zip := filepath.Join(tmpDir, "hawk-windows-x64.zip")
-	ar, _ := http.NewRequest(http.MethodGet, assetURL, nil)
-	ar.Header.Set("Accept", "application/octet-stream")
-	ar.Header.Set("User-Agent", "hawk-daemon")
-	rr, err := http.DefaultClient.Do(ar)
-	if err != nil {
-		set("failed", rel.TagName, err.Error())
+	o.transition(PhaseDownloading, rel.TagName, "")
+	dir := filepath.Join(os.TempDir(), "hawk-update")
+	_ = os.MkdirAll(dir, 0700)
+	zip := filepath.Join(dir, "hawk-windows-x64.zip")
+	r, e := http.Get(asset)
+	if e != nil {
+		o.transition(PhaseFailed, rel.TagName, e.Error())
 		return
 	}
-	defer rr.Body.Close()
-	if rr.StatusCode != http.StatusOK {
-		set("failed", rel.TagName, fmt.Sprintf("下载失败: HTTP %d", rr.StatusCode))
+	f, e := os.Create(zip)
+	if e == nil {
+		_, e = io.Copy(f, r.Body)
+		f.Close()
+	}
+	r.Body.Close()
+	if e != nil {
+		o.transition(PhaseFailed, rel.TagName, e.Error())
 		return
 	}
-	f, err := os.Create(zip)
-	if err != nil {
-		set("failed", rel.TagName, err.Error())
+	o.transition(PhaseVerifying, rel.TagName, "")
+	if e = o.verifier.Verify(zip, asset+".sha256"); e != nil {
+		o.transition(PhaseFailed, rel.TagName, e.Error())
 		return
 	}
-	_, err = io.Copy(f, rr.Body)
-	_ = f.Close()
-	if err != nil {
-		set("failed", rel.TagName, err.Error())
+	o.transition(PhaseInstalling, rel.TagName, "")
+	if e = o.executor.Execute(zip); e != nil {
+		o.transition(PhaseFailed, rel.TagName, e.Error())
 		return
 	}
-	set("verifying", rel.TagName, "")
-	sr, err := http.Get(assetURL + ".sha256")
-	if err != nil {
-		set("failed", rel.TagName, err.Error())
-		return
-	}
-	b, _ := io.ReadAll(sr.Body)
-	_ = sr.Body.Close()
-	if sr.StatusCode != http.StatusOK {
-		set("failed", rel.TagName, "Release 缺少 sha256 校验文件")
-		return
-	}
-	expected := strings.ToLower(regexp.MustCompile("[0-9a-fA-F]{64}").FindString(string(b)))
-	h := sha256.New()
-	hf, _ := os.Open(zip)
-	_, _ = io.Copy(h, hf)
-	_ = hf.Close()
-	if expected == "" || hex.EncodeToString(h.Sum(nil)) != expected {
-		set("failed", rel.TagName, "更新包 sha256 校验失败")
-		return
-	}
-	set("installing", rel.TagName, "")
-	if err = launchUpdater(zip); err != nil {
-		set("failed", rel.TagName, err.Error())
-		return
-	}
-	set("started", rel.TagName, "")
-	time.Sleep(300 * time.Millisecond)
-	os.Exit(0)
+	o.transition(PhaseStarted, rel.TagName, "")
 }
+
+// Supervisor and HealthChecker are reserved for process-level recovery hooks.
+type noopSupervisor struct{}
+
+func (noopSupervisor) Stop() {}
+
+type processHealthChecker struct{}
+
+func (processHealthChecker) Healthy() error { return nil }
