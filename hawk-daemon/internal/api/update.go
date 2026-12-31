@@ -195,8 +195,9 @@ func newUpdateOperation(s *Server) *updateOperation {
 		st = UpdateState{State: PhaseIdle}
 	}
 	if st.State != PhaseIdle && st.State != PhaseFailed && st.State != PhaseSucceeded && st.State != PhaseStarted {
+		interrupted := st.State
 		st.State = PhaseFailed
-		st.Error = "更新进程在阶段 " + string(st.State) + " 中断"
+		st.Error = "更新进程在阶段 " + string(interrupted) + " 中断"
 		st.FinishedAt = time.Now().UnixMilli()
 		_ = store.Save(st)
 	}

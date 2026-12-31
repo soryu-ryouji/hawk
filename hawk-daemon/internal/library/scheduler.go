@@ -101,6 +101,9 @@ func (q *workQueue) enqueue(w *workItem) error {
 	if _, ok := q.byID[w.task.ID]; ok {
 		return errors.New("task already queued")
 	}
+	if _, ok := q.activeItems[w.task.ID]; ok {
+		return errors.New("task already active")
+	}
 	q.byID[w.task.ID] = w
 	if w.task.Priority == PriorityInteractive {
 		q.high = append(q.high, w)
@@ -234,13 +237,15 @@ type Scheduler struct {
 	queues        map[QueueKind]*workQueue
 	mu            sync.RWMutex
 	closed        bool
+	closeOnce     sync.Once
+	closeDone     chan struct{}
 	writeMuWaits  atomic.Uint64
 	writeMuWaitMS atomic.Uint64
 	writeOps      map[string]WriteLockMetrics
 }
 
 func NewScheduler(capacity, workers int) *Scheduler {
-	s := &Scheduler{queues: map[QueueKind]*workQueue{QueueInteractive: newWorkQueue(capacity, workers), QueueIndex: newWorkQueue(capacity, workers), QueueDerive: newWorkQueue(capacity, workers), QueueMaintenance: newWorkQueue(capacity, workers)}, writeOps: map[string]WriteLockMetrics{}}
+	s := &Scheduler{queues: map[QueueKind]*workQueue{QueueInteractive: newWorkQueue(capacity, workers), QueueIndex: newWorkQueue(capacity, workers), QueueDerive: newWorkQueue(capacity, workers), QueueMaintenance: newWorkQueue(capacity, workers)}, closeDone: make(chan struct{}), writeOps: map[string]WriteLockMetrics{}}
 	for _, q := range s.queues {
 		q.start()
 	}
@@ -289,16 +294,16 @@ func (s *Scheduler) Metrics() SchedulerMetrics {
 	return m
 }
 func (s *Scheduler) Close() {
-	s.mu.Lock()
-	if s.closed {
+	s.closeOnce.Do(func() {
+		s.mu.Lock()
+		s.closed = true
 		s.mu.Unlock()
-		return
-	}
-	s.closed = true
-	s.mu.Unlock()
-	for _, q := range s.queues {
-		q.close()
-	}
+		for _, q := range s.queues {
+			q.close()
+		}
+		close(s.closeDone)
+	})
+	<-s.closeDone
 }
 func (s *Scheduler) ObserveWriteMuWait(operation string, d time.Duration) {
 	s.writeMuWaits.Add(1)

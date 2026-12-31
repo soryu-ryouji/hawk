@@ -93,6 +93,63 @@ func TestSchedulerCancelRemovesQueuedTasks(t *testing.T) {
 	}
 }
 
+func TestSchedulerRejectsDuplicateActiveID(t *testing.T) {
+	s := NewScheduler(2, 1)
+	defer s.Close()
+	started := make(chan struct{})
+	_, err := s.Submit(Task{ID: "duplicate", Queue: QueueInteractive, Run: func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		return ctx.Err()
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	if _, err := s.Submit(Task{ID: "duplicate", Queue: QueueInteractive, Run: func(context.Context) error { return nil }}); err == nil {
+		t.Fatal("an active task ID was accepted for a second submission")
+	}
+}
+
+func TestSchedulerConcurrentCloseWaitsForWorkers(t *testing.T) {
+	s := NewScheduler(2, 1)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	_, err := s.Submit(Task{ID: "active", Queue: QueueMaintenance, Run: func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		<-release
+		return ctx.Err()
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	first := make(chan struct{})
+	second := make(chan struct{})
+	secondStarted := make(chan struct{})
+	go func() { s.Close(); close(first) }()
+	go func() { close(secondStarted); s.Close(); close(second) }()
+	<-secondStarted
+	early := false
+	select {
+	case <-second:
+		early = true
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(release)
+	for _, done := range []chan struct{}{first, second} {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("concurrent Close did not finish")
+		}
+	}
+	if early {
+		t.Fatal("concurrent Close returned before the active worker stopped")
+	}
+}
+
 func TestSchedulerCloseDoesNotRetryActiveTask(t *testing.T) {
 	s := NewScheduler(2, 1)
 	defer s.Close()
