@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -43,9 +44,8 @@ func (l *Library) RunScan(opts scanOptions) error {
 		if !ok {
 			return fmt.Errorf("非法扫描路径: %s", opts.Scope)
 		}
-		info, err := os.Stat(abs)
+		info, err := libraryStat(abs)
 		if os.IsNotExist(err) {
-			// 创建后立刻移走/删除是正常事件序列，延迟补扫直接收敛，不置坏整个库。
 			return nil
 		}
 		if err != nil || !info.IsDir() {
@@ -61,57 +61,36 @@ func (l *Library) RunScan(opts scanOptions) error {
 	defer l.PublishTaskProgress("index", "", 0, 0)
 
 	generation := l.locationGeneration.Load()
-	// 已见路径从快照中消掉，遍历后剩下的就是待对账路径。只保留真正需要读内容的文件。
 	missing := l.Index.locationInfoInScope(opts.Scope)
 	todo, fileCount, walkIncomplete := l.collectFiles(opts, missing)
-	dirty := make(map[string]struct{})
-	pendingAdded := make([]string, 0)
-	pendingAddedSet := make(map[string]struct{})
+	pending := make([]scanResult, 0, sqliteWriteBatchSize)
 	appliedCount := 0
-	lastFlush := time.Time{}
+	lastFlush := time.Now()
 
-	// 把已哈希完成的文件分批落盘并立即派发派生，不等整批大视频全部读完。
 	flush := func() error {
-		if len(dirty) == 0 {
+		if len(pending) == 0 {
 			return nil
 		}
-		ids := make([]string, 0, len(dirty))
-		batch := make([]*Item, 0, len(dirty))
-		l.lockWrite()
-		// 扫描期间客户端和派生 worker 可继续更新，落盘时读取最新状态。
-		for id := range dirty {
-			if item, ok := l.Index.ItemSnapshot(id); ok {
-				ids = append(ids, id)
-				batch = append(batch, item)
+		valid := make([]scanResult, 0, len(pending))
+		for _, result := range pending {
+			// 文件校验在锁外执行；旧哈希不得覆盖 watcher 已应用的新状态。
+			if validScanResult(result) {
+				valid = append(valid, result)
 			}
 		}
-		err := l.DB.SaveBatch(batch)
-		l.unlockWrite()
+		summary, err := l.commitFiles("scan.apply", valid, l.publishScanCommit)
 		if err != nil {
 			return fmt.Errorf("元数据批量写入失败: %w", err)
 		}
-		if len(pendingAdded) > 0 {
-			l.Bus.Publish(EventItemsAdded, map[string]any{"ids": pendingAdded})
-			for _, id := range pendingAdded {
-				l.enqueueDerive(id, false, deriveBackground)
-			}
+		// 缓存删除和派生派发均不持有 writeMu。
+		for _, hash := range summary.Deleted {
+			l.deleteThumbnails(hash)
 		}
-		updated := make([]ItemDTO, 0, len(ids))
-		for _, id := range ids {
-			if _, wasAdded := pendingAddedSet[id]; wasAdded {
-				continue
-			}
-			if dto, ok := l.Index.GetDTO(id); ok {
-				updated = append(updated, dto)
-			}
+		for _, id := range summary.Added {
+			l.enqueueDerive(id, false, deriveBackground)
 		}
-		for start := 0; start < len(updated); start += 1000 {
-			end := min(len(updated), start+1000)
-			l.Bus.Publish(EventItemsUpdated, map[string]any{"items": updated[start:end]})
-		}
-		clear(dirty)
-		pendingAdded = nil
-		pendingAddedSet = make(map[string]struct{})
+		appliedCount += summary.Applied
+		pending = nil
 		lastFlush = time.Now()
 		return nil
 	}
@@ -125,26 +104,10 @@ func (l *Library) RunScan(opts scanOptions) error {
 		l.Startup.SetProgress("hash", processed, len(todo))
 		l.PublishTaskProgress("index", "hash", processed, len(todo))
 		if result.Err != nil {
-			// 读取失败不摘除已有位置；下一轮扫描重试。
 			return nil
 		}
-		info, err := os.Stat(result.File.Abs)
-		if err != nil || info.IsDir() || info.Size() != result.File.Size || UnixMillis(info.ModTime()) != result.File.Mtime {
-			// 哈希期间文件已被改写/移动：旧结果不得覆盖 watcher 已应用的新状态。
-			return nil
-		}
-		l.lockWrite()
-		created, changed, id := l.applyFileLocked(result.File, result.Hash)
-		if created || changed {
-			dirty[id] = struct{}{}
-			appliedCount++
-		}
-		if created {
-			pendingAdded = append(pendingAdded, id)
-			pendingAddedSet[id] = struct{}{}
-		}
-		l.unlockWrite()
-		if len(dirty) >= 64 || time.Since(lastFlush) >= 100*time.Millisecond {
+		pending = append(pending, result)
+		if len(pending) >= sqliteWriteBatchSize || time.Since(lastFlush) >= 100*time.Millisecond {
 			return flush()
 		}
 		return nil
@@ -156,30 +119,33 @@ func (l *Library) RunScan(opts scanOptions) error {
 		return err
 	}
 
+	removedMissing := 0
 	if !walkIncomplete && len(missing) > 0 {
-		l.lockWrite()
-		for rel := range missing {
+		summary, err := l.commitLocationRemovals("scan.missing", func() []string {
 			if generation != l.locationGeneration.Load() {
-				break
+				return nil
 			}
-			if hash, ok := l.Index.RemoveLocation(rel); ok {
-				if !l.Index.Contains(hash) {
-					_ = l.DB.Delete(hash)
-					l.deleteThumbnails(hash)
-					l.publishLocationLoss(hash)
-				} else {
-					if item, ok := l.Index.ItemSnapshot(hash); ok {
-						_ = l.DB.Save(item)
-					}
-					l.publishChanged(hash)
-				}
+			paths := make([]string, 0, len(missing))
+			for rel := range missing {
+				paths = append(paths, rel)
 			}
+			sort.Strings(paths)
+			return paths
+		}, func(summary locationRemovalSummary) {
+			for _, hash := range summary.Hashes {
+				l.publishLocationLoss(hash)
+			}
+		})
+		if err != nil {
+			return fmt.Errorf("消失位置写入失败: %w", err)
 		}
-		l.unlockWrite()
+		for _, hash := range summary.Deleted {
+			l.deleteThumbnails(hash)
+		}
+		removedMissing = summary.Removed
 	}
 
-	// 首次展示时客户端已从磁盘读取目录树，无变化时无需再拉一遍。
-	if opts.ForceWalk || opts.Full || appliedCount > 0 || len(missing) > 0 {
+	if opts.ForceWalk || opts.Full || appliedCount > 0 || removedMissing > 0 {
 		l.PublishFolderChanged()
 	}
 
@@ -195,6 +161,25 @@ func (l *Library) RunScan(opts scanOptions) error {
 	l.Startup.SetProgress("ready", 0, 0)
 	l.ClearQueueOverflow()
 	return nil
+}
+
+func (l *Library) publishScanCommit(summary fileCommitSummary) {
+	for _, hash := range summary.Previous {
+		l.publishLocationLoss(hash)
+	}
+	if len(summary.Added) > 0 {
+		l.Bus.Publish(EventItemsAdded, map[string]any{"ids": summary.Added})
+	}
+	updated := make([]ItemDTO, 0, len(summary.Updated))
+	for _, id := range summary.Updated {
+		if dto, ok := l.Index.GetDTO(id); ok {
+			updated = append(updated, dto)
+		}
+	}
+	for start := 0; start < len(updated); start += 1000 {
+		end := min(len(updated), start+1000)
+		l.Bus.Publish(EventItemsUpdated, map[string]any{"items": updated[start:end]})
+	}
 }
 
 func (l *Library) includesDirectory(rel string) bool {
@@ -294,7 +279,7 @@ func (l *Library) hashFiles(files []scanFile, consume func(scanResult) error) er
 		go func() {
 			defer wg.Done()
 			for file := range jobs {
-				hash, err := HashFile(file.Abs)
+				hash, err := hashMediaFile(file.Abs)
 				select {
 				case results <- scanResult{File: file, Hash: hash, Err: err}:
 				case <-ctx.Done():
@@ -330,64 +315,6 @@ func (l *Library) hashFiles(files []scanFile, consume func(scanResult) error) er
 		}
 	}
 	return consumeErr
-}
-
-// applyFileLocked 把一条文件结果应用到索引。调用方必须持有 writeMu。
-func (l *Library) applyFileLocked(file scanFile, hash string) (created, changed bool, id string) {
-	if IsHidden(file.Rel) || (IsInternal(file.Rel) && !IsInTrash(file.Rel)) {
-		if oldHash, ok := l.Index.HashByLocation(file.Rel); ok {
-			l.Index.RemoveLocation(file.Rel)
-			l.publishLocationLoss(oldHash)
-		}
-		return false, false, ""
-	}
-	if !IsInTrash(file.Rel) && !l.Config.IsFileIncluded(file.Rel) {
-		if oldHash, ok := l.Index.HashByLocation(file.Rel); ok {
-			l.Index.RemoveLocation(file.Rel)
-			l.publishLocationLoss(oldHash)
-		}
-		return false, false, ""
-	}
-
-	existingHash, hasExisting := l.Index.HashByLocation(file.Rel)
-	if hasExisting && existingHash == hash {
-		item, _ := l.Index.ItemSnapshot(hash)
-		locChanged := item != nil && l.locationChanged(item, file.Rel, file.Size, file.Mtime)
-		if locChanged {
-			l.Index.AddOrUpdateLocation(hash, file.Rel, file.Size, file.Mtime)
-		}
-		return false, locChanged, hash
-	}
-
-	var oldItem *Item
-	if hasExisting {
-		oldItem, _ = l.Index.ItemSnapshot(existingHash)
-		l.Index.RemoveLocation(file.Rel)
-		if !l.Index.Contains(existingHash) {
-			_ = l.DB.Delete(existingHash)
-			l.deleteThumbnails(existingHash)
-			l.publishLocationLoss(existingHash)
-		} else {
-			l.publishChanged(existingHash)
-		}
-	}
-
-	createdNow, _ := l.Index.GetOrAddWithLocation(hash, file.Rel, file.Size, file.Mtime)
-	if createdNow && oldItem != nil {
-		l.Index.UpdateItem(hash, func(item *Item) {
-			item.Tags = append([]string{}, oldItem.Tags...)
-			item.Categories = append([]string{}, oldItem.Categories...)
-			item.Star = oldItem.Star
-			item.Annotation = oldItem.Annotation
-			item.URL = oldItem.URL
-		})
-	}
-	item, _ := l.Index.ItemSnapshot(hash)
-	if item != nil {
-		l.Categories.RegisterAll(item.Categories)
-		l.Tags.RegisterAll(item.Tags)
-	}
-	return createdNow, !createdNow, hash
 }
 
 func (l *Library) locationChanged(item *Item, rel string, size, mtime int64) bool {

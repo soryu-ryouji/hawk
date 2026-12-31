@@ -6,15 +6,28 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
 
 const sqliteSchemaVersion = "4"
 
+type SQLiteTransactionMetrics struct {
+	Transactions  uint64 `json:"transactions"`
+	Failed        uint64 `json:"failed"`
+	Items         uint64 `json:"items"`
+	DurationUS    uint64 `json:"duration_us"`
+	MaxDurationUS uint64 `json:"max_duration_us"`
+}
+
 // MetadataDB 是 .hawk/metadata.db 的唯一读写入口。
 type MetadataDB struct {
 	db *sql.DB
+
+	metricsMu    sync.Mutex
+	transactions map[string]SQLiteTransactionMetrics
 }
 
 // OpenMetadataDB 打开数据库并建表。失败时返回错误，由启动流程进入错误页。
@@ -259,111 +272,168 @@ func (m *MetadataDB) loadCategories(items map[string]*Item) error {
 	return rows.Err()
 }
 
-// SaveBatch 在单个事务中写入全部条目。
-func (m *MetadataDB) SaveBatch(items []*Item) error {
-	if len(items) == 0 {
+// SaveBatch 在单个事务中写入全部条目，并按调用操作记录耗时。
+func (m *MetadataDB) SaveBatch(items []*Item, operations ...string) error {
+	return m.ApplyBatch(nil, items, transactionOperation(operations, "save"))
+}
+
+// Save 写入单条。
+func (m *MetadataDB) Save(item *Item, operations ...string) error {
+	return m.SaveBatch([]*Item{item}, operations...)
+}
+
+// Delete 删除一条素材及其子表。
+func (m *MetadataDB) Delete(id string, operations ...string) error {
+	return m.DeleteBatch([]string{id}, operations...)
+}
+
+// DeleteBatch 在一个事务中删除一批素材及其子表。
+func (m *MetadataDB) DeleteBatch(ids []string, operations ...string) error {
+	return m.ApplyBatch(ids, nil, transactionOperation(operations, "delete"))
+}
+
+func transactionOperation(operations []string, fallback string) string {
+	if len(operations) > 0 && operations[0] != "" {
+		return operations[0]
+	}
+	return fallback
+}
+
+// ApplyBatch 在一个事务中应用删除和保存；任一步失败都不会留下部分提交。
+func (m *MetadataDB) ApplyBatch(deletes []string, items []*Item, operation string) (err error) {
+	if len(deletes) == 0 && len(items) == 0 {
 		return nil
 	}
+	if operation == "" {
+		operation = "apply"
+	}
+	started := time.Now()
+	defer func() { m.observeTransaction(operation, len(deletes)+len(items), time.Since(started), err) }()
 	tx, err := m.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-
+	for _, id := range deletes {
+		if err := deleteItemTx(tx, id); err != nil {
+			return err
+		}
+	}
 	for _, item := range items {
-		var palette any
-		var mediaStatus, mediaDuration, mediaVideo, mediaAudio, mediaHasAudio any
-		if item.Media != nil {
-			mediaStatus = item.Media.Status
-			mediaDuration = item.Media.DurationMS
-			mediaVideo = item.Media.VideoCodec
-			mediaAudio = item.Media.AudioCodec
-			if item.Media.HasAudio {
-				mediaHasAudio = 1
-			} else {
-				mediaHasAudio = 0
-			}
-		}
-		if item.PaletteSet {
-			data, err := json.Marshal(item.Palette)
-			if err != nil {
-				return err
-			}
-			palette = string(data)
-		}
-		if _, err := tx.Exec(
-			`INSERT INTO items (hash, url, star, annotation, source_mtime, width, height, palette,
-			 media_status, media_duration_ms, media_video_codec, media_audio_codec, media_has_audio)
-			 VALUES (?1, NULLIF(?2, ''), ?3, NULLIF(?4, ''), 0, ?5, ?6, ?7,
-			 ?8, ?9, ?10, ?11, ?12)
-			 ON CONFLICT(hash) DO UPDATE SET url=NULLIF(?2, ''), star=?3, annotation=NULLIF(?4, ''),
-			 source_mtime=0, width=?5, height=?6, palette=?7, media_status=?8,
-			 media_duration_ms=?9, media_video_codec=?10, media_audio_codec=?11, media_has_audio=?12`,
-			item.ID, item.URL, item.Star, item.Annotation, item.Width, item.Height, palette,
-			mediaStatus, mediaDuration, mediaVideo, mediaAudio, mediaHasAudio,
-		); err != nil {
+		if err := saveItemTx(tx, item); err != nil {
 			return err
-		}
-		if _, err := tx.Exec("DELETE FROM paths WHERE hash=?1", item.ID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec("DELETE FROM tags WHERE hash=?1", item.ID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec("DELETE FROM categories WHERE hash=?1", item.ID); err != nil {
-			return err
-		}
-		for _, loc := range item.Locations {
-			if _, err := tx.Exec(
-				"INSERT INTO paths (hash, path, size, mtime) VALUES (?1, ?2, ?3, ?4)",
-				item.ID, loc.Path, loc.Size, loc.ModificationTime,
-			); err != nil {
-				return err
-			}
-		}
-		for _, tag := range item.Tags {
-			if _, err := tx.Exec("INSERT OR IGNORE INTO tags (hash, tag) VALUES (?1, ?2)", item.ID, tag); err != nil {
-				return err
-			}
-		}
-		for _, category := range item.Categories {
-			if _, err := tx.Exec("INSERT OR IGNORE INTO categories (hash, category) VALUES (?1, ?2)", item.ID, category); err != nil {
-				return err
-			}
 		}
 	}
 	return tx.Commit()
 }
 
-// Save 写入单条。
-func (m *MetadataDB) Save(item *Item) error { return m.SaveBatch([]*Item{item}) }
-
-// Delete 删除一条素材及其子表。
-func (m *MetadataDB) Delete(id string) error { return m.DeleteBatch([]string{id}) }
-
-// DeleteBatch 在一个事务中删除一批素材及其子表。
-func (m *MetadataDB) DeleteBatch(ids []string) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	tx, err := m.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	for _, id := range ids {
-		for _, statement := range []string{
-			"DELETE FROM items WHERE hash=?1",
-			"DELETE FROM paths WHERE hash=?1",
-			"DELETE FROM tags WHERE hash=?1",
-			"DELETE FROM categories WHERE hash=?1",
-		} {
-			if _, err := tx.Exec(statement, id); err != nil {
-				return err
-			}
+func saveItemTx(tx *sql.Tx, item *Item) error {
+	var palette any
+	var mediaStatus, mediaDuration, mediaVideo, mediaAudio, mediaHasAudio any
+	if item.Media != nil {
+		mediaStatus = item.Media.Status
+		mediaDuration = item.Media.DurationMS
+		mediaVideo = item.Media.VideoCodec
+		mediaAudio = item.Media.AudioCodec
+		if item.Media.HasAudio {
+			mediaHasAudio = 1
+		} else {
+			mediaHasAudio = 0
 		}
 	}
-	return tx.Commit()
+	if item.PaletteSet {
+		data, err := json.Marshal(item.Palette)
+		if err != nil {
+			return err
+		}
+		palette = string(data)
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO items (hash, url, star, annotation, source_mtime, width, height, palette,
+		 media_status, media_duration_ms, media_video_codec, media_audio_codec, media_has_audio)
+		 VALUES (?1, NULLIF(?2, ''), ?3, NULLIF(?4, ''), 0, ?5, ?6, ?7,
+		 ?8, ?9, ?10, ?11, ?12)
+		 ON CONFLICT(hash) DO UPDATE SET url=NULLIF(?2, ''), star=?3, annotation=NULLIF(?4, ''),
+		 source_mtime=0, width=?5, height=?6, palette=?7, media_status=?8,
+		 media_duration_ms=?9, media_video_codec=?10, media_audio_codec=?11, media_has_audio=?12`,
+		item.ID, item.URL, item.Star, item.Annotation, item.Width, item.Height, palette,
+		mediaStatus, mediaDuration, mediaVideo, mediaAudio, mediaHasAudio,
+	); err != nil {
+		return err
+	}
+	for _, statement := range []string{
+		"DELETE FROM paths WHERE hash=?1",
+		"DELETE FROM tags WHERE hash=?1",
+		"DELETE FROM categories WHERE hash=?1",
+	} {
+		if _, err := tx.Exec(statement, item.ID); err != nil {
+			return err
+		}
+	}
+	for _, loc := range item.Locations {
+		if _, err := tx.Exec(
+			"INSERT INTO paths (hash, path, size, mtime) VALUES (?1, ?2, ?3, ?4)",
+			item.ID, loc.Path, loc.Size, loc.ModificationTime,
+		); err != nil {
+			return err
+		}
+	}
+	for _, tag := range item.Tags {
+		if _, err := tx.Exec("INSERT OR IGNORE INTO tags (hash, tag) VALUES (?1, ?2)", item.ID, tag); err != nil {
+			return err
+		}
+	}
+	for _, category := range item.Categories {
+		if _, err := tx.Exec("INSERT OR IGNORE INTO categories (hash, category) VALUES (?1, ?2)", item.ID, category); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func deleteItemTx(tx *sql.Tx, id string) error {
+	for _, statement := range []string{
+		"DELETE FROM items WHERE hash=?1",
+		"DELETE FROM paths WHERE hash=?1",
+		"DELETE FROM tags WHERE hash=?1",
+		"DELETE FROM categories WHERE hash=?1",
+	} {
+		if _, err := tx.Exec(statement, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *MetadataDB) observeTransaction(operation string, items int, duration time.Duration, err error) {
+	microseconds := uint64(0)
+	if duration > 0 {
+		microseconds = uint64(duration.Microseconds())
+	}
+	m.metricsMu.Lock()
+	defer m.metricsMu.Unlock()
+	if m.transactions == nil {
+		m.transactions = map[string]SQLiteTransactionMetrics{}
+	}
+	metrics := m.transactions[operation]
+	metrics.Transactions++
+	metrics.Items += uint64(items)
+	metrics.DurationUS += microseconds
+	metrics.MaxDurationUS = max(metrics.MaxDurationUS, microseconds)
+	if err != nil {
+		metrics.Failed++
+	}
+	m.transactions[operation] = metrics
+}
+
+func (m *MetadataDB) TransactionMetrics() map[string]SQLiteTransactionMetrics {
+	m.metricsMu.Lock()
+	defer m.metricsMu.Unlock()
+	out := make(map[string]SQLiteTransactionMetrics, len(m.transactions))
+	for operation, metrics := range m.transactions {
+		out[operation] = metrics
+	}
+	return out
 }
 
 // LoadFolderSnapshots 读取目录快照；读取失败按空表处理。
@@ -386,7 +456,9 @@ func (m *MetadataDB) LoadFolderSnapshots() map[string][2]int64 {
 }
 
 // ReplaceFolderSnapshots 整体替换目录快照。
-func (m *MetadataDB) ReplaceFolderSnapshots(snapshots map[string][2]int64) error {
+func (m *MetadataDB) ReplaceFolderSnapshots(snapshots map[string][2]int64) (err error) {
+	started := time.Now()
+	defer func() { m.observeTransaction("folders.replace", len(snapshots), time.Since(started), err) }()
 	tx, err := m.db.Begin()
 	if err != nil {
 		return err

@@ -24,7 +24,7 @@ Go 1.27，见 [hawk-daemon](backend/server-go.md)（`hawk-daemon/`）：
 - 配置/注册表：`pelletier/go-toml/v2`
 - 密码哈希：`golang.org/x/crypto/argon2`（锁）
 
-并发模型：一把 `RWMutex` 保护内存索引；写入由 `writeMu` 串行；扫描、监听、缩略图在独立 goroutine 中做 IO/CPU 工作，结果回到锁内应用。没有单独的 actor 框架。
+并发模型：一把 `RWMutex` 保护内存索引；写入由 `writeMu` 串行；扫描、监听、缩略图在独立 goroutine 中做 IO/CPU 工作。结果在锁内暂存，按 SQLite 提交、原子更新内存索引、发布事件的顺序应用；缓存文件删除回到锁外执行。没有单独的 actor 框架。
 
 ## 前端与桌面壳：hawk-app/
 
