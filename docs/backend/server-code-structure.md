@@ -48,7 +48,7 @@ main.go（CLI / 启动 / 信号）
 | `internal/library/views.go` | 视图排序偏好（`view.toml`） |
 | `internal/library/filter.go` | 全局隐藏项（`global_filter.toml`） |
 | `internal/library/locks.go` | 文件夹/分类/标签锁、Argon2id、解锁票据、请求级守卫 |
-| `internal/library/events.go` | SSE 事件总线、事件名常量、进度快照 |
+| `internal/library/events.go` / `event_bus.go` | SSE 事件名常量、进度快照；每订阅有界队列、状态合并、控制事件排空与背压恢复 |
 | `internal/library/duplicates.go` | 重复内容分组 |
 | `internal/library/fs_util.go` / `hash.go` | 文件名/回收站路径辅助、BLAKE3/格式探测 |
 

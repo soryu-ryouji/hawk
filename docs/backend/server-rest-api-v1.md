@@ -120,6 +120,12 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
     "index": { "pending": 0, "active": 1, "phase": "hash", "processed": 1800, "total": 4200 },
     "last_scan": { "started_unix_ms": 1788874284637, "duration_ms": 133, "files": 0, "dirty_dirs": 0, "applied": 0 },
     "queue_overflow": false,
+    "sse_subscribers": 2,
+    "sse_queue_capacity": 256,
+    "sse_queue_depth": 3,
+    "sse_coalesced": 180,
+    "sse_dropped": 0,
+    "sse_recoveries": 0,
     "sse_lagged": 0
   }
 }
@@ -134,7 +140,13 @@ SSE 客户端建议直接订阅 `task.progress` 事件（同一快照的推送�
 | `last_scan` | 最近一轮全库扫描统计（未跑过为 null）：开始时间、耗时、枚举文件数、深入目录数、实际应用数 |
 | `queue_overflow` | 索引队列曾溢出（已触发兜底扫描）；下一轮扫描收尾后复位 |
 | `config_error` | `.hawk/config.toml` 解析错误（**保留上次有效配置继续运行**，修复后自动清除）；正常不出现 |
-| `sse_lagged` | SSE 订阅因消费落后被断开（lagged）的累计次数 |
+| `sse_subscribers` | 当前活动与排空中的 SSE 订阅数 |
+| `sse_queue_capacity` | 每个订阅的待发送队列容量，当前为 256；另有最多一条发送中事件 |
+| `sse_queue_depth` | 所有活动与排空订阅的待发送事件总数，不含正在写入网络的一条 |
+| `sse_coalesced` | 被同键最新状态替换的事件累计次数 |
+| `sse_dropped` | 背压时丢弃的可重建事件累计次数 |
+| `sse_recoveries` | 已排入 `stream.reset` 的累计次数 |
+| `sse_lagged` | 因背压进入排空关闭的订阅累计数 |
 
 ### info
 
@@ -1141,6 +1153,7 @@ Server-Sent Events 订阅素材库变更，前端据此增量刷新界面。浏�
 | `global_filter.changed` | `{ "folders": [...], "categories": [...], "tags": [...] }` | 全局列表隐藏集变更（标记/取消、级联跟随、外部同步重载）；负载按连接票据过滤目录后代，客户端就地替换并重查列表 |
 | `locks.changed` | `{ "folders": [...], "categories": [...], "tags": [...] }` | 锁集变更（设锁/解除/改密、级联跟随、外部同步重载）；负载仅含公开入口名称，省略嵌套锁和 `unlocked`。客户端丢弃旧票据并重查，重连时通过 `lock/list` 校验当前票据 |
 | `lan.access.changed` | `{ "changed": true }` | 局域网访问密钥创建/删除 |
+| `stream.reset` | `{ "reason": "queue_full" }` | 背压丢弃可重建事件后的恢复信号；保留事件排空后关闭流，客户端重连并全量对齐 |
 | `task.progress`   | `{ "task": "thumbnail", "pending": 236, "active": 4, "active_resources": [...] }` | 后台任务积压变化(缩略图/调色板队列与索引管道;按任务以 500ms leading+trailing 合并,最后一次状态与清零帧必定补发) |
 
 `item.added`、`item.updated`、`item.restored` 和 `items.updated` 的完整 Item 负载按每条 SSE 连接携带的解锁票据过滤；批量更新只在 `items` 中保留可见项。不能公开完整详情的项（包括混合公开和锁内位置的副本）以 `invalidated_ids` 列出，即使整批不可见也能撤回旧卡片。`item.updated` / `item.restored` 不可公开时降级为仅含 id 的 `item.invalidated`，让其他客户端也能清除移入锁内的旧位置；锁内新增不产生失效信号。仅含 id 的结构信号不携带路径或元数据。事件名与负载即持久契约；后端以常量集中定义（`internal/library/events.go`），客户端不许凭代码反推。
@@ -1186,8 +1199,11 @@ Server-Sent Events 订阅素材库变更，前端据此增量刷新界面。浏�
 
 ### 时序与可靠性语义
 
-- **节流**:`task.progress` 按任务以 500ms leading+trailing 合并，窗口内只保留最新请求，到期读取最新队列快照，最后一次状态与清零帧最终必定送达;`item.*` 事件无节流;批量元数据操作（`item/batch_update`）合并为分块的 `items.updated` 帧
-- **不保证送达**:订阅者消费跟不上(积压 1024 条)时服务端直接断开该订阅——客户端重连后必须以 `item/skeleton` + `folder/list` 全量对齐,不得假设收到过全部事件
-- **初始索引期间**:就绪网关拦截期内不推事件(订阅端点同样 503),主界面加载完成后订阅即可
-- **顺序**:同一 item 的事件按流水线处理顺序发出;不同 item 之间无全局顺序保证
-- **重连**:EventSource 断线自动重连,`onopen` 再次触发即对齐时机(参考前端 `events.ts` 的 `onReconnect` 约定)
+- **序列号**：每帧包含 `id: <uint64>`，在 daemon 进程内全局单调递增，重启后从 1 重新开始。权限过滤、同键状态合并和背压丢弃都可能造成可见序号间隔；客户端不得把每个间隔都解释为特定素材丢失。
+- **节流与合并**：`task.progress` 先按任务以 500ms leading+trailing 合并；每个订阅的待发送队列再按任务键保留最新帧。`item.updated` / `item.restored` 按素材 ID 合并，`folder.changed`、`library.updated`、`global_filter.changed` 按事件名合并。合并在原队列位置保留原序列号，不改变控制事件的相对顺序。
+- **有界背压**：每个订阅最多保留 256 条待发送事件，另有一条正在写入网络的事件。队列满时丢弃可重建的素材、目录和状态事件，记录 `sse_dropped`，并追加 `stream.reset`；已接受的控制事件与恢复信号排空后关闭该流。
+- **控制事件边界**：`locks.changed`、`lan.access.changed` 和未登记的新事件不参与可重建丢弃。若队列已被控制事件填满，订阅立即进入排空关闭，后续事件不再入队；这种情况可以没有 `stream.reset`，EOF 同样触发全量恢复。网络中断或客户端主动取消无法保证已接受事件实际送达，仍以重连后的全量状态为准。
+- **恢复**：`stream.reset` 或 EOF 后，客户端必须以 `item/skeleton` + `folder/list` 及当前访问、锁、隐藏集和任务状态全量对齐。服务端不根据 `Last-Event-ID` 重放历史事件；该请求头只用于浏览器原生重连协商，不能替代全量对齐。
+- **初始索引期间**：就绪网关拦截期内不推事件（订阅端点同样 503），主界面加载完成后订阅即可。
+- **顺序**：同一 item 的事件按流水线处理顺序发出；不同 item 之间无全局顺序保证。状态合并只替换尚未发送的同键快照。
+- **重连**：EventSource 断线自动重连，`onopen` 再次触发即对齐时机（参考前端 `events.ts` 的 `onReconnect` 约定）。

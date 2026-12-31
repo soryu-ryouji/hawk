@@ -128,13 +128,10 @@ func (l *Library) RunScan(opts scanOptions) error {
 			// 读取失败不摘除已有位置；下一轮扫描重试。
 			return nil
 		}
-		info, err := os.Stat(result.File.Abs)
-		if err != nil || info.IsDir() || info.Size() != result.File.Size || UnixMillis(info.ModTime()) != result.File.Mtime {
-			// 哈希期间文件已被改写/移动：旧结果不得覆盖 watcher 已应用的新状态。
+		created, changed, id, applied := l.applyScannedFile(generation, result)
+		if !applied {
 			return nil
 		}
-		l.lockWrite()
-		created, changed, id := l.applyFileLocked(result.File, result.Hash)
 		if created || changed {
 			dirty[id] = struct{}{}
 			appliedCount++
@@ -143,7 +140,6 @@ func (l *Library) RunScan(opts scanOptions) error {
 			pendingAdded = append(pendingAdded, id)
 			pendingAddedSet[id] = struct{}{}
 		}
-		l.unlockWrite()
 		if len(dirty) >= 64 || time.Since(lastFlush) >= 100*time.Millisecond {
 			return flush()
 		}
@@ -330,6 +326,22 @@ func (l *Library) hashFiles(files []scanFile, consume func(scanResult) error) er
 		}
 	}
 	return consumeErr
+}
+
+// applyScannedFile 校验扫描采集后的文件状态与位置版本，再应用旧哈希结果。
+// stat 相同但路径已经移动/删除/重建时，全局位置版本仍会拒绝旧结果；下一轮扫描收敛。
+func (l *Library) applyScannedFile(generation uint64, result scanResult) (created, changed bool, id string, applied bool) {
+	info, err := os.Stat(result.File.Abs)
+	if err != nil || info.IsDir() || info.Size() != result.File.Size || UnixMillis(info.ModTime()) != result.File.Mtime {
+		return false, false, "", false
+	}
+	l.lockWrite()
+	defer l.unlockWrite()
+	if generation != l.locationGeneration.Load() {
+		return false, false, "", false
+	}
+	created, changed, id = l.applyFileLocked(result.File, result.Hash)
+	return created, changed, id, true
 }
 
 // applyFileLocked 把一条文件结果应用到索引。调用方必须持有 writeMu。
