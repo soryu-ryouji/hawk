@@ -39,19 +39,19 @@ func (l *Library) UpsertFile(abs, knownHash string, forceHash bool) (*UpsertResu
 	}
 
 	file := scanFile{Rel: rel, Abs: abs, Size: info.Size(), Mtime: UnixMillis(info.ModTime())}
-	l.writeMu.Lock()
+	l.lockWrite()
 	created, changed, id := l.applyFileLocked(file, hash)
 	var item *Item
 	if created || changed {
 		l.locationGeneration.Add(1)
 		item, _ = l.Index.ItemSnapshot(id)
 		if err := l.DB.Save(item); err != nil {
-			l.writeMu.Unlock()
+			l.unlockWrite()
 			return nil, fmt.Errorf("元数据写入失败: %w", err)
 		}
 	}
 	dto, hasDTO := l.Index.GetDTO(id)
-	l.writeMu.Unlock()
+	l.unlockWrite()
 
 	if created {
 		if hasDTO {
@@ -88,11 +88,11 @@ func (l *Library) MovePath(oldAbs, newAbs string) {
 		return
 	}
 	l.locationGeneration.Add(1)
-	l.writeMu.Lock()
+	l.lockWrite()
 
 	hash, ok := l.Index.HashByLocation(oldRel)
 	if !ok {
-		l.writeMu.Unlock()
+		l.unlockWrite()
 		// 旧路径未索引：按新文件入库；调用方已是 watcher 串行 worker 或 API 写路径。
 		l.UpsertPath(newAbs)
 		return
@@ -106,7 +106,7 @@ func (l *Library) MovePath(oldAbs, newAbs string) {
 			l.deleteThumbnails(hash)
 		}
 		l.publishLocationLoss(hash)
-		l.writeMu.Unlock()
+		l.unlockWrite()
 		return
 	}
 	l.Index.MoveLocation(oldRel, newRel)
@@ -117,7 +117,7 @@ func (l *Library) MovePath(oldAbs, newAbs string) {
 		_ = l.DB.Save(item)
 	}
 	l.publishTransition(hash, wasTrash, nowTrash)
-	l.writeMu.Unlock()
+	l.unlockWrite()
 }
 
 // DirMove 处理目录移动/重命名：批量迁移位置与注册表前缀。
@@ -134,7 +134,7 @@ func (l *Library) DirMove(oldAbs, newAbs string) {
 		return
 	}
 	l.locationGeneration.Add(1)
-	l.writeMu.Lock()
+	l.lockWrite()
 	prefix := oldRel + "/"
 	touched := make([]string, 0)
 	for rel, info := range l.Index.LocationInfo() {
@@ -158,7 +158,7 @@ func (l *Library) DirMove(oldAbs, newAbs string) {
 	l.Prefs.RenamePrefix(oldRel, newRel)
 	filterChanged := l.Filter.RenameFolderPrefix(oldRel, newRel)
 	locksChanged := l.Locks.RenameFolderPrefix(oldRel, newRel)
-	l.writeMu.Unlock()
+	l.unlockWrite()
 	if filterChanged {
 		l.Bus.Publish(GlobalFilterChangedEvent, l.Filter.Snapshot())
 	}
@@ -230,8 +230,8 @@ type MetadataMutation func(*Item)
 
 // ApplyMetadata 应用单条元数据修改并落盘。
 func (l *Library) ApplyMetadata(hash string, mutate MetadataMutation) (ItemDTO, bool, error) {
-	l.writeMu.Lock()
-	defer l.writeMu.Unlock()
+	l.lockWrite()
+	defer l.unlockWrite()
 	item, ok := l.Index.ItemSnapshot(hash)
 	if !ok {
 		return ItemDTO{}, false, nil
@@ -260,8 +260,8 @@ func (l *Library) ApplyMetadata(hash string, mutate MetadataMutation) (ItemDTO, 
 
 // ApplyMetadataBatch 应用批量修改，返回实际更新数与不存在的 ids。
 func (l *Library) ApplyMetadataBatch(hashes []string, mutate MetadataMutation) (int, []string, error) {
-	l.writeMu.Lock()
-	defer l.writeMu.Unlock()
+	l.lockWrite()
+	defer l.unlockWrite()
 	missing := make([]string, 0)
 	changed := make([]*Item, 0)
 	seen := map[string]struct{}{}
@@ -336,8 +336,8 @@ var ErrTrashLocked = errors.New("回收站含有锁定的素材或文件夹，�
 
 // ClearTrash 清空回收站索引；物理删除由 API 在本调用之后执行。
 func (l *Library) ClearTrash(tickets []string) error {
-	l.writeMu.Lock()
-	defer l.writeMu.Unlock()
+	l.lockWrite()
+	defer l.unlockWrite()
 	// 先验证整批再删除，避免清掉用户在列表中看不到的素材或空目录。
 	guard := l.Locks.Guard(tickets)
 	trashDir := strings.TrimSuffix(TrashPrefix, "/")
@@ -389,8 +389,8 @@ type CleanupStats struct {
 }
 
 func (l *Library) CleanupIndex() (CleanupStats, error) {
-	l.writeMu.Lock()
-	defer l.writeMu.Unlock()
+	l.lockWrite()
+	defer l.unlockWrite()
 	stats := CleanupStats{}
 	for rel, info := range l.Index.LocationInfo() {
 		hash := info.Hash

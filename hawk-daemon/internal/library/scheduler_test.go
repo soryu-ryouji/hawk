@@ -37,3 +37,26 @@ func TestSchedulerCloseCancelsQueued(t *testing.T) {
 	_, _ = s.Submit(Task{ID: "x", Queue: QueueMaintenance, Run: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }})
 	s.Close()
 }
+
+func TestWriteMuWaitMetricsContention(t *testing.T) {
+	s := NewScheduler(2, 1)
+	defer s.Close()
+	l := &Library{scheduler: s}
+	l.writeMu.Lock()
+	done := make(chan struct{})
+	go func() { l.lockWrite(); l.unlockWrite(); close(done) }()
+	time.Sleep(20 * time.Millisecond)
+	l.writeMu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("lock wait did not finish")
+	}
+	m := l.SchedulerMetrics()
+	if m.WriteMuWaits < 1 {
+		t.Fatalf("waits=%d", m.WriteMuWaits)
+	}
+	if m.WriteMuWaitMS < 10 {
+		t.Fatalf("wait_ms=%d", m.WriteMuWaitMS)
+	}
+}

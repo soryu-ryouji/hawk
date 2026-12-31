@@ -77,7 +77,7 @@ func (l *Library) RunScan(opts scanOptions) error {
 		}
 		ids := make([]string, 0, len(dirty))
 		batch := make([]*Item, 0, len(dirty))
-		l.writeMu.Lock()
+		l.lockWrite()
 		// 扫描期间客户端和派生 worker 可继续更新，落盘时读取最新状态。
 		for id := range dirty {
 			if item, ok := l.Index.ItemSnapshot(id); ok {
@@ -86,7 +86,7 @@ func (l *Library) RunScan(opts scanOptions) error {
 			}
 		}
 		err := l.DB.SaveBatch(batch)
-		l.writeMu.Unlock()
+		l.unlockWrite()
 		if err != nil {
 			return fmt.Errorf("元数据批量写入失败: %w", err)
 		}
@@ -133,7 +133,7 @@ func (l *Library) RunScan(opts scanOptions) error {
 			// 哈希期间文件已被改写/移动：旧结果不得覆盖 watcher 已应用的新状态。
 			return nil
 		}
-		l.writeMu.Lock()
+		l.lockWrite()
 		created, changed, id := l.applyFileLocked(result.File, result.Hash)
 		if created || changed {
 			dirty[id] = struct{}{}
@@ -143,7 +143,7 @@ func (l *Library) RunScan(opts scanOptions) error {
 			pendingAdded = append(pendingAdded, id)
 			pendingAddedSet[id] = struct{}{}
 		}
-		l.writeMu.Unlock()
+		l.unlockWrite()
 		if len(dirty) >= 64 || time.Since(lastFlush) >= 100*time.Millisecond {
 			return flush()
 		}
@@ -157,7 +157,7 @@ func (l *Library) RunScan(opts scanOptions) error {
 	}
 
 	if !walkIncomplete && len(missing) > 0 {
-		l.writeMu.Lock()
+		l.lockWrite()
 		for rel := range missing {
 			if generation != l.locationGeneration.Load() {
 				break
@@ -175,7 +175,7 @@ func (l *Library) RunScan(opts scanOptions) error {
 				}
 			}
 		}
-		l.writeMu.Unlock()
+		l.unlockWrite()
 	}
 
 	// 首次展示时客户端已从磁盘读取目录树，无变化时无需再拉一遍。

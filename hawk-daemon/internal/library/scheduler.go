@@ -182,6 +182,9 @@ func (q *workQueue) close() {
 		w.cancel()
 		q.metrics.Cancelled++
 	}
+	for _, w := range q.activeItems {
+		w.cancel()
+	}
 	q.byID = map[string]*workItem{}
 	q.high = nil
 	q.low = nil

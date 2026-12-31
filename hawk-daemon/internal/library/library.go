@@ -345,6 +345,17 @@ func (l *Library) ClearQueueOverflow() {
 	l.statsMu.Unlock()
 }
 
+// lockWrite records time spent waiting for the final write commit lock.
+func (l *Library) lockWrite() {
+	start := time.Now()
+	l.writeMu.Lock()
+	if l.scheduler != nil {
+		l.scheduler.ObserveWriteMuWait(time.Since(start))
+	}
+}
+
+func (l *Library) unlockWrite() { l.writeMu.Unlock() }
+
 // SchedulerMetrics returns bounded queue state and write lock wait counters.
 func (l *Library) SchedulerMetrics() SchedulerMetrics {
 	if l.scheduler == nil {
