@@ -1196,6 +1196,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/update/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取本机整包更新状态 */
+        get: operations["updateStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/update/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 下载并启动整包更新，仅限本机管理员 */
+        post: operations["updateApply"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2423,6 +2457,31 @@ export interface components {
         ViewSortDto: {
             order: string;
             order_by: string;
+        };
+        UpdateApplyRequest: {
+            /** @enum {string} */
+            channel: "stable" | "nightly";
+        };
+        UpdateState: {
+            operation_id?: string;
+            /** @enum {string} */
+            state: "idle" | "checking" | "downloading" | "verifying" | "installing" | "started" | "succeeded" | "failed";
+            channel?: string;
+            version?: string;
+            error?: string;
+            /** Format: int64 */
+            started_at?: number;
+            /** Format: int64 */
+            finished_at?: number;
+        };
+        Envelope_UpdateState: {
+            status?: string;
+            data?: components["schemas"]["UpdateState"];
+            error?: components["schemas"]["ApiError"];
+        };
+        ApiError: {
+            code: string;
+            message: string;
         };
     };
     responses: never;
@@ -4512,6 +4571,57 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["IntegrationStatusResponse"];
                 };
+            };
+        };
+    };
+    updateStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_UpdateState"];
+                };
+            };
+        };
+    };
+    updateApply: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_UpdateState"];
+                };
+            };
+            /** @description 已有更新 operation 运行中（THROTTLED） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
