@@ -45,7 +45,7 @@ public sealed class HawkAgent : IAsyncDisposable
     public void Recover()
     {
         Directory.CreateDirectory(versions); Directory.CreateDirectory(staging);
-        if (State.Status == "updating" && State.PreviousVersion is { } old && Directory.Exists(Path.Combine(versions, old))) SwitchCurrent(old);
+        if (State.Status == "updating" && State.PreviousVersion is { } old && Directory.Exists(Path.Combine(versions, old))) { SwitchCurrent(old); Save(State with { CurrentVersion = old, PendingVersion = null, Status = "rolled-back", UpdatedAt = DateTimeOffset.UtcNow }); }
         foreach (var d in Directory.EnumerateDirectories(staging)) try { Directory.Delete(d, true); } catch { }
         if (State.CurrentVersion is { } current && !Directory.Exists(Path.Combine(versions, current))) Save(State with { CurrentVersion = null, Status = "recovery-required", UpdatedAt = DateTimeOffset.UtcNow });
     }
@@ -62,7 +62,7 @@ public sealed class HawkAgent : IAsyncDisposable
         }
         Save(State with { Status="stopped", UpdatedAt=DateTimeOffset.UtcNow });
     }
-    public async Task<string> InstallPackageAsync(string package, string expectedSha256, string publicKeyPem, CancellationToken token)
+    public async Task<string> InstallPackageAsync(string package, string expectedSha256, string publicKeyPem, CancellationToken token, Func<string, CancellationToken, Task<bool>>? healthCheck = null)
     {
         Directory.CreateDirectory(staging); Directory.CreateDirectory(versions);
         var id = Guid.NewGuid().ToString("N"); var dir = Path.Combine(staging, id); Directory.CreateDirectory(dir);
@@ -77,7 +77,22 @@ public sealed class HawkAgent : IAsyncDisposable
             var signed=JsonSerializer.Serialize(new { manifest.Version, manifest.Architecture, manifest.Files }, json); if(!rsa.VerifyData(System.Text.Encoding.UTF8.GetBytes(signed),sig,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1)) throw new CryptographicException("manifest 签名校验失败。");
             foreach(var file in manifest.Files){ if(Path.IsPathRooted(file.Key)||file.Key.Contains("..")) throw new InvalidDataException("manifest 文件路径无效。"); var e=zip.GetEntry(file.Key) ?? throw new InvalidDataException("manifest 文件缺失。"); var target=Path.Combine(dir,file.Key); Directory.CreateDirectory(Path.GetDirectoryName(target)!); e.ExtractToFile(target); using var fs=File.OpenRead(target); var actual=Convert.ToHexString(SHA256.HashData(fs)); if(!actual.Equals(file.Value,StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("文件 SHA-256 校验失败。"); }
             var targetVersion=Path.Combine(versions,manifest.Version); if(Directory.Exists(targetVersion)) Directory.Delete(targetVersion,true); Directory.Move(dir,targetVersion);
-            var previous=State.CurrentVersion; Save(State with { PreviousVersion=previous, PendingVersion=manifest.Version, Status="updating", UpdatedAt=DateTimeOffset.UtcNow }); SwitchCurrent(manifest.Version); Save(State with { CurrentVersion=manifest.Version, PendingVersion=null, Status="running", UpdatedAt=DateTimeOffset.UtcNow }); return manifest.Version;
+            var previous=State.CurrentVersion; Save(State with { PreviousVersion=previous, PendingVersion=manifest.Version, Status="updating", UpdatedAt=DateTimeOffset.UtcNow });
+            try
+            {
+                SwitchCurrent(manifest.Version);
+                if (healthCheck is not null && !await healthCheck(CurrentPath, token))
+                {
+                    if (!Rollback()) throw new InvalidDataException("新版本健康检查失败，且无法回滚。");
+                    throw new InvalidDataException("新版本健康检查失败，已自动回滚。");
+                }
+                Save(State with { CurrentVersion=manifest.Version, PendingVersion=null, Status="running", UpdatedAt=DateTimeOffset.UtcNow }); return manifest.Version;
+            }
+            catch
+            {
+                if (State.Status == "updating" && State.PreviousVersion is not null) { try { Rollback(); } catch { } }
+                throw;
+            }
         } catch { try{Directory.Delete(dir,true);}catch{} throw; }
     }
     private void SwitchCurrent(string version)
