@@ -63,7 +63,7 @@ func (l *Library) ImportFile(src io.ReadSeeker, hash, target string, mtime time.
 				if err := root.Chtimes(rel, now, now); err != nil {
 					return nil, err
 				}
-				return l.UpsertFile(abs, hash, false)
+				return l.upsertFile(abs, hash, false, "import.upsert")
 			}
 			continue
 		}
@@ -78,7 +78,7 @@ func (l *Library) ImportFile(src io.ReadSeeker, hash, target string, mtime time.
 		if !mtime.IsZero() {
 			_ = root.Chtimes(rel, mtime, mtime)
 		}
-		return l.UpsertFile(abs, hash, false)
+		return l.upsertFile(abs, hash, false, "import.upsert")
 	}
 	return nil, os.ErrExist
 }
@@ -143,5 +143,5 @@ func (l *Library) ReplaceFile(src io.ReadSeeker, hash, rel string) (*UpsertResul
 	if err := root.Rename(tmp, rel); err != nil {
 		return nil, err
 	}
-	return l.UpsertFile(abs, hash, false)
+	return l.upsertFile(abs, hash, false, "import.replace")
 }

@@ -43,10 +43,20 @@ type QueueMetrics struct {
 	Retried   uint64 `json:"retried"`
 	Capacity  int    `json:"capacity"`
 }
+type WriteLockMetrics struct {
+	Waits     uint64 `json:"waits"`
+	WaitUS    uint64 `json:"wait_us"`
+	Holds     uint64 `json:"holds"`
+	HoldUS    uint64 `json:"hold_us"`
+	MaxHoldUS uint64 `json:"max_hold_us"`
+}
+
 type SchedulerMetrics struct {
-	Queues        map[QueueKind]QueueMetrics `json:"queues"`
-	WriteMuWaits  uint64                     `json:"write_mu_waits"`
-	WriteMuWaitMS uint64                     `json:"write_mu_wait_ms"`
+	Queues             map[QueueKind]QueueMetrics          `json:"queues"`
+	WriteMuWaits       uint64                              `json:"write_mu_waits"`
+	WriteMuWaitMS      uint64                              `json:"write_mu_wait_ms"`
+	WriteOperations    map[string]WriteLockMetrics         `json:"write_operations"`
+	SQLiteTransactions map[string]SQLiteTransactionMetrics `json:"sqlite_transactions"`
 }
 type workItem struct {
 	task     Task
@@ -208,10 +218,11 @@ type Scheduler struct {
 	closed        bool
 	writeMuWaits  atomic.Uint64
 	writeMuWaitMS atomic.Uint64
+	writeOps      map[string]WriteLockMetrics
 }
 
 func NewScheduler(capacity, workers int) *Scheduler {
-	s := &Scheduler{queues: map[QueueKind]*workQueue{QueueInteractive: newWorkQueue(capacity, workers), QueueIndex: newWorkQueue(capacity, workers), QueueDerive: newWorkQueue(capacity, workers), QueueMaintenance: newWorkQueue(capacity, workers)}}
+	s := &Scheduler{queues: map[QueueKind]*workQueue{QueueInteractive: newWorkQueue(capacity, workers), QueueIndex: newWorkQueue(capacity, workers), QueueDerive: newWorkQueue(capacity, workers), QueueMaintenance: newWorkQueue(capacity, workers)}, writeOps: map[string]WriteLockMetrics{}}
 	for _, q := range s.queues {
 		q.start()
 	}
@@ -247,7 +258,13 @@ func (s *Scheduler) Cancel(queue QueueKind, id string) bool {
 func (s *Scheduler) Metrics() SchedulerMetrics {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	m := SchedulerMetrics{Queues: map[QueueKind]QueueMetrics{}, WriteMuWaits: s.writeMuWaits.Load(), WriteMuWaitMS: s.writeMuWaitMS.Load()}
+	m := SchedulerMetrics{
+		Queues: map[QueueKind]QueueMetrics{}, WriteMuWaits: s.writeMuWaits.Load(), WriteMuWaitMS: s.writeMuWaitMS.Load(),
+		WriteOperations: map[string]WriteLockMetrics{}, SQLiteTransactions: map[string]SQLiteTransactionMetrics{},
+	}
+	for operation, metrics := range s.writeOps {
+		m.WriteOperations[operation] = metrics
+	}
 	for k, q := range s.queues {
 		m.Queues[k] = q.snapshot()
 	}
@@ -265,9 +282,30 @@ func (s *Scheduler) Close() {
 		q.close()
 	}
 }
-func (s *Scheduler) ObserveWriteMuWait(d time.Duration) {
+func (s *Scheduler) ObserveWriteMuWait(operation string, d time.Duration) {
 	s.writeMuWaits.Add(1)
 	if d > 0 {
 		s.writeMuWaitMS.Add(uint64(d / time.Millisecond))
 	}
+	s.mu.Lock()
+	metrics := s.writeOps[operation]
+	metrics.Waits++
+	if d > 0 {
+		metrics.WaitUS += uint64(d.Microseconds())
+	}
+	s.writeOps[operation] = metrics
+	s.mu.Unlock()
+}
+
+func (s *Scheduler) ObserveWriteMuHold(operation string, d time.Duration) {
+	s.mu.Lock()
+	metrics := s.writeOps[operation]
+	metrics.Holds++
+	if d > 0 {
+		microseconds := uint64(d.Microseconds())
+		metrics.HoldUS += microseconds
+		metrics.MaxHoldUS = max(metrics.MaxHoldUS, microseconds)
+	}
+	s.writeOps[operation] = metrics
+	s.mu.Unlock()
 }

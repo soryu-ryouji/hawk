@@ -44,7 +44,7 @@ func TestWriteMuWaitMetricsContention(t *testing.T) {
 	l := &Library{scheduler: s}
 	l.writeMu.Lock()
 	done := make(chan struct{})
-	go func() { l.lockWrite(); l.unlockWrite(); close(done) }()
+	go func() { l.lockWrite("test.contention"); l.unlockWrite(); close(done) }()
 	time.Sleep(20 * time.Millisecond)
 	l.writeMu.Unlock()
 	select {
@@ -58,5 +58,9 @@ func TestWriteMuWaitMetricsContention(t *testing.T) {
 	}
 	if m.WriteMuWaitMS < 10 {
 		t.Fatalf("wait_ms=%d", m.WriteMuWaitMS)
+	}
+	operation := m.WriteOperations["test.contention"]
+	if operation.Waits != 1 || operation.Holds != 1 || operation.WaitUS < 10_000 {
+		t.Fatalf("attributed metrics=%+v", operation)
 	}
 }

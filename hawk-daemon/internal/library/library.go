@@ -96,6 +96,8 @@ type Library struct {
 	Startup *StartupState
 
 	writeMu            sync.Mutex
+	writeOperation     string
+	writeStarted       time.Time
 	scheduler          *Scheduler
 	locationGeneration atomic.Uint64
 	scanMu             sync.Mutex
@@ -345,23 +347,44 @@ func (l *Library) ClearQueueOverflow() {
 	l.statsMu.Unlock()
 }
 
-// lockWrite records time spent waiting for the final write commit lock.
-func (l *Library) lockWrite() {
+// lockWrite records wait and hold time for one attributed commit operation.
+func (l *Library) lockWrite(operations ...string) {
+	operation := "unspecified"
+	if len(operations) > 0 && operations[0] != "" {
+		operation = operations[0]
+	}
 	start := time.Now()
 	l.writeMu.Lock()
+	l.writeOperation = operation
+	l.writeStarted = time.Now()
 	if l.scheduler != nil {
-		l.scheduler.ObserveWriteMuWait(time.Since(start))
+		l.scheduler.ObserveWriteMuWait(operation, l.writeStarted.Sub(start))
 	}
 }
 
-func (l *Library) unlockWrite() { l.writeMu.Unlock() }
-
-// SchedulerMetrics returns bounded queue state and write lock wait counters.
-func (l *Library) SchedulerMetrics() SchedulerMetrics {
-	if l.scheduler == nil {
-		return SchedulerMetrics{Queues: map[QueueKind]QueueMetrics{}}
+func (l *Library) unlockWrite() {
+	if l.scheduler != nil {
+		l.scheduler.ObserveWriteMuHold(l.writeOperation, time.Since(l.writeStarted))
 	}
-	return l.scheduler.Metrics()
+	l.writeOperation = ""
+	l.writeStarted = time.Time{}
+	l.writeMu.Unlock()
+}
+
+// SchedulerMetrics returns queue state and attributed write/SQLite measurements.
+func (l *Library) SchedulerMetrics() SchedulerMetrics {
+	var metrics SchedulerMetrics
+	if l.scheduler == nil {
+		metrics = SchedulerMetrics{Queues: map[QueueKind]QueueMetrics{}, WriteOperations: map[string]WriteLockMetrics{}}
+	} else {
+		metrics = l.scheduler.Metrics()
+	}
+	if l.DB != nil {
+		metrics.SQLiteTransactions = l.DB.TransactionMetrics()
+	} else if metrics.SQLiteTransactions == nil {
+		metrics.SQLiteTransactions = map[string]SQLiteTransactionMetrics{}
+	}
+	return metrics
 }
 
 func (l *Library) LibraryName() string {
