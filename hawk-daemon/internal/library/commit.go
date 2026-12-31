@@ -156,6 +156,22 @@ type fileCommitSummary struct {
 func (l *Library) commitFiles(operation string, results []scanResult, publish func(fileCommitSummary)) (summary fileCommitSummary, err error) {
 	l.lockWrite(operation)
 	defer l.unlockWrite()
+	return l.commitFilesLocked(operation, results, publish)
+}
+
+// commitScanFiles 在同一个写锁内校验位置代际并提交整个扫描批次。
+// 旧批次不得修改 SQLite、内存索引或发布事件。
+func (l *Library) commitScanFiles(generation uint64, results []scanResult, publish func(fileCommitSummary)) (summary fileCommitSummary, err error) {
+	l.lockWrite("scan.apply")
+	defer l.unlockWrite()
+	if generation != l.locationGeneration.Load() {
+		return summary, nil
+	}
+	return l.commitFilesLocked("scan.apply", results, publish)
+}
+
+// commitFilesLocked 调用方必须持有 writeMu。
+func (l *Library) commitFilesLocked(operation string, results []scanResult, publish func(fileCommitSummary)) (summary fileCommitSummary, err error) {
 	batch := newStagedIndexBatch(l.Index)
 	addedSet := map[string]struct{}{}
 	updatedSet := map[string]struct{}{}

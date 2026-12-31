@@ -78,7 +78,7 @@ func (l *Library) RunScan(opts scanOptions) error {
 				valid = append(valid, result)
 			}
 		}
-		summary, err := l.commitFiles("scan.apply", valid, l.publishScanCommit)
+		summary, err := l.commitScanFiles(generation, valid, l.publishScanCommit)
 		if err != nil {
 			return fmt.Errorf("元数据批量写入失败: %w", err)
 		}

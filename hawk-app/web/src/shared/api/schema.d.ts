@@ -295,7 +295,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 删除分类（级联清除全部 item 的分类赋值） */
+        /** 删除分类（��联清除全部 item 的分类赋值） */
         post: operations["category_delete"];
         delete?: never;
         options?: never;
@@ -345,9 +345,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * SSE 事件订阅：素材库变更推送。帧格式 `event: <事件名>` + `data: <JSON 载荷>`；
+         * SSE 事件订阅：素材库变更推送。帧格式 `id: <单调序列号>` + `event: <事件名>` + `data: <JSON 载荷>`；
          *     全部事件名与载荷结构见 SseEvents（键即事件名）。
-         *     消费跟不上（lagged）或总线关闭即断开；重连后须以 item/skeleton + folder/list 全量对齐
+         *     每个订阅使用有界队列，状态事件按资源键合并，控制事件保留；丢弃可重建事件时发送 stream.reset，排空后关闭。
+         *     队列全为控制事件时直接排空关闭；客户端重连后须以 item/skeleton + folder/list 全量对齐
          */
         get: operations["events"];
         put?: never;
@@ -792,7 +793,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 上传二进制文件及元数据。Web、远程桌面、iOS 分享扩展和插件使用此接口，重名与去重规则同 item/add。锁定目录只接受无原始文件名的全新 Blob，由内容哈希命名；已存在且不可见的内容（含回收站独存）仍需解锁。
+         * 上传二进制文件及元数据。Web、远程桌面、iOS 分享扩展和插件使用此接口，重名与去��规则同 item/add。锁定目录只接受无原始文件名的全新 Blob，由内容哈希命名；已存在且不可见的内容（含回收站独存）仍需解锁。
          * @description 同内容有多个位置时，响应优先展示可见副本并过滤其他锁内路径。主动移入或匿名新写到锁定目录后若无可见副本，仅回显本次写入位置。
          */
         post: operations["item_upload"];
@@ -1677,10 +1678,40 @@ export interface components {
                 queue_overflow: boolean;
                 /**
                  * Format: int64
-                 * @description SSE 订阅因消费落后被断开（lagged）的累计次数
+                 * @description 因背压进入排空关闭的累计订阅数
                  */
                 sse_lagged: number;
                 thumbnail: components["schemas"]["TaskBacklog"];
+                /**
+                 * Format: int32
+                 * @description 当前活动与排空中的 SSE 订阅数
+                 */
+                sse_subscribers: number;
+                /**
+                 * Format: int32
+                 * @description 每个订阅的待发送事件容量；另有最多一条发送中事件
+                 */
+                sse_queue_capacity: number;
+                /**
+                 * Format: int32
+                 * @description 所有活动与排空订阅的待发送事件总数
+                 */
+                sse_queue_depth: number;
+                /**
+                 * Format: int64
+                 * @description 被同键更新替换的状态事件累计次数
+                 */
+                sse_coalesced: number;
+                /**
+                 * Format: int64
+                 * @description 背压期间丢弃的可重建事件累计次数
+                 */
+                sse_dropped: number;
+                /**
+                 * Format: int64
+                 * @description 已排入 stream.reset 的累计次数
+                 */
+                sse_recoveries: number;
             };
             status: string;
         };
@@ -2355,7 +2386,7 @@ export interface components {
             started_unix_ms: number;
         };
         /**
-         * @description SSE 事件载荷注册表：键为 `event:` 帧的事件名，值为 `data:` 帧 JSON 载荷的结构。
+         * @description SSE 事件载荷注册表：键为 `event:` 帧的事件名，值为 `data:` 帧 JSON 载荷的结构；`id:` 为进程内全局单调递增序列号。
          *     与 core::taxonomy::ItemEvents 常量一一对应（契约测试双向比对）
          */
         SseEvents: {
@@ -2380,6 +2411,8 @@ export interface components {
             /** @description 锁集变更，公开快照只含可见入口名称，不含嵌套锁或请求票据状态 */
             "locks.changed": components["schemas"]["LocksSnapshot"];
             "task.progress": components["schemas"]["TaskProgress"];
+            /** @description 背压丢弃可重建事件后的恢复信号；保留的控制事件与 reset 排空后流关闭，客户端重连并全量对齐 */
+            "stream.reset": components["schemas"]["StreamResetPayload"];
         };
         StartupInfo: {
             message?: string | null;
@@ -2433,10 +2466,40 @@ export interface components {
             queue_overflow: boolean;
             /**
              * Format: int64
-             * @description SSE 订阅因消费落后被断开（lagged）的累计次数
+             * @description 因背压进入排空关闭的累计订阅数
              */
             sse_lagged: number;
             thumbnail: components["schemas"]["TaskBacklog"];
+            /**
+             * Format: int32
+             * @description 当前活动与排空中的 SSE 订阅数
+             */
+            sse_subscribers: number;
+            /**
+             * Format: int32
+             * @description 每个订阅的待发送事件容量；另有最多一条发送中事件
+             */
+            sse_queue_capacity: number;
+            /**
+             * Format: int32
+             * @description 所有活动与排空订阅的待发送事件总数
+             */
+            sse_queue_depth: number;
+            /**
+             * Format: int64
+             * @description 被同键更新替换的状态事件累计次数
+             */
+            sse_coalesced: number;
+            /**
+             * Format: int64
+             * @description 背压期间丢弃的可重建事件累计次数
+             */
+            sse_dropped: number;
+            /**
+             * Format: int64
+             * @description 已排入 stream.reset 的累计次数
+             */
+            sse_recoveries: number;
         };
         TaxonInfo: {
             count: number;
@@ -2482,6 +2545,14 @@ export interface components {
         ApiError: {
             code: string;
             message: string;
+        };
+        /** @description SSE 背压恢复信号。队列全为控制事件时可以不发送本事件而直接关闭流，重连恢复语义相同 */
+        StreamResetPayload: {
+            /**
+             * @description 恢复原因；当前固定为 queue_full
+             * @enum {string}
+             */
+            reason: "queue_full";
         };
     };
     responses: never;

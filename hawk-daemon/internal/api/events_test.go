@@ -35,9 +35,9 @@ func TestFilterEventUsesConnectionUnlockTicket(t *testing.T) {
 		t.Fatal("item.added leaked locked DTO")
 	}
 	for _, name := range []string{library.EventItemUpdated, library.EventItemRestored} {
-		filtered, ok := server.filterEvent(lockedRequest, library.Event{Name: name, Data: marshal(locked)})
-		if !ok || filtered.Name != library.EventItemInvalidated || string(filtered.Data) != `{"id":"locked"}` {
-			t.Fatalf("%s did not degrade to safe invalidation: %+v, %v", name, filtered, ok)
+		filtered, ok := server.filterEvent(lockedRequest, library.Event{Sequence: 17, Name: name, Data: marshal(locked)})
+		if !ok || filtered.Name != library.EventItemInvalidated || filtered.Sequence != 17 || string(filtered.Data) != `{"id":"locked"}` {
+			t.Fatalf("%s did not degrade to safe invalidation with sequence: %+v, %v", name, filtered, ok)
 		}
 	}
 	filtered, ok := server.filterEvent(lockedRequest, library.Event{Name: library.EventItemUpdated, Data: marshal(categoryLocked)})
@@ -147,5 +147,43 @@ func TestFilterTaskProgressActiveResources(t *testing.T) {
 	}
 	if len(payload.ActiveResources) != 2 {
 		t.Fatalf("unlocked active resources = %+v", payload.ActiveResources)
+	}
+}
+
+func TestWriteSSEEventIncludesMonotonicSequence(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	writeSSEEvent(recorder, library.Event{Sequence: 42, Name: library.EventLocksChanged, Data: []byte("{\"folders\":[]}")})
+	want := "id: 42\nevent: locks.changed\ndata: {\"folders\":[]}\n\n"
+	if recorder.Body.String() != want {
+		t.Fatalf("SSE 帧 = %q，期望 %q", recorder.Body.String(), want)
+	}
+}
+
+func TestStatusIncludesSSEBackpressureMetrics(t *testing.T) {
+	server, lib, token := setupAPI(t)
+	httpServer := httptest.NewServer(server.Handler())
+	defer httpServer.Close()
+	status, envelope := request(t, httpServer.URL, "GET", "/api/v1/app/status", token, nil)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body=%v", status, envelope)
+	}
+	data, ok := envelope["data"].(map[string]any)
+	if !ok {
+		t.Fatalf("status data = %v", envelope["data"])
+	}
+	metrics := lib.Bus.Metrics()
+	expected := map[string]float64{
+		"sse_subscribers":    float64(metrics.Subscribers),
+		"sse_queue_capacity": float64(metrics.QueueCapacity),
+		"sse_queue_depth":    float64(metrics.QueueDepth),
+		"sse_coalesced":      float64(metrics.Coalesced),
+		"sse_dropped":        float64(metrics.Dropped),
+		"sse_recoveries":     float64(metrics.Recoveries),
+		"sse_lagged":         float64(metrics.Lagged),
+	}
+	for name, want := range expected {
+		if got, ok := data[name].(float64); !ok || got != want {
+			t.Errorf("%s = %v，期望 %v", name, data[name], want)
+		}
 	}
 }
