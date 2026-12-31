@@ -112,3 +112,9 @@ dotnet test hawk-win/tests -c Release
 两种方式都保留完整的 WPF 界面和系统托盘功能。[Native AOT](https://learn.microsoft.com/zh-cn/dotnet/core/deploying/native-aot/) 要求启用裁剪，当前 .NET SDK [不支持对 WPF 和 Windows Forms 进行裁剪](https://learn.microsoft.com/zh-cn/dotnet/core/deploying/trimming/incompatibilities)。
 
 原生版不包含 AI 搜索、向量索引或以图搜图；AI 整理仅在主动运行时请求配置的视觉模型。详见[架构与界面设计](../docs/frontend/hawk-win.md)。
+
+## HawkAgent Windows Service
+
+The runtime is implemented in `Core/HawkAgent.cs`. It persists `agent-state.json`, stages signed packages under `staging`, stores verified versions under `versions`, and exposes the selected version through `current`. The manifest contains target architecture and SHA-256 for every file. The updater verifies package digest, RSA signature, architecture, and file hashes before activation. A health-check callback can reject a release and trigger rollback.
+
+The project uses SDK default compilation for `Core/HawkAgent.cs`; build with `dotnet build hawk-win/Hawk.Win.csproj`. Real Windows Service and lock/restart integration remains unverified in non-Windows environments.
