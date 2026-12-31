@@ -163,17 +163,29 @@ type updateOperation struct {
 }
 
 func (o *updateOperation) snapshot() UpdateState { o.mu.Lock(); defer o.mu.Unlock(); return o.state }
-func (o *updateOperation) transition(p UpdatePhase, version, message string) {
+func (o *updateOperation) transition(p UpdatePhase, version, message string) error {
 	o.mu.Lock()
-	o.state.State = p
-	o.state.Version = version
-	o.state.Error = message
+	defer o.mu.Unlock()
+	next := o.state
+	next.State = p
+	next.Version = version
+	next.Error = message
 	if p == PhaseFailed || p == PhaseSucceeded || p == PhaseStarted {
-		o.state.FinishedAt = time.Now().UnixMilli()
+		next.FinishedAt = time.Now().UnixMilli()
 	}
-	s := o.state
-	o.mu.Unlock()
-	_ = o.store.Save(s)
+	if err := o.store.Save(next); err != nil {
+		next.State = PhaseFailed
+		if next.Error != "" {
+			next.Error += "; "
+		}
+		next.Error += "更新状态持久化失败: " + err.Error()
+		next.FinishedAt = time.Now().UnixMilli()
+		o.state = next
+		_ = o.store.Save(next)
+		return err
+	}
+	o.state = next
+	return nil
 }
 
 func newUpdateOperation(s *Server) *updateOperation {
@@ -216,13 +228,14 @@ func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := newOperationID()
-	o.state = UpdateState{OperationID: id, State: PhaseChecking, Channel: req.Channel, StartedAt: time.Now().UnixMilli()}
-	st := o.state
-	o.mu.Unlock()
+	st := UpdateState{OperationID: id, State: PhaseChecking, Channel: req.Channel, StartedAt: time.Now().UnixMilli()}
 	if err := o.store.Save(st); err != nil {
+		o.mu.Unlock()
 		writeError(w, 500, CodeInternal, err.Error())
 		return
 	}
+	o.state = st
+	o.mu.Unlock()
 	go s.runUpdate(o, req.Channel)
 	writeJSON(w, 202, envelope{Status: "success", Data: st})
 }
@@ -251,7 +264,9 @@ func (s *Server) runUpdate(o *updateOperation, channel string) {
 		o.transition(PhaseFailed, rel.TagName, "Release 缺少 hawk-windows-x64.zip")
 		return
 	}
-	o.transition(PhaseDownloading, rel.TagName, "")
+	if o.transition(PhaseDownloading, rel.TagName, "") != nil {
+		return
+	}
 	dir := filepath.Join(os.TempDir(), "hawk-update")
 	_ = os.MkdirAll(dir, 0700)
 	zip := filepath.Join(dir, "hawk-windows-x64.zip")
@@ -270,12 +285,16 @@ func (s *Server) runUpdate(o *updateOperation, channel string) {
 		o.transition(PhaseFailed, rel.TagName, e.Error())
 		return
 	}
-	o.transition(PhaseVerifying, rel.TagName, "")
+	if o.transition(PhaseVerifying, rel.TagName, "") != nil {
+		return
+	}
 	if e = o.verifier.Verify(zip, asset+".sha256"); e != nil {
 		o.transition(PhaseFailed, rel.TagName, e.Error())
 		return
 	}
-	o.transition(PhaseInstalling, rel.TagName, "")
+	if o.transition(PhaseInstalling, rel.TagName, "") != nil {
+		return
+	}
 	if e = o.executor.Execute(zip); e != nil {
 		o.transition(PhaseFailed, rel.TagName, e.Error())
 		return

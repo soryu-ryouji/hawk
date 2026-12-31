@@ -2,7 +2,10 @@ package library
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -36,6 +39,78 @@ func TestSchedulerCloseCancelsQueued(t *testing.T) {
 	s := NewScheduler(4, 1)
 	_, _ = s.Submit(Task{ID: "x", Queue: QueueMaintenance, Run: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }})
 	s.Close()
+}
+
+func TestSchedulerCancelRemovesQueuedTasks(t *testing.T) {
+	s := NewScheduler(16, 1)
+	defer s.Close()
+	started := make(chan struct{})
+	gate := make(chan struct{})
+	_, err := s.Submit(Task{ID: "blocker", Queue: QueueInteractive, Run: func(ctx context.Context) error {
+		close(started)
+		select {
+		case <-gate:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	var runs atomic.Int32
+	const count = 8
+	for i := 0; i < count; i++ {
+		id := fmt.Sprintf("cancel-%d", i)
+		cancel, err := s.Submit(Task{ID: id, Queue: QueueInteractive, Run: func(ctx context.Context) error {
+			runs.Add(1)
+			return ctx.Err()
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i%2 == 0 {
+			if !s.Cancel(QueueInteractive, id) {
+				t.Fatalf("Scheduler.Cancel(%s) failed", id)
+			}
+		} else {
+			cancel()
+		}
+	}
+	queue := s.queues[QueueInteractive]
+	queue.mu.Lock()
+	queued := len(queue.high) + len(queue.low) + len(queue.byID)
+	queue.mu.Unlock()
+	if queued != 0 {
+		t.Fatalf("cancelled tasks remain queued: %d", queued)
+	}
+	close(gate)
+	s.Close()
+	metrics := s.Metrics().Queues[QueueInteractive]
+	if runs.Load() != 0 || metrics.Cancelled != count || metrics.Completed != 1 || metrics.Pending != 0 {
+		t.Fatalf("runs=%d metrics=%+v", runs.Load(), metrics)
+	}
+}
+
+func TestSchedulerCloseDoesNotRetryActiveTask(t *testing.T) {
+	s := NewScheduler(2, 1)
+	defer s.Close()
+	started := make(chan struct{})
+	_, err := s.Submit(Task{ID: "retry", Queue: QueueMaintenance, MaxRetries: 3, Run: func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		return errors.New("task stopped during close")
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	s.Close()
+	metrics := s.Metrics().Queues[QueueMaintenance]
+	if metrics.Pending != 0 || metrics.Active != 0 || metrics.Retried != 0 || metrics.Cancelled != 1 {
+		t.Fatalf("close left retry state: %+v", metrics)
+	}
 }
 
 func TestWriteMuWaitMetricsContention(t *testing.T) {

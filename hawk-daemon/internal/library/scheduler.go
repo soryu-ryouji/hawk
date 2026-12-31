@@ -110,6 +110,16 @@ func (q *workQueue) enqueue(w *workItem) error {
 	q.cond.Signal()
 	return nil
 }
+func removeQueued(items []*workItem, target *workItem) []*workItem {
+	for i, item := range items {
+		if item == target {
+			copy(items[i:], items[i+1:])
+			items[len(items)-1] = nil
+			return items[:len(items)-1]
+		}
+	}
+	return items
+}
 func (q *workQueue) pop() *workItem {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -145,9 +155,9 @@ func (q *workQueue) run() {
 		delete(q.activeItems, w.task.ID)
 		if err == nil {
 			q.metrics.Completed++
-		} else if errors.Is(err, context.Canceled) {
+		} else if errors.Is(err, context.Canceled) || w.ctx.Err() != nil {
 			q.metrics.Cancelled++
-		} else if w.attempts < w.task.MaxRetries {
+		} else if !q.closed && w.attempts < w.task.MaxRetries {
 			w.attempts++
 			q.metrics.Retried++
 			q.byID[w.task.ID] = w
@@ -172,14 +182,22 @@ func (q *workQueue) start() {
 func (q *workQueue) cancel(id string) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	w, ok := q.byID[id]
-	if !ok {
-		return false
+	if w, ok := q.byID[id]; ok {
+		w.cancel()
+		delete(q.byID, id)
+		if w.task.Priority == PriorityInteractive {
+			q.high = removeQueued(q.high, w)
+		} else {
+			q.low = removeQueued(q.low, w)
+		}
+		q.metrics.Cancelled++
+		return true
 	}
-	w.cancel()
-	delete(q.byID, id)
-	q.metrics.Cancelled++
-	return true
+	if w, ok := q.activeItems[id]; ok {
+		w.cancel()
+		return true
+	}
+	return false
 }
 func (q *workQueue) close() {
 	q.mu.Lock()
@@ -247,7 +265,7 @@ func (s *Scheduler) Submit(t Task) (context.CancelFunc, error) {
 		cancel()
 		return nil, err
 	}
-	return cancel, nil
+	return func() { q.cancel(t.ID) }, nil
 }
 func (s *Scheduler) Cancel(queue QueueKind, id string) bool {
 	s.mu.RLock()

@@ -84,6 +84,8 @@ cache/<库标识>/thumbnails/
 - `write_operations`：按 `scan.apply`、`import.upsert`、`delete.prefix` 等操作记录抢锁次数、等待微秒数、持有次数、持有总微秒数和最大持有微秒数。
 - `sqlite_transactions`：按相同操作名记录事务数、失败数、条目数、事务总微秒数和最大事务微秒数。事务耗时覆盖 Begin、语句执行和 Commit；没有事务的空批次不计数。
 
+`Scheduler.Cancel` 和 `Submit` 返回的取消函数都会取消活动任务；排队任务会立即离开优先队列和 ID 索引，不再执行且只计一次取消。`Close` 取消排队和活动任务，活动任务只收尾计数，不在关闭后重新入队。
+
 ## 派生数据与维护
 
 扫描和增量入库按内容哈希派发后台任务。扫描每批最多 256 个文件结果或约 100 ms 即提交 SQLite、更新索引、发送 `items.added` / `items.updated`，随后在锁外派发任务。HTTP 读取缺失的缩略图时，前台任务优先，已排队的同一哈希会提升优先级。正在生成的任务继续执行，无需重复解码。

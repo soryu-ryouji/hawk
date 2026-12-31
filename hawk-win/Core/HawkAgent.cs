@@ -22,6 +22,7 @@ public sealed class HawkAgent : IAsyncDisposable
     private readonly JsonSerializerOptions json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private Process? child;
     private CancellationTokenSource? supervisor;
+    private Task? running;
     private int restartCount;
     public AgentState State { get; private set; }
     public string CurrentPath => Path.Combine(root, "current");
@@ -45,22 +46,41 @@ public sealed class HawkAgent : IAsyncDisposable
     public void Recover()
     {
         Directory.CreateDirectory(versions); Directory.CreateDirectory(staging);
-        if (State.Status == "updating" && State.PreviousVersion is { } old && Directory.Exists(Path.Combine(versions, old))) { SwitchCurrent(old); Save(State with { CurrentVersion = old, PendingVersion = null, Status = "rolled-back", UpdatedAt = DateTimeOffset.UtcNow }); }
+        if (State.Status is "updating" or "recovery-required" && State.PreviousVersion is { } old && Directory.Exists(Path.Combine(versions, old))) { SwitchCurrent(old); Save(State with { CurrentVersion = old, PendingVersion = null, Status = "rolled-back", UpdatedAt = DateTimeOffset.UtcNow }); }
         foreach (var d in Directory.EnumerateDirectories(staging)) try { Directory.Delete(d, true); } catch { }
         if (State.CurrentVersion is { } current && !Directory.Exists(Path.Combine(versions, current))) Save(State with { CurrentVersion = null, Status = "recovery-required", UpdatedAt = DateTimeOffset.UtcNow });
     }
-    public async Task RunAsync(Func<ProcessStartInfo> start, CancellationToken token)
+    public Task RunAsync(Func<ProcessStartInfo> start, CancellationToken token)
     {
-        Recover(); supervisor = CancellationTokenSource.CreateLinkedTokenSource(token); Save(State with { Status="running", UpdatedAt=DateTimeOffset.UtcNow });
-        while (!supervisor.IsCancellationRequested)
+        if (running is { IsCompleted: false }) throw new InvalidOperationException("HawkAgent 已在运行。");
+        running = RunCoreAsync(start, token);
+        return running;
+    }
+    private async Task RunCoreAsync(Func<ProcessStartInfo> start, CancellationToken token)
+    {
+        supervisor = CancellationTokenSource.CreateLinkedTokenSource(token);
+        Recover(); Save(State with { Status="running", UpdatedAt=DateTimeOffset.UtcNow });
+        try
         {
-            using var p = Process.Start(start()); if (p is null) throw new IOException("无法启动 hawk-daemon。"); child = p;
-            await p.WaitForExitAsync(supervisor.Token);
-            child = null; if (supervisor.IsCancellationRequested) break;
-            restartCount++; var delay = TimeSpan.FromSeconds(Math.Min(30, 1 << Math.Min(restartCount, 5)));
-            await Task.Delay(delay, supervisor.Token);
+            while (!supervisor.IsCancellationRequested)
+            {
+                using var p = Process.Start(start()); if (p is null) throw new IOException("无法启动 hawk-daemon。"); child = p;
+                try { await p.WaitForExitAsync(supervisor.Token); }
+                catch (OperationCanceledException) when (supervisor.IsCancellationRequested)
+                {
+                    try { if (!p.HasExited) p.Kill(true); } catch { }
+                    await p.WaitForExitAsync(CancellationToken.None);
+                }
+                child = null; if (supervisor.IsCancellationRequested) break;
+                restartCount++; var delay = TimeSpan.FromSeconds(Math.Min(30, 1 << Math.Min(restartCount, 5)));
+                try { await Task.Delay(delay, supervisor.Token); } catch (OperationCanceledException) when (supervisor.IsCancellationRequested) { break; }
+            }
         }
-        Save(State with { Status="stopped", UpdatedAt=DateTimeOffset.UtcNow });
+        finally
+        {
+            child = null;
+            Save(State with { Status="stopped", UpdatedAt=DateTimeOffset.UtcNow });
+        }
     }
     public async Task<string> InstallPackageAsync(string package, string expectedSha256, string publicKeyPem, CancellationToken token, Func<string, CancellationToken, Task<bool>>? healthCheck = null)
     {
@@ -90,7 +110,11 @@ public sealed class HawkAgent : IAsyncDisposable
             }
             catch
             {
-                if (State.Status == "updating" && State.PreviousVersion is not null) { try { Rollback(); } catch { } }
+                if (State.Status == "updating")
+                {
+                    if (State.PreviousVersion is not null) { try { Rollback(); } catch { } }
+                    if (State.Status == "updating") Save(State with { PendingVersion = null, Status = "recovery-required", UpdatedAt = DateTimeOffset.UtcNow });
+                }
                 throw;
             }
         } catch { try{Directory.Delete(dir,true);}catch{} throw; }
@@ -107,10 +131,11 @@ public sealed class HawkAgent : IAsyncDisposable
     { Directory.CreateDirectory(target); foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories)) { var rel=Path.GetRelativePath(source,file); var dest=Path.Combine(target,rel); Directory.CreateDirectory(Path.GetDirectoryName(dest)!); File.Copy(file,dest,true); } }
     public bool Rollback()
     { if(State.PreviousVersion is not { } old || !Directory.Exists(Path.Combine(versions,old))) return false; SwitchCurrent(old); Save(State with { CurrentVersion=old, PendingVersion=null, Status="rolled-back", UpdatedAt=DateTimeOffset.UtcNow }); return true; }
-    public async ValueTask DisposeAsync(){ if(supervisor is not null){ supervisor.Cancel(); if(child is not null) try{child.Kill(true);}catch{} supervisor.Dispose(); } await Task.CompletedTask; }
+    public void Stop(){ if(supervisor is not null && !supervisor.IsCancellationRequested) supervisor.Cancel(); if(child is not null) try{child.Kill(true);}catch{} }
+    public async ValueTask DisposeAsync(){ Stop(); try { if(running is not null) await running; } finally { supervisor?.Dispose(); } }
 }
 
 public static class HawkAgentService
 {
-    public static ProcessStartInfo ServiceCommand(string executable, string root) => new("sc.exe") { UseShellExecute=false, CreateNoWindow=true, ArgumentList={"create","HawkAgent",$"binPath= \"{executable}\" --service --root \"{root}\"","start= auto"} };
+    public static ProcessStartInfo ServiceCommand(string executable, string root, string library, int port = 27371) => new("sc.exe") { UseShellExecute=false, CreateNoWindow=true, ArgumentList={"create","HawkAgent","binPath=",$"\"{executable}\" --service --root \"{root}\" --library \"{library}\" --port {port}","start=","auto"} };
 }

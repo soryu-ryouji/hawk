@@ -22,7 +22,7 @@ Electron 主进程
   └─ 局域网连接：{ api_base: http://<target>:<peer_port>, credential: <access_key>, kind: lan, peer_id }
 ```
 
-[启动监听](../../hawk-app/web/src/app/startup.ts)接收主进程的连接通知。首次读取的连接快照只补齐尚未收到的状态，晚到的旧地址不能覆盖新连接。应用卸载时释放 IPC 订阅和网页轮询。
+[启动监听](../../hawk-app/web/src/app/startup.ts)接收主进程的连接通知。首次读取的连接快照只补齐尚未收到的状态，晚到的旧地址不能覆盖新连接。应用卸载时释放 IPC 订阅和网页轮询。主进程为每次 daemon 启动分配单调递增的代际；只有当前代际能发布 ready、错误或进度。旧轮询即使在新连接 ready 后才返回也会被丢弃，已被取代的异步启动不会创建子进程或写回全局 server。
 
 切库、重启或断线时，[启动流程](../../hawk-app/web/src/app/boot.ts)先断开 SSE，关闭预览和编辑器，清空旧库的列表、侧栏及解锁票据。连接就绪后从 `GET /app/info` 开始读取新库。已经发出的写请求可能在旧库完成。逐位置删除、还原和[批量导入](../../hawk-app/web/src/domains/import/store.ts)会停止发送剩余请求，旧响应也不会刷新新库。切库时同时撤下重复文件询问和导入进度。
 
@@ -49,7 +49,9 @@ Electron 主进程
 | `electron/src/main.ts` | 应用入口、单实例、窗口/托盘、启动本地库 |
 | `electron/src/auto-start.ts` | 当前用户的系统登录项，Windows 和 macOS 使用 Electron 接口，Linux 使用 XDG 自启动目录 |
 | `electron/src/integration.ts` | 插件环回服务、短期凭证、目标校验及请求转发 |
-| `electron/src/server.ts` | 解析 Go 二进制、严格端口、拉起/回收/重启 daemon、启动进度轮询、换库 |
+| `electron/src/daemon-lifecycle.ts` | 解析 Go 二进制、严格端口、拉起/回收 daemon、启动进度轮询及连接发布 |
+| `electron/src/lifecycle-state.ts` | 启动代际与 ready / failed / stopping / updating 状态，拒绝旧异步回调 |
+| `electron/src/library-session.ts` | 选库、换库、历史记录与当前库重启 |
 | `electron/src/connections.ts` | 本地/局域网连接描述符、发现编排、配对、直连、健康检查、回连恢复 |
 | `electron/src/lan.ts` | 本机局域网地址；daemon 不可用时的 UDP source 探测 |
 | `electron/src/ipc.ts` | 白名单 IPC：窗口、选库/历史、端口、缓存目录、LAN 管理、文件管理器/剪贴板 |

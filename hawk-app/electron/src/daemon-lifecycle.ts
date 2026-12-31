@@ -28,6 +28,7 @@ const isDev = !app.isPackaged;
 const PORT_IN_USE_EXIT_CODE = 4;
 
 export interface ServerHandle {
+  generation: number;
   child: ChildProcess;
   address: string;
   admin_token: string;
@@ -145,6 +146,7 @@ async function notifyReady(): Promise<void> {
  * spawn 失败、异常退出（stopServer 除外）、停滞 120s 超时就 hawk:server-error。
  */
 export async function startServer(libPath: string, address: string, admin_token: string): Promise<ServerHandle> {
+  const generation = lifecycleState.begin(libPath);
   lastFailure = null; // 新的一次拉起：清掉上一轮失败（页面挂载时的拉取兜底不应看到旧错）
   const { command, args } = resolveServerCommand();
   // 全局缓存父目录（设置面板「存储」配置；未配置用系统默认）
@@ -168,6 +170,10 @@ export async function startServer(libPath: string, address: string, admin_token:
     console.warn('远程 AI 接口不可用', e);
     return undefined;
   });
+  if (!lifecycleState.isCurrent(generation)) {
+    bridge?.stop();
+    throw new Error('daemon 启动已被新的连接请求取代');
+  }
   const child = spawn(command, spawnArgs, {
     env: {
       ...process.env,
@@ -207,6 +213,9 @@ export async function startServer(libPath: string, address: string, admin_token:
   const fail = (message: string, failure?: Omit<ServerFailure, 'message'>): void => {
     clearInterval(poll);
     clearInterval(watchdog);
+    if (!lifecycleState.fail(generation, message)) {
+      return;
+    }
     const payload: ServerFailure = { message, ...failure };
     lastFailure = payload;
     getMainWindow()?.webContents.send(IPC.serverError, payload);
@@ -226,7 +235,7 @@ export async function startServer(libPath: string, address: string, admin_token:
   child.on('exit', (code) => {
     logStream?.end();
     if (!intentionalExit) {
-      if (server?.child === child) startedConn = null;
+      if (lifecycleState.isCurrent(generation)) startedConn = null;
       // 端口占用（daemon 退出码 4 / 固定文案）：交给渲染进程的端口冲突界面处理，
       // 不要甩 stderr 给用户也不自动换端口（端口的唯一所有者是壳层，见上）
       const port = getApiPort();
@@ -239,6 +248,11 @@ export async function startServer(libPath: string, address: string, admin_token:
   });
 
   poll = setInterval(async () => {
+    if (!lifecycleState.isCurrent(generation) || intentionalExit) {
+      clearInterval(poll);
+      clearInterval(watchdog);
+      return;
+    }
     try {
       const res = await fetch(`${address}/api/v1/app/startup`, {
         headers: { authorization: `Bearer ${admin_token}` },
@@ -250,6 +264,9 @@ export async function startServer(libPath: string, address: string, admin_token:
       lastProgressAt = Date.now();
       const body = (await res.json()) as { data: { status: string; phase?: string; processed?: number; total?: number; message?: string } };
       const state = body.data;
+      if (!lifecycleState.isCurrent(generation) || intentionalExit) {
+        return;
+      }
       if (state.status === 'starting') {
         getMainWindow()?.webContents.send(IPC.serverProgress, {
           phase: state.phase || 'scan',
@@ -261,8 +278,12 @@ export async function startServer(libPath: string, address: string, admin_token:
       clearInterval(poll);
       clearInterval(watchdog);
       if (state.status === 'ready') {
+        const conn = { address, admin_token };
+        if (!lifecycleState.ready(generation, conn)) {
+          return;
+        }
         lastFailure = null;
-        startedConn = { address, admin_token };
+        startedConn = conn;
         void notifyReady();
       } else {
         fail(state.message || 'hawk-daemon 初始索引构建失败');
@@ -279,18 +300,26 @@ export async function startServer(libPath: string, address: string, admin_token:
     }
   }, 1000);
 
-  return { child, address, admin_token, markStopped: () => (intentionalExit = true) };
+  return { generation, child, address, admin_token, markStopped: () => (intentionalExit = true) };
 }
 
 export function clearStartedConn(): void {
+  lifecycleState.stop();
   startedConn = null;
 }
 export async function openServer(libPath: string, address: string, admin_token: string): Promise<ServerHandle> {
-  server = await startServer(libPath, address, admin_token);
-  return server;
+  const next = await startServer(libPath, address, admin_token);
+  if (!lifecycleState.isCurrent(next.generation)) {
+    next.markStopped();
+    next.child.kill();
+    throw new Error('daemon 启动已被新的连接请求取代');
+  }
+  server = next;
+  return next;
 }
 
 function beginServerStop(): ServerHandle | null {
+  lifecycleState.stop();
   startedConn = null;
   const current = server;
   server = null;
