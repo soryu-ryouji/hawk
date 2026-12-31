@@ -1,19 +1,21 @@
 // hawk-daemon 进程管理：二进制解析、空闲端口预选、拉起（先监听后索引的就绪轮询）/回收、换库。
 // 业务数据一律走 REST，握手全程正规 HTTP（无 stdout 私有协议）。
-import { app, dialog } from 'electron';
+import { app } from 'electron';
 import { spawn, type ChildProcess } from 'node:child_process';
 import net from 'node:net';
 import path from 'node:path';
 import fs from 'node:fs';
-import crypto from 'node:crypto';
 import { APP_DIR, DAEMON_IDENTITY_DIR, DAEMON_LOG_FILE } from './paths';
 import { getMainWindow } from './window';
-import { API_PORT_RANGE, getApiPort, getLanTarget, getLibraryRoot, readConfig, setApiPort, setLibraryRoot, writeConfig } from './app-config';
+import { API_PORT_RANGE, getApiPort, getLanTarget, readConfig } from './app-config';
 import { IPC, PORT_IN_USE, type ServerConn, type ServerFailure } from './ipc-contract';
 import { restoreLanSession } from './connections';
 import { startAiBridge } from './plugins/bridge';
 import type { startAi } from './plugins/ai';
 import { setResourceAuth } from './resource-auth';
+import { LifecycleStateStore } from './lifecycle-state';
+
+export const lifecycleState = new LifecycleStateStore();
 
 let aiProvider: ReturnType<typeof startAi> | undefined;
 export function setAiProvider(service: typeof aiProvider) {
@@ -280,7 +282,9 @@ export async function startServer(libPath: string, address: string, admin_token:
   return { child, address, admin_token, markStopped: () => (intentionalExit = true) };
 }
 
-export function clearStartedConn(): void { startedConn = null; }
+export function clearStartedConn(): void {
+  startedConn = null;
+}
 export async function openServer(libPath: string, address: string, admin_token: string): Promise<ServerHandle> {
   server = await startServer(libPath, address, admin_token);
   return server;
@@ -331,4 +335,3 @@ export async function stopServerAndWait(timeoutMs = 8_000): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
-

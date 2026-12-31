@@ -1,8 +1,9 @@
 import { dialog } from 'electron';
 import crypto from 'node:crypto';
-import { IPC, type ServerHandle } from './ipc-contract';
+import { IPC } from './ipc-contract';
+import type { ServerHandle } from './daemon-lifecycle';
 import { getMainWindow } from './window';
-import { API_PORT_RANGE, getApiPort, getLibraryRoot, readConfig, setApiPort, setLibraryRoot, writeConfig } from './app-config';
+import { API_PORT_RANGE, getLibraryRoot, readConfig, setApiPort, setLibraryRoot, writeConfig } from './app-config';
 import { apiAddress, clearStartedConn, findFreePortInRange, openServer, stopServerAndWait, tryListen } from './daemon-lifecycle';
 
 // ---------- 素材库选择 ----------
@@ -35,8 +36,7 @@ async function switchLibrary(libPath: string, address: string, admin_token: stri
 /** 拉起指定素材库的 server（选新目录/历史库/冷启动共用）：端口取自用户配置，admin_token 即选即生成 */
 export async function openLibraryAt(libPath: string): Promise<ServerHandle> {
   const admin_token = crypto.randomBytes(32).toString('hex');
-  server = await switchLibrary(libPath, apiAddress(), admin_token);
-  return server;
+  return switchLibrary(libPath, apiAddress(), admin_token);
 }
 
 /** 按当前库重启 daemon（设置面板与端口重试共用）。 */
