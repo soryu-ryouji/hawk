@@ -55,8 +55,8 @@ func (l *Library) RenameTag(oldName, newName string) error {
 }
 
 func (l *Library) renameTaxonomy(oldName, newName string, category bool) error {
-	l.writeMu.Lock()
-	defer l.writeMu.Unlock()
+	l.lockWrite()
+	defer l.unlockWrite()
 
 	if category {
 		l.Categories.Rename(oldName, newName)
@@ -134,8 +134,8 @@ func (l *Library) DeleteTag(name string) error {
 }
 
 func (l *Library) deleteTaxonomy(name string, category bool) error {
-	l.writeMu.Lock()
-	defer l.writeMu.Unlock()
+	l.lockWrite()
+	defer l.unlockWrite()
 
 	if category {
 		l.Categories.Delete(name)

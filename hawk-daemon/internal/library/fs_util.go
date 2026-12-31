@@ -53,8 +53,8 @@ func IsValidName(name string) bool {
 // DeletePrefix 幂等删除一个目录前缀下的索引位置与目录设置。
 func (l *Library) DeletePrefix(rel string) {
 	l.locationGeneration.Add(1)
-	l.writeMu.Lock()
-	defer l.writeMu.Unlock()
+	l.lockWrite()
+	defer l.unlockWrite()
 	l.deletePrefixLocked(rel)
 	l.Prefs.DeletePrefix(rel)
 	if l.Filter.DeleteFolderPrefix(rel) {

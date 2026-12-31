@@ -96,6 +96,7 @@ type Library struct {
 	Startup *StartupState
 
 	writeMu            sync.Mutex
+	scheduler          *Scheduler
 	locationGeneration atomic.Uint64
 	scanMu             sync.Mutex
 
@@ -209,6 +210,7 @@ func OpenLibrary(root, cacheParent string) (*Library, error) {
 		videoQueue:       newDeriveQueue(deriveQueueCapacity),
 		deriveCtx:        deriveCtx,
 		deriveCancel:     deriveCancel,
+		scheduler:        NewScheduler(256, 1),
 		stopCh:           make(chan struct{}),
 		suppressedPaths:  map[string]time.Time{},
 		suppressedPrefix: map[string]time.Time{},
@@ -225,6 +227,9 @@ func (l *Library) Close() {
 		l.scanRequestMu.Lock()
 		l.scanStopped = true
 		l.scanRequestMu.Unlock()
+		if l.scheduler != nil {
+			l.scheduler.Close()
+		}
 		l.deriveCancel()
 		l.imageQueue.close()
 		l.videoQueue.close()
@@ -338,6 +343,25 @@ func (l *Library) ClearQueueOverflow() {
 	l.statsMu.Lock()
 	l.overflow = false
 	l.statsMu.Unlock()
+}
+
+// lockWrite records time spent waiting for the final write commit lock.
+func (l *Library) lockWrite() {
+	start := time.Now()
+	l.writeMu.Lock()
+	if l.scheduler != nil {
+		l.scheduler.ObserveWriteMuWait(time.Since(start))
+	}
+}
+
+func (l *Library) unlockWrite() { l.writeMu.Unlock() }
+
+// SchedulerMetrics returns bounded queue state and write lock wait counters.
+func (l *Library) SchedulerMetrics() SchedulerMetrics {
+	if l.scheduler == nil {
+		return SchedulerMetrics{Queues: map[QueueKind]QueueMetrics{}}
+	}
+	return l.scheduler.Metrics()
 }
 
 func (l *Library) LibraryName() string {

@@ -188,8 +188,8 @@ func (l *Library) applyImageDerived(hash string, width, height int, palette []Pa
 
 // updateDerived 在库写锁内同步修改内存快照、索引与 SQLite，再广播一次变更。
 func (l *Library) updateDerived(hash string, mutate func(*Item)) {
-	l.writeMu.Lock()
-	defer l.writeMu.Unlock()
+	l.lockWrite()
+	defer l.unlockWrite()
 	item, ok := l.Index.ItemSnapshot(hash)
 	if !ok {
 		return
