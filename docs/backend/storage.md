@@ -76,13 +76,15 @@ cache/<库标识>/thumbnails/
 
 ## 写入锁与事务观测
 
-扫描、导入和位置删除先暂存本批变更，再按 **SQLite 提交 → 原子更新内存索引 → 发布事件** 的顺序执行。文件哈希、导入复制、文件状态检查、图片/视频处理和缩略图删除不持有 `writeMu`。事件发布前，订阅者已经能从 SQLite 和内存索引读到同一提交结果。
+扫描、导入和位置删除先暂存本批变更，再按 **SQLite 提交 → 原子更新内存索引 → 发布事件** 的顺序执行。文件哈希、导入复制、文件状态检查、图片/视频处理和缩略图删除不持有 `writeMu`。事件发布前，订阅者已经能从 SQLite 和内存索引读到同一提交结果。单文件入库在释放 `writeMu` 前推进位置代际，扫描在同一写锁内核对代际；提交期间或更早取得的旧扫描结果不会写库、改索引或发布事件。
 
 扫描每批最多处理 256 个文件结果，或按约 100 ms 刷新小批。256 来自 `BenchmarkSQLiteSaveBatchSize`、`BenchmarkSQLiteDeleteBatchSize` 和 `BenchmarkDeletePrefixContention` 的本机对比：1024 条事务吞吐更高，但单次写锁等待更长。该默认值不是所有存储设备上的最优保证。
 
 `Library.SchedulerMetrics()` 保留全局 `write_mu_waits` / `write_mu_wait_ms`，并增加：
 - `write_operations`：按 `scan.apply`、`import.upsert`、`delete.prefix` 等操作记录抢锁次数、等待微秒数、持有次数、持有总微秒数和最大持有微秒数。
 - `sqlite_transactions`：按相同操作名记录事务数、失败数、条目数、事务总微秒数和最大事务微秒数。事务耗时覆盖 Begin、语句执行和 Commit；没有事务的空批次不计数。
+
+生产扫描进入 `index` 队列，图片派生进入 `derive`，视频探测与抽帧进入独立 `media`，周期维护进入 `maintenance`。图片和视频仍分别按哈希去重、提升前台优先级和登记 force 跟进，但执行、并发上限与关闭等待统一由 Scheduler 管理。
 
 `Scheduler.Cancel` 和 `Submit` 返回的取消函数都会取消活动任务；排队任务会立即离开优先队列和 ID 索引，不再执行且只计一次取消。`Close` 取消排队和活动任务，活动任务只收尾计数，不在关闭后重新入队。
 

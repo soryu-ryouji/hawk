@@ -1,6 +1,10 @@
 package library
 
-import "sync"
+import (
+	"context"
+	"fmt"
+	"sync"
+)
 
 // 派生任务队列容量，与旧实现的有界 channel 保持一致。
 const deriveQueueCapacity = 4096
@@ -17,6 +21,8 @@ type deriveJob struct {
 	Hash     string
 	Force    bool
 	priority derivePriority
+	id       string
+	cancel   context.CancelFunc
 }
 
 // deriveQueue 是带优先级的派生任务队列。
@@ -40,6 +46,13 @@ type deriveQueue struct {
 	activeN    int
 	capacity   int
 	closed     bool
+
+	scheduler *Scheduler
+	queueKind QueueKind
+	prefix    string
+	run       func(deriveJob)
+	byID      map[string]*deriveJob
+	sequence  uint64
 }
 
 func newDeriveQueue(capacity int) *deriveQueue {
@@ -50,6 +63,7 @@ func newDeriveQueue(capacity int) *deriveQueue {
 		pending:   map[string]*deriveJob{},
 		followups: map[string]*deriveJob{},
 		active:    map[string]struct{}{},
+		byID:      map[string]*deriveJob{},
 		capacity:  capacity,
 	}
 	q.cond = sync.NewCond(&q.mu)
@@ -96,7 +110,12 @@ func (q *deriveQueue) enqueue(hash string, force bool, priority derivePriority) 
 	if !q.reserveLocked(force || priority == deriveForeground) {
 		return false
 	}
-	q.appendLocked(&deriveJob{Hash: hash, Force: force, priority: priority})
+	job := &deriveJob{Hash: hash, Force: force, priority: priority}
+	q.appendLocked(job)
+	if !q.scheduleLocked(job) {
+		q.removePendingLocked(job)
+		return false
+	}
 	q.cond.Broadcast()
 	return true
 }
@@ -117,6 +136,12 @@ func (q *deriveQueue) reserveLocked(mayEvict bool) bool {
 		}
 		q.background = append(q.background[:i], q.background[i+1:]...)
 		delete(q.pending, victim.Hash)
+		if victim.id != "" {
+			delete(q.byID, victim.id)
+		}
+		if victim.cancel != nil {
+			victim.cancel()
+		}
 		return true
 	}
 	return false
@@ -143,6 +168,9 @@ func (q *deriveQueue) promoteLocked(job *deriveJob) {
 		}
 	}
 	q.foreground = append(q.foreground, job)
+	if q.scheduler != nil && job.id != "" {
+		q.scheduler.Promote(q.queueKind, job.id)
+	}
 }
 
 // promote 把已有排队任务或 force 跟进提升到前台；不创建新任务。
@@ -182,6 +210,9 @@ func (q *deriveQueue) dequeue() (deriveJob, bool) {
 		q.background = q.background[1:]
 	}
 	delete(q.pending, job.Hash)
+	if job.id != "" {
+		delete(q.byID, job.id)
+	}
 	q.active[job.Hash] = struct{}{}
 	q.activeN++
 	return *job, true
@@ -202,6 +233,9 @@ func (q *deriveQueue) finish(hash string) {
 	if job, ok := q.followups[hash]; ok {
 		delete(q.followups, hash)
 		q.appendLocked(job)
+		if !q.scheduleLocked(job) {
+			q.removePendingLocked(job)
+		}
 		q.cond.Broadcast()
 	}
 }
@@ -214,11 +248,105 @@ func (q *deriveQueue) close() {
 		return
 	}
 	q.closed = true
+	for _, job := range q.pending {
+		if job.cancel != nil {
+			job.cancel()
+		}
+	}
+	for _, job := range q.followups {
+		if job.cancel != nil {
+			job.cancel()
+		}
+	}
+	q.byID = map[string]*deriveJob{}
 	q.foreground = nil
 	q.background = nil
 	q.pending = map[string]*deriveJob{}
 	q.followups = map[string]*deriveJob{}
 	q.cond.Broadcast()
+}
+
+func (q *deriveQueue) removePendingLocked(job *deriveJob) {
+	delete(q.pending, job.Hash)
+	if job.id != "" {
+		delete(q.byID, job.id)
+	}
+	for i, candidate := range q.foreground {
+		if candidate == job {
+			q.foreground = append(q.foreground[:i], q.foreground[i+1:]...)
+			break
+		}
+	}
+	for i, candidate := range q.background {
+		if candidate == job {
+			q.background = append(q.background[:i], q.background[i+1:]...)
+			break
+		}
+	}
+}
+
+// useScheduler 将既有队列接入生产 Scheduler；接入前的排队任务保持原优先级。
+func (q *deriveQueue) useScheduler(scheduler *Scheduler, kind QueueKind, prefix string, run func(deriveJob)) {
+	if scheduler == nil {
+		return
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.scheduler != nil || q.closed {
+		return
+	}
+	q.scheduler = scheduler
+	q.queueKind = kind
+	q.prefix = prefix
+	q.run = run
+	jobs := append(append([]*deriveJob{}, q.foreground...), q.background...)
+	for _, job := range jobs {
+		if !q.scheduleLocked(job) {
+			q.removePendingLocked(job)
+		}
+	}
+}
+
+func (q *deriveQueue) scheduleLocked(job *deriveJob) bool {
+	if q.scheduler == nil || job.id != "" {
+		return true
+	}
+	q.sequence++
+	job.id = fmt.Sprintf("%s:%s:%d", q.prefix, job.Hash, q.sequence)
+	q.byID[job.id] = job
+	priority := PriorityBackground
+	if job.priority == deriveForeground {
+		priority = PriorityInteractive
+	}
+	cancel, err := q.scheduler.Submit(Task{ID: job.id, Queue: q.queueKind, Priority: priority, Run: func(ctx context.Context) error {
+		return q.runScheduled(ctx, job.id)
+	}})
+	if err != nil {
+		delete(q.byID, job.id)
+		job.id = ""
+		return false
+	}
+	job.cancel = cancel
+	return true
+}
+
+func (q *deriveQueue) runScheduled(ctx context.Context, id string) error {
+	q.mu.Lock()
+	job, ok := q.byID[id]
+	if !ok || q.closed || q.pending[job.Hash] != job {
+		q.mu.Unlock()
+		return ctx.Err()
+	}
+	q.removePendingLocked(job)
+	q.active[job.Hash] = struct{}{}
+	q.activeN++
+	run := q.run
+	q.mu.Unlock()
+	if run != nil {
+		run(*job)
+	}
+	q.finish(job.Hash)
+	return ctx.Err()
 }
 
 func (q *deriveQueue) stats() (pending, active int) {

@@ -10,23 +10,11 @@ import (
 )
 
 func (l *Library) startVideoDeriveWorker() {
-	workers := min(l.scanWorkers(), 4)
-	for range workers {
-		l.deriveWG.Add(1)
-		go func() {
-			defer l.deriveWG.Done()
-			for {
-				job, ok := l.videoQueue.dequeue()
-				if !ok {
-					return
-				}
-				l.PublishTaskProgress("thumbnail", "", 0, 0)
-				l.runVideoDerive(job)
-				l.videoQueue.finish(job.Hash)
-				l.PublishTaskProgress("thumbnail", "", 0, 0)
-			}
-		}()
-	}
+	l.videoQueue.useScheduler(l.scheduler, QueueMedia, "video", func(job deriveJob) {
+		l.PublishTaskProgress("thumbnail", "", 0, 0)
+		l.runVideoDerive(job)
+		l.PublishTaskProgress("thumbnail", "", 0, 0)
+	})
 }
 
 func (l *Library) runVideoDerive(job deriveJob) {

@@ -108,7 +108,7 @@ fsnotify → 防抖/文件与目录分类 rename 配对 → 有界串行任务�
 索引删除最多等待 300ms 的 rename 配对判定。`folder/list` 每次请求只计算一次全库文件夹计数。
 耗时的哈希、递归目录注册不在 fsnotify 接收循环执行。扫描请求在运行期间合并为最多一轮后续扫描；
 扫描采集后发生位置变更时跳过旧快照的消失对账，哈希结果应用前重新校验 stat。
-扫描作为监听漏事件的兜底；队列溢出在已排队任务后用全库强制哈希扫描收敛。
+扫描作为监听漏事件的兜底；内部队列或 fsnotify 错误路径溢出都会设置 `queue_overflow`，并在已排队任务后用全库强制哈希扫描收敛。
 
 ### API 写入
 
@@ -123,8 +123,8 @@ handler 校验参数 → 真实文件操作（写盘/rename，先 SuppressPath �
 ### 缩略图/调色板
 
 ```text
-入库/维护 → 后台 derive 队列 ─┐
-读取未命中 → 前台 derive 队列 ─┴→ worker 始终先取前台，后台等待任务可提升
+入库/维护 → Scheduler derive/media 后台任务 ─┐
+读取未命中 → Scheduler derive 前台任务 ─┴→ 前台优先，后台等待任务可提升；视频使用独立 media 队列
   → worker 解码一次 → 生成 512/1024 WebP + median-cut 调色板 + 宽高
   → writeMu 内提交 SQLite、更新索引 → item.updated
 ```

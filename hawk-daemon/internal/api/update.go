@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -53,10 +54,10 @@ type githubRelease struct {
 
 // ReleaseProvider isolates release discovery from the operation state machine.
 type ReleaseProvider interface {
-	Release(channel string) (githubRelease, error)
+	Release(ctx context.Context, channel string) (githubRelease, error)
 }
 type Verifier interface {
-	Verify(zip, checksumURL string) error
+	Verify(ctx context.Context, zip, checksumURL string) error
 }
 type Executor interface{ Execute(zip string) error }
 type Supervisor interface{ Stop() }
@@ -96,12 +97,12 @@ func (a fileAuditStore) Save(s UpdateState) error {
 
 type githubReleaseProvider struct{}
 
-func (githubReleaseProvider) Release(channel string) (githubRelease, error) {
+func (githubReleaseProvider) Release(ctx context.Context, channel string) (githubRelease, error) {
 	u := "https://api.github.com/repos/soryu-ryouji/hawk/releases/latest"
 	if channel == "nightly" {
 		u = "https://api.github.com/repos/soryu-ryouji/hawk/releases/tags/nightly"
 	}
-	r, e := http.NewRequest(http.MethodGet, u, nil)
+	r, e := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if e != nil {
 		return githubRelease{}, e
 	}
@@ -122,8 +123,12 @@ func (githubReleaseProvider) Release(channel string) (githubRelease, error) {
 
 type shaVerifier struct{}
 
-func (shaVerifier) Verify(zip, checksumURL string) error {
-	r, e := http.Get(checksumURL)
+func (shaVerifier) Verify(ctx context.Context, zip, checksumURL string) error {
+	req, e := http.NewRequestWithContext(ctx, http.MethodGet, checksumURL, nil)
+	if e != nil {
+		return e
+	}
+	r, e := http.DefaultClient.Do(req)
 	if e != nil {
 		return e
 	}
@@ -131,7 +136,10 @@ func (shaVerifier) Verify(zip, checksumURL string) error {
 	if r.StatusCode != 200 {
 		return fmt.Errorf("Release 缺少 sha256 校验文件")
 	}
-	b, _ := io.ReadAll(r.Body)
+	b, e := io.ReadAll(r.Body)
+	if e != nil {
+		return e
+	}
 	expected := strings.ToLower(regexp.MustCompile("[0-9a-fA-F]{64}").FindString(string(b)))
 	f, e := os.Open(zip)
 	if e != nil {
@@ -153,6 +161,8 @@ type processExecutor struct{}
 
 func (processExecutor) Execute(zip string) error { return launchUpdater(zip) }
 
+const updateNetworkTimeout = 10 * time.Minute
+
 type updateOperation struct {
 	mu       sync.Mutex
 	state    UpdateState
@@ -160,6 +170,7 @@ type updateOperation struct {
 	provider ReleaseProvider
 	verifier Verifier
 	executor Executor
+	timeout  time.Duration
 }
 
 func (o *updateOperation) snapshot() UpdateState { o.mu.Lock(); defer o.mu.Unlock(); return o.state }
@@ -201,7 +212,7 @@ func newUpdateOperation(s *Server) *updateOperation {
 		st.FinishedAt = time.Now().UnixMilli()
 		_ = store.Save(st)
 	}
-	return &updateOperation{state: st, store: store, provider: githubReleaseProvider{}, verifier: shaVerifier{}, executor: processExecutor{}}
+	return &updateOperation{state: st, store: store, provider: githubReleaseProvider{}, verifier: shaVerifier{}, executor: processExecutor{}, timeout: updateNetworkTimeout}
 }
 func (s *Server) getUpdateOperation() *updateOperation {
 	s.updateMu.Lock()
@@ -246,11 +257,17 @@ func newOperationID() string {
 	return hex.EncodeToString(b)
 }
 func (s *Server) runUpdate(o *updateOperation, channel string) {
+	timeout := o.timeout
+	if timeout <= 0 {
+		timeout = updateNetworkTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
 	if runtime.GOOS != "windows" {
 		o.transition(PhaseFailed, "", "整包 updater 当前仅支持 Windows")
 		return
 	}
-	rel, e := o.provider.Release(channel)
+	rel, e := o.provider.Release(ctx, channel)
 	if e != nil {
 		o.transition(PhaseFailed, "", e.Error())
 		return
@@ -271,9 +288,19 @@ func (s *Server) runUpdate(o *updateOperation, channel string) {
 	dir := filepath.Join(os.TempDir(), "hawk-update")
 	_ = os.MkdirAll(dir, 0700)
 	zip := filepath.Join(dir, "hawk-windows-x64.zip")
-	r, e := http.Get(asset)
+	req, e := http.NewRequestWithContext(ctx, http.MethodGet, asset, nil)
 	if e != nil {
 		o.transition(PhaseFailed, rel.TagName, e.Error())
+		return
+	}
+	r, e := http.DefaultClient.Do(req)
+	if e != nil {
+		o.transition(PhaseFailed, rel.TagName, e.Error())
+		return
+	}
+	if r.StatusCode != http.StatusOK {
+		r.Body.Close()
+		o.transition(PhaseFailed, rel.TagName, fmt.Sprintf("更新包下载失败: HTTP %d", r.StatusCode))
 		return
 	}
 	f, e := os.Create(zip)
@@ -289,7 +316,7 @@ func (s *Server) runUpdate(o *updateOperation, channel string) {
 	if o.transition(PhaseVerifying, rel.TagName, "") != nil {
 		return
 	}
-	if e = o.verifier.Verify(zip, asset+".sha256"); e != nil {
+	if e = o.verifier.Verify(ctx, zip, asset+".sha256"); e != nil {
 		o.transition(PhaseFailed, rel.TagName, e.Error())
 		return
 	}

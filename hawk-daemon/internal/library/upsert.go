@@ -66,9 +66,6 @@ func (l *Library) upsertFile(abs, knownHash string, forceHash bool, operation st
 	if err != nil {
 		return nil, fmt.Errorf("元数据写入失败: %w", err)
 	}
-	if summary.Applied > 0 {
-		l.locationGeneration.Add(1)
-	}
 	for _, deleted := range summary.Deleted {
 		l.deleteThumbnails(deleted)
 	}

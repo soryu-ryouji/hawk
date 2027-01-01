@@ -109,7 +109,6 @@ type Library struct {
 
 	imageQueue   *deriveQueue
 	videoQueue   *deriveQueue
-	deriveWG     sync.WaitGroup
 	deriveCtx    context.Context
 	deriveCancel context.CancelFunc
 
@@ -212,11 +211,11 @@ func OpenLibrary(root, cacheParent string) (*Library, error) {
 		videoQueue:       newDeriveQueue(deriveQueueCapacity),
 		deriveCtx:        deriveCtx,
 		deriveCancel:     deriveCancel,
-		scheduler:        NewScheduler(256, 1),
 		stopCh:           make(chan struct{}),
 		suppressedPaths:  map[string]time.Time{},
 		suppressedPrefix: map[string]time.Time{},
 	}
+	lib.scheduler = newLibraryScheduler(min(lib.scanWorkers(), 8), min(lib.scanWorkers(), 4))
 	return lib, nil
 }
 
@@ -229,13 +228,12 @@ func (l *Library) Close() {
 		l.scanRequestMu.Lock()
 		l.scanStopped = true
 		l.scanRequestMu.Unlock()
-		if l.scheduler != nil {
-			l.scheduler.Close()
-		}
 		l.deriveCancel()
 		l.imageQueue.close()
 		l.videoQueue.close()
-		l.deriveWG.Wait()
+		if l.scheduler != nil {
+			l.scheduler.Close()
+		}
 		l.stopWG.Wait()
 		if l.watcher != nil {
 			l.watcher.Close()
@@ -250,11 +248,14 @@ func (l *Library) Start() {
 	l.startDeriveWorkers()
 	l.startWatcher()
 	l.Startup.MarkReady()
-	l.stopWG.Add(2)
-	go func() {
-		defer l.stopWG.Done()
+	if _, err := l.scheduler.Submit(Task{ID: "initial-scan", Queue: QueueIndex, Run: func(ctx context.Context) error {
 		l.initialScan()
-	}()
+		return ctx.Err()
+	}}); err != nil {
+		l.Startup.Fail(err.Error())
+		return
+	}
+	l.stopWG.Add(1)
 	go func() {
 		defer l.stopWG.Done()
 		l.periodicLoop()
@@ -268,7 +269,7 @@ func (l *Library) initialScan() {
 	}
 	// 续上次退出时未完成的宽高、调色板和视频元数据，不等首个周期。
 	if maintenanceInterval() > 0 {
-		l.runDerivedMaintenance()
+		l.scheduleDerivedMaintenance()
 	}
 }
 
@@ -288,7 +289,7 @@ func (l *Library) periodicLoop() {
 		case <-l.stopCh:
 			return
 		case <-maintenanceC:
-			l.runDerivedMaintenance()
+			l.scheduleDerivedMaintenance()
 		case <-ticker.C:
 			settings := l.Config.ScanSettings()
 			if !settings.Periodic {
@@ -304,6 +305,18 @@ func (l *Library) periodicLoop() {
 			}
 		}
 	}
+}
+
+func (l *Library) scheduleDerivedMaintenance() bool {
+	if l.scheduler == nil {
+		l.runDerivedMaintenance()
+		return true
+	}
+	_, err := l.scheduler.Submit(Task{ID: "derived-maintenance", Queue: QueueMaintenance, Run: func(ctx context.Context) error {
+		l.runDerivedMaintenance()
+		return ctx.Err()
+	}})
+	return err == nil
 }
 
 func maintenanceInterval() time.Duration {

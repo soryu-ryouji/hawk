@@ -30,26 +30,11 @@ const (
 var thumbnailSizes = []int{512, previewSize}
 
 func (l *Library) startDeriveWorkers() {
-	workers := l.scanWorkers()
-	if workers > 8 {
-		workers = 8
-	}
-	for i := 0; i < workers; i++ {
-		l.deriveWG.Add(1)
-		go func() {
-			defer l.deriveWG.Done()
-			for {
-				job, ok := l.imageQueue.dequeue()
-				if !ok {
-					return
-				}
-				l.PublishTaskProgress("thumbnail", "", 0, 0)
-				l.runDerive(job)
-				l.imageQueue.finish(job.Hash)
-				l.PublishTaskProgress("thumbnail", "", 0, 0)
-			}
-		}()
-	}
+	l.imageQueue.useScheduler(l.scheduler, QueueDerive, "image", func(job deriveJob) {
+		l.PublishTaskProgress("thumbnail", "", 0, 0)
+		l.runDerive(job)
+		l.PublishTaskProgress("thumbnail", "", 0, 0)
+	})
 	l.startVideoDeriveWorker()
 }
 

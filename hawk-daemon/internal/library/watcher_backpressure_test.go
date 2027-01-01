@@ -64,7 +64,9 @@ func TestWatcherRenamePairsOnlySameTypeAndUsesOldest(t *testing.T) {
 }
 
 func TestWatcherQueueOverflowSchedulesSingleFullReindex(t *testing.T) {
+	lib := &Library{}
 	w := &watcher{
+		lib:  lib,
 		done: make(chan struct{}),
 		jobs: make(chan watcherJob, 1),
 	}
@@ -77,6 +79,9 @@ func TestWatcherQueueOverflowSchedulesSingleFullReindex(t *testing.T) {
 	w.mu.Unlock()
 	if !overflowQueued || len(w.jobs) != 1 {
 		t.Fatalf("溢出恢复未排队或任务队列越界 overflow=%v len=%d", overflowQueued, len(w.jobs))
+	}
+	if !lib.QueueOverflowed() {
+		t.Fatal("内部 watcher 队列溢出未设置 queue_overflow")
 	}
 	if job := <-w.jobs; job.kind != watcherJobUpsert {
 		t.Fatalf("首任务 = %+v", job)
@@ -119,6 +124,38 @@ func TestMergeScanOptionsUsesCommonAncestor(t *testing.T) {
 				t.Fatalf("合并结果 = %+v，期望 scope=%q full=%v", merged, tt.scope, tt.full)
 			}
 		})
+	}
+}
+
+func TestUpsertGenerationAdvancesInsideWriteLockAndRejectsStaleScan(t *testing.T) {
+	lib := openTestLibrary(t)
+	before := lib.locationGeneration.Load()
+	published := false
+	summary, err := lib.commitFiles("test.upsert", []scanResult{{File: scanFile{Rel: "current.txt"}, Hash: "current"}}, func(summary fileCommitSummary) {
+		published = true
+		if got := lib.locationGeneration.Load(); got != before+1 {
+			t.Fatalf("generation during publish = %d, want %d", got, before+1)
+		}
+		if lib.writeMu.TryLock() {
+			lib.writeMu.Unlock()
+			t.Fatal("publish ran without the write lock")
+		}
+	})
+	if err != nil || summary.Applied != 1 || !published {
+		t.Fatalf("commit summary=%+v published=%v err=%v", summary, published, err)
+	}
+	if got := lib.locationGeneration.Load(); got != before+1 {
+		t.Fatalf("generation advanced more than once: %d -> %d", before, got)
+	}
+	stale, err := lib.commitScanFiles(before, []scanResult{{File: scanFile{Rel: "current.txt"}, Hash: "stale"}}, lib.publishScanCommit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stale.Applied != 0 || len(stale.Results) != 0 {
+		t.Fatalf("stale scan was applied: %+v", stale)
+	}
+	if hash, ok := lib.Index.HashByLocation("current.txt"); !ok || hash != "current" {
+		t.Fatalf("stale scan replaced current content: hash=%q ok=%v", hash, ok)
 	}
 }
 

@@ -35,6 +35,123 @@ func TestSchedulerPriorityBoundedRetryAndMetrics(t *testing.T) {
 		t.Fatalf("metrics=%+v", m)
 	}
 }
+func TestSchedulerPromotesQueuedTask(t *testing.T) {
+	s := NewScheduler(4, 1)
+	defer s.Close()
+	started := make(chan struct{})
+	gate := make(chan struct{})
+	_, err := s.Submit(Task{ID: "blocker", Queue: QueueDerive, Run: func(context.Context) error {
+		close(started)
+		<-gate
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	var mu sync.Mutex
+	order := []string{}
+	run := func(id string) func(context.Context) error {
+		return func(context.Context) error {
+			mu.Lock()
+			order = append(order, id)
+			mu.Unlock()
+			return nil
+		}
+	}
+	_, _ = s.Submit(Task{ID: "promoted", Queue: QueueDerive, Run: run("promoted")})
+	_, _ = s.Submit(Task{ID: "later", Queue: QueueDerive, Run: run("later")})
+	if !s.Promote(QueueDerive, "promoted") {
+		t.Fatal("queued task was not promoted")
+	}
+	close(gate)
+	waitForCondition(t, time.Second, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(order) == 2
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(order) != 2 || order[0] != "promoted" {
+		t.Fatalf("priority order = %v", order)
+	}
+}
+
+func TestScheduledDeriveQueueRunsPromotedForceFollowup(t *testing.T) {
+	s := NewScheduler(8, 1)
+	defer s.Close()
+	q := newDeriveQueue(8)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var runs []deriveJob
+	q.useScheduler(s, QueueDerive, "test", func(job deriveJob) {
+		mu.Lock()
+		runs = append(runs, job)
+		first := len(runs) == 1
+		mu.Unlock()
+		if first {
+			close(started)
+			<-release
+		}
+	})
+	if !q.enqueue("same", false, deriveBackground) {
+		t.Fatal("initial derive job was rejected")
+	}
+	<-started
+	if q.enqueue("same", false, deriveForeground) {
+		t.Fatal("active non-force job was duplicated")
+	}
+	if !q.enqueue("same", true, deriveBackground) {
+		t.Fatal("force followup was rejected")
+	}
+	if q.enqueue("same", true, deriveForeground) {
+		t.Fatal("force followup was duplicated")
+	}
+	close(release)
+	waitForCondition(t, time.Second, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(runs) == 2
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if runs[0].Force || !runs[1].Force || runs[1].priority != deriveForeground {
+		t.Fatalf("scheduled derive jobs = %+v", runs)
+	}
+	if pending, active := q.stats(); pending != 0 || active != 0 {
+		t.Fatalf("scheduled derive queue did not drain: %d %d", pending, active)
+	}
+}
+
+func TestProductionWorkUsesSchedulerQueues(t *testing.T) {
+	lib := openTestLibrary(t)
+	const imageHash = "1111111111111111"
+	addImageItemForTest(t, lib, imageHash, "photo.png")
+	addVideoForTest(t, lib, "clip.mp4")
+	lib.Media = &fakeMediaProcessor{available: true}
+	lib.RefreshThumbnail(imageHash)
+	lib.RefreshThumbnail("0123456789abcdef")
+	lib.startDeriveWorkers()
+	waitForCondition(t, 5*time.Second, func() bool {
+		metrics := lib.SchedulerMetrics().Queues
+		return metrics[QueueDerive].Completed >= 1 && metrics[QueueMedia].Completed >= 1
+	})
+	lib.RequestScan(true)
+	waitForCondition(t, 5*time.Second, func() bool {
+		return lib.SchedulerMetrics().Queues[QueueIndex].Completed >= 1
+	})
+	if !lib.scheduleDerivedMaintenance() {
+		t.Fatal("maintenance was not accepted by the scheduler")
+	}
+	waitForCondition(t, 5*time.Second, func() bool {
+		return lib.SchedulerMetrics().Queues[QueueMaintenance].Completed >= 1
+	})
+	if stats := lib.ThumbnailStats(); stats.Pending != 0 || stats.Active != 0 {
+		t.Fatalf("derive queues did not drain: %+v", stats)
+	}
+}
+
 func TestSchedulerCloseCancelsQueued(t *testing.T) {
 	s := NewScheduler(4, 1)
 	_, _ = s.Submit(Task{ID: "x", Queue: QueueMaintenance, Run: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }})

@@ -115,14 +115,24 @@ dotnet test hawk-win/tests -c Release
 
 ## HawkAgent Windows Service
 
-The runtime is implemented in \`Core/HawkAgent.cs\`. It persists \`agent-state.json\`, stages signed packages under \`staging\`, stores verified versions under \`versions\`, and exposes the selected version through \`current\`. The manifest contains target architecture and SHA-256 for every file. The updater verifies package digest, RSA signature, architecture, and file hashes before activation. A health-check callback can reject a release and trigger rollback. If Windows file locks prevent both activation and rollback, the agent records \`recovery-required\`; the next \`Recover\` call retries the previous version after the locks are released.
+The runtime is implemented in **Core/HawkAgent.cs**. It persists **agent-state.json**, stages signed packages under **staging**, stores verified versions under **versions**, and exposes the selected version through **current**. The updater verifies the package digest, RSA signature, architecture, file hashes, and a single-directory **manifest.Version** before activation. Absolute paths, parent segments, and nested version paths are rejected.
 
-\`Program.Main\` dispatches \`--service\` to \`ServiceBase.Run\`. \`Core/HawkWindowsService.cs\` connects the SCM start/stop callbacks to \`HawkAgent.RunAsync\`, including child-process termination and waiting for the supervisor task during stop. Install and start it from an elevated Command Prompt:
+**Program.Main** dispatches **--service** to **ServiceBase.Run**. **Core/HawkWindowsService.cs** connects SCM start/stop callbacks to **HawkAgent.RunAsync**, polls **http://127.0.0.1:<port>/health**, restarts an unhealthy daemon, and waits for child-process termination during stop. Install and start the service from an elevated Command Prompt:
 
-\`\`\`cmd
+~~~cmd
 sc.exe create HawkAgent binPath= "\"C:\Program Files\Hawk\hawk.exe\" --service --root \"C:\ProgramData\Hawk\" --library \"D:\Media\" --port 27371" start= auto
 sc.exe start HawkAgent
 sc.exe stop HawkAgent
-\`\`\`
+~~~
 
-\`--root\` is the installation state directory. \`--library\` is the media library passed to \`current/hawk-daemon.exe local\`. The service stores a stable 64-character administrator token in \`service-admin-token\` under the root instead of exposing it in command-line arguments. The default \`sc.exe\` configuration starts the service automatically as LocalSystem without a user login; grant that account access to the configured library and state directories. Remove the service with \`sc.exe delete HawkAgent\` after stopping it.
+**--root** is the installation state directory. **--library** is the media library passed to **current/hawk-daemon.exe local**. The service stores a stable 64-character administrator token in **service-admin-token** under the root instead of exposing it in command-line arguments. The default **sc.exe** configuration starts the service automatically as LocalSystem without a user login; grant that account access to the configured library and state directories.
+
+Install a signed update with the service stopped. The **--update** entry activates the candidate, starts its daemon, and requires the same real **/health** endpoint to return HTTP 200 before committing the version. An unhealthy upgrade rolls back to the previous version. An unhealthy first install removes **current** and records **failed**; file-lock failures remain **recovery-required** until **Recover** can complete rollback.
+
+~~~cmd
+sc.exe stop HawkAgent
+"C:\Program Files\Hawk\hawk.exe" --update --root "C:\ProgramData\Hawk" --library "D:\Media" --port 27371 --update-package "D:\Packages\hawk-windows-x64.zip" --update-sha256 "<64-hex-sha256>" --update-public-key "C:\ProgramData\Hawk\update-public.pem"
+sc.exe start HawkAgent
+~~~
+
+A nonzero **--update** exit code means the new version was not committed; inspect **agent-state.json** before restarting the service. Remove the service with **sc.exe delete HawkAgent** after stopping it.

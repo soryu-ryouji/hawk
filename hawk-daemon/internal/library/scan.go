@@ -353,10 +353,22 @@ func (l *Library) requestScan(opts scanOptions) {
 	l.scanRunning = true
 	l.stopWG.Add(1)
 	l.scanRequestMu.Unlock()
-	go func() {
+	run := func(ctx context.Context) error {
 		defer l.stopWG.Done()
 		l.runRequestedScans(opts)
-	}()
+		return ctx.Err()
+	}
+	if l.scheduler == nil {
+		go func() { _ = run(context.Background()) }()
+		return
+	}
+	if _, err := l.scheduler.Submit(Task{ID: "requested-scans", Queue: QueueIndex, Run: run}); err != nil {
+		l.scanRequestMu.Lock()
+		l.scanRunning = false
+		l.scanRequestMu.Unlock()
+		l.stopWG.Done()
+		fmt.Fprintf(os.Stderr, "后台扫描调度失败: %v\n", err)
+	}
 }
 
 func mergeScanOptions(pending *scanOptions, next scanOptions) *scanOptions {

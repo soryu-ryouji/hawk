@@ -182,6 +182,9 @@ func (w *watcher) enqueue(job watcherJob) {
 		return
 	}
 	w.overflowQueued = true
+	if w.lib != nil {
+		w.lib.setQueueOverflow()
+	}
 	w.mu.Unlock()
 	go func() {
 		select {

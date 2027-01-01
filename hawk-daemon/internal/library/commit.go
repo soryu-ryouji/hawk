@@ -156,7 +156,14 @@ type fileCommitSummary struct {
 func (l *Library) commitFiles(operation string, results []scanResult, publish func(fileCommitSummary)) (summary fileCommitSummary, err error) {
 	l.lockWrite(operation)
 	defer l.unlockWrite()
-	return l.commitFilesLocked(operation, results, publish)
+	return l.commitFilesLocked(operation, results, func(summary fileCommitSummary) {
+		if summary.Applied > 0 {
+			l.locationGeneration.Add(1)
+		}
+		if publish != nil {
+			publish(summary)
+		}
+	})
 }
 
 // commitScanFiles 在同一个写锁内校验位置代际并提交整个扫描批次。

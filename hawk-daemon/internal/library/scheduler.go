@@ -15,6 +15,7 @@ const (
 	QueueInteractive QueueKind = "interactive"
 	QueueIndex       QueueKind = "index"
 	QueueDerive      QueueKind = "derive"
+	QueueMedia       QueueKind = "media"
 	QueueMaintenance QueueKind = "maintenance"
 )
 
@@ -182,6 +183,18 @@ func (q *workQueue) start() {
 		go q.run()
 	}
 }
+func (q *workQueue) promote(id string) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	w, ok := q.byID[id]
+	if !ok || w.task.Priority == PriorityInteractive {
+		return false
+	}
+	q.low = removeQueued(q.low, w)
+	q.high = append(q.high, w)
+	w.task.Priority = PriorityInteractive
+	return true
+}
 func (q *workQueue) cancel(id string) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -244,12 +257,40 @@ type Scheduler struct {
 	writeOps      map[string]WriteLockMetrics
 }
 
-func NewScheduler(capacity, workers int) *Scheduler {
-	s := &Scheduler{queues: map[QueueKind]*workQueue{QueueInteractive: newWorkQueue(capacity, workers), QueueIndex: newWorkQueue(capacity, workers), QueueDerive: newWorkQueue(capacity, workers), QueueMaintenance: newWorkQueue(capacity, workers)}, closeDone: make(chan struct{}), writeOps: map[string]WriteLockMetrics{}}
+type queueSettings struct {
+	capacity int
+	workers  int
+}
+
+func newScheduler(settings map[QueueKind]queueSettings) *Scheduler {
+	s := &Scheduler{queues: map[QueueKind]*workQueue{}, closeDone: make(chan struct{}), writeOps: map[string]WriteLockMetrics{}}
+	for kind, setting := range settings {
+		s.queues[kind] = newWorkQueue(setting.capacity, setting.workers)
+	}
 	for _, q := range s.queues {
 		q.start()
 	}
 	return s
+}
+
+func NewScheduler(capacity, workers int) *Scheduler {
+	return newScheduler(map[QueueKind]queueSettings{
+		QueueInteractive: {capacity: capacity, workers: workers},
+		QueueIndex:       {capacity: capacity, workers: workers},
+		QueueDerive:      {capacity: capacity, workers: workers},
+		QueueMedia:       {capacity: capacity, workers: workers},
+		QueueMaintenance: {capacity: capacity, workers: workers},
+	})
+}
+
+func newLibraryScheduler(imageWorkers, videoWorkers int) *Scheduler {
+	return newScheduler(map[QueueKind]queueSettings{
+		QueueInteractive: {capacity: 256, workers: 1},
+		QueueIndex:       {capacity: 256, workers: 1},
+		QueueDerive:      {capacity: deriveQueueCapacity, workers: imageWorkers},
+		QueueMedia:       {capacity: deriveQueueCapacity, workers: videoWorkers},
+		QueueMaintenance: {capacity: 256, workers: 1},
+	})
 }
 func (s *Scheduler) Submit(t Task) (context.CancelFunc, error) {
 	s.mu.RLock()
@@ -271,6 +312,12 @@ func (s *Scheduler) Submit(t Task) (context.CancelFunc, error) {
 		return nil, err
 	}
 	return func() { q.cancel(t.ID) }, nil
+}
+func (s *Scheduler) Promote(queue QueueKind, id string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	q := s.queues[queue]
+	return q != nil && q.promote(id)
 }
 func (s *Scheduler) Cancel(queue QueueKind, id string) bool {
 	s.mu.RLock()

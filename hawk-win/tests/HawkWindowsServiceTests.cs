@@ -1,5 +1,8 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using Hawk.Win.Core;
 using Xunit;
 
@@ -60,6 +63,70 @@ public sealed class HawkWindowsServiceTests
         }
         finally
         {
+            Directory.Delete(work.FullName, true);
+        }
+    }
+
+    [Fact]
+    public async Task HealthProbeReadsRealLoopbackResponse()
+    {
+        var work = Directory.CreateTempSubdirectory("hawk-service-health-");
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        Process? child = null;
+        try
+        {
+            listener.Start();
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            var server = Task.Run(async () =>
+            {
+                using var client = await listener.AcceptTcpClientAsync();
+                var stream = client.GetStream();
+                _ = await stream.ReadAsync(new byte[4096]);
+                await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"));
+            });
+            var options = new HawkServiceOptions(work.FullName, work.FullName, port) { HealthTimeout = TimeSpan.FromSeconds(2) };
+            child = Process.Start(new ProcessStartInfo("cmd.exe") { UseShellExecute = false, CreateNoWindow = true, Arguments = "/d /c ping 127.0.0.1 -n 30 >nul" });
+            var healthy = await options.WaitForHealthAsync(child!, CancellationToken.None);
+            await HawkAgent.StopChildAsync(child!);
+            listener.Stop();
+            try { await server; } catch { }
+            Assert.True(healthy);
+        }
+        finally
+        {
+            if (child is not null) await HawkAgent.StopChildAsync(child);
+            child?.Dispose();
+            listener.Stop();
+            Directory.Delete(work.FullName, true);
+        }
+    }
+
+    [Fact]
+    public async Task SupervisorRestartsChildThatFailsHealthProbe()
+    {
+        var work = Directory.CreateTempSubdirectory("hawk-service-unhealthy-");
+        var reservation = new TcpListener(IPAddress.Loopback, 0);
+        reservation.Start();
+        var port = ((IPEndPoint)reservation.LocalEndpoint).Port;
+        reservation.Stop();
+        var agent = new HawkAgent(work.FullName);
+        var starts = 0;
+        try
+        {
+            var options = new HawkServiceOptions(work.FullName, work.FullName, port) { HealthTimeout = TimeSpan.FromMilliseconds(100) };
+            _ = agent.RunAsync(() =>
+            {
+                Interlocked.Increment(ref starts);
+                return new ProcessStartInfo("cmd.exe") { UseShellExecute = false, CreateNoWindow = true, Arguments = "/d /c ping 127.0.0.1 -n 30 >nul" };
+            }, CancellationToken.None, options.WaitForHealthAsync);
+            var restarted = SpinWait.SpinUntil(() => Volatile.Read(ref starts) >= 2, TimeSpan.FromSeconds(6));
+            await agent.DisposeAsync();
+            Assert.True(restarted, "unhealthy child was not restarted");
+            Assert.Equal("stopped", agent.State.Status);
+        }
+        finally
+        {
+            await agent.DisposeAsync();
             Directory.Delete(work.FullName, true);
         }
     }

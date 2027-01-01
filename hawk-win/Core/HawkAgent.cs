@@ -50,13 +50,13 @@ public sealed class HawkAgent : IAsyncDisposable
         foreach (var d in Directory.EnumerateDirectories(staging)) try { Directory.Delete(d, true); } catch { }
         if (State.CurrentVersion is { } current && !Directory.Exists(Path.Combine(versions, current))) Save(State with { CurrentVersion = null, Status = "recovery-required", UpdatedAt = DateTimeOffset.UtcNow });
     }
-    public Task RunAsync(Func<ProcessStartInfo> start, CancellationToken token)
+    public Task RunAsync(Func<ProcessStartInfo> start, CancellationToken token, Func<Process, CancellationToken, Task<bool>>? healthCheck = null)
     {
         if (running is { IsCompleted: false }) throw new InvalidOperationException("HawkAgent 已在运行。");
-        running = RunCoreAsync(start, token);
+        running = RunCoreAsync(start, token, healthCheck);
         return running;
     }
-    private async Task RunCoreAsync(Func<ProcessStartInfo> start, CancellationToken token)
+    private async Task RunCoreAsync(Func<ProcessStartInfo> start, CancellationToken token, Func<Process, CancellationToken, Task<bool>>? healthCheck)
     {
         supervisor = CancellationTokenSource.CreateLinkedTokenSource(token);
         Recover(); Save(State with { Status="running", UpdatedAt=DateTimeOffset.UtcNow });
@@ -65,11 +65,14 @@ public sealed class HawkAgent : IAsyncDisposable
             while (!supervisor.IsCancellationRequested)
             {
                 using var p = Process.Start(start()); if (p is null) throw new IOException("无法启动 hawk-daemon。"); child = p;
-                try { await p.WaitForExitAsync(supervisor.Token); }
+                try
+                {
+                    if (healthCheck is not null && !await healthCheck(p, supervisor.Token)) await StopChildAsync(p);
+                    else await p.WaitForExitAsync(supervisor.Token);
+                }
                 catch (OperationCanceledException) when (supervisor.IsCancellationRequested)
                 {
-                    try { if (!p.HasExited) p.Kill(true); } catch { }
-                    await p.WaitForExitAsync(CancellationToken.None);
+                    await StopChildAsync(p);
                 }
                 child = null; if (supervisor.IsCancellationRequested) break;
                 restartCount++; var delay = TimeSpan.FromSeconds(Math.Min(30, 1 << Math.Min(restartCount, 5)));
@@ -82,6 +85,12 @@ public sealed class HawkAgent : IAsyncDisposable
             Save(State with { Status="stopped", UpdatedAt=DateTimeOffset.UtcNow });
         }
     }
+    internal static async Task StopChildAsync(Process process)
+    {
+        try { if (!process.HasExited) process.Kill(true); } catch { }
+        await process.WaitForExitAsync(CancellationToken.None);
+    }
+
     public async Task<string> InstallPackageAsync(string package, string expectedSha256, string publicKeyPem, CancellationToken token, Func<string, CancellationToken, Task<bool>>? healthCheck = null)
     {
         Directory.CreateDirectory(staging); Directory.CreateDirectory(versions);
@@ -92,6 +101,7 @@ public sealed class HawkAgent : IAsyncDisposable
             if (!digest.Equals(expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("更新包 SHA-256 校验失败。");
             input.Position=0; using var zip = new ZipArchive(input, ZipArchiveMode.Read); var manifestEntry=zip.GetEntry("manifest.json") ?? throw new InvalidDataException("缺少 manifest.json。");
             AgentManifest? manifest; using(var ms=manifestEntry.Open()) manifest=JsonSerializer.Deserialize<AgentManifest>(ms,json); if(manifest is null) throw new InvalidDataException("manifest 无效。");
+            if(!IsValidVersion(manifest.Version)) throw new InvalidDataException("manifest.Version 必须是单一安全目录名。");
             if(!manifest.Architecture.Equals(architecture,StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException($"目标架构不匹配: {manifest.Architecture}。");
             using var rsa=RSA.Create(); rsa.ImportFromPem(publicKeyPem); var sig=Convert.FromBase64String(manifest.Signature);
             var signed=JsonSerializer.Serialize(new { manifest.Version, manifest.Architecture, manifest.Files }, json); if(!rsa.VerifyData(System.Text.Encoding.UTF8.GetBytes(signed),sig,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1)) throw new CryptographicException("manifest 签名校验失败。");
@@ -103,6 +113,12 @@ public sealed class HawkAgent : IAsyncDisposable
                 SwitchCurrent(manifest.Version);
                 if (healthCheck is not null && !await healthCheck(CurrentPath, token))
                 {
+                    if (State.PreviousVersion is null)
+                    {
+                        if (Directory.Exists(CurrentPath)) Directory.Delete(CurrentPath, true);
+                        Save(State with { CurrentVersion = null, PreviousVersion = null, PendingVersion = null, Status = "failed", UpdatedAt = DateTimeOffset.UtcNow });
+                        throw new InvalidDataException("首次安装健康检查失败，已移除候选版本。");
+                    }
                     if (!Rollback()) throw new InvalidDataException("新版本健康检查失败，且无法回滚。");
                     throw new InvalidDataException("新版本健康检查失败，已自动回滚。");
                 }
@@ -119,6 +135,14 @@ public sealed class HawkAgent : IAsyncDisposable
             }
         } catch { try{Directory.Delete(dir,true);}catch{} throw; }
     }
+    private bool IsValidVersion(string? version)
+    {
+        if (string.IsNullOrWhiteSpace(version) || version.Trim() != version || version is "." or ".." || Path.IsPathRooted(version)) return false;
+        if (version.Contains('/') || version.Contains('\\') || version.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return false;
+        try { return string.Equals(Path.GetDirectoryName(Path.GetFullPath(Path.Combine(versions, version))), versions, StringComparison.OrdinalIgnoreCase); }
+        catch { return false; }
+    }
+
     private void SwitchCurrent(string version)
     {
         var source = Path.Combine(versions, version); if (!Directory.Exists(source)) throw new DirectoryNotFoundException(source);
