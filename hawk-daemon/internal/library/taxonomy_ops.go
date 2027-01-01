@@ -55,17 +55,8 @@ func (l *Library) RenameTag(oldName, newName string) error {
 }
 
 func (l *Library) renameTaxonomy(oldName, newName string, category bool) error {
-	l.writeMu.Lock()
-	defer l.writeMu.Unlock()
-
-	if category {
-		l.Categories.Rename(oldName, newName)
-		l.Categories.Register(newName)
-	} else {
-		l.Tags.Rename(oldName, newName)
-		l.Tags.Register(newName)
-	}
-
+	l.lockWrite("taxonomy.rename")
+	defer l.unlockWrite()
 	changed := make([]*Item, 0)
 	for _, item := range l.Index.SnapshotItems() {
 		list := item.Categories
@@ -89,21 +80,21 @@ func (l *Library) renameTaxonomy(oldName, newName string, category bool) error {
 		} else {
 			item.Tags = replaced
 		}
-		l.Index.UpdateItem(item.ID, func(current *Item) {
-			if category {
-				current.Categories = append([]string{}, replaced...)
-			} else {
-				current.Tags = append([]string{}, replaced...)
-			}
-		})
 		changed = append(changed, item)
 	}
 	if len(changed) > 0 {
-		if err := l.DB.SaveBatch(changed); err != nil {
+		if err := l.DB.SaveBatch(changed, "taxonomy.rename"); err != nil {
 			return err
 		}
+		l.Index.ApplyBatch(nil, changed)
 	}
-
+	if category {
+		l.Categories.Rename(oldName, newName)
+		l.Categories.Register(newName)
+	} else {
+		l.Tags.Rename(oldName, newName)
+		l.Tags.Register(newName)
+	}
 	filterChanged := false
 	lockChanged := false
 	if category {
@@ -134,14 +125,8 @@ func (l *Library) DeleteTag(name string) error {
 }
 
 func (l *Library) deleteTaxonomy(name string, category bool) error {
-	l.writeMu.Lock()
-	defer l.writeMu.Unlock()
-
-	if category {
-		l.Categories.Delete(name)
-	} else {
-		l.Tags.Delete(name)
-	}
+	l.lockWrite("taxonomy.delete")
+	defer l.unlockWrite()
 	changed := make([]*Item, 0)
 	for _, item := range l.Index.SnapshotItems() {
 		list := item.Categories
@@ -162,19 +147,18 @@ func (l *Library) deleteTaxonomy(name string, category bool) error {
 		} else {
 			item.Tags = kept
 		}
-		l.Index.UpdateItem(item.ID, func(current *Item) {
-			if category {
-				current.Categories = append([]string{}, kept...)
-			} else {
-				current.Tags = append([]string{}, kept...)
-			}
-		})
 		changed = append(changed, item)
 	}
 	if len(changed) > 0 {
-		if err := l.DB.SaveBatch(changed); err != nil {
+		if err := l.DB.SaveBatch(changed, "taxonomy.delete"); err != nil {
 			return err
 		}
+		l.Index.ApplyBatch(nil, changed)
+	}
+	if category {
+		l.Categories.Delete(name)
+	} else {
+		l.Tags.Delete(name)
 	}
 	filterChanged := false
 	lockChanged := false

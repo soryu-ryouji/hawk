@@ -30,26 +30,11 @@ const (
 var thumbnailSizes = []int{512, previewSize}
 
 func (l *Library) startDeriveWorkers() {
-	workers := l.scanWorkers()
-	if workers > 8 {
-		workers = 8
-	}
-	for i := 0; i < workers; i++ {
-		l.deriveWG.Add(1)
-		go func() {
-			defer l.deriveWG.Done()
-			for {
-				job, ok := l.imageQueue.dequeue()
-				if !ok {
-					return
-				}
-				l.PublishTaskProgress("thumbnail", "", 0, 0)
-				l.runDerive(job)
-				l.imageQueue.finish(job.Hash)
-				l.PublishTaskProgress("thumbnail", "", 0, 0)
-			}
-		}()
-	}
+	l.imageQueue.useScheduler(l.scheduler, QueueDerive, "image", func(job deriveJob) {
+		l.PublishTaskProgress("thumbnail", "", 0, 0)
+		l.runDerive(job)
+		l.PublishTaskProgress("thumbnail", "", 0, 0)
+	})
 	l.startVideoDeriveWorker()
 }
 
@@ -188,18 +173,18 @@ func (l *Library) applyImageDerived(hash string, width, height int, palette []Pa
 
 // updateDerived 在库写锁内同步修改内存快照、索引与 SQLite，再广播一次变更。
 func (l *Library) updateDerived(hash string, mutate func(*Item)) {
-	l.writeMu.Lock()
-	defer l.writeMu.Unlock()
+	l.lockWrite("derive.metadata")
+	defer l.unlockWrite()
 	item, ok := l.Index.ItemSnapshot(hash)
 	if !ok {
 		return
 	}
 	mutate(item)
-	if err := l.DB.Save(item); err != nil {
+	if err := l.DB.Save(item, "derive.metadata"); err != nil {
 		fmt.Fprintf(os.Stderr, "派生元数据写入失败 %s: %v\n", hash, err)
 		return
 	}
-	l.Index.UpdateItem(hash, mutate)
+	l.Index.ApplyBatch(nil, []*Item{item})
 	l.publishChanged(hash)
 }
 
@@ -298,9 +283,11 @@ func resizeToFit(img image.Image, size int) image.Image {
 	return imaging.Fit(img, size, size, imaging.Lanczos)
 }
 
+var removeThumbnailFile = os.Remove
+
 func (l *Library) deleteThumbnails(hash string) {
 	for _, size := range thumbnailSizes {
-		_ = os.Remove(l.thumbnailPath(hash, size))
+		_ = removeThumbnailFile(l.thumbnailPath(hash, size))
 	}
 }
 

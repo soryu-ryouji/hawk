@@ -32,7 +32,8 @@ main.go（CLI / 启动 / 信号）
 | `internal/library/library.go` | `Library` 组件图、启动/关闭、启动状态、事件发布辅助、路径抑制（API 文件操作防 watcher 抢跑） |
 | `internal/library/paths.go` | `.hawk/` 布局、相对/绝对路径换算与安全校验、库标识、缓存目录命名 |
 | `internal/library/config.go` | `config.toml` 读取/热更、ignore 匹配器、扩展名白名单 |
-| `internal/library/sqlite.go` | `metadata.db` schema v3、`load_all`、批量写、目录快照 |
+| `internal/library/sqlite.go` | `metadata.db` schema v4、`load_all`、原子批量写、事务指标、目录快照 |
+| `internal/library/commit.go` | 暂存本批索引变更，按 SQLite 提交、内存索引、事件的顺序应用 |
 | `internal/library/types.go` | Role/Channel/Capability、Item、DTO、查询条件 |
 | `internal/library/index.go` | 内存索引：hash→item、路径→hash、查询/计数/位置快照 |
 | `internal/library/query.go` | 侧栏计数、按 ID 补齐视口详情、列表与骨架的过滤、排序、分页与 DTO 投影 |
@@ -48,7 +49,7 @@ main.go（CLI / 启动 / 信号）
 | `internal/library/views.go` | 视图排序偏好（`view.toml`） |
 | `internal/library/filter.go` | 全局隐藏项（`global_filter.toml`） |
 | `internal/library/locks.go` | 文件夹/分类/标签锁、Argon2id、解锁票据、请求级守卫 |
-| `internal/library/events.go` | SSE 事件总线、事件名常量、进度快照 |
+| `internal/library/events.go` / `event_bus.go` | SSE 事件名常量、进度快照；每订阅有界队列、状态合并、控制事件排空与背压恢复 |
 | `internal/library/duplicates.go` | 重复内容分组 |
 | `internal/library/fs_util.go` / `hash.go` | 文件名/回收站路径辅助、BLAKE3/格式探测 |
 
@@ -99,20 +100,21 @@ main: 打开 Library（建 .hawk、读 config、SQLite load_all、内存索引�
 ```text
 fsnotify → 防抖/文件与目录分类 rename 配对 → 有界串行任务队列
   → UpsertPath / DeletePath（精确路径 + 目录前缀）/ MovePath / DirMove
-  → writeMu 内更新索引、批量写入 SQLite → SSE item.* / folder.changed
+  → 锁外哈希/文件 IO → writeMu 内暂存并提交 SQLite → 原子更新索引 → SSE item.* / folder.changed
+  → 锁外删除缩略图缓存
 ```
 
 目录级 Remove/Rename 立即进入 `folder.changed` 合并窗口：首条广播、200ms 内后续事件合并为一次尾随广播；
 索引删除最多等待 300ms 的 rename 配对判定。`folder/list` 每次请求只计算一次全库文件夹计数。
 耗时的哈希、递归目录注册不在 fsnotify 接收循环执行。扫描请求在运行期间合并为最多一轮后续扫描；
 扫描采集后发生位置变更时跳过旧快照的消失对账，哈希结果应用前重新校验 stat。
-扫描作为监听漏事件的兜底；队列溢出在已排队任务后用全库强制哈希扫描收敛。
+扫描作为监听漏事件的兜底；内部队列或 fsnotify 错误路径溢出都会设置 `queue_overflow`，并在已排队任务后用全库强制哈希扫描收敛。
 
 ### API 写入
 
 ```text
 handler 校验参数 → 真实文件操作（写盘/rename，先 SuppressPath 抑制 watcher）
-  → Library 写方法（writeMu 内更新索引、SQLite）
+  → Library 写方法（writeMu 内提交 SQLite、更新索引）
   → SSE 事件 → 响应最新 DTO
 ```
 
@@ -121,10 +123,10 @@ handler 校验参数 → 真实文件操作（写盘/rename，先 SuppressPath �
 ### 缩略图/调色板
 
 ```text
-入库/维护 → 后台 derive 队列 ─┐
-读取未命中 → 前台 derive 队列 ─┴→ worker 始终先取前台，后台等待任务可提升
+入库/维护 → Scheduler derive/media 后台任务 ─┐
+读取未命中 → Scheduler derive 前台任务 ─┴→ 前台优先，后台等待任务可提升；视频使用独立 media 队列
   → worker 解码一次 → 生成 512/1024 WebP + median-cut 调色板 + 宽高
-  → writeMu 内写回 SQLite/索引 → item.updated
+  → writeMu 内提交 SQLite、更新索引 → item.updated
 ```
 
 ### 局域网连接

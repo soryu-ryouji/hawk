@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -96,17 +97,21 @@ type Library struct {
 	Startup *StartupState
 
 	writeMu            sync.Mutex
+	writeOperation     string
+	writeStarted       time.Time
+	scheduler          *Scheduler
 	locationGeneration atomic.Uint64
 	scanMu             sync.Mutex
 
 	scanRequestMu sync.Mutex
+	scanRequestID uint64
 	scanRunning   bool
 	scanStopped   bool
 	scanPending   *scanOptions
+	scanRetry     *scanOptions
 
 	imageQueue   *deriveQueue
 	videoQueue   *deriveQueue
-	deriveWG     sync.WaitGroup
 	deriveCtx    context.Context
 	deriveCancel context.CancelFunc
 
@@ -130,10 +135,11 @@ type Library struct {
 	// OnWebChanged 由 main 注入：配置 [web] 变化时唤醒局域网监听重绑。
 	OnWebChanged func()
 
-	statsMu   sync.Mutex
-	lastScan  *ScanStats
-	overflow  bool
-	thumbnail ThumbnailStats
+	statsMu       sync.Mutex
+	lastScan      *ScanStats
+	overflow      bool
+	overflowEpoch uint64
+	thumbnail     ThumbnailStats
 }
 
 // ThumbnailStats 是缩略图 worker 队列快照。
@@ -213,6 +219,7 @@ func OpenLibrary(root, cacheParent string) (*Library, error) {
 		suppressedPaths:  map[string]time.Time{},
 		suppressedPrefix: map[string]time.Time{},
 	}
+	lib.scheduler = newLibraryScheduler(min(lib.scanWorkers(), 8), min(lib.scanWorkers(), 4))
 	return lib, nil
 }
 
@@ -228,7 +235,9 @@ func (l *Library) Close() {
 		l.deriveCancel()
 		l.imageQueue.close()
 		l.videoQueue.close()
-		l.deriveWG.Wait()
+		if l.scheduler != nil {
+			l.scheduler.Close()
+		}
 		l.stopWG.Wait()
 		if l.watcher != nil {
 			l.watcher.Close()
@@ -243,26 +252,34 @@ func (l *Library) Start() {
 	l.startDeriveWorkers()
 	l.startWatcher()
 	l.Startup.MarkReady()
-	l.stopWG.Add(2)
-	go func() {
-		defer l.stopWG.Done()
-		l.initialScan()
-	}()
+	if _, err := l.scheduler.Submit(Task{ID: "initial-scan", Queue: QueueIndex, Run: func(ctx context.Context) error {
+		if err := l.initialScan(); err != nil {
+			return err
+		}
+		return ctx.Err()
+	}}); err != nil {
+		l.Startup.Fail(err.Error())
+		return
+	}
+	l.stopWG.Add(1)
 	go func() {
 		defer l.stopWG.Done()
 		l.periodicLoop()
 	}()
 }
 
-func (l *Library) initialScan() {
+func (l *Library) initialScan() error {
 	if err := l.RunScan(scanOptions{}); err != nil {
-		l.Startup.Fail(err.Error())
-		return
+		if !errors.Is(err, errScanSuperseded) && !errors.Is(err, context.Canceled) {
+			l.Startup.Fail(err.Error())
+		}
+		return err
 	}
 	// 续上次退出时未完成的宽高、调色板和视频元数据，不等首个周期。
 	if maintenanceInterval() > 0 {
-		l.runDerivedMaintenance()
+		l.scheduleDerivedMaintenance()
 	}
+	return nil
 }
 
 func (l *Library) periodicLoop() {
@@ -281,8 +298,9 @@ func (l *Library) periodicLoop() {
 		case <-l.stopCh:
 			return
 		case <-maintenanceC:
-			l.runDerivedMaintenance()
+			l.scheduleDerivedMaintenance()
 		case <-ticker.C:
+			l.retryInterruptedScan()
 			settings := l.Config.ScanSettings()
 			if !settings.Periodic {
 				continue
@@ -297,6 +315,18 @@ func (l *Library) periodicLoop() {
 			}
 		}
 	}
+}
+
+func (l *Library) scheduleDerivedMaintenance() bool {
+	if l.scheduler == nil {
+		l.runDerivedMaintenance()
+		return true
+	}
+	_, err := l.scheduler.Submit(Task{ID: "derived-maintenance", Queue: QueueMaintenance, Run: func(ctx context.Context) error {
+		l.runDerivedMaintenance()
+		return ctx.Err()
+	}})
+	return err == nil
 }
 
 func maintenanceInterval() time.Duration {
@@ -330,14 +360,49 @@ func (l *Library) QueueOverflowed() bool {
 
 func (l *Library) setQueueOverflow() {
 	l.statsMu.Lock()
+	l.overflowEpoch++
 	l.overflow = true
 	l.statsMu.Unlock()
 }
 
-func (l *Library) ClearQueueOverflow() {
-	l.statsMu.Lock()
-	l.overflow = false
-	l.statsMu.Unlock()
+// lockWrite records wait and hold time for one attributed commit operation.
+func (l *Library) lockWrite(operations ...string) {
+	operation := "unspecified"
+	if len(operations) > 0 && operations[0] != "" {
+		operation = operations[0]
+	}
+	start := time.Now()
+	l.writeMu.Lock()
+	l.writeOperation = operation
+	l.writeStarted = time.Now()
+	if l.scheduler != nil {
+		l.scheduler.ObserveWriteMuWait(operation, l.writeStarted.Sub(start))
+	}
+}
+
+func (l *Library) unlockWrite() {
+	if l.scheduler != nil {
+		l.scheduler.ObserveWriteMuHold(l.writeOperation, time.Since(l.writeStarted))
+	}
+	l.writeOperation = ""
+	l.writeStarted = time.Time{}
+	l.writeMu.Unlock()
+}
+
+// SchedulerMetrics returns queue state and attributed write/SQLite measurements.
+func (l *Library) SchedulerMetrics() SchedulerMetrics {
+	var metrics SchedulerMetrics
+	if l.scheduler == nil {
+		metrics = SchedulerMetrics{Queues: map[QueueKind]QueueMetrics{}, WriteOperations: map[string]WriteLockMetrics{}}
+	} else {
+		metrics = l.scheduler.Metrics()
+	}
+	if l.DB != nil {
+		metrics.SQLiteTransactions = l.DB.TransactionMetrics()
+	} else if metrics.SQLiteTransactions == nil {
+		metrics.SQLiteTransactions = map[string]SQLiteTransactionMetrics{}
+	}
+	return metrics
 }
 
 func (l *Library) LibraryName() string {

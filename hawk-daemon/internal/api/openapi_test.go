@@ -166,3 +166,30 @@ func TestOpenAPIVideoContract(t *testing.T) {
 		t.Fatal("playback POST/DELETE 契约缺失")
 	}
 }
+
+func TestOpenAPIHealthAndUpdateOperation(t *testing.T) {
+	var doc struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Headers map[string]json.RawMessage
+				Content map[string]struct {
+					Schema struct {
+						Ref string `json:"$ref"`
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(openapiJSON, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := doc.Paths["/health"]["get"].Responses["200"].Headers["X-Hawk-Instance"]; !ok {
+		t.Fatal("missing service instance header")
+	}
+	apply := doc.Paths["/api/v1/update/apply"]["post"].Responses
+	status := doc.Paths["/api/v1/update/status"]["get"].Responses
+	const ref = "#/components/schemas/Envelope_UpdateState"
+	if _, ok := apply["409"]; !ok || apply["202"].Content["application/json"].Schema.Ref != ref || status["200"].Content["application/json"].Schema.Ref != ref {
+		t.Fatal("update response contract does not match the asynchronous operation")
+	}
+}

@@ -112,3 +112,27 @@ dotnet test hawk-win/tests -c Release
 两种方式都保留完整的 WPF 界面和系统托盘功能。[Native AOT](https://learn.microsoft.com/zh-cn/dotnet/core/deploying/native-aot/) 要求启用裁剪，当前 .NET SDK [不支持对 WPF 和 Windows Forms 进行裁剪](https://learn.microsoft.com/zh-cn/dotnet/core/deploying/trimming/incompatibilities)。
 
 原生版不包含 AI 搜索、向量索引或以图搜图；AI 整理仅在主动运行时请求配置的视觉模型。详见[架构与界面设计](../docs/frontend/hawk-win.md)。
+
+## HawkAgent Windows Service
+
+The runtime is implemented in **Core/HawkAgent.cs**. It persists **agent-state.json**, stages signed packages under **staging**, stores verified versions under **versions**, and exposes the selected version through **current**. The updater verifies the package digest, RSA signature, architecture, file hashes, and a single-directory **manifest.Version** before activation. The signed manifest must list **hawk.exe**, **hawk-daemon.exe** and **hawk-media.exe** at the archive root. Version directories are immutable: use a new version identifier for every build, including nightly builds. Absolute paths, parent segments, and nested version paths are rejected.
+
+**Program.Main** dispatches **--service** to **ServiceBase.Run**. **Core/HawkWindowsService.cs** connects SCM start/stop callbacks to **HawkAgent.RunAsync**, polls **http://127.0.0.1:<port>/health**, restarts an unhealthy daemon, and waits for child-process termination during stop. Install and start the service from an elevated Command Prompt:
+
+~~~cmd
+sc.exe create HawkAgent binPath= "\"C:\Program Files\Hawk\hawk.exe\" --service --root \"C:\ProgramData\Hawk\" --library \"D:\Media\" --port 27371" start= auto
+sc.exe start HawkAgent
+sc.exe stop HawkAgent
+~~~
+
+**--root** is the installation state directory. **--library** is the media library passed to **current/hawk-daemon.exe local**. The service stores a stable 64-character administrator token in **service-admin-token** under the root instead of exposing it in command-line arguments. The default **sc.exe** configuration starts the service automatically as LocalSystem without a user login; grant that account access to the configured library and state directories.
+
+Install a signed update with the service stopped. A per-root file lock prevents another service or installer from modifying the same installation. The **--update** entry activates the candidate and starts its daemon. The probe requires HTTP 200 and the matching per-launch **X-Hawk-Instance** header on the local **/health** endpoint. Only then does the installer commit the version. An unhealthy upgrade rolls back to the previous version. An unhealthy first install removes **current** and records **failed**; file-lock failures remain **recovery-required** until **Recover** can complete rollback.
+
+~~~cmd
+sc.exe stop HawkAgent
+"C:\Program Files\Hawk\hawk.exe" --update --root "C:\ProgramData\Hawk" --library "D:\Media" --port 27371 --update-package "D:\Packages\hawk-agent-signed.zip" --update-sha256 "<64-hex-sha256>" --update-public-key "C:\ProgramData\Hawk\update-public.pem"
+sc.exe start HawkAgent
+~~~
+
+Use a trusted public key provisioned separately from the package. The regular Electron and WPF release ZIPs with checksum sidecars alone are not signed Agent packages. Protect the service root and its token with Windows permissions. A nonzero **--update** exit code means the new version was not committed; inspect **agent-state.json** before restarting the service. Remove the service with **sc.exe delete HawkAgent** after stopping it.

@@ -20,8 +20,12 @@ func launchUpdater(zip string) error {
 	if _, err := os.Stat(ps); err != nil {
 		ps = "powershell.exe"
 	}
-	c := exec.Command(ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script, "-WaitPid", fmt.Sprint(os.Getpid()), "-Zip", zip, "-AppDir", appDir, "-Exe", "hawk.exe")
+	c := exec.Command(ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script, "-WaitPid", fmt.Sprint(os.Getpid()), "-Zip", zip, "-AppDir", appDir, "-Exe", "hawk.exe", "-RemovePackage")
 	c.Dir = filepath.Dir(zip)
 	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x00000008}
-	return c.Start()
+	if err := c.Start(); err != nil {
+		return err
+	}
+	_ = c.Process.Release()
+	return nil
 }

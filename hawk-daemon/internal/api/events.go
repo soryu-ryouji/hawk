@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 
 	"github.com/soryu-ryouji/hawk/hawk-daemon/internal/library"
 )
@@ -25,9 +26,9 @@ func eventDTOVisible(guard library.LockGuard, dto library.ItemDTO) bool {
 	return true
 }
 
-func invalidatedEvent(id string) library.Event {
+func invalidatedEvent(id string, sequence uint64) library.Event {
 	data, _ := json.Marshal(map[string]string{"id": id})
-	return library.Event{Name: library.EventItemInvalidated, Data: data}
+	return library.Event{Sequence: sequence, Name: library.EventItemInvalidated, Data: data}
 }
 
 func (s *Server) visibleTaskResources(guard library.LockGuard, resources []library.TaskActiveResource) []library.TaskActiveResource {
@@ -72,7 +73,7 @@ func (s *Server) filterEvent(r *http.Request, event library.Event) (library.Even
 			return event, false
 		}
 		// 位置移入锁内后，其他未解锁客户端仍需清除旧位置；只发 id，不泄露新路径与元数据。
-		return invalidatedEvent(dto.ID), true
+		return invalidatedEvent(dto.ID, event.Sequence), true
 	case library.EventItemsUpdated:
 		if guard.IsEmpty() {
 			return event, true
@@ -119,6 +120,14 @@ func (s *Server) filterEvent(r *http.Request, event library.Event) (library.Even
 	return event, true
 }
 
+func writeSSEEvent(w http.ResponseWriter, event library.Event) {
+	_, _ = w.Write([]byte("id: " + strconv.FormatUint(event.Sequence, 10) + "\n"))
+	_, _ = w.Write([]byte("event: " + event.Name + "\n"))
+	_, _ = w.Write([]byte("data: "))
+	_, _ = w.Write(event.Data)
+	_, _ = w.Write([]byte("\n\n"))
+}
+
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -155,10 +164,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			if !visible {
 				continue
 			}
-			_, _ = w.Write([]byte("event: " + event.Name + "\n"))
-			_, _ = w.Write([]byte("data: "))
-			_, _ = w.Write(event.Data)
-			_, _ = w.Write([]byte("\n\n"))
+			writeSSEEvent(w, event)
 			flusher.Flush()
 		}
 	}

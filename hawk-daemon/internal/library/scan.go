@@ -2,10 +2,12 @@ package library
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -30,11 +32,42 @@ type scanResult struct {
 	Err  error
 }
 
+var errScanSuperseded = errors.New("扫描期间索引位置变化，需要重新扫描")
+
 // RunScan 执行一轮文件系统扫描。Full=true 时重算全部哈希；Scope 非空时只处理该子树。
 func (l *Library) RunScan(opts scanOptions) error {
 	l.scanMu.Lock()
 	defer l.scanMu.Unlock()
+	// 代际变化后必须重新走目录和哈希，不能用新代际提交旧哈希。同步只重试一次。
+	err := l.scanOnce(opts)
+	if errors.Is(err, errScanSuperseded) {
+		select {
+		case <-l.stopCh:
+			return context.Canceled
+		default:
+		}
+		err = l.scanOnce(opts)
+	}
+	if errors.Is(err, errScanSuperseded) {
+		// 忙碌时保留原始范围/强制哈希意图，用已有周期循环合并补扫，避免连续写入时热循环。
+		l.scanRequestMu.Lock()
+		l.scanRetry = mergeScanOptions(l.scanRetry, opts)
+		l.scanRequestMu.Unlock()
+	}
+	return err
+}
 
+func (l *Library) retryInterruptedScan() {
+	l.scanRequestMu.Lock()
+	retry := l.scanRetry
+	l.scanRetry = nil
+	l.scanRequestMu.Unlock()
+	if retry != nil {
+		l.requestScan(*retry)
+	}
+}
+
+func (l *Library) scanOnce(opts scanOptions) error {
 	if opts.Scope != "" {
 		if !IsValidLibraryPath(opts.Scope) {
 			return fmt.Errorf("非法扫描路径: %s", opts.Scope)
@@ -43,9 +76,8 @@ func (l *Library) RunScan(opts scanOptions) error {
 		if !ok {
 			return fmt.Errorf("非法扫描路径: %s", opts.Scope)
 		}
-		info, err := os.Stat(abs)
+		info, err := libraryStat(abs)
 		if os.IsNotExist(err) {
-			// 创建后立刻移走/删除是正常事件序列，延迟补扫直接收敛，不置坏整个库。
 			return nil
 		}
 		if err != nil || !info.IsDir() {
@@ -55,68 +87,52 @@ func (l *Library) RunScan(opts scanOptions) error {
 
 	started := time.Now()
 	startedMS := UnixMillis(started)
-	l.ClearQueueOverflow()
+	l.statsMu.Lock()
+	overflowEpoch := l.overflowEpoch
+	l.statsMu.Unlock()
 	l.Startup.SetProgress("scan", 0, 0)
 	l.PublishTaskProgress("index", "scan", 0, 0)
 	defer l.PublishTaskProgress("index", "", 0, 0)
 
 	generation := l.locationGeneration.Load()
-	// 已见路径从快照中消掉，遍历后剩下的就是待对账路径。只保留真正需要读内容的文件。
 	missing := l.Index.locationInfoInScope(opts.Scope)
 	todo, fileCount, walkIncomplete := l.collectFiles(opts, missing)
-	dirty := make(map[string]struct{})
-	pendingAdded := make([]string, 0)
-	pendingAddedSet := make(map[string]struct{})
+	pending := make([]scanResult, 0, sqliteWriteBatchSize)
 	appliedCount := 0
-	lastFlush := time.Time{}
+	lastFlush := time.Now()
 
-	// 把已哈希完成的文件分批落盘并立即派发派生，不等整批大视频全部读完。
 	flush := func() error {
-		if len(dirty) == 0 {
+		if len(pending) == 0 {
 			return nil
 		}
-		ids := make([]string, 0, len(dirty))
-		batch := make([]*Item, 0, len(dirty))
-		l.writeMu.Lock()
-		// 扫描期间客户端和派生 worker 可继续更新，落盘时读取最新状态。
-		for id := range dirty {
-			if item, ok := l.Index.ItemSnapshot(id); ok {
-				ids = append(ids, id)
-				batch = append(batch, item)
+		for _, result := range pending {
+			// 文件校验在锁外执行；旧哈希不得覆盖 watcher 已应用的新状态。
+			if !validScanResult(result) {
+				return errScanSuperseded
 			}
 		}
-		err := l.DB.SaveBatch(batch)
-		l.writeMu.Unlock()
+		summary, err := l.commitScanFiles(generation, pending, l.publishScanCommit)
 		if err != nil {
 			return fmt.Errorf("元数据批量写入失败: %w", err)
 		}
-		if len(pendingAdded) > 0 {
-			l.Bus.Publish(EventItemsAdded, map[string]any{"ids": pendingAdded})
-			for _, id := range pendingAdded {
-				l.enqueueDerive(id, false, deriveBackground)
-			}
+		if summary.Stale {
+			return errScanSuperseded
 		}
-		updated := make([]ItemDTO, 0, len(ids))
-		for _, id := range ids {
-			if _, wasAdded := pendingAddedSet[id]; wasAdded {
-				continue
-			}
-			if dto, ok := l.Index.GetDTO(id); ok {
-				updated = append(updated, dto)
-			}
+		// 缓存删除和派生派发均不持有 writeMu。
+		for _, hash := range summary.Deleted {
+			l.deleteThumbnails(hash)
 		}
-		for start := 0; start < len(updated); start += 1000 {
-			end := min(len(updated), start+1000)
-			l.Bus.Publish(EventItemsUpdated, map[string]any{"items": updated[start:end]})
+		for _, id := range summary.Added {
+			l.enqueueDerive(id, false, deriveBackground)
 		}
-		clear(dirty)
-		pendingAdded = nil
-		pendingAddedSet = make(map[string]struct{})
+		appliedCount += summary.Applied
+		pending = nil
 		lastFlush = time.Now()
 		return nil
 	}
 
 	processed := 0
+	hashFailed := false
 	if len(todo) > 0 {
 		l.PublishTaskProgress("index", "hash", 0, len(todo))
 	}
@@ -125,26 +141,11 @@ func (l *Library) RunScan(opts scanOptions) error {
 		l.Startup.SetProgress("hash", processed, len(todo))
 		l.PublishTaskProgress("index", "hash", processed, len(todo))
 		if result.Err != nil {
-			// 读取失败不摘除已有位置；下一轮扫描重试。
+			hashFailed = true
 			return nil
 		}
-		info, err := os.Stat(result.File.Abs)
-		if err != nil || info.IsDir() || info.Size() != result.File.Size || UnixMillis(info.ModTime()) != result.File.Mtime {
-			// 哈希期间文件已被改写/移动：旧结果不得覆盖 watcher 已应用的新状态。
-			return nil
-		}
-		l.writeMu.Lock()
-		created, changed, id := l.applyFileLocked(result.File, result.Hash)
-		if created || changed {
-			dirty[id] = struct{}{}
-			appliedCount++
-		}
-		if created {
-			pendingAdded = append(pendingAdded, id)
-			pendingAddedSet[id] = struct{}{}
-		}
-		l.writeMu.Unlock()
-		if len(dirty) >= 64 || time.Since(lastFlush) >= 100*time.Millisecond {
+		pending = append(pending, result)
+		if len(pending) >= sqliteWriteBatchSize || time.Since(lastFlush) >= 100*time.Millisecond {
 			return flush()
 		}
 		return nil
@@ -156,30 +157,38 @@ func (l *Library) RunScan(opts scanOptions) error {
 		return err
 	}
 
+	removedMissing := 0
 	if !walkIncomplete && len(missing) > 0 {
-		l.writeMu.Lock()
-		for rel := range missing {
+		stale := false
+		summary, err := l.commitLocationRemovals("scan.missing", func() []string {
 			if generation != l.locationGeneration.Load() {
-				break
+				stale = true
+				return nil
 			}
-			if hash, ok := l.Index.RemoveLocation(rel); ok {
-				if !l.Index.Contains(hash) {
-					_ = l.DB.Delete(hash)
-					l.deleteThumbnails(hash)
-					l.publishLocationLoss(hash)
-				} else {
-					if item, ok := l.Index.ItemSnapshot(hash); ok {
-						_ = l.DB.Save(item)
-					}
-					l.publishChanged(hash)
-				}
+			paths := make([]string, 0, len(missing))
+			for rel := range missing {
+				paths = append(paths, rel)
 			}
+			sort.Strings(paths)
+			return paths
+		}, func(summary locationRemovalSummary) {
+			for _, hash := range summary.Hashes {
+				l.publishLocationLoss(hash)
+			}
+		})
+		if err != nil {
+			return fmt.Errorf("消失位置写入失败: %w", err)
 		}
-		l.writeMu.Unlock()
+		for _, hash := range summary.Deleted {
+			l.deleteThumbnails(hash)
+		}
+		if stale {
+			return errScanSuperseded
+		}
+		removedMissing = summary.Removed
 	}
 
-	// 首次展示时客户端已从磁盘读取目录树，无变化时无需再拉一遍。
-	if opts.ForceWalk || opts.Full || appliedCount > 0 || len(missing) > 0 {
+	if opts.ForceWalk || opts.Full || appliedCount > 0 || removedMissing > 0 {
 		l.PublishFolderChanged()
 	}
 
@@ -191,10 +200,31 @@ func (l *Library) RunScan(opts scanOptions) error {
 	}
 	l.statsMu.Lock()
 	l.lastScan = &stats
+	if opts.Full && opts.Scope == "" && !walkIncomplete && !hashFailed && processed == len(todo) && overflowEpoch == l.overflowEpoch {
+		l.overflow = false
+	}
 	l.statsMu.Unlock()
 	l.Startup.SetProgress("ready", 0, 0)
-	l.ClearQueueOverflow()
 	return nil
+}
+
+func (l *Library) publishScanCommit(summary fileCommitSummary) {
+	for _, hash := range summary.Previous {
+		l.publishLocationLoss(hash)
+	}
+	if len(summary.Added) > 0 {
+		l.Bus.Publish(EventItemsAdded, map[string]any{"ids": summary.Added})
+	}
+	updated := make([]ItemDTO, 0, len(summary.Updated))
+	for _, id := range summary.Updated {
+		if dto, ok := l.Index.GetDTO(id); ok {
+			updated = append(updated, dto)
+		}
+	}
+	for start := 0; start < len(updated); start += 1000 {
+		end := min(len(updated), start+1000)
+		l.Bus.Publish(EventItemsUpdated, map[string]any{"items": updated[start:end]})
+	}
 }
 
 func (l *Library) includesDirectory(rel string) bool {
@@ -294,7 +324,7 @@ func (l *Library) hashFiles(files []scanFile, consume func(scanResult) error) er
 		go func() {
 			defer wg.Done()
 			for file := range jobs {
-				hash, err := HashFile(file.Abs)
+				hash, err := hashMediaFile(file.Abs)
 				select {
 				case results <- scanResult{File: file, Hash: hash, Err: err}:
 				case <-ctx.Done():
@@ -332,64 +362,6 @@ func (l *Library) hashFiles(files []scanFile, consume func(scanResult) error) er
 	return consumeErr
 }
 
-// applyFileLocked 把一条文件结果应用到索引。调用方必须持有 writeMu。
-func (l *Library) applyFileLocked(file scanFile, hash string) (created, changed bool, id string) {
-	if IsHidden(file.Rel) || (IsInternal(file.Rel) && !IsInTrash(file.Rel)) {
-		if oldHash, ok := l.Index.HashByLocation(file.Rel); ok {
-			l.Index.RemoveLocation(file.Rel)
-			l.publishLocationLoss(oldHash)
-		}
-		return false, false, ""
-	}
-	if !IsInTrash(file.Rel) && !l.Config.IsFileIncluded(file.Rel) {
-		if oldHash, ok := l.Index.HashByLocation(file.Rel); ok {
-			l.Index.RemoveLocation(file.Rel)
-			l.publishLocationLoss(oldHash)
-		}
-		return false, false, ""
-	}
-
-	existingHash, hasExisting := l.Index.HashByLocation(file.Rel)
-	if hasExisting && existingHash == hash {
-		item, _ := l.Index.ItemSnapshot(hash)
-		locChanged := item != nil && l.locationChanged(item, file.Rel, file.Size, file.Mtime)
-		if locChanged {
-			l.Index.AddOrUpdateLocation(hash, file.Rel, file.Size, file.Mtime)
-		}
-		return false, locChanged, hash
-	}
-
-	var oldItem *Item
-	if hasExisting {
-		oldItem, _ = l.Index.ItemSnapshot(existingHash)
-		l.Index.RemoveLocation(file.Rel)
-		if !l.Index.Contains(existingHash) {
-			_ = l.DB.Delete(existingHash)
-			l.deleteThumbnails(existingHash)
-			l.publishLocationLoss(existingHash)
-		} else {
-			l.publishChanged(existingHash)
-		}
-	}
-
-	createdNow, _ := l.Index.GetOrAddWithLocation(hash, file.Rel, file.Size, file.Mtime)
-	if createdNow && oldItem != nil {
-		l.Index.UpdateItem(hash, func(item *Item) {
-			item.Tags = append([]string{}, oldItem.Tags...)
-			item.Categories = append([]string{}, oldItem.Categories...)
-			item.Star = oldItem.Star
-			item.Annotation = oldItem.Annotation
-			item.URL = oldItem.URL
-		})
-	}
-	item, _ := l.Index.ItemSnapshot(hash)
-	if item != nil {
-		l.Categories.RegisterAll(item.Categories)
-		l.Tags.RegisterAll(item.Tags)
-	}
-	return createdNow, !createdNow, hash
-}
-
 func (l *Library) locationChanged(item *Item, rel string, size, mtime int64) bool {
 	for _, loc := range item.Locations {
 		if loc.Path == rel {
@@ -414,22 +386,32 @@ func (l *Library) RequestRescan(scope string) {
 
 func (l *Library) requestScan(opts scanOptions) {
 	l.scanRequestMu.Lock()
+	defer l.scanRequestMu.Unlock()
 	if l.scanStopped {
-		l.scanRequestMu.Unlock()
 		return
 	}
 	if l.scanRunning {
 		l.scanPending = mergeScanOptions(l.scanPending, opts)
-		l.scanRequestMu.Unlock()
 		return
 	}
 	l.scanRunning = true
-	l.stopWG.Add(1)
-	l.scanRequestMu.Unlock()
-	go func() {
-		defer l.stopWG.Done()
-		l.runRequestedScans(opts)
-	}()
+	if l.scheduler == nil {
+		l.stopWG.Go(func() { l.runRequestedScans(opts) })
+		return
+	}
+	// Scheduler.Close 等待执行中的扫描，但可能直接丢弃排队扫描。不能给后者增加 stopWG。
+	// 上一轮刚清除 scanRunning 时，worker 可能还未注销其任务 ID。
+	l.scanRequestID++
+	id := fmt.Sprintf("requested-scans:%d", l.scanRequestID)
+	if _, err := l.scheduler.Submit(Task{ID: id, Queue: QueueIndex, Run: func(ctx context.Context) error {
+		if err := l.runRequestedScans(opts); err != nil {
+			return err
+		}
+		return ctx.Err()
+	}}); err != nil {
+		l.scanRunning = false
+		fmt.Fprintf(os.Stderr, "后台扫描调度失败: %v\n", err)
+	}
 }
 
 func mergeScanOptions(pending *scanOptions, next scanOptions) *scanOptions {
@@ -452,10 +434,12 @@ func mergeScanOptions(pending *scanOptions, next scanOptions) *scanOptions {
 	return &merged
 }
 
-func (l *Library) runRequestedScans(opts scanOptions) {
+func (l *Library) runRequestedScans(opts scanOptions) error {
+	var result error
 	for {
 		if err := l.RunScan(opts); err != nil {
 			// 启动首轮由 initialScan 负责置错；后台竞态/IO 错误不能将可用库切成错误态。
+			result = err
 			fmt.Fprintf(os.Stderr, "后台扫描失败: %v\n", err)
 		}
 		l.scanRequestMu.Lock()
@@ -463,7 +447,7 @@ func (l *Library) runRequestedScans(opts scanOptions) {
 			l.scanPending = nil
 			l.scanRunning = false
 			l.scanRequestMu.Unlock()
-			return
+			return result
 		}
 		opts = *l.scanPending
 		l.scanPending = nil

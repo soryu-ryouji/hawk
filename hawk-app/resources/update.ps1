@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory = $true)][int]$WaitPid,
     [Parameter(Mandatory = $true)][string]$Zip,
     [Parameter(Mandatory = $true)][string]$AppDir,
-    [string]$Exe = 'hawk.exe'
+    [string]$Exe = 'hawk.exe',
+    [switch]$RemovePackage
 )
 
 $ErrorActionPreference = 'Stop'
@@ -139,12 +140,12 @@ try {
         $backup = $AppDir + '.old-' + [guid]::NewGuid().ToString('N')
     }
 
-    $replaced = $false
+    $backedUp = $false
     $started = $false
     try {
         Invoke-WithRetry { Rename-Item -LiteralPath $AppDir -NewName (Split-Path -Leaf $backup) } 'rename app directory'
+        $backedUp = $true
         Invoke-WithRetry { Move-Item -LiteralPath $sourceRoot -Destination $AppDir } 'move new version'
-        $replaced = $true
         try {
             Unblock-File -LiteralPath (Join-Path $AppDir $Exe) -ErrorAction SilentlyContinue
         } catch {
@@ -163,7 +164,7 @@ try {
         exit 0
     } catch {
         $message = $_.Exception.Message
-        if ($replaced -and -not $started) {
+        if ($backedUp -and -not $started) {
             # Keep the new tree aside, restore the previous version, and start it.
             try {
                 $failed = $AppDir + '.failed-' + [guid]::NewGuid().ToString('N')
@@ -179,7 +180,7 @@ try {
             } catch {
                 $message += '; rollback failed: ' + $_.Exception.Message
             }
-        } elseif (-not $replaced -and (Test-Path -LiteralPath (Join-Path $AppDir $Exe))) {
+        } elseif (-not $backedUp -and (Test-Path -LiteralPath (Join-Path $AppDir $Exe))) {
             # Nothing was replaced yet; bring the previous version back up.
             try {
                 Start-Process -FilePath (Join-Path $AppDir $Exe) -WorkingDirectory $AppDir | Out-Null
@@ -210,4 +211,9 @@ try {
     exit 1
 } finally {
     Remove-PathQuietly $staging
+    # Only daemon handoffs supply this switch. Electron owns its download cache.
+    if ($RemovePackage) {
+        Remove-Item -LiteralPath $Zip -Force -ErrorAction SilentlyContinue
+        try { [System.IO.Directory]::Delete((Split-Path -Parent $Zip)) } catch { }
+    }
 }

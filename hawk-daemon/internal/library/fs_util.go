@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -52,49 +53,34 @@ func IsValidName(name string) bool {
 
 // DeletePrefix 幂等删除一个目录前缀下的索引位置与目录设置。
 func (l *Library) DeletePrefix(rel string) {
-	l.locationGeneration.Add(1)
-	l.writeMu.Lock()
-	defer l.writeMu.Unlock()
-	l.deletePrefixLocked(rel)
-	l.Prefs.DeletePrefix(rel)
-	if l.Filter.DeleteFolderPrefix(rel) {
-		l.Bus.Publish(GlobalFilterChangedEvent, l.Filter.Snapshot())
-	}
-	if l.Locks.DeleteFolderPrefix(rel) {
-		l.Bus.Publish(LocksChangedEvent, l.Locks.Snapshot())
-	}
-	l.PublishFolderChanged()
-}
-
-func (l *Library) deletePrefixLocked(rel string) {
 	prefix := rel + "/"
-	affected := map[string]struct{}{}
-	for path, info := range l.Index.LocationInfo() {
-		if path != rel && !strings.HasPrefix(path, prefix) {
-			continue
+	summary, err := l.commitLocationRemovals("delete.prefix", func() []string {
+		paths := make([]string, 0)
+		for path := range l.Index.LocationInfo() {
+			if path == rel || strings.HasPrefix(path, prefix) {
+				paths = append(paths, path)
+			}
 		}
-		l.Index.RemoveLocation(path)
-		affected[info.Hash] = struct{}{}
-	}
-	deleted := make([]string, 0, len(affected))
-	remaining := make([]*Item, 0, len(affected))
-	for hash := range affected {
-		if !l.Index.Contains(hash) {
-			deleted = append(deleted, hash)
-			continue
+		sort.Strings(paths)
+		return paths
+	}, func(summary locationRemovalSummary) {
+		for _, hash := range summary.Hashes {
+			l.publishLocationLoss(hash)
 		}
-		if item, ok := l.Index.ItemSnapshot(hash); ok {
-			remaining = append(remaining, item)
+		l.Prefs.DeletePrefix(rel)
+		if l.Filter.DeleteFolderPrefix(rel) {
+			l.Bus.Publish(GlobalFilterChangedEvent, l.Filter.Snapshot())
 		}
+		if l.Locks.DeleteFolderPrefix(rel) {
+			l.Bus.Publish(LocksChangedEvent, l.Locks.Snapshot())
+		}
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "索引删除失败 %s: %v\n", rel, err)
+		return
 	}
-	_ = l.DB.DeleteBatch(deleted)
-	if len(remaining) > 0 {
-		_ = l.DB.SaveBatch(remaining)
-	}
-	for _, hash := range deleted {
+	for _, hash := range summary.Deleted {
 		l.deleteThumbnails(hash)
 	}
-	for hash := range affected {
-		l.publishLocationLoss(hash)
-	}
+	l.PublishFolderChanged()
 }

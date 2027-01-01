@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -19,7 +20,11 @@ type UpsertResult struct {
 
 // UpsertFile 让单个文件进入索引。knownHash 可跳过重算（API 导入已算过哈希）。
 func (l *Library) UpsertFile(abs, knownHash string, forceHash bool) (*UpsertResult, error) {
-	info, err := os.Stat(abs)
+	return l.upsertFile(abs, knownHash, forceHash, "file.upsert")
+}
+
+func (l *Library) upsertFile(abs, knownHash string, forceHash bool, operation string) (*UpsertResult, error) {
+	info, err := libraryStat(abs)
 	if err != nil {
 		return nil, fmt.Errorf("文件不存在: %s", abs)
 	}
@@ -39,32 +44,43 @@ func (l *Library) UpsertFile(abs, knownHash string, forceHash bool) (*UpsertResu
 	}
 
 	file := scanFile{Rel: rel, Abs: abs, Size: info.Size(), Mtime: UnixMillis(info.ModTime())}
-	l.writeMu.Lock()
-	created, changed, id := l.applyFileLocked(file, hash)
-	var item *Item
-	if created || changed {
-		l.locationGeneration.Add(1)
-		item, _ = l.Index.ItemSnapshot(id)
-		if err := l.DB.Save(item); err != nil {
-			l.writeMu.Unlock()
-			return nil, fmt.Errorf("元数据写入失败: %w", err)
+	var dto ItemDTO
+	var hasDTO bool
+	summary, err := l.commitFiles(operation, []scanResult{{File: file, Hash: hash}}, func(summary fileCommitSummary) {
+		for _, previous := range summary.Previous {
+			l.publishLocationLoss(previous)
+		}
+		if len(summary.Results) != 1 {
+			return
+		}
+		result := summary.Results[0]
+		dto, hasDTO = l.Index.GetDTO(result.ID)
+		if result.Created {
+			if hasDTO {
+				l.Bus.Publish(EventItemAdded, dto)
+			}
+		} else if result.Changed {
+			l.publishChanged(result.ID)
+		}
+	})
+	if err != nil {
+		return nil, fmt.Errorf("元数据写入失败: %w", err)
+	}
+	for _, deleted := range summary.Deleted {
+		l.deleteThumbnails(deleted)
+	}
+	if len(summary.Results) != 1 {
+		return &UpsertResult{Hash: hash, DTO: dto}, nil
+	}
+	result := summary.Results[0]
+	if result.Created {
+		l.enqueueDerive(result.ID, false, deriveBackground)
+	} else if result.Changed {
+		if item, ok := l.Index.ItemSnapshot(result.ID); ok && item.Width == 0 {
+			l.enqueueDerive(result.ID, false, deriveBackground)
 		}
 	}
-	dto, hasDTO := l.Index.GetDTO(id)
-	l.writeMu.Unlock()
-
-	if created {
-		if hasDTO {
-			l.Bus.Publish(EventItemAdded, dto)
-		}
-		l.enqueueDerive(id, false, deriveBackground)
-	} else if changed {
-		l.publishChanged(id)
-		if item != nil && item.Width == 0 {
-			l.enqueueDerive(id, false, deriveBackground)
-		}
-	}
-	return &UpsertResult{Hash: id, Created: created, Changed: changed, DTO: dto}, nil
+	return &UpsertResult{Hash: result.ID, Created: result.Created, Changed: result.Changed, DTO: dto}, nil
 }
 
 // DeletePath 处理文件或目录从磁盘消失（外部删除，不经过回收站）。
@@ -87,37 +103,39 @@ func (l *Library) MovePath(oldAbs, newAbs string) {
 	if !ok {
 		return
 	}
-	l.locationGeneration.Add(1)
-	l.writeMu.Lock()
-
-	hash, ok := l.Index.HashByLocation(oldRel)
-	if !ok {
-		l.writeMu.Unlock()
-		// 旧路径未索引：按新文件入库；调用方已是 watcher 串行 worker 或 API 写路径。
+	info := currentFileInfo(newAbs)
+	l.lockWrite("move.file")
+	batch := newStagedIndexBatch(l.Index)
+	if _, ok := l.Index.HashByLocation(oldRel); !ok {
+		l.unlockWrite()
 		l.UpsertPath(newAbs)
 		return
 	}
 	wasTrash := IsInTrash(oldRel)
 	nowTrash := IsInTrash(newRel)
+	var hash string
 	if !nowTrash && !l.Config.IsFileIncluded(newRel) {
-		l.Index.RemoveLocation(oldRel)
-		if !l.Index.Contains(hash) {
-			_ = l.DB.Delete(hash)
-			l.deleteThumbnails(hash)
+		hash = batch.removePath(oldRel)
+	} else {
+		hash = batch.movePath(oldRel, newRel, info)
+	}
+	deleted, err := l.commitStagedLocked(batch, "move.file")
+	if err == nil {
+		l.locationGeneration.Add(1)
+		if !nowTrash && !l.Config.IsFileIncluded(newRel) {
+			l.publishLocationLoss(hash)
+		} else {
+			l.publishTransition(hash, wasTrash, nowTrash)
 		}
-		l.publishLocationLoss(hash)
-		l.writeMu.Unlock()
+	}
+	l.unlockWrite()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "移动索引写入失败 %s: %v\n", oldRel, err)
 		return
 	}
-	l.Index.MoveLocation(oldRel, newRel)
-	if info, err := os.Stat(newAbs); err == nil {
-		l.Index.AddOrUpdateLocation(hash, newRel, info.Size(), UnixMillis(info.ModTime()))
+	for _, deletedHash := range deleted {
+		l.deleteThumbnails(deletedHash)
 	}
-	if item, ok := l.Index.ItemSnapshot(hash); ok {
-		_ = l.DB.Save(item)
-	}
-	l.publishTransition(hash, wasTrash, nowTrash)
-	l.writeMu.Unlock()
 }
 
 // DirMove 处理目录移动/重命名：批量迁移位置与注册表前缀。
@@ -133,43 +151,48 @@ func (l *Library) DirMove(oldAbs, newAbs string) {
 	if oldRel == newRel {
 		return
 	}
-	l.locationGeneration.Add(1)
-	l.writeMu.Lock()
+	l.lockWrite("move.directory")
 	prefix := oldRel + "/"
-	touched := make([]string, 0)
-	for rel, info := range l.Index.LocationInfo() {
-		if rel != oldRel && !strings.HasPrefix(rel, prefix) {
-			continue
+	paths := make([]string, 0)
+	for rel := range l.Index.LocationInfo() {
+		if rel == oldRel || strings.HasPrefix(rel, prefix) {
+			paths = append(paths, rel)
 		}
+	}
+	sort.Strings(paths)
+	batch := newStagedIndexBatch(l.Index)
+	touched := make([]string, 0)
+	for _, rel := range paths {
 		newPath := newRel + rel[len(oldRel):]
-		l.Index.MoveLocation(rel, newPath)
-		touched = append(touched, info.Hash)
+		if hash := batch.movePath(rel, newPath, nil); hash != "" {
+			touched = append(touched, hash)
+		}
 	}
 	touched = uniqueStrings(touched)
-	items := make([]*Item, 0, len(touched))
-	for _, hash := range touched {
-		if item, ok := l.Index.ItemSnapshot(hash); ok {
-			items = append(items, item)
+	_, err := l.commitStagedLocked(batch, "move.directory")
+	filterChanged := false
+	locksChanged := false
+	if err == nil {
+		l.locationGeneration.Add(1)
+		l.Prefs.RenamePrefix(oldRel, newRel)
+		filterChanged = l.Filter.RenameFolderPrefix(oldRel, newRel)
+		locksChanged = l.Locks.RenameFolderPrefix(oldRel, newRel)
+		if filterChanged {
+			l.Bus.Publish(GlobalFilterChangedEvent, l.Filter.Snapshot())
+		}
+		if locksChanged {
+			l.Bus.Publish(LocksChangedEvent, l.Locks.Snapshot())
+		}
+		oldInTrash := IsInTrash(oldRel + "/")
+		newInTrash := IsInTrash(newRel + "/")
+		for _, hash := range touched {
+			l.publishTransition(hash, oldInTrash, newInTrash)
 		}
 	}
-	if len(items) > 0 {
-		_ = l.DB.SaveBatch(items)
-	}
-	l.Prefs.RenamePrefix(oldRel, newRel)
-	filterChanged := l.Filter.RenameFolderPrefix(oldRel, newRel)
-	locksChanged := l.Locks.RenameFolderPrefix(oldRel, newRel)
-	l.writeMu.Unlock()
-	if filterChanged {
-		l.Bus.Publish(GlobalFilterChangedEvent, l.Filter.Snapshot())
-	}
-	if locksChanged {
-		l.Bus.Publish(LocksChangedEvent, l.Locks.Snapshot())
-	}
-
-	oldInTrash := IsInTrash(oldRel + "/")
-	newInTrash := IsInTrash(newRel + "/")
-	for _, hash := range touched {
-		l.publishTransition(hash, oldInTrash, newInTrash)
+	l.unlockWrite()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "目录索引写入失败 %s: %v\n", oldRel, err)
+		return
 	}
 	l.PublishFolderChanged()
 	l.RequestRescan(newRel)
@@ -177,7 +200,7 @@ func (l *Library) DirMove(oldAbs, newAbs string) {
 
 // UpsertPath 供 watcher 使用：自动处理目录与文件。
 func (l *Library) UpsertPath(abs string) {
-	info, err := os.Stat(abs)
+	info, err := libraryStat(abs)
 	if err != nil {
 		l.DeletePath(abs)
 		return
@@ -230,8 +253,8 @@ type MetadataMutation func(*Item)
 
 // ApplyMetadata 应用单条元数据修改并落盘。
 func (l *Library) ApplyMetadata(hash string, mutate MetadataMutation) (ItemDTO, bool, error) {
-	l.writeMu.Lock()
-	defer l.writeMu.Unlock()
+	l.lockWrite("metadata.update")
+	defer l.unlockWrite()
 	item, ok := l.Index.ItemSnapshot(hash)
 	if !ok {
 		return ItemDTO{}, false, nil
@@ -241,18 +264,12 @@ func (l *Library) ApplyMetadata(hash string, mutate MetadataMutation) (ItemDTO, 
 	if itemsEqual(before, item) {
 		return ItemDTO{}, false, nil
 	}
-	l.Index.UpdateItem(hash, func(current *Item) {
-		current.URL = item.URL
-		current.Tags = append([]string{}, item.Tags...)
-		current.Categories = append([]string{}, item.Categories...)
-		current.Star = item.Star
-		current.Annotation = item.Annotation
-	})
-	l.Categories.RegisterAll(item.Categories)
-	l.Tags.RegisterAll(item.Tags)
-	if err := l.DB.Save(item); err != nil {
+	if err := l.DB.Save(item, "metadata.update"); err != nil {
 		return ItemDTO{}, false, err
 	}
+	l.Index.ApplyBatch(nil, []*Item{item})
+	l.Categories.RegisterAll(item.Categories)
+	l.Tags.RegisterAll(item.Tags)
 	dto, _ := l.Index.GetDTO(hash)
 	l.publishChanged(hash)
 	return dto, true, nil
@@ -260,8 +277,8 @@ func (l *Library) ApplyMetadata(hash string, mutate MetadataMutation) (ItemDTO, 
 
 // ApplyMetadataBatch 应用批量修改，返回实际更新数与不存在的 ids。
 func (l *Library) ApplyMetadataBatch(hashes []string, mutate MetadataMutation) (int, []string, error) {
-	l.writeMu.Lock()
-	defer l.writeMu.Unlock()
+	l.lockWrite("metadata.batch_update")
+	defer l.unlockWrite()
 	missing := make([]string, 0)
 	changed := make([]*Item, 0)
 	seen := map[string]struct{}{}
@@ -280,20 +297,16 @@ func (l *Library) ApplyMetadataBatch(hashes []string, mutate MetadataMutation) (
 		if itemsEqual(before, item) {
 			continue
 		}
-		l.Index.UpdateItem(hash, func(current *Item) {
-			current.URL = item.URL
-			current.Tags = append([]string{}, item.Tags...)
-			current.Categories = append([]string{}, item.Categories...)
-			current.Star = item.Star
-			current.Annotation = item.Annotation
-		})
-		l.Categories.RegisterAll(item.Categories)
-		l.Tags.RegisterAll(item.Tags)
 		changed = append(changed, item)
 	}
 	if len(changed) > 0 {
-		if err := l.DB.SaveBatch(changed); err != nil {
+		if err := l.DB.SaveBatch(changed, "metadata.batch_update"); err != nil {
 			return 0, missing, err
+		}
+		l.Index.ApplyBatch(nil, changed)
+		for _, item := range changed {
+			l.Categories.RegisterAll(item.Categories)
+			l.Tags.RegisterAll(item.Tags)
 		}
 	}
 	for start := 0; start < len(changed); start += 1000 {
@@ -336,43 +349,49 @@ var ErrTrashLocked = errors.New("回收站含有锁定的素材或文件夹，�
 
 // ClearTrash 清空回收站索引；物理删除由 API 在本调用之后执行。
 func (l *Library) ClearTrash(tickets []string) error {
-	l.writeMu.Lock()
-	defer l.writeMu.Unlock()
-	// 先验证整批再删除，避免清掉用户在列表中看不到的素材或空目录。
 	guard := l.Locks.Guard(tickets)
 	trashDir := strings.TrimSuffix(TrashPrefix, "/")
 	if guard.FolderWriteLocked(trashDir, true) {
 		return ErrTrashLocked
 	}
-	hashes := make([]string, 0)
-	for _, item := range l.Index.SnapshotItems() {
-		for _, loc := range item.Locations {
-			if IsInTrash(loc.Path) {
-				if !guard.EntryVisible(loc.Path, item.Categories, item.Tags) {
-					return ErrTrashLocked
+	var validationErr error
+	summary, err := l.commitLocationRemovals("trash.clear", func() []string {
+		paths := make([]string, 0)
+		for _, item := range l.Index.SnapshotItems() {
+			for _, loc := range item.Locations {
+				if !IsInTrash(loc.Path) {
+					continue
 				}
-				hashes = append(hashes, item.ID)
-				break
+				if !guard.EntryVisible(loc.Path, item.Categories, item.Tags) {
+					validationErr = ErrTrashLocked
+					return nil
+				}
+				paths = append(paths, loc.Path)
 			}
 		}
-	}
-	for _, hash := range hashes {
-		for _, loc := range l.Index.ItemLocations(hash, boolPtr(true)) {
-			l.Index.RemoveLocation(loc.Path)
+		sort.Strings(paths)
+		return paths
+	}, func(summary locationRemovalSummary) {
+		if validationErr != nil {
+			return
 		}
-		if !l.Index.Contains(hash) {
-			_ = l.DB.Delete(hash)
-			l.deleteThumbnails(hash)
-			l.Bus.Publish(EventItemRemoved, map[string]string{"id": hash})
-		} else if item, ok := l.Index.ItemSnapshot(hash); ok {
-			_ = l.DB.Save(item)
-			l.publishChanged(hash)
+		for _, hash := range summary.Hashes {
+			l.publishLocationLoss(hash)
 		}
+		l.Prefs.DeletePrefix(trashDir)
+		l.Filter.DeleteFolderPrefix(trashDir)
+		if l.Locks.DeleteFolderPrefix(trashDir) {
+			l.Bus.Publish(LocksChangedEvent, l.Locks.Snapshot())
+		}
+	})
+	if validationErr != nil {
+		return validationErr
 	}
-	l.Prefs.DeletePrefix(trashDir)
-	l.Filter.DeleteFolderPrefix(trashDir)
-	if l.Locks.DeleteFolderPrefix(trashDir) {
-		l.Bus.Publish(LocksChangedEvent, l.Locks.Snapshot())
+	if err != nil {
+		return err
+	}
+	for _, hash := range summary.Deleted {
+		l.deleteThumbnails(hash)
 	}
 	return nil
 }
@@ -389,11 +408,11 @@ type CleanupStats struct {
 }
 
 func (l *Library) CleanupIndex() (CleanupStats, error) {
-	l.writeMu.Lock()
-	defer l.writeMu.Unlock()
 	stats := CleanupStats{}
-	for rel, info := range l.Index.LocationInfo() {
-		hash := info.Hash
+	reasons := map[string]string{}
+	// 在锁外检查文件；锁内只删除仍与检查时的哈希和文件信息匹配的位置。
+	snapshot := l.Index.LocationInfo()
+	for rel := range snapshot {
 		if IsInTrash(rel) {
 			continue
 		}
@@ -408,16 +427,34 @@ func (l *Library) CleanupIndex() (CleanupStats, error) {
 			reason = "ignored"
 		default:
 			abs, _ := l.Paths.ToAbsolute(rel)
-			if info, err := os.Stat(abs); err != nil || info.IsDir() {
+			if info, err := libraryStat(abs); os.IsNotExist(err) || (err == nil && info.IsDir()) {
 				reason = "missing"
 			}
 		}
-		if reason == "" {
-			continue
+		if reason != "" {
+			reasons[rel] = reason
 		}
-		l.Index.RemoveLocation(rel)
-		stats.Removed++
-		switch reason {
+	}
+	summary, err := l.commitLocationRemovals("index.cleanup", func() []string {
+		paths := make([]string, 0, len(reasons))
+		for rel := range reasons {
+			if l.Index.matchesLocation(rel, snapshot[rel]) {
+				paths = append(paths, rel)
+			}
+		}
+		sort.Strings(paths)
+		return paths
+	}, func(summary locationRemovalSummary) {
+		for _, hash := range summary.Hashes {
+			l.publishLocationLoss(hash)
+		}
+	})
+	if err != nil {
+		return stats, err
+	}
+	stats.Removed = summary.Removed
+	for _, rel := range summary.Paths {
+		switch reasons[rel] {
 		case "hidden":
 			stats.Hidden++
 		case "ignored":
@@ -425,14 +462,9 @@ func (l *Library) CleanupIndex() (CleanupStats, error) {
 		case "missing":
 			stats.Missing++
 		}
-		if !l.Index.Contains(hash) {
-			_ = l.DB.Delete(hash)
-			l.deleteThumbnails(hash)
-			l.publishLocationLoss(hash)
-		} else if item, ok := l.Index.ItemSnapshot(hash); ok {
-			_ = l.DB.Save(item)
-			l.publishChanged(hash)
-		}
+	}
+	for _, hash := range summary.Deleted {
+		l.deleteThumbnails(hash)
 	}
 	return stats, nil
 }
@@ -445,7 +477,7 @@ func (l *Library) RefreshCache(scope RefreshScope) (dispatched, removed int, err
 		if !ok {
 			continue
 		}
-		if _, statErr := os.Stat(abs); statErr != nil {
+		if _, statErr := libraryStat(abs); statErr != nil {
 			if os.IsNotExist(statErr) {
 				l.DeletePath(abs)
 				removed++

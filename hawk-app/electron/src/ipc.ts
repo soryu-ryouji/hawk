@@ -10,7 +10,7 @@ import path from 'node:path';
 import { getMainWindow, setQuitting } from './window';
 import { getOpenAtLogin, setOpenAtLogin } from './auto-start';
 import { getCloseAction, getLibraryRoot, listLibraries, removeLibraryHistory, setCloseAction } from './app-config';
-import { openLibraryAt, pickLibrary, getStartedConn, getServerFailure, restartCurrent, retryServerPort } from './server';
+import { SupersededStartError, openLibraryAt, pickLibrary, getStartedConn, getServerFailure, restartCurrent, retryServerPort } from './server';
 import { API_PORT_RANGE, getApiPort, setApiPort } from './app-config';
 import {
   connectionState,
@@ -86,6 +86,7 @@ export function registerIpc(): void {
       await openLibraryAt(selected);
       return true;
     } catch (error) {
+      if (error instanceof SupersededStartError) return false;
       // 失败时留在引导页并给出可见错误，而不是让 IPC 静默 reject
       dialog.showErrorBox('hawk-daemon 启动失败', String(error instanceof Error ? error.message : error));
       return false;
@@ -105,6 +106,7 @@ export function registerIpc(): void {
       await openLibraryAt(libPath);
       return true;
     } catch (error) {
+      if (error instanceof SupersededStartError) return false;
       dialog.showErrorBox('hawk-daemon 启动失败', String(error instanceof Error ? error.message : error));
       return false;
     }

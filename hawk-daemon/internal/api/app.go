@@ -88,6 +88,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
+	// 服务监督器为每次拉起生成独立实例标识。本机探活不得把其他 daemon 的 200 当成新进程就绪。
+	if s.Mode == ModeLocal {
+		if instance := os.Getenv("HAWK_HEALTH_INSTANCE"); instance != "" {
+			w.Header().Set("X-Hawk-Instance", instance)
+		}
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("ok"))
 }
@@ -129,17 +135,24 @@ type scanStatsInfo struct {
 }
 
 type taskStatus struct {
-	Thumbnail     taskBacklog    `json:"thumbnail"`
-	Index         indexBacklog   `json:"index"`
-	LastScan      *scanStatsInfo `json:"last_scan"`
-	QueueOverflow bool           `json:"queue_overflow"`
-	SSELagged     uint64         `json:"sse_lagged"`
-	ConfigError   string         `json:"config_error,omitempty"`
+	Thumbnail        taskBacklog    `json:"thumbnail"`
+	Index            indexBacklog   `json:"index"`
+	LastScan         *scanStatsInfo `json:"last_scan"`
+	QueueOverflow    bool           `json:"queue_overflow"`
+	SSESubscribers   int            `json:"sse_subscribers"`
+	SSEQueueCapacity int            `json:"sse_queue_capacity"`
+	SSEQueueDepth    int            `json:"sse_queue_depth"`
+	SSECoalesced     uint64         `json:"sse_coalesced"`
+	SSEDropped       uint64         `json:"sse_dropped"`
+	SSERecoveries    uint64         `json:"sse_recoveries"`
+	SSELagged        uint64         `json:"sse_lagged"`
+	ConfigError      string         `json:"config_error,omitempty"`
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	thumb := s.Lib.ThumbnailStats()
 	index := s.Lib.IndexStats()
+	sse := s.Lib.Bus.Metrics()
 	status := taskStatus{
 		Thumbnail: taskBacklog{
 			Pending:         thumb.Pending,
@@ -149,9 +162,15 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Index: indexBacklog{
 			Pending: index.Pending, Active: index.Active, Phase: index.Phase, Processed: index.Processed, Total: index.Total,
 		},
-		QueueOverflow: s.Lib.QueueOverflowed(),
-		SSELagged:     s.Lib.Bus.Lagged(),
-		ConfigError:   s.Lib.Config.Error(),
+		QueueOverflow:    s.Lib.QueueOverflowed(),
+		SSESubscribers:   sse.Subscribers,
+		SSEQueueCapacity: sse.QueueCapacity,
+		SSEQueueDepth:    sse.QueueDepth,
+		SSECoalesced:     sse.Coalesced,
+		SSEDropped:       sse.Dropped,
+		SSERecoveries:    sse.Recoveries,
+		SSELagged:        sse.Lagged,
+		ConfigError:      s.Lib.Config.Error(),
 	}
 	if stats := s.Lib.LastScanStats(); stats != nil {
 		status.LastScan = &scanStatsInfo{

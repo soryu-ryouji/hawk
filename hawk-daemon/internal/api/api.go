@@ -70,14 +70,14 @@ type envelope struct {
 
 // Server 承载 HTTP 路由与共享状态。
 type Server struct {
-	Lib         *library.Library
-	Auth        *auth.Service
-	Mode        ListenerMode
-	WebDist     string
-	LAN         *LANSupervisor
-	AI          *AIProvider
-	updateMu    sync.Mutex
-	updateState UpdateState
+	Lib      *library.Library
+	Auth     *auth.Service
+	Mode     ListenerMode
+	WebDist  string
+	LAN      *LANSupervisor
+	AI       *AIProvider
+	updateMu sync.Mutex
+	updateOp *updateOperation
 }
 
 func NewServer(lib *library.Library, svc *auth.Service, mode ListenerMode, webDist string) *Server {

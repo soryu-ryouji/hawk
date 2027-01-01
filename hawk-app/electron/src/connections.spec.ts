@@ -90,6 +90,26 @@ describe('局域网连接恢复', () => {
     expect(connections.integrationTarget()?.kind).toBe('local');
   });
 
+  it.each(['forget', 'disconnect'] as const)('本地切换后忽略已过期的 LAN 恢复：%s', async (action) => {
+    seedTarget();
+    env.startedConn = { address: 'http://127.0.0.1:27371', admin_token: 'local' };
+    let resolve!: (value: Response) => void;
+    fetchMock.mockReturnValueOnce(
+      new Promise<Response>((finish) => {
+        resolve = finish;
+      }),
+    );
+    const pending = connections.restoreLanSession();
+    if (action === 'forget') connections.forgetLanConnection();
+    else await connections.disconnectCurrent();
+    resolve(response({ has_library: true }));
+    expect(await pending).toBeNull();
+    expect(env.target).toBeNull();
+    expect(env.profiles[0].last_connected_at_ms).toBe(100);
+    expect(connections.integrationTarget()?.kind).toBe('local');
+    expect(env.sends.some((event) => (event.payload as { kind: string }).kind === 'lan')).toBe(false);
+  });
+
   it('验证保存地址后恢复目标并记录成功时间', async () => {
     seedTarget();
     fetchMock.mockResolvedValue(response({ has_library: true }));

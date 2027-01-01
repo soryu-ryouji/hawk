@@ -33,6 +33,12 @@ import {
 
 let lanConn: ConnectionDescriptor | null = null;
 let restoring = false;
+let lanGeneration = 0;
+
+function beginLanChange(restore = false) {
+  restoring = restore;
+  return ++lanGeneration;
+}
 /** 局域网断开后保持目标并每 10s 探测；只有用户显式切本地/忘记设备才清 target。 */
 let lanReconnecting = false;
 const LAN_MONITOR_INTERVAL_MS = 10_000;
@@ -82,6 +88,7 @@ function emitConnection(descriptor: ConnectionDescriptor): void {
 }
 
 function switchToLocal(): void {
+  beginLanChange();
   if (lanConn === null) {
     return;
   }
@@ -97,6 +104,7 @@ function switchToLocal(): void {
 /** 用户显式打开本地库（换库/选库）：丢掉内存中的局域网连接与上次目标。
  *  不发 connection-changed——当前 daemon 马上要被换掉，就绪后 serverStarted 会带新连接。 */
 export function forgetLanConnection(): void {
+  beginLanChange();
   lanConn = null;
   setLanTarget(null);
   stopLanMonitor();
@@ -295,7 +303,7 @@ export async function lanDecidePairRequest(requestId: string, body: { allow: boo
 }
 
 export async function lanForget(peerId: string): Promise<void> {
-  if (lanConn?.peer_id === peerId) {
+  if (lanConn?.peer_id === peerId || getLanTarget() === peerId) {
     setLanTarget(null);
     switchToLocal();
   }
@@ -303,6 +311,7 @@ export async function lanForget(peerId: string): Promise<void> {
 }
 
 export async function lanPair(input: { peer: LanPeer }): Promise<ConnectionDescriptor> {
+  const generation = beginLanChange();
   const base = normalizeLanURL(input.peer.url);
 
   // 同一目标换网段后重新点击“配对”时，先用已保存的 AccessKey 探测新地址：
@@ -311,7 +320,7 @@ export async function lanPair(input: { peer: LanPeer }): Promise<ConnectionDescr
   if (existing) {
     try {
       const info = await directCall<TargetAppInfo>(base, '/api/v1/app/info', existing.peer_key);
-      if (info.has_library) {
+      if (info.has_library && generation === lanGeneration) {
         upsertLanPeer({
           ...existing,
           name: input.peer.name,
@@ -326,6 +335,7 @@ export async function lanPair(input: { peer: LanPeer }): Promise<ConnectionDescr
     }
   }
 
+  if (generation !== lanGeneration) throw new Error('局域网连接已取消');
   // 有本地库时附带反向连接信息，让目标也能回连；无本地库走协议原生支持的单向配对。
   const reverse = getStartedConn() ? await addReversePeerKey(input.peer) : null;
   let approved = false;
@@ -366,6 +376,7 @@ export async function lanPair(input: { peer: LanPeer }): Promise<ConnectionDescr
       if (!info.has_library) {
         throw new Error('目标设备未打开素材库');
       }
+      if (generation !== lanGeneration) throw new Error('局域网连接已取消');
       const peerId = status.peer_id || input.peer.id;
       approved = true;
       upsertLanPeer({
@@ -423,11 +434,17 @@ async function resolveLanProfile(profile: StoredProfile): Promise<StoredProfile>
 }
 
 export async function lanConnect(peerId: string): Promise<ConnectionDescriptor> {
+  const generation = beginLanChange();
+  return connectSavedPeer(peerId, () => generation === lanGeneration);
+}
+
+async function connectSavedPeer(peerId: string, isCurrent: () => boolean): Promise<ConnectionDescriptor> {
   const profile = getStoredLanPeer(peerId);
   if (!profile) {
     throw new Error('局域网设备记录不存在，请重新配对');
   }
   const resolved = await resolveLanProfile(profile);
+  if (!isCurrent() || getStoredLanPeer(peerId)?.peer_key !== profile.peer_key) throw new Error('局域网连接已取消');
   upsertLanPeer({ ...resolved, last_connected_at_ms: Date.now() });
   return connectLanPeer(peerId);
 }
@@ -442,6 +459,7 @@ interface TargetLanConnectionInfo {
 }
 
 export async function lanConnectWithKey(input: { url: string; accessKey: string }): Promise<ConnectionDescriptor> {
+  const generation = beginLanChange();
   const base = normalizeLanURL(input.url);
   const accessKey = input.accessKey.trim();
   if (!accessKey) {
@@ -455,6 +473,7 @@ export async function lanConnectWithKey(input: { url: string; accessKey: string 
   if (!appInfo.has_library) {
     throw new Error('目标设备未打开素材库');
   }
+  if (generation !== lanGeneration) throw new Error('局域网连接已取消');
   upsertLanPeer({
     id: info.peer_id,
     name: info.name,
@@ -555,19 +574,19 @@ function startLanMonitor(profile: ReturnType<typeof getStoredLanPeer>): void {
   }, LAN_MONITOR_INTERVAL_MS);
 }
 
-export async function restoreLanSession(): Promise<ConnectionDescriptor | null> {
+export async function restoreLanSession(isCurrent: () => boolean = () => true): Promise<ConnectionDescriptor | null> {
   const target = getLanTarget();
   if (!target || !getStoredLanPeer(target)) {
     return null;
   }
-  restoring = true;
+  const generation = beginLanChange(true);
   try {
-    return await lanConnect(target);
+    return await connectSavedPeer(target, () => generation === lanGeneration && getLanTarget() === target && isCurrent());
   } catch {
     // 保留 lanTarget 与历史记录；无本地库时留在设备选择页，下次启动仍会重试。
     return null;
   } finally {
-    restoring = false;
+    if (generation === lanGeneration) restoring = false;
   }
 }
 

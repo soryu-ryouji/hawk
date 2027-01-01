@@ -45,6 +45,33 @@ func (idx *Index) Hydrate(items []*Item) {
 	}
 }
 
+// ApplyBatch 在一个索引写锁内替换已提交的条目，读取方不会看到半批状态。
+func (idx *Index) ApplyBatch(deletes []string, items []*Item) {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	remove := func(hash string) {
+		if previous, ok := idx.byHash[hash]; ok {
+			for _, loc := range previous.Locations {
+				if current, ok := idx.hashByLoc[loc.Path]; ok && current == hash {
+					delete(idx.hashByLoc, loc.Path)
+				}
+			}
+			delete(idx.byHash, hash)
+		}
+	}
+	for _, hash := range deletes {
+		remove(hash)
+	}
+	for _, item := range items {
+		remove(item.ID)
+		stored := cloneItem(item)
+		idx.byHash[item.ID] = stored
+		for _, loc := range stored.Locations {
+			idx.hashByLoc[loc.Path] = item.ID
+		}
+	}
+}
+
 func (idx *Index) Contains(hash string) bool {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
@@ -302,6 +329,22 @@ func (idx *Index) ItemLocations(hash string, wantTrash *bool) []LocationSnapshot
 	return out
 }
 
+func (idx *Index) remainingLocationCount(hash string, removed map[string]struct{}) (int, bool) {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	item, ok := idx.byHash[hash]
+	if !ok {
+		return 0, false
+	}
+	remaining := 0
+	for _, loc := range item.Locations {
+		if _, remove := removed[loc.Path]; !remove {
+			remaining++
+		}
+	}
+	return remaining, true
+}
+
 func (idx *Index) Count(guard LockGuard) int {
 	idx.mu.RLock()
 	defer idx.mu.RUnlock()
@@ -342,6 +385,17 @@ type LocationInfo struct {
 	Hash  string
 	Size  int64
 	Mtime int64
+}
+
+func (idx *Index) matchesLocation(path string, expected LocationInfo) bool {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	item := idx.byHash[expected.Hash]
+	if item == nil || idx.hashByLoc[path] != expected.Hash {
+		return false
+	}
+	loc := item.locationAt(path, IsInTrash(path))
+	return loc != nil && loc.Size == expected.Size && loc.ModificationTime == expected.Mtime
 }
 
 func (idx *Index) LocationInfo() map[string]LocationInfo {

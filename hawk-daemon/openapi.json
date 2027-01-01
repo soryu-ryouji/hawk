@@ -1534,20 +1534,62 @@
                 "type": "boolean"
               },
               "sse_lagged": {
-                "description": "SSE 订阅因消费落后被断开（lagged）的累计次数",
+                "description": "因背压进入排空关闭的累计订阅数",
                 "format": "int64",
                 "minimum": 0,
                 "type": "integer"
               },
               "thumbnail": {
                 "$ref": "#/components/schemas/TaskBacklog"
+              },
+              "sse_subscribers": {
+                "description": "当前活动与排空中的 SSE 订阅数",
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "sse_queue_capacity": {
+                "description": "每个订阅的待发送事件容量；另有最多一条发送中事件",
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "sse_queue_depth": {
+                "description": "所有活动与排空订阅的待发送事件总数",
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "sse_coalesced": {
+                "description": "被同键更新替换的状态事件累计次数",
+                "format": "int64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "sse_dropped": {
+                "description": "背压期间丢弃的可重建事件累计次数",
+                "format": "int64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "sse_recoveries": {
+                "description": "已排入 stream.reset 的累计次数",
+                "format": "int64",
+                "minimum": 0,
+                "type": "integer"
               }
             },
             "required": [
               "thumbnail",
               "index",
               "queue_overflow",
-              "sse_lagged"
+              "sse_lagged",
+              "sse_subscribers",
+              "sse_queue_capacity",
+              "sse_queue_depth",
+              "sse_coalesced",
+              "sse_dropped",
+              "sse_recoveries"
             ],
             "type": "object"
           },
@@ -3835,7 +3877,7 @@
         "type": "object"
       },
       "SseEvents": {
-        "description": "SSE 事件载荷注册表：键为 `event:` 帧的事件名，值为 `data:` 帧 JSON 载荷的结构。\n与 core::taxonomy::ItemEvents 常量一一对应（契约测试双向比对）",
+        "description": "SSE 事件载荷注册表：键为 `event:` 帧的事件名，值为 `data:` 帧 JSON 载荷的结构；`id:` 为进程内全局单调递增序列号。\n与 core::taxonomy::ItemEvents 常量一一对应（契约测试双向比对）",
         "properties": {
           "folder.changed": {
             "$ref": "#/components/schemas/FolderChangedPayload"
@@ -3885,6 +3927,10 @@
           },
           "task.progress": {
             "$ref": "#/components/schemas/TaskProgress"
+          },
+          "stream.reset": {
+            "$ref": "#/components/schemas/StreamResetPayload",
+            "description": "背压丢弃可重建事件后的恢复信号；保留的控制事件与 reset 排空后流关闭，客户端重连并全量对齐"
           }
         },
         "required": [
@@ -3901,7 +3947,8 @@
           "library.updated",
           "global_filter.changed",
           "locks.changed",
-          "lan.access.changed"
+          "lan.access.changed",
+          "stream.reset"
         ],
         "type": "object"
       },
@@ -4075,20 +4122,62 @@
             "type": "boolean"
           },
           "sse_lagged": {
-            "description": "SSE 订阅因消费落后被断开（lagged）的累计次数",
+            "description": "因背压进入排空关闭的累计订阅数",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
           },
           "thumbnail": {
             "$ref": "#/components/schemas/TaskBacklog"
+          },
+          "sse_subscribers": {
+            "description": "当前活动与排空中的 SSE 订阅数",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sse_queue_capacity": {
+            "description": "每个订阅的待发送事件容量；另有最多一条发送中事件",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sse_queue_depth": {
+            "description": "所有活动与排空订阅的待发送事件总数",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sse_coalesced": {
+            "description": "被同键更新替换的状态事件累计次数",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sse_dropped": {
+            "description": "背压期间丢弃的可重建事件累计次数",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sse_recoveries": {
+            "description": "已排入 stream.reset 的累计次数",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "thumbnail",
           "index",
           "queue_overflow",
-          "sse_lagged"
+          "sse_lagged",
+          "sse_subscribers",
+          "sse_queue_capacity",
+          "sse_queue_depth",
+          "sse_coalesced",
+          "sse_dropped",
+          "sse_recoveries"
         ],
         "type": "object"
       },
@@ -4169,6 +4258,93 @@
             ]
           }
         }
+      },
+      "UpdateState": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "operation_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "checking",
+              "downloading",
+              "verifying",
+              "installing",
+              "started",
+              "succeeded",
+              "failed"
+            ]
+          },
+          "channel": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "finished_at": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "Envelope_UpdateState": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/UpdateState"
+          },
+          "error": {
+            "$ref": "#/components/schemas/ApiError"
+          }
+        }
+      },
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "StreamResetPayload": {
+        "description": "SSE 背压恢复信号。队列全为控制事件时可以不发送本事件而直接关闭流，重连恢复语义相同",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "description": "恢复原因；当前固定为 queue_full",
+            "enum": [
+              "queue_full"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -4846,7 +5022,7 @@
             "description": "分类已锁定（LOCKED）"
           }
         },
-        "summary": "删除分类（级联清除全部 item 的分类赋值）",
+        "summary": "删除分类（��联清除全部 item 的分类赋值）",
         "tags": [
           "category"
         ]
@@ -4922,7 +5098,7 @@
             "description": "text/event-stream 长连接"
           }
         },
-        "summary": "SSE 事件订阅：素材库变更推送。帧格式 `event: <事件名>` + `data: <JSON 载荷>`；\n全部事件名与载荷结构见 SseEvents（键即事件名）。\n消费跟不上（lagged）或总线关闭即断开；重连后须以 item/skeleton + folder/list 全量对齐",
+        "summary": "SSE 事件订阅：素材库变更推送。帧格式 `id: <单调序列号>` + `event: <事件名>` + `data: <JSON 载荷>`；\n全部事件名与载荷结构见 SseEvents（键即事件名）。\n每个订阅使用有界队列，状态事件按资源键合并，控制事件保留；丢弃可重建事件时发送 stream.reset，排空后关闭。\n队列全为控制事件时直接排空关闭；客户端重连后须以 item/skeleton + folder/list 全量对齐",
         "tags": [
           "events"
         ]
@@ -5962,7 +6138,7 @@
             "description": "目标文件夹或已有内容不可见（LOCKED），匿名新内容按哈希命名写入的情形除外"
           }
         },
-        "summary": "上传二进制文件及元数据。Web、远程桌面、iOS 分享扩展和插件使用此接口，重名与去重规则同 item/add。锁定目录只接受无原始文件名的全新 Blob，由内容哈希命名；已存在且不可见的内容（含回收站独存）仍需解锁。",
+        "summary": "上传二进制文件及元数据。Web、远程桌面、iOS 分享扩展和插件使用此接口，重名与去��规则同 item/add。锁定目录只接受无原始文件名的全新 Blob，由内容哈希命名；已存在且不可见的内容（含回收站独存）仍需解锁。",
         "tags": [
           "item"
         ],
@@ -6576,7 +6752,15 @@
                 }
               }
             },
-            "description": "就绪：纯文本 ok"
+            "description": "就绪：纯文本 ok",
+            "headers": {
+              "X-Hawk-Instance": {
+                "description": "仅本机监听器在受监督启动时返回的进程实例标识，不是访问凭证。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "503": {
             "description": "初始索引构建中"
@@ -6752,7 +6936,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_UpdateState"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -6781,7 +6972,17 @@
         },
         "responses": {
           "202": {
-            "description": "Accepted"
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_UpdateState"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "已有更新 operation 运行中（THROTTLED）"
           }
         },
         "security": [

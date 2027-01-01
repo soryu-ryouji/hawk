@@ -717,3 +717,27 @@ func TestItemAddDuplicateHTTP(t *testing.T) {
 		t.Fatalf("缺省命名重复入库 path = %v，want %v", again["path"], item["path"])
 	}
 }
+
+func TestHealthInstanceOnlyOnLocalReadyListener(t *testing.T) {
+	t.Setenv("HAWK_HEALTH_INSTANCE", "instance-A")
+	s, lib, _ := setupAPI(t)
+	for _, mode := range []ListenerMode{ModeLocal, ModePeer, ModeWeb} {
+		s.Mode = mode
+		w := httptest.NewRecorder()
+		s.handleHealth(w, httptest.NewRequest(http.MethodGet, "/health", nil))
+		want := ""
+		if mode == ModeLocal {
+			want = "instance-A"
+		}
+		if w.Code != 200 || w.Body.String() != "ok" || w.Header().Get("X-Hawk-Instance") != want {
+			t.Fatalf("mode=%v: %d %v", mode, w.Code, w.Header())
+		}
+	}
+	s.Mode = ModeLocal
+	lib.Startup.Fail("not ready")
+	w := httptest.NewRecorder()
+	s.handleHealth(w, httptest.NewRequest(http.MethodGet, "/health", nil))
+	if w.Code != 503 || w.Header().Get("X-Hawk-Instance") != "" {
+		t.Fatal("failed startup reported an instance")
+	}
+}
