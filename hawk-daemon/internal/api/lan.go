@@ -24,10 +24,16 @@ const (
 	pairProtocol  = 3
 )
 
+type lanListener struct {
+	server *http.Server
+	done   chan struct{}
+}
+
 type listenerStatus struct {
-	Active bool
-	Port   int
-	Error  string
+	preferredPort int
+	Active        bool
+	Port          int
+	Error         string
 }
 
 type lanStatuses struct {
@@ -39,10 +45,11 @@ type lanStatuses struct {
 type LANSupervisor struct {
 	base *Server
 
-	mu         sync.Mutex
-	webServer  *http.Server
-	peerServer *http.Server
-	status     lanStatuses
+	lifecycleMu sync.Mutex // 串行执行 Rebind 和 Close
+	mu          sync.Mutex
+	webServer   *lanListener
+	peerServer  *lanListener
+	status      lanStatuses
 
 	pairMu   sync.Mutex
 	pairs    map[string]*pairTicket
@@ -86,22 +93,52 @@ func (s *LANSupervisor) Start() {
 }
 
 func (s *LANSupervisor) Close() {
-	s.mu.Lock()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	if s.closed {
+		return
+	}
 	s.closed = true
-	web, peer := s.webServer, s.peerServer
-	if s.udpConn != nil {
-		_ = s.udpConn.Close()
-		s.udpConn = nil
+	s.stopListeners(true, true)
+}
+
+// 调用者持有 lifecycleMu。先清空旧监听状态，再在状态锁外等待请求退出。
+// 请求处理器仍可能调用 Status 或 RecordPeerActivity，不能持有 mu 等它们返回。
+func (s *LANSupervisor) stopListeners(web, peer bool) {
+	s.mu.Lock()
+	var closing []*lanListener
+	if web {
+		closing = append(closing, s.webServer)
+		s.webServer = nil
+		s.status.Web = listenerStatus{}
+	}
+	if peer {
+		closing = append(closing, s.peerServer)
+		s.peerServer = nil
+		s.status.Peer = listenerStatus{}
+		if s.udpConn != nil {
+			_ = s.udpConn.Close()
+			s.udpConn = nil
+		}
 	}
 	s.mu.Unlock()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if web != nil {
-		_ = web.Shutdown(ctx)
+	var wg sync.WaitGroup
+	for _, listener := range closing {
+		if listener == nil {
+			continue
+		}
+		wg.Go(func() {
+			if err := listener.server.Shutdown(ctx); err != nil {
+				_ = listener.server.Close()
+			}
+			// 快速重绑时，Shutdown 可能早于 Serve 登记监听器。等 Serve 释放端口。
+			<-listener.done
+		})
 	}
-	if peer != nil {
-		_ = peer.Shutdown(ctx)
-	}
+	wg.Wait()
 }
 
 func (s *LANSupervisor) Status() lanStatuses {
@@ -155,76 +192,45 @@ func (s *LANSupervisor) Clients() []lanClientDTO {
 
 // Rebind 按当前配置收敛两个监听器。
 func (s *LANSupervisor) Rebind() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
 	if s.closed {
 		return
 	}
 
-	config := s.base.Lib.Config.Current()
-	webWanted := config.Web.Enabled && len(s.base.Auth.Keys.List()) > 0
-	webPort := config.Web.Port
-	peerPort := config.Web.PeerPort
-
-	webChanged := (s.webServer != nil) != webWanted ||
-		(webWanted && s.status.Web.Port != webPort) ||
-		(s.status.Web.Active && !webWanted)
-	peerChanged := (s.peerServer != nil) != config.Web.PeerEnabled || (config.Web.PeerEnabled && s.status.Peer.Port != peerPort)
-	if !webWanted {
-		s.status.Web.Error = ""
-	}
-	if !config.Web.PeerEnabled {
-		s.status.Peer.Error = ""
-	}
+	config := s.base.Lib.Config.Current().Web
+	webWanted := config.Enabled && len(s.base.Auth.Keys.List()) > 0
+	peerWanted := config.PeerEnabled
+	status := s.Status()
+	// 绑定到备用端口后，配置不变就保留连接；另一端显式改到该端口时需让出。
+	webChanged := status.Web.needsRebind(webWanted, config.Port) || (peerWanted && status.Web.Port == config.PeerPort)
+	peerChanged := status.Peer.needsRebind(peerWanted, config.PeerPort) || (webWanted && status.Peer.Port == config.Port)
 	if !webChanged && !peerChanged {
 		return
 	}
-
-	if webChanged {
-		stopServerLocked(&s.webServer)
-		s.status.Web = listenerStatus{}
-		if webWanted {
-			server, port, err := s.bind(webPort, ModeWeb, peerPort)
-			if err != nil {
-				s.status.Web.Error = err.Error()
-			} else {
-				s.webServer = server
-				s.status.Web = listenerStatus{Active: true, Port: port}
-			}
-		}
+	// 两个端口可能互换，必须先释放全部受影响的端口再尝试绑定。
+	s.stopListeners(webChanged, peerChanged)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if webChanged && webWanted {
+		s.webServer, s.status.Web = s.bind(config.Port, ModeWeb, config.PeerPort)
 	}
-	if peerChanged {
-		stopServerLocked(&s.peerServer)
-		s.status.Peer = listenerStatus{}
-		if s.udpConn != nil {
-			_ = s.udpConn.Close()
-			s.udpConn = nil
-		}
-		if !config.Web.PeerEnabled {
-			return
-		}
-		server, port, err := s.bind(peerPort, ModePeer, webPort)
-		if err != nil {
-			s.status.Peer.Error = err.Error()
-		} else {
-			s.peerServer = server
-			s.status.Peer = listenerStatus{Active: true, Port: port}
+	if peerChanged && peerWanted {
+		s.peerServer, s.status.Peer = s.bind(config.PeerPort, ModePeer, config.Port)
+		if s.peerServer != nil {
 			s.startDiscoveryLocked()
 		}
 	}
 }
 
-func stopServerLocked(server **http.Server) {
-	if *server == nil {
-		return
+func (status listenerStatus) needsRebind(wanted bool, port int) bool {
+	if !wanted {
+		return status.Active || status.Error != ""
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	_ = (*server).Shutdown(ctx)
-	*server = nil
+	return !status.Active || status.preferredPort != port
 }
 
-func (s *LANSupervisor) bind(port int, mode ListenerMode, otherPort int) (*http.Server, int, error) {
+func (s *LANSupervisor) bind(port int, mode ListenerMode, otherPort int) (*lanListener, listenerStatus) {
 	actualPort := port
 	var listener net.Listener
 	var err error
@@ -240,18 +246,20 @@ func (s *LANSupervisor) bind(port int, mode ListenerMode, otherPort int) (*http.
 		actualPort++
 	}
 	if listener == nil {
-		return nil, 0, fmt.Errorf("端口 %d 绑定失败: %v", port, err)
+		return nil, listenerStatus{Error: fmt.Sprintf("端口 %d 绑定失败: %v", port, err)}
 	}
 	handler := NewServer(s.base.Lib, s.base.Auth, mode, s.base.WebDist)
 	handler.LAN = s
 	handler.AI = s.base.AI
-	server := &http.Server{Handler: handler.Handler()}
+	server := handler.HTTPServer()
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		if serveErr := server.Serve(listener); serveErr != nil && serveErr != http.ErrServerClosed {
 			fmt.Printf("LAN %s 监听退出: %v\n", modeName(mode), serveErr)
 		}
 	}()
-	return server, actualPort, nil
+	return &lanListener{server: server, done: done}, listenerStatus{Active: true, Port: actualPort, preferredPort: port}
 }
 
 func modeName(mode ListenerMode) string {

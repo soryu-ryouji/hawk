@@ -62,6 +62,14 @@ func main() {
 	}
 	_ = fs.Parse(filtered)
 
+	// 先占用本机端口。冲突的第二个进程不能打开库、修改索引或启动局域网监听。
+	address := fmt.Sprintf("127.0.0.1:%d", *port)
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "PORT_IN_USE %d\n", *port)
+		os.Exit(4)
+	}
+
 	identity := *identityDir
 	if identity == "" {
 		identity = defaultIdentityDir()
@@ -77,7 +85,6 @@ func main() {
 	if err != nil {
 		log.Fatalf("打开素材库失败: %v", err)
 	}
-	lib.Start()
 	defer lib.Close()
 
 	identityInfo := auth.BuildIdentity(hostname(), lib.Paths.Root, lib.LibraryKey(), lib.LibraryName())
@@ -90,20 +97,12 @@ func main() {
 	server.AI = api.NewAIProvider(envInt("HAWK_AI_PORT", 0), os.Getenv("HAWK_AI_TOKEN"))
 	lan := api.NewLANSupervisor(server)
 	lib.OnWebChanged = lan.Rebind
+	lib.Start()
 	lan.Start()
 	defer lan.Close()
 
-	address := fmt.Sprintf("127.0.0.1:%d", *port)
-	listener, err := net.Listen("tcp", address)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "PORT_IN_USE %d\n", *port)
-		os.Exit(4)
-	}
 	actualPort := listener.Addr().(*net.TCPAddr).Port
-	httpServer := &http.Server{
-		Handler:           server.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
+	httpServer := server.HTTPServer()
 	log.Printf("v%s 就绪 http://127.0.0.1:%d 库=%s", version, actualPort, lib.Paths.Root)
 
 	go func() {
@@ -118,7 +117,9 @@ func main() {
 	log.Printf("正在退出")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_ = httpServer.Shutdown(ctx)
+	if err := httpServer.Shutdown(ctx); err != nil {
+		_ = httpServer.Close()
+	}
 }
 
 func defaultIdentityDir() string {
