@@ -206,7 +206,7 @@ export interface SaveFileRequest extends RemoteFile {
   unlock?: string;
 }
 
-/** 端口被占用的错误码（daemon 退出码 4 / stderr PORT_IN_USE，见 hawk-daemon/src/bootstrap.rs） */
+/** 端口被占用的错误码（daemon 退出码 4 / stderr PORT_IN_USE） */
 export const PORT_IN_USE = 'PORT_IN_USE';
 
 /** server 启动/运行失败负载：code=PORT_IN_USE 时启动屏显示端口冲突处理（自动换端口/手输端口） */
@@ -439,9 +439,9 @@ export interface HawkShell {
   lanClients(): Promise<{ clients: LanClient[] }>;
   /** 允许/拒绝自动配对请求 */
   lanDecidePairRequest(requestId: string, body: { allow: boolean }): Promise<{ status: string }>;
-  /** 订阅连接变更（显式切换本地/局域网时推送），返回退订函数。
+  /** 订阅连接变更（显式切换本地/局域网时推送；无可用本地库时断开推送 null），返回退订函数。
    *  事件与拉取双通道去重同 onServerStarted 惯例：页面晚加载时经 getConnection 拉取兜底 */
-  onConnectionChanged(cb: (conn: ConnectionDescriptor) => void): () => void;
+  onConnectionChanged(cb: (conn: ConnectionDescriptor | null) => void): () => void;
   /** 订阅局域网连接断开（保留目标，进入恢复等待），返回退订函数 */
   onConnectionLost(cb: (notice: ConnectionNotice) => void): () => void;
   /** 订阅局域网连接恢复（重新加载目标库），返回退订函数 */

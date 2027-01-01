@@ -9,7 +9,6 @@ const kind = ref<ConnectionKind>('local');
 const peerId = ref<string | null>(null);
 const isLan = computed(() => kind.value === 'lan');
 const isPeer = computed(() => kind.value !== 'local');
-let initialized = false;
 
 /** IPC invoke 错误消息剥壳：'Error invoking remote method ...: Error: <message>' → <message> */
 export function ipcMessage(error: unknown): string {
@@ -17,22 +16,11 @@ export function ipcMessage(error: unknown): string {
   return raw.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 }
 
-export function initConnectionLabel(): void {
-  if (initialized) {
-    return;
-  }
-  initialized = true;
-  const apply = (conn: { label: string; kind?: ConnectionKind; peer_id?: string }) => {
-    label.value = conn.label;
-    kind.value = conn.kind ?? 'local';
-    peerId.value = kind.value === 'lan' ? (conn.peer_id ?? null) : null;
-  };
-  void shell.getConnection().then((conn) => {
-    if (conn) {
-      apply(conn);
-    }
-  });
-  shell.onConnectionChanged(apply);
+/** 与启动流程共用一次快照和同一组 IPC 订阅，避免迟到的标签覆盖当前连接。 */
+export function setConnectionLabel(conn?: { label: string; kind: ConnectionKind; peer_id?: string } | null): void {
+  label.value = conn?.label ?? '我的库';
+  kind.value = conn?.kind ?? 'local';
+  peerId.value = kind.value === 'lan' ? (conn?.peer_id ?? null) : null;
 }
 
 export function useConnectionLabel() {

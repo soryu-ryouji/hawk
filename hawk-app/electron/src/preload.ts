@@ -17,9 +17,9 @@ function subscribe<T extends unknown[]>(channel: string, cb: (...args: T) => voi
 
 // 启动页尚未挂载时也要能关窗；已挂载后等页面撤掉受保护的画面再通知主进程。
 let prepareForTray: (() => Promise<void>) | undefined;
-ipcRenderer.on(IPC.winCloseToTray, async () => {
+ipcRenderer.on(IPC.winCloseToTray, async (_event, request: number) => {
   await prepareForTray?.();
-  ipcRenderer.send(IPC.winReadyToHide);
+  ipcRenderer.send(IPC.winReadyToHide, request);
 });
 
 let outgoingFiles = new Set<string>();

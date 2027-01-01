@@ -87,3 +87,19 @@ it('远程库经角色和无锁校验后复用；写入与票据绕过缓存', a
   await read();
   expect(fetch).toHaveBeenCalledTimes(6);
 });
+
+it('切换连接后不返回旧请求的响应', async () => {
+  configureApi({ api: 'http://test', credential: 'old' });
+  let resolve!: (value: Response) => void;
+  const pending = new Promise<Response>((finish) => {
+    resolve = finish;
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => pending),
+  );
+  const previous = request('GET', '/api/v1/app/info');
+  configureApi({ api: 'http://test', credential: 'new' });
+  resolve(Response.json({ status: 'ok', data: { channel: 'loopback' } }));
+  await expect(previous).rejects.toMatchObject({ name: 'AbortError' });
+});

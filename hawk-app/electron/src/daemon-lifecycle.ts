@@ -9,7 +9,7 @@ import { APP_DIR, DAEMON_IDENTITY_DIR, DAEMON_LOG_FILE } from './paths';
 import { getMainWindow } from './window';
 import { API_PORT_RANGE, getApiPort, getLanTarget, readConfig } from './app-config';
 import { IPC, PORT_IN_USE, type ServerConn, type ServerFailure } from './ipc-contract';
-import { restoreLanSession } from './connections';
+import { currentDescriptor, restoreLanSession } from './connections';
 import { startAiBridge } from './plugins/bridge';
 import type { startAi } from './plugins/ai';
 import { setResourceAuth } from './resource-auth';
@@ -30,7 +30,7 @@ export function setAiProvider(service: typeof aiProvider) {
 
 const isDev = !app.isPackaged;
 
-/** daemon 端口占用退出码（与 hawk-daemon/src/bootstrap.rs 的 bind_failed 对齐） */
+/** daemon 端口占用退出码。 */
 const PORT_IN_USE_EXIT_CODE = 4;
 
 export interface ServerHandle {
@@ -128,7 +128,7 @@ function webDistDir(): string {
  */
 async function notifyReady(): Promise<void> {
   const conn = startedConn;
-  if (!conn) {
+  if (!conn || currentDescriptor()?.remote) {
     return;
   }
   if (getLanTarget()) {
@@ -137,12 +137,22 @@ async function notifyReady(): Promise<void> {
     if (await restoreLanSession(() => startedConn === conn)) {
       return;
     }
-    if (startedConn !== conn) {
+    if (startedConn !== conn || currentDescriptor()?.remote) {
       return;
     }
   }
   setResourceAuth(conn.address, conn.admin_token);
   getMainWindow()?.webContents.send(IPC.serverStarted, conn);
+}
+
+// 本机 daemon 的失败要能主动查询，但不能打断正在浏览的远端库。
+export function reportFailure(generation: number, message: string, failure?: Omit<ServerFailure, 'message'>): void {
+  if (!lifecycleState.fail(generation, message)) return;
+  startedConn = null;
+  lastFailure = { message, ...failure };
+  if (currentDescriptor()?.remote) return;
+  setResourceAuth();
+  getMainWindow()?.webContents.send(IPC.serverError, lastFailure);
 }
 
 /**
@@ -151,9 +161,7 @@ async function notifyReady(): Promise<void> {
  *   hawk:server-progress（starting 阶段进度）→ hawk:server-started（就绪，含地址与 admin_token）→ hawk:server-error（失败原因）。
  * spawn 失败、异常退出（stopServer 除外）、停滞 120s 超时就 hawk:server-error。
  */
-export async function startServer(libPath: string, address: string, admin_token: string): Promise<ServerHandle> {
-  const generation = lifecycleState.begin(libPath);
-  lastFailure = null; // 新的一次拉起：清掉上一轮失败（页面挂载时的拉取兜底不应看到旧错）
+async function startServer(generation: number, libPath: string, address: string, admin_token: string): Promise<ServerHandle> {
   const { command, args } = resolveServerCommand();
   // 全局缓存父目录（设置面板「存储」配置；未配置用系统默认）
   const cacheParent = readConfig().cacheParent;
@@ -180,21 +188,26 @@ export async function startServer(libPath: string, address: string, admin_token:
     bridge?.stop();
     throw new SupersededStartError();
   }
-  const child = spawn(command, spawnArgs, {
-    env: {
-      ...process.env,
-      HAWK_ADMIN_TOKEN: admin_token,
-      HAWK_AI_TOKEN: '',
-      HAWK_AI_PORT: '',
-      HAWK_APP_DIR: path.dirname(process.execPath),
-      HAWK_UPDATE_SCRIPT: isDev ? path.join(APP_DIR, 'resources', 'update.ps1') : path.join(process.resourcesPath, 'update.ps1'),
-      ...bridge?.env,
-    },
-    stdio: ['ignore', 'pipe', 'pipe'], // stdout 落日志文件（tracing info 级是远程排障主力），stderr 报错
-    // GUI 进程拉起控制台子进程：不隐藏会在 Windows 上弹出黑窗口
-    windowsHide: true,
-  });
-  child.once('close', () => bridge?.stop());
+  let child: ChildProcess;
+  try {
+    child = spawn(command, spawnArgs, {
+      env: {
+        ...process.env,
+        HAWK_ADMIN_TOKEN: admin_token,
+        HAWK_AI_TOKEN: '',
+        HAWK_AI_PORT: '',
+        HAWK_APP_DIR: path.dirname(process.execPath),
+        HAWK_UPDATE_SCRIPT: isDev ? path.join(APP_DIR, 'resources', 'update.ps1') : path.join(process.resourcesPath, 'update.ps1'),
+        ...bridge?.env,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'], // stdout 落日志文件（tracing info 级是远程排障主力），stderr 报错
+      // GUI 进程拉起控制台子进程：不隐藏会在 Windows 上弹出黑窗口
+      windowsHide: true,
+    });
+  } catch (error) {
+    bridge?.stop();
+    throw error;
+  }
   // daemon 日志落盘（每次拉起截断重写，只看当次会话）；日志失败不阻断启动
   let logStream: fs.WriteStream | null = null;
   try {
@@ -204,6 +217,12 @@ export async function startServer(libPath: string, address: string, admin_token:
   } catch {
     logStream = null;
   }
+  // spawn 失败时可能只触发 error 和 close，不会触发 exit。
+  child.once('close', () => {
+    if (server?.child === child) server = null;
+    logStream?.end();
+    bridge?.stop();
+  });
   child.stdout?.on('data', (chunk: Buffer) => {
     logStream?.write(chunk);
     if (isDev) {
@@ -215,16 +234,19 @@ export async function startServer(libPath: string, address: string, admin_token:
   let poll: ReturnType<typeof setInterval> | undefined;
   let watchdog: ReturnType<typeof setInterval> | undefined;
   let lastProgressAt = Date.now();
-  /** 失败统一出口：通知渲染进程（一次性）；带 code 时前端据此分流（端口冲突 → 换端口界面） */
-  const fail = (message: string, failure?: Omit<ServerFailure, 'message'>): void => {
+  const startup = new AbortController();
+  const finishStartup = () => {
     clearInterval(poll);
     clearInterval(watchdog);
-    if (!lifecycleState.fail(generation, message)) {
-      return;
-    }
-    const payload: ServerFailure = { message, ...failure };
-    lastFailure = payload;
-    getMainWindow()?.webContents.send(IPC.serverError, payload);
+    startup.abort();
+  };
+  const fail = (message: string, failure?: Omit<ServerFailure, 'message'>) => {
+    finishStartup();
+    if (!intentionalExit) reportFailure(generation, message, failure);
+  };
+  const failStartup = (message: string) => {
+    fail(message);
+    if (child.exitCode === null && child.signalCode === null) child.kill();
   };
 
   // 留 stderr 尾部用于报错；开发态同时转发到终端
@@ -239,12 +261,10 @@ export async function startServer(libPath: string, address: string, admin_token:
     fail(`hawk-daemon 启动失败: ${error.message}${missing ? '（安装包缺少 hawk-daemon，请重新安装完整版本）' : ''}`);
   });
   child.on('exit', (code) => {
-    logStream?.end();
     if (!intentionalExit) {
-      if (lifecycleState.isCurrent(generation)) startedConn = null;
       // 端口占用（daemon 退出码 4 / 固定文案）：交给渲染进程的端口冲突界面处理，
       // 不要甩 stderr 给用户也不自动换端口（端口的唯一所有者是壳层，见上）
-      const port = getApiPort();
+      const port = Number(new URL(address).port);
       if (code === PORT_IN_USE_EXIT_CODE || stderrTail.includes(PORT_IN_USE)) {
         fail(`本地端口 ${port} 已被占用，本地服务无法启动`, { code: PORT_IN_USE, port });
         return;
@@ -255,28 +275,27 @@ export async function startServer(libPath: string, address: string, admin_token:
 
   let polling = false;
   poll = setInterval(async () => {
-    if (!lifecycleState.isCurrent(generation) || intentionalExit) {
-      clearInterval(poll);
-      clearInterval(watchdog);
+    if (!lifecycleState.isCurrent(generation) || startup.signal.aborted) {
+      finishStartup();
       return;
     }
     if (polling) return;
     polling = true;
     try {
       const res = await fetch(`${address}/api/v1/app/startup`, {
+        signal: startup.signal,
         headers: { authorization: `Bearer ${admin_token}` },
       });
       if (!res.ok) {
         return; // 服务已监听但未到可查询状态，继续轮询
       }
-      // 可应答即视为活着（慢任务容忍：首次索引与派生缓存重建可达数分钟），重置停滞计时
-      lastProgressAt = Date.now();
-      const body = (await res.json()) as { data: { status: string; phase?: string; processed?: number; total?: number; message?: string } };
+      const body = (await res.json()) as { data?: { status: string; phase?: string; processed?: number; total?: number; message?: string } };
+      if (!lifecycleState.isCurrent(generation) || startup.signal.aborted) return;
       const state = body.data;
-      if (!lifecycleState.isCurrent(generation) || intentionalExit) {
-        return;
-      }
-      if (state.status === 'starting') {
+      if (state?.status === 'starting') {
+        // 长时间索引可以持续，只接受有效的启动响应续期。
+        lastProgressAt = Date.now();
+        if (currentDescriptor()?.remote) return;
         getMainWindow()?.webContents.send(IPC.serverProgress, {
           phase: state.phase || 'scan',
           processed: state.processed || 0,
@@ -284,9 +303,8 @@ export async function startServer(libPath: string, address: string, admin_token:
         });
         return;
       }
-      clearInterval(poll);
-      clearInterval(watchdog);
-      if (state.status === 'ready') {
+      if (state?.status === 'ready') {
+        finishStartup();
         const conn = { address, admin_token };
         if (!lifecycleState.ready(generation, conn)) {
           return;
@@ -294,8 +312,8 @@ export async function startServer(libPath: string, address: string, admin_token:
         lastFailure = null;
         startedConn = conn;
         void notifyReady();
-      } else {
-        fail(state.message || 'hawk-daemon 初始索引构建失败');
+      } else if (state?.status === 'error') {
+        failStartup(state.message || 'hawk-daemon 初始索引构建失败');
       }
     } catch {
       // 连接拒绝：server 尚未监听，继续轮询
@@ -303,74 +321,105 @@ export async function startServer(libPath: string, address: string, admin_token:
       polling = false;
     }
   }, 200);
-  // 停滞看门狗：只防「HTTP 都无响应」的真卡死（线程池耗尽/进程 hang）；
-  // 能应答 startup 就算慢也不超时。进程崩溃由 exit 事件单独上报
+  // 只有完整的 startup 状态能刷新计时，响应头或无效正文不能无限续期。
   watchdog = setInterval(() => {
     if (Date.now() - lastProgressAt >= 120_000) {
-      fail('hawk-daemon 启动无响应，疑似卡死');
+      failStartup('hawk-daemon 启动无响应，疑似卡死');
     }
   }, 1000);
 
-  return { generation, child, address, admin_token, markStopped: () => (intentionalExit = true) };
+  const handle = {
+    generation,
+    child,
+    address,
+    admin_token,
+    markStopped() {
+      intentionalExit = true;
+      finishStartup();
+    },
+  };
+  // spawn 与登记句柄之间不能有 await，否则下一次停机会漏掉新进程。
+  server = handle;
+  return handle;
 }
 
 export async function openServer(libPath: string, address: string, admin_token: string): Promise<ServerHandle> {
-  const next = await startServer(libPath, address, admin_token);
-  if (!lifecycleState.isCurrent(next.generation)) {
-    next.markStopped();
-    next.child.kill();
-    throw new SupersededStartError();
+  const generation = lifecycleState.begin(libPath);
+  lastFailure = null;
+  try {
+    const handle = await startServer(generation, libPath, address, admin_token);
+    if (!lifecycleState.isCurrent(generation)) throw new SupersededStartError();
+    return handle;
+  } catch (error) {
+    if (!lifecycleState.isCurrent(generation)) throw new SupersededStartError();
+    reportFailure(generation, error instanceof Error ? error.message : String(error));
+    throw error;
   }
-  server = next;
-  return next;
 }
 
 function beginServerStop(): ServerHandle | null {
   lifecycleState.stop();
   startedConn = null;
-  const current = server;
-  server = null;
-  return current;
+  lastFailure = null;
+  if (!currentDescriptor()?.remote) setResourceAuth();
+  server?.markStopped();
+  return server;
 }
 
 export function stopServer(): void {
   const current = beginServerStop();
-  if (!current) {
-    return;
-  }
-  current.markStopped();
-  if (current.child.exitCode === null && current.child.signalCode === null) {
-    current.child.kill();
-  }
-}
-
-/** 等旧 daemon 释放端口后再拉起新进程：换库/缓存迁移连续重启时，kill 后端口不会同步释放。 */
-export function stopServerAndWait(timeoutMs = 8_000): Promise<void> {
-  const current = beginServerStop();
-  if (!current) return stopping ?? Promise.resolve();
-  const pending = waitForExit(current, timeoutMs).finally(() => {
-    if (stopping === pending) stopping = null;
-  });
-  stopping = pending;
-  return pending;
+  server = null;
+  if (current && current.child.exitCode === null && current.child.signalCode === null) current.child.kill();
 }
 
 let stopping: Promise<void> | null = null;
 
-async function waitForExit(current: ServerHandle, timeoutMs: number): Promise<void> {
-  current.markStopped();
-  if (current.child.exitCode === null && current.child.signalCode === null) {
-    await new Promise<void>((resolve) => {
-      const finish = () => {
-        clearTimeout(timeout);
-        current.child.off('exit', finish);
-        resolve();
-      };
-      const timeout = setTimeout(finish, timeoutMs);
-      current.child.once('exit', finish);
-      current.child.kill();
+/** 收到退出事件前保留原句柄。超时后阻止启动第二个 daemon，后续停机仍能重试。 */
+export function stopServerAndWait(timeoutMs = 8_000): Promise<void> {
+  if (!currentDescriptor()?.remote) getMainWindow()?.webContents.send(IPC.serverRestarting);
+  const current = beginServerStop();
+  if (stopping) return stopping;
+  if (!current) return Promise.resolve();
+  stopping = waitForExit(current, timeoutMs)
+    .then(() => {
+      if (server === current) server = null;
+    })
+    .catch((error: Error) => {
+      if (server === current) reportFailure(lifecycleState.snapshot().generation, error.message);
+      throw error;
+    })
+    .finally(() => {
+      stopping = null;
     });
-  }
+  return stopping;
+}
+
+async function waitForExit(current: ServerHandle, timeoutMs: number): Promise<void> {
+  const { child } = current;
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise<void>((resolve, reject) => {
+    const clear = () => {
+      clearTimeout(timeout);
+      child.off('exit', finish);
+      child.off('close', finish);
+    };
+    const finish = () => {
+      clear();
+      resolve();
+    };
+    const timeout = setTimeout(() => {
+      clear();
+      reject(new Error('等待 hawk-daemon 停止超时，已取消本次操作'));
+    }, timeoutMs);
+    child.once('exit', finish);
+    child.once('close', finish);
+    try {
+      child.kill();
+    } catch (error) {
+      clear();
+      reject(error);
+    }
+  });
   const port = Number(new URL(current.address).port);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {

@@ -71,9 +71,9 @@ export function unlockQueryValue(): string | null {
 
 /** server 重启后整体更换连接（主进程经 hawk:server-started 推送新地址/token）；
  *  票据是 daemon 内存态，重启即失效 → 同步清空 */
-export function configureApi(next: { api: string; credential: string }): void {
+export function configureApi(next: ApiConfig | null): void {
   switchMetadataScope('');
-  config = { ...next };
+  config = next && { ...next };
   clearUnlockTicket();
 }
 
@@ -126,6 +126,7 @@ export async function request<T>(method: string, path: string, opts?: { body?: u
     if (!res) throw new ApiError('NETWORK', '无法连接 hawk-daemon', 0);
   }
   signal?.throwIfAborted();
+  if (current !== config) throw new DOMException('连接已切换', 'AbortError');
   if (!res.ok || !envelope || envelope.status === 'error') {
     if (res.status === 401 || res.status === 403) setLockFree(false);
     throw new ApiError(envelope?.error?.code ?? 'INTERNAL', envelope?.error?.message ?? `HTTP ${res.status}`, res.status);
@@ -151,5 +152,6 @@ export async function request<T>(method: string, path: string, opts?: { body?: u
     } else if (!readable && method !== 'GET') void clearMetadataCache();
     else entry?.save?.(envelope.data);
   }
+  if (current !== config) throw new DOMException('连接已切换', 'AbortError');
   return envelope.data as T;
 }

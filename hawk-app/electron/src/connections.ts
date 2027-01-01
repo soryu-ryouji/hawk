@@ -87,26 +87,32 @@ function emitConnection(descriptor: ConnectionDescriptor): void {
   getMainWindow()?.webContents.send(IPC.connectionChanged, descriptor);
 }
 
+function checkLanChange(generation: number): void {
+  if (generation !== lanGeneration) throw new Error('局域网连接已取消');
+}
+
 function switchToLocal(): void {
   beginLanChange();
   if (lanConn === null) {
     return;
   }
   lanConn = null;
-  setLanTarget(null);
   stopLanMonitor();
   const local = localDescriptor();
-  if (local) {
-    emitConnection(local);
+  if (local) emitConnection(local);
+  else {
+    setResourceAuth();
+    getMainWindow()?.webContents.send(IPC.connectionChanged, null);
   }
 }
 
 /** 用户显式打开本地库（换库/选库）：丢掉内存中的局域网连接与上次目标。
  *  不发 connection-changed——当前 daemon 马上要被换掉，就绪后 serverStarted 会带新连接。 */
 export function forgetLanConnection(): void {
-  beginLanChange();
-  lanConn = null;
   setLanTarget(null);
+  beginLanChange();
+  if (lanConn) setResourceAuth();
+  lanConn = null;
   stopLanMonitor();
 }
 
@@ -248,8 +254,10 @@ export async function lanSpeedTest(): Promise<{ latency_ms: number }> {
 type ReversePeerProfile = components['schemas']['LanReversePeerDto'];
 type LanPairedPeer = components['schemas']['LanPairedPeerDto'];
 
-async function addReversePeerKey(target: LanPeer): Promise<{ keyId: string; profile: ReversePeerProfile } | null> {
-  if (!(await lanGetSettings()).peer_enabled) return null;
+async function addReversePeerKey(target: LanPeer, check: () => void): Promise<{ keyId: string; profile: ReversePeerProfile } | null> {
+  const owner = getStartedConn();
+  if (!owner || !(await lanGetSettings()).peer_enabled) return null;
+  check();
   const key = await lanCreateKey({
     label: target.name,
     peer_id: target.id,
@@ -257,7 +265,9 @@ async function addReversePeerKey(target: LanPeer): Promise<{ keyId: string; prof
     url: target.url,
   });
   try {
+    check();
     const settings = await lanGetSettings();
+    check();
     return {
       keyId: key.id,
       profile: {
@@ -270,7 +280,7 @@ async function addReversePeerKey(target: LanPeer): Promise<{ keyId: string; prof
       },
     };
   } catch (error) {
-    await lanDeleteKey(key.id).catch(() => {});
+    if (getStartedConn() === owner) await lanDeleteKey(key.id).catch(() => {});
     throw error;
   }
 }
@@ -303,51 +313,47 @@ export async function lanDecidePairRequest(requestId: string, body: { allow: boo
 }
 
 export async function lanForget(peerId: string): Promise<void> {
-  if (lanConn?.peer_id === peerId || getLanTarget() === peerId) {
-    setLanTarget(null);
-    switchToLocal();
-  }
+  const active = lanConn?.peer_id === peerId || getLanTarget() === peerId;
   removeStoredLanPeer(peerId);
+  if (active) switchToLocal();
 }
 
 export async function lanPair(input: { peer: LanPeer }): Promise<ConnectionDescriptor> {
   const generation = beginLanChange();
   const base = normalizeLanURL(input.peer.url);
+  const owner = getStartedConn();
+  const check = () => {
+    checkLanChange(generation);
+    if (getStartedConn() !== owner) throw new Error('局域网连接已取消');
+  };
 
   // 同一目标换网段后重新点击“配对”时，先用已保存的 AccessKey 探测新地址：
   // 目标仍认可该 key 就直接更新 URL 连接，不再生成新 key、不再让目标端重复确认。
   const existing = getStoredLanPeer(input.peer.id);
   if (existing) {
-    try {
-      const info = await directCall<TargetAppInfo>(base, '/api/v1/app/info', existing.peer_key);
-      if (info.has_library && generation === lanGeneration) {
-        upsertLanPeer({
-          ...existing,
-          name: input.peer.name,
-          library_name: input.peer.library_name,
-          url: base,
-          last_connected_at_ms: Date.now(),
-        });
-        return connectLanPeer(existing.id);
-      }
-    } catch {
-      // key 失效或新地址不可用：回退到完整配对流程。
+    const info = await directCall<TargetAppInfo>(base, '/api/v1/app/info', existing.peer_key).catch(() => null);
+    check();
+    if (info?.has_library) {
+      return connectLanPeer({ ...existing, name: input.peer.name, library_name: input.peer.library_name, url: base, last_connected_at_ms: Date.now() });
     }
   }
 
-  if (generation !== lanGeneration) throw new Error('局域网连接已取消');
+  check();
   // 有本地库时附带反向连接信息，让目标也能回连；无本地库走协议原生支持的单向配对。
-  const reverse = getStartedConn() ? await addReversePeerKey(input.peer) : null;
+  const reverse = owner ? await addReversePeerKey(input.peer, check) : null;
   let approved = false;
   try {
+    check();
     const created = await directCall<{ request_id: string; expires_in_seconds: number }>(base, '/api/v1/app/lan/pair-requests', '', 'POST', {
       client_name: os.hostname(),
       ...(reverse ? { reverse: reverse.profile } : {}),
     });
+    check();
     const requestId = created.request_id;
     const deadline = Date.now() + Math.min(Math.max(created.expires_in_seconds, 1), 95) * 1000;
     while (Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 700));
+      check();
       const status = await directCall<{
         protocol: number;
         status: 'pending' | 'approved' | 'denied' | 'expired';
@@ -357,6 +363,7 @@ export async function lanPair(input: { peer: LanPeer }): Promise<ConnectionDescr
         library_name?: string;
         target_library_id?: string;
       }>(base, '/api/v1/app/lan/pair-requests/' + encodeURIComponent(requestId), '', 'GET');
+      check();
       if (status.protocol !== 3) {
         throw new Error('目标端配对协议版本不兼容，请将两端 hawk 升级到同一版本');
       }
@@ -376,10 +383,9 @@ export async function lanPair(input: { peer: LanPeer }): Promise<ConnectionDescr
       if (!info.has_library) {
         throw new Error('目标设备未打开素材库');
       }
-      if (generation !== lanGeneration) throw new Error('局域网连接已取消');
+      check();
       const peerId = status.peer_id || input.peer.id;
-      approved = true;
-      upsertLanPeer({
+      const connected = connectLanPeer({
         id: peerId,
         name: status.name || input.peer.name,
         library_name: status.library_name || input.peer.library_name,
@@ -387,11 +393,13 @@ export async function lanPair(input: { peer: LanPeer }): Promise<ConnectionDescr
         peer_key: status.access_key,
         last_connected_at_ms: Date.now(),
       });
-      return connectLanPeer(peerId);
+      approved = true;
+      return connected;
     }
     throw new Error('等待对方确认超时，请重新发起配对');
   } finally {
-    if (!approved && reverse) {
+    // 切库后即便本地地址没变，也不能用新 daemon 的凭证撤销旧库的密钥。
+    if (!approved && reverse && getStartedConn() === owner) {
       await lanDeleteKey(reverse.keyId).catch(() => {});
     }
   }
@@ -445,8 +453,7 @@ async function connectSavedPeer(peerId: string, isCurrent: () => boolean): Promi
   }
   const resolved = await resolveLanProfile(profile);
   if (!isCurrent() || getStoredLanPeer(peerId)?.peer_key !== profile.peer_key) throw new Error('局域网连接已取消');
-  upsertLanPeer({ ...resolved, last_connected_at_ms: Date.now() });
-  return connectLanPeer(peerId);
+  return connectLanPeer({ ...resolved, last_connected_at_ms: Date.now() });
 }
 
 interface TargetLanConnectionInfo {
@@ -466,6 +473,7 @@ export async function lanConnectWithKey(input: { url: string; accessKey: string 
     throw new Error('访问密钥不能为空');
   }
   const info = await directCall<TargetLanConnectionInfo>(base, '/api/v1/app/lan/connection-info', '');
+  checkLanChange(generation);
   if (info.protocol !== 3) {
     throw new Error('目标端配对协议版本不兼容，请将两端 hawk 升级到同一版本');
   }
@@ -473,8 +481,8 @@ export async function lanConnectWithKey(input: { url: string; accessKey: string 
   if (!appInfo.has_library) {
     throw new Error('目标设备未打开素材库');
   }
-  if (generation !== lanGeneration) throw new Error('局域网连接已取消');
-  upsertLanPeer({
+  checkLanChange(generation);
+  return connectLanPeer({
     id: info.peer_id,
     name: info.name,
     library_name: info.library_name,
@@ -482,20 +490,11 @@ export async function lanConnectWithKey(input: { url: string; accessKey: string 
     peer_key: accessKey,
     last_connected_at_ms: Date.now(),
   });
-  try {
-    return await connectLanPeer(info.peer_id);
-  } catch (error) {
-    removeStoredLanPeer(info.peer_id);
-    throw error;
-  }
 }
 
-async function connectLanPeer(peerId: string): Promise<ConnectionDescriptor> {
-  const profile = getStoredLanPeer(peerId);
-  if (!profile) {
-    throw new Error('局域网设备记录不存在，请重新配对');
-  }
-  upsertLanPeer({ ...profile, last_connected_at_ms: Date.now() });
+function connectLanPeer(profile: StoredProfile): ConnectionDescriptor {
+  // 目标与设备记录一次写入，提交成功后再更新内存、鉴权和 IPC。
+  upsertLanPeer(profile, true);
   lanConn = {
     api_base: profile.url,
     credential: profile.peer_key,
@@ -504,8 +503,7 @@ async function connectLanPeer(peerId: string): Promise<ConnectionDescriptor> {
     kind: 'lan',
     peer_id: profile.id,
   };
-  setLanTarget(profile.id);
-  startLanMonitor(profile);
+  startLanMonitor(profile.id);
   emitConnection(lanConn);
   return lanConn;
 }
@@ -513,32 +511,29 @@ async function connectLanPeer(peerId: string): Promise<ConnectionDescriptor> {
 // ---------- 局域网连接健康检查 ----------
 
 let lanMonitorTimer: ReturnType<typeof setInterval> | null = null;
-let lanMonitorBusy = false;
+let pendingCheck: ConnectionDescriptor | null = null;
 
 function stopLanMonitor(): void {
   if (lanMonitorTimer) {
     clearInterval(lanMonitorTimer);
     lanMonitorTimer = null;
   }
-  lanMonitorBusy = false;
+  pendingCheck = null;
   lanReconnecting = false;
 }
 
 async function checkLan(peerId: string): Promise<void> {
-  if (lanMonitorBusy || lanConn?.peer_id !== peerId) {
-    return;
-  }
-  lanMonitorBusy = true;
+  // 同一 peer 可以使用另一地址或密钥重连，必须比对本次连接对象。
+  const current = lanConn;
+  if (!current || current.peer_id !== peerId || pendingCheck === current) return;
+  pendingCheck = current;
   try {
     const profile = getStoredLanPeer(peerId);
     if (!profile) {
       throw new Error('局域网设备记录不存在');
     }
     const resolved = await resolveLanProfile(profile);
-    const current = lanConn;
-    if (current?.peer_id !== peerId) {
-      return;
-    }
+    if (lanConn !== current || getStoredLanPeer(peerId)?.peer_key !== profile.peer_key) return;
     upsertLanPeer({ ...resolved, last_connected_at_ms: Date.now() });
     const label = `${resolved.name}（${resolved.library_name}）`;
     if (current.api_base !== resolved.url || current.label !== label) {
@@ -551,26 +546,21 @@ async function checkLan(peerId: string): Promise<void> {
       emitConnectionNotice(IPC.connectionRestored);
     }
   } catch {
-    if (lanConn?.peer_id !== peerId) {
-      return;
-    }
+    if (lanConn !== current) return;
     if (!lanReconnecting) {
       lanReconnecting = true;
       emitConnectionNotice(IPC.connectionLost);
     }
   } finally {
-    lanMonitorBusy = false;
+    if (pendingCheck === current) pendingCheck = null;
   }
 }
 
-function startLanMonitor(profile: ReturnType<typeof getStoredLanPeer>): void {
+function startLanMonitor(peerId: string): void {
   stopLanMonitor();
-  if (!profile) {
-    return;
-  }
   // 固定每 10s 验证并在需要时重新发现；断线后保留目标直到成功或用户显式切回本地。
   lanMonitorTimer = setInterval(() => {
-    void checkLan(profile.id);
+    void checkLan(peerId);
   }, LAN_MONITOR_INTERVAL_MS);
 }
 
