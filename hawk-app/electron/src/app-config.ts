@@ -2,6 +2,7 @@
 // 目录只放应用自有配置：Electron 会话数据走平台默认 userData（main.ts 固定到 appData/hawk-app）。
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { parse, stringify } from 'smol-toml';
 import { CONFIG_DIR } from './paths';
 import type { CloseAction, LanPeerProfile, LibraryHistoryItem, UpdateChannel } from './ipc-contract';
@@ -110,8 +111,17 @@ export function readConfig(): AppConfig {
 
 export function writeConfig(patch: Partial<AppConfig>): void {
   fs.mkdirSync(CONFIG_DIR, { recursive: true });
-  fs.writeFileSync(CONFIG_FILE, stringify(pruneUndefined({ ...readConfig(), ...patch })));
-  tightenConfigPermissions();
+  // 写入时不能把读取失败的配置当作空配置提交，否则会丢失配对和库记录。
+  const previous = fs.existsSync(CONFIG_FILE) ? (parse(fs.readFileSync(CONFIG_FILE, 'utf8')) as AppConfig) : DEFAULT_CONFIG;
+  const text = stringify(pruneUndefined({ ...previous, ...patch }));
+  const temp = CONFIG_FILE + '.' + randomUUID() + '.tmp';
+  try {
+    fs.writeFileSync(temp, text, { flag: 'wx', mode: 0o600, flush: true });
+    fs.renameSync(temp, CONFIG_FILE);
+  } catch (error) {
+    fs.rmSync(temp, { force: true });
+    throw error;
+  }
 }
 
 /** 更新通道偏好（config.toml 持久化；未设置/损坏回退默认值） */
@@ -178,17 +188,14 @@ export function getStoredLanPeer(id: string): StoredLanPeer | null {
 }
 
 /** 新增/更新一条已配对设备；按 id 覆盖并置顶最近使用 */
-export function upsertLanPeer(peer: StoredLanPeer): void {
+export function upsertLanPeer(peer: StoredLanPeer, activate = false): void {
   const others = storedLanPeers().filter((item) => item.id !== peer.id);
-  writeConfig({ lanPeers: [peer, ...others].slice(0, 20) });
+  writeConfig({ lanPeers: [peer, ...others].slice(0, 20), ...(activate ? { lanTarget: peer.id } : {}) });
 }
 
 /** 忘记一条设备并清除自动恢复目标 */
 export function removeStoredLanPeer(id: string): void {
-  writeConfig({ lanPeers: storedLanPeers().filter((peer) => peer.id !== id) });
-  if (getLanTarget() === id) {
-    setLanTarget(null);
-  }
+  writeConfig({ lanPeers: storedLanPeers().filter((peer) => peer.id !== id), ...(getLanTarget() === id ? { lanTarget: undefined } : {}) });
 }
 
 /** 上次浏览的局域网设备 id（null = 未记录）；恢复失败不清除，下次启动继续试 */

@@ -7,9 +7,12 @@ const main = new EventEmitter();
 const renderer = new EventEmitter();
 const win = Object.assign(new EventEmitter(), {
   hide: vi.fn(),
+  show: vi.fn(),
+  focus: vi.fn(),
+  isMinimized: () => false,
   webContents: {
     ipc: main,
-    send: (channel: string) => renderer.emit(channel),
+    send: (channel: string, ...args: unknown[]) => renderer.emit(channel, {}, ...args),
     isCrashed: () => false,
     setWindowOpenHandler: vi.fn(),
   },
@@ -26,14 +29,14 @@ vi.mock('electron', () => ({
       env.shell = shell;
     },
   },
-  ipcRenderer: Object.assign(renderer, { send: (channel: string) => main.emit(channel) }),
+  ipcRenderer: Object.assign(renderer, { send: (channel: string, ...args: unknown[]) => main.emit(channel, {}, ...args) }),
 }));
 vi.mock('./app-config', () => ({ getCloseAction: () => env.action }));
 vi.mock('./paths', () => ({ APP_DIR: '.', APP_ICON: '', ELECTRON_DIR: '.' }));
 
 it('关到托盘先通过 preload 等待页面重新锁定，最小化和退出不拦截', async () => {
   await import('./preload');
-  const { createWindow, setQuitting } = await import('./window');
+  const { createWindow, getMainWindow, showMainWindow, setQuitting } = await import('./window');
   createWindow();
   let finish!: () => void;
   const ready = new Promise<void>((resolve) => {
@@ -51,11 +54,24 @@ it('关到托盘先通过 preload 等待页面重新锁定，最小化和退出�
   finish();
   await ready;
   expect(win.hide).toHaveBeenCalledOnce();
+  showMainWindow();
+  let done!: () => void;
+  const again = new Promise<void>((resolve) => {
+    done = resolve;
+  });
+  prepare.mockReturnValueOnce(again);
+  win.emit('close', { preventDefault });
+  showMainWindow();
+  done();
+  await again;
+  expect(win.hide).toHaveBeenCalledTimes(1);
   unsubscribe();
   env.action = 'exit';
   win.emit('close', { preventDefault });
   env.action = 'tray';
   setQuitting();
   win.emit('close', { preventDefault });
-  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(preventDefault).toHaveBeenCalledTimes(2);
+  win.emit('closed');
+  expect(getMainWindow()).toBeNull();
 });

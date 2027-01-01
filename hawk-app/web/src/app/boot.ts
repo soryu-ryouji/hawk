@@ -166,6 +166,11 @@ export function useBoot() {
       phase.value = 'starting';
       void runBoot();
     },
+    onDisconnected() {
+      recovering = false;
+      endSession();
+      phase.value = 'setup';
+    },
     onFailure(failure) {
       endSession();
       if (failure.message === 'UNAUTHORIZED') {

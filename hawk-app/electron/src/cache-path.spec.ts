@@ -3,7 +3,7 @@ import { mkdtempSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync,
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, afterEach } from 'vitest';
-import { cleanupPartial, defaultCacheParent, migrateDir, normalizeSlashes, pathKey, validateCacheParent } from './cache-path';
+import { defaultCacheParent, migrateDir, normalizeSlashes, pathKey, validateCacheParent } from './cache-path';
 
 describe('normalizeSlashes', () => {
   it('统一分隔符并去尾斜杠', () => {
@@ -44,6 +44,11 @@ describe('validateCacheParent', () => {
     expect(validateCacheParent(current + '/', current, 'D:/Materials', 'win32')).toContain('相同');
   });
 
+  it('不允许新旧缓存目录互相嵌套', () => {
+    expect(validateCacheParent(current + '/nested', current, null, 'win32')).toContain('嵌套');
+    expect(validateCacheParent('C:/Users/u/AppData/Local/hawk', current, null, 'win32')).toContain('嵌套');
+  });
+
   it('缓存落在库内被拒（含大小写与分隔符变体）', () => {
     expect(validateCacheParent('D:/Materials/.cache', current, 'D:/Materials', 'win32')).toContain('素材库内');
     expect(validateCacheParent('d:/materials\\cache', current, 'D:/Materials', 'win32')).toContain('素材库内');
@@ -81,19 +86,109 @@ function seedLibraryCache(parent: string, name: string, files: Record<string, st
 }
 
 describe('migrateDir', () => {
+  it('写配置失败时旧缓存和无关文件均保持原样', () => {
+    const base = tmpRoot(),
+      from = path.join(base, 'old'),
+      to = path.join(base, 'new');
+    const name = 'lib_0123456789abcdef';
+    seedLibraryCache(from, name, { 'thumbnails/one.webp': 'photo' });
+    expect(() =>
+      migrateDir(
+        from,
+        to,
+        () => {},
+        () => {
+          throw new Error('config full');
+        },
+      ),
+    ).toThrow('config full');
+    expect(readFileSync(path.join(from, name, 'thumbnails/one.webp'), 'utf8')).toBe('photo');
+    expect(readdirSync(to)).toEqual([]);
+  });
+
+  it('从停机到复制期间目标变为非空时不覆盖或清空目录', () => {
+    const base = tmpRoot(),
+      from = path.join(base, 'old'),
+      to = path.join(base, 'new');
+    const name = 'lib_0123456789abcdef';
+    seedLibraryCache(from, name, { 'thumbnails/one.webp': 'photo' });
+    seedLibraryCache(to, 'notes', { 'note.txt': 'unrelated' });
+    expect(() =>
+      migrateDir(
+        from,
+        to,
+        () => {},
+        () => {},
+      ),
+    ).toThrow('非空');
+    expect(readFileSync(path.join(from, name, 'thumbnails/one.webp'), 'utf8')).toBe('photo');
+    expect(readFileSync(path.join(to, 'notes', 'note.txt'), 'utf8')).toBe('unrelated');
+  });
+
+  it('只迁移 daemon 命名的缓存，保留同级目录，配置生效后才移除源缓存', () => {
+    const base = tmpRoot(),
+      from = path.join(base, 'old'),
+      to = path.join(base, 'new');
+    const name = 'lib_0123456789abcdef';
+    seedLibraryCache(from, name, { 'thumbnails/one.webp': 'photo' });
+    seedLibraryCache(from, 'notes', { 'note.txt': 'unrelated' });
+    let committed = false;
+    migrateDir(
+      from,
+      to,
+      () => {},
+      () => {
+        expect(existsSync(path.join(from, name))).toBe(true);
+        expect(existsSync(path.join(to, name))).toBe(true);
+        committed = true;
+      },
+    );
+    expect(committed).toBe(true);
+    expect(readdirSync(to)).toEqual([name]);
+    expect(readdirSync(from)).toEqual(['notes']);
+  });
+
+  it('复制中断仅清除本次写入的目录', () => {
+    const base = tmpRoot(),
+      from = path.join(base, 'old'),
+      to = path.join(base, 'new');
+    const name = 'lib_0123456789abcdef';
+    seedLibraryCache(from, name, { 'thumbnails/one.webp': 'photo' });
+    expect(() =>
+      migrateDir(
+        from,
+        to,
+        (n) => {
+          if (n === 1) {
+            writeFileSync(path.join(to, 'keep.txt'), 'keep');
+            throw new Error('interrupted');
+          }
+        },
+        () => {},
+      ),
+    ).toThrow('interrupted');
+    expect(readdirSync(to)).toEqual(['keep.txt']);
+    expect(existsSync(path.join(from, name))).toBe(true);
+  });
+
   it('逐子目录复制后删除旧内容，进度帧递增', () => {
     const base = tmpRoot();
     const from = path.join(base, 'old');
     const to = path.join(base, 'new');
-    seedLibraryCache(from, 'lib_abc123', { 'index.db': 'sqlite', 'thumbnails/x.webp': 'img' });
-    seedLibraryCache(from, 'photo_def456', { 'index.db': 'sqlite2' });
+    seedLibraryCache(from, 'lib_0123456789abcdef', { 'index.db': 'sqlite', 'thumbnails/x.webp': 'img' });
+    seedLibraryCache(from, 'photo_abcdef0123456789', { 'thumbnails/test.webp': 'img2' });
 
     const frames: Array<[number, number]> = [];
-    migrateDir(from, to, (p, t) => frames.push([p, t]));
+    migrateDir(
+      from,
+      to,
+      (p, t) => frames.push([p, t]),
+      () => {},
+    );
 
-    expect(readFileSync(path.join(to, 'lib_abc123/index.db'), 'utf8')).toBe('sqlite');
-    expect(readFileSync(path.join(to, 'lib_abc123/thumbnails/x.webp'), 'utf8')).toBe('img');
-    expect(readFileSync(path.join(to, 'photo_def456/index.db'), 'utf8')).toBe('sqlite2');
+    expect(readFileSync(path.join(to, 'lib_0123456789abcdef/index.db'), 'utf8')).toBe('sqlite');
+    expect(readFileSync(path.join(to, 'lib_0123456789abcdef/thumbnails/x.webp'), 'utf8')).toBe('img');
+    expect(readFileSync(path.join(to, 'photo_abcdef0123456789/thumbnails/test.webp'), 'utf8')).toBe('img2');
     expect(readdirSync(from)).toEqual([]); // 旧内容已删
     expect(frames).toEqual([
       [0, 2],
@@ -105,18 +200,16 @@ describe('migrateDir', () => {
   it('旧目录不存在时只建目标目录', () => {
     const base = tmpRoot();
     const to = path.join(base, 'new');
-    migrateDir(path.join(base, 'nonexistent'), to, () => {});
+    let committed = false;
+    migrateDir(
+      path.join(base, 'nonexistent'),
+      to,
+      () => {},
+      () => {
+        committed = true;
+      },
+    );
+    expect(committed).toBe(true);
     expect(existsSync(to)).toBe(true);
-  });
-});
-
-describe('cleanupPartial', () => {
-  it('清空半成品目录；目录不存在时为空操作', () => {
-    const base = tmpRoot();
-    const partial = path.join(base, 'partial');
-    seedLibraryCache(partial, 'lib_abc123', { 'index.db': 'x' });
-    cleanupPartial(partial);
-    expect(readdirSync(partial)).toEqual([]);
-    cleanupPartial(path.join(base, 'nonexistent')); // 不抛错
   });
 });

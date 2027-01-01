@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { defineComponent } from 'vue';
 import { enableAutoUnmount, mount } from '@vue/test-utils';
+import { useConnectionLabel } from '@/shared/connection';
 import { useLibraryStore } from '@/domains/library';
 import { useTaxonomyStore } from '@/domains/taxonomy';
 
@@ -15,7 +16,7 @@ const env = vi.hoisted(() => ({
   initOk: true,
   restartCb: null as null | (() => void),
   startedCb: null as null | ((c: { address: string; admin_token: string }) => void),
-  changedCb: null as null | ((c: { api_base: string; credential: string }) => void),
+  changedCb: null as null | ((c: { api_base: string; credential: string; kind?: 'local' | 'lan'; peer_id?: string; label?: string } | null) => void),
   errorCb: null as null | ((e: { message: string; code?: string; port?: number }) => void),
   lostCb: null as null | ((n: { label: string; peer_id?: string }) => void),
   restoredCb: null as null | ((n: { label: string; peer_id?: string }) => void),
@@ -235,6 +236,42 @@ describe('启动相位机', () => {
     expect(env.connectEvents).toHaveBeenCalledTimes(2);
   });
 
+  it('从 LAN 切换本地库时同时更新连接标识，初始快照不得改回去', async () => {
+    const display = useConnectionLabel();
+    let release!: () => void;
+    env.getConnection.mockReturnValueOnce(new Promise((resolve) => (release = () => resolve({ api_base: 'http://localhost:4', credential: 'old' }))));
+    const boot = mountBoot();
+    env.changedCb!({ api_base: 'http://localhost:2', credential: 'new', kind: 'lan', peer_id: 'remote', label: '书房' });
+    await flush();
+    expect(display.peerId.value).toBe('remote');
+    env.restartCb!();
+    env.startedCb!({ address: 'http://localhost:3', admin_token: 'local' });
+    release();
+    await flush();
+    expect(boot.phase.value).toBe('ready');
+    expect(display.isLan.value).toBe(false);
+    expect(display.peerId.value).toBeNull();
+    expect(display.label.value).toBe('我的库');
+  });
+
+  it('没有本地库时断开连接会清空页面、凭证和 SSE，相同设备可重新进入', async () => {
+    const boot = mountBoot();
+    const conn = { api_base: 'http://localhost:2', credential: 'new', kind: 'lan' as const, peer_id: 'remote', label: '书房' };
+    env.changedCb!(conn);
+    await flush();
+    const unsubscribe = env.connectEvents.mock.results[0].value;
+    env.changedCb!(null);
+    expect(boot.phase.value).toBe('setup');
+    expect(useConnectionLabel().peerId.value).toBeNull();
+    expect(useLibraryStore().library).toBeNull();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(env.configureApi).toHaveBeenLastCalledWith(null);
+    env.changedCb!(conn);
+    await flush();
+    expect(boot.phase.value).toBe('ready');
+    expect(env.connectEvents).toHaveBeenCalledTimes(2);
+  });
+
   it('连接变更优先于晚到的初始地址、错误与恢复等待快照', async () => {
     let release!: () => void;
     env.getConnection.mockReturnValueOnce(new Promise((resolve) => (release = () => resolve({ api_base: 'http://localhost:1', credential: 'old' }))));
@@ -294,6 +331,18 @@ describe('启动相位机', () => {
     expect(boot.recoveryLabel.value).toBe('客厅的库');
 
     env.restoredCb?.({ label: '客厅的库' });
+    await flush();
+    expect(boot.phase.value).toBe('ready');
+    expect(env.connectEvents).toHaveBeenCalledTimes(2);
+  });
+
+  it('同一连接断线后收到相同地址的重新连接事件也会重新启动', async () => {
+    const boot = mountBoot();
+    const conn = { api_base: 'http://localhost:2', credential: 'new', kind: 'lan' as const, peer_id: 'remote', label: '书房' };
+    env.changedCb!(conn);
+    await flush();
+    env.lostCb!({ label: '书房' });
+    env.changedCb!(conn);
     await flush();
     expect(boot.phase.value).toBe('ready');
     expect(env.connectEvents).toHaveBeenCalledTimes(2);

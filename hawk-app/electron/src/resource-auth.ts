@@ -8,7 +8,7 @@ let registered = false;
 
 export function setResourceAuth(api?: string, credential?: string): void {
   current = api && credential ? { origin: new URL(api).origin, credential } : null;
-  if (registered) {
+  if (registered || !current) {
     return;
   }
   registered = true;

@@ -1,5 +1,5 @@
 // 缓存父目录的路径规则与搬迁原语（纯函数/纯 fs，不引 electron；vitest 覆盖）。
-// 与 hawk-daemon 的 core/paths.rs 对齐：默认 <系统缓存>/hawk/cache，库子目录 <库名>_<哈希16位> 拼接其下。
+// 与 hawk-daemon 的 internal/library/paths.go 对齐：默认 <系统缓存>/hawk/cache，库子目录 <库名>_<哈希16位> 拼接其下。
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -34,43 +34,61 @@ export function validateCacheParent(newParent: string, currentParent: string, li
   if (!target || target === '.') {
     return '请选择缓存目录';
   }
-  if (pathKey(target, platform) === pathKey(currentParent, platform)) {
-    return '新目录与当前缓存目录相同';
-  }
+  const oldPath = pathKey(currentParent, platform);
+  const newPath = pathKey(target, platform);
+  if (oldPath === newPath) return '新目录与当前缓存目录相同';
+  if (newPath.startsWith(oldPath + '/') || oldPath.startsWith(newPath + '/')) return '新旧缓存目录不能互相嵌套';
   if (libraryRoot) {
     const rk = pathKey(libraryRoot, platform);
-    const tk = pathKey(target, platform);
-    if (tk === rk || tk.startsWith(`${rk}/`)) {
+    if (newPath === rk || newPath.startsWith(rk + '/')) {
       return '缓存目录不能位于素材库内';
     }
   }
   return null;
 }
 
-/** 整体搬迁：逐子目录复制到新父目录，全部成功后删除旧内容（先复制后删除，跨盘安全）。
- *  复制中途失败抛错（半成品由 cleanupPartial 清理）；from 不存在时只建目标（从未产生缓存） */
-export function migrateDir(from: string, to: string, progress: (processed: number, total: number) => void): void {
+/** 仅迁移 daemon 的库缓存。配置替换成功前不删除旧目录。 */
+export function migrateDir(from: string, to: string, progress: (processed: number, total: number) => void, commit: () => void): void {
   fs.mkdirSync(to, { recursive: true });
+  // 等待 daemon 退出期间目标可能已被写入，也可能经目录链接指回旧位置。
+  if (fs.readdirSync(to).length) throw new Error('目标目录非空');
   if (!fs.existsSync(from)) {
+    commit();
     return;
   }
-  const entries = fs.readdirSync(from, { withFileTypes: true }).filter((e) => e.isDirectory());
-  progress(0, entries.length);
-  entries.forEach((entry, i) => {
-    fs.cpSync(path.join(from, entry.name), path.join(to, entry.name), { recursive: true });
-    progress(i + 1, entries.length);
+  const invalid = validateCacheParent(fs.realpathSync(to), fs.realpathSync(from), null, process.platform);
+  if (invalid) throw new Error(invalid);
+  const entries = fs.readdirSync(from, { withFileTypes: true }).filter((entry) => {
+    if (!entry.isDirectory() || !/_[a-f0-9]{16}$/.test(entry.name)) return false;
+    const source = path.join(from, entry.name);
+    return fs.lstatSync(path.join(source, 'thumbnails'), { throwIfNoEntry: false })?.isDirectory() && !fs.existsSync(path.join(source, '.hawk'));
   });
-  for (const entry of entries) {
-    fs.rmSync(path.join(from, entry.name), { recursive: true, force: true });
+  const created: string[] = [];
+  try {
+    progress(0, entries.length);
+    for (const entry of entries) {
+      const destination = path.join(to, entry.name);
+      fs.mkdirSync(destination);
+      created.push(destination);
+      const source = path.join(from, entry.name);
+      for (const file of fs.readdirSync(source)) {
+        fs.cpSync(path.join(source, file), path.join(destination, file), { recursive: true, force: false, errorOnExist: true });
+      }
+      progress(created.length, entries.length);
+    }
+    commit();
+  } catch (error) {
+    for (const dir of created) removeCache(dir);
+    throw error;
   }
+  // 旧目录清理失败不能触发回滚或删除已提交的新副本。
+  for (const entry of entries) removeCache(path.join(from, entry.name));
 }
 
-/** 清理搬迁失败在新目录留下的半成品（调用前目标已验证为空，目录内容均来自本次搬迁） */
-export function cleanupPartial(dir: string): void {
-  if (!fs.existsSync(dir)) {
-    return;
-  }
-  for (const entry of fs.readdirSync(dir)) {
-    fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
+function removeCache(dir: string) {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch (error) {
+    console.warn('缓存目录未能清理', error);
   }
 }

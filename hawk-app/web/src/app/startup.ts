@@ -4,6 +4,7 @@
 import { onMounted, onUnmounted, ref } from 'vue';
 import { api } from '@/shared/api/endpoints';
 import { ApiError, configureApi } from '@/shared/api/client';
+import { setConnectionLabel } from '@/shared/connection';
 import { hasShell, shell } from '@/shared/lib/platform';
 import type { ServerFailure } from '@/shared/types';
 
@@ -17,6 +18,7 @@ export type { ServerFailure };
 
 interface StartupHandlers {
   onReady(): void;
+  onDisconnected(): void;
   onFailure(failure: ServerFailure): void;
   onRestart(): void;
   onLost(label: string | null, initial?: boolean): void;
@@ -78,19 +80,33 @@ export function useStartup(handlers: StartupHandlers) {
       shell.onServerProgress((p) => {
         progress.value = p;
       }),
-      shell.onServerStarted((conn) => connect(conn.address, conn.admin_token)),
-      shell.onConnectionChanged((conn) => connect(conn.api_base, conn.credential)),
+      shell.onServerStarted((conn) => {
+        setConnectionLabel();
+        connect(conn.address, conn.admin_token);
+      }),
+      shell.onConnectionChanged((conn) => {
+        setConnectionLabel(conn);
+        if (conn) return connect(conn.api_base, conn.credential);
+        awaitingSnapshot = false;
+        bootedKey = null;
+        handlers.onDisconnected();
+        configureApi(null);
+      }),
       shell.onServerRestarting(() => {
+        progress.value = null;
         awaitingSnapshot = false;
         bootedKey = null;
         handlers.onRestart();
+        configureApi(null);
       }),
       shell.onServerError((error) => {
         awaitingSnapshot = false;
         bootedKey = null;
         handlers.onFailure(error);
+        configureApi(null);
       }),
       shell.onConnectionLost(({ label }) => {
+        bootedKey = null;
         health = { reconnecting: true, label };
         handlers.onLost(label);
       }),
@@ -104,6 +120,7 @@ export function useStartup(handlers: StartupHandlers) {
       ([conn, state, error]) => {
         if (disposed || !awaitingSnapshot) return;
         awaitingSnapshot = false;
+        setConnectionLabel(conn);
         const current = health ?? state;
         if (current?.reconnecting) {
           // 断线时只记住目标地址，收到恢复事件后才拉取数据。

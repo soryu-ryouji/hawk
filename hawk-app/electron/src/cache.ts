@@ -1,10 +1,11 @@
 // 缓存父目录迁移（整体搬迁：先复制后删除）：停 server 解除文件锁 → 逐库子目录复制 →
-// 全部成功后删旧内容 → 写配置 → 重启 server。任一环节失败不切换配置（旧目录保持完整）。
+// 原子替换配置 → 清理旧缓存 → 重启 server。复制或配置写入失败时保留旧目录。
 import fs from 'node:fs';
 import { getLibraryRoot, readConfig, writeConfig } from './app-config';
-import { cleanupPartial, defaultCacheParent, migrateDir, normalizeSlashes, validateCacheParent } from './cache-path';
+import { defaultCacheParent, migrateDir, normalizeSlashes, validateCacheParent } from './cache-path';
 import { getMainWindow } from './window';
-import { openLibraryAt, stopServerAndWait } from './server';
+import { lifecycleState, stopServerAndWait } from './daemon-lifecycle';
+import { openLibraryAt } from './library-session';
 import { IPC } from './ipc-contract';
 
 /** 当前缓存父目录（未配置时为系统默认） */
@@ -25,27 +26,34 @@ export async function changeCacheParent(newParent: string): Promise<string | nul
   if (invalid) {
     return invalid;
   }
-  if (fs.existsSync(target) && fs.readdirSync(target).length > 0) {
-    return '目标目录非空，请选择空目录或不存在的目录';
+  try {
+    if (fs.existsSync(target) && fs.readdirSync(target).length > 0) return '目标目录非空，请选择空目录或不存在的目录';
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
   }
 
-  // 前端立即切启动屏（旧 server 即将停止，主界面 API 全部失效）
-  getMainWindow()?.webContents.send(IPC.serverRestarting);
-  await stopServerAndWait();
+  const stopping = stopServerAndWait();
+  const generation = lifecycleState.snapshot().generation;
+  try {
+    await stopping;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  if (!lifecycleState.isCurrent(generation)) return '缓存迁移已取消';
 
   // 启动屏进度：migrate 伪帧（daemon 未运行，由主进程代发）
   const progress = (processed: number, total: number) => getMainWindow()?.webContents.send(IPC.serverProgress, { phase: 'migrate', processed, total });
 
+  let failure: string | null = null;
   try {
-    migrateDir(current, target, progress);
+    migrateDir(current, target, progress, () => writeConfig({ cacheParent: target }));
   } catch (error) {
-    // 搬迁失败：清理本次半成品，旧目录完整保留，按原配置重启
-    cleanupPartial(target);
-    await openLibraryAt(libRoot);
-    return `迁移失败: ${error instanceof Error ? error.message : error}`;
+    failure = '迁移失败: ' + (error instanceof Error ? error.message : String(error));
   }
-
-  writeConfig({ cacheParent: target });
-  await openLibraryAt(libRoot);
-  return null;
+  try {
+    await openLibraryAt(libRoot);
+  } catch (error) {
+    return [failure, error instanceof Error ? error.message : String(error)].filter(Boolean).join('；');
+  }
+  return failure;
 }

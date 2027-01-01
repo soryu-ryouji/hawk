@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const env = vi.hoisted(() => ({
   profiles: [] as Array<{ id: string; name: string; library_name: string; url: string; peer_key: string; last_connected_at_ms: number }>,
   target: null as string | null,
+  locked: false,
   startedConn: null as { address: string; admin_token: string } | null,
   discovered: [] as Array<{ id: string; name: string; library_name: string; url: string; requires_pairing: boolean; target_library_id: string }>,
   sends: [] as Array<{ channel: string; payload: unknown }>,
@@ -15,12 +16,18 @@ vi.mock('./app-config', () => ({
   getStoredLanPeer: (id: string) => env.profiles.find((profile) => profile.id === id) ?? null,
   listLanPeers: () => env.profiles,
   removeStoredLanPeer: (id: string) => {
+    if (env.target === id) env.target = null;
     env.profiles = env.profiles.filter((profile) => profile.id !== id);
   },
   setLanTarget: (id: string | null) => {
+    if (env.locked) throw new Error('locked');
     env.target = id;
   },
-  upsertLanPeer: (profile: (typeof env.profiles)[number]) => {
+  upsertLanPeer: (profile: (typeof env.profiles)[number], activate = false) => {
+    if (activate) {
+      if (env.locked) throw new Error('locked');
+      env.target = profile.id;
+    }
     env.profiles = [profile, ...env.profiles.filter((item) => item.id !== profile.id)];
   },
 }));
@@ -68,6 +75,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  env.locked = false;
   await connections.disconnectCurrent();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -108,6 +116,98 @@ describe('局域网连接恢复', () => {
     expect(env.profiles[0].last_connected_at_ms).toBe(100);
     expect(connections.integrationTarget()?.kind).toBe('local');
     expect(env.sends.some((event) => (event.payload as { kind: string }).kind === 'lan')).toBe(false);
+  });
+
+  it.each(['success', 'failure'])('同一设备重连后丢弃上次健康检查的迟到结果：%s', async (result) => {
+    vi.useFakeTimers();
+    seedTarget();
+    fetchMock.mockResolvedValue(response({ has_library: true }));
+    await connections.restoreLanSession();
+    let finish!: () => void;
+    fetchMock.mockReturnValueOnce(
+      new Promise<Response>((resolve, reject) => {
+        finish = () => (result === 'success' ? resolve(response({ has_library: true })) : reject(new Error('offline')));
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(10_000);
+    const info = { protocol: 3, peer_id: 'peer', name: '新书房', library_name: '新库' };
+    fetchMock.mockResolvedValueOnce(response(info));
+    await connections.lanConnectWithKey({ url: 'http://192.168.1.17:27375', accessKey: 'new-key' });
+    env.sends = [];
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(env.sends).toEqual([]);
+    expect(connections.integrationTarget()).toMatchObject({ api_base: 'http://192.168.1.17:27375', credential: 'new-key' });
+    expect(env.profiles[0].peer_key).toBe('new-key');
+  });
+
+  it.each(['forget', 'disconnect'] as const)('无本机库时明确撤销资源鉴权并通知渲染进程：%s', async (action) => {
+    const auth = await import('./resource-auth');
+    seedTarget();
+    fetchMock.mockResolvedValue(response({ has_library: true }));
+    await connections.restoreLanSession();
+    env.sends = [];
+    if (action === 'forget') await connections.lanForget('peer');
+    else await connections.disconnectCurrent();
+    expect(connections.integrationTarget()).toBeNull();
+    expect(auth.setResourceAuth).toHaveBeenLastCalledWith();
+    expect(env.sends).toEqual([{ channel: 'hawk:connection-changed', payload: null }]);
+  });
+
+  it('保存目标失败时不改变当前连接、历史凭证和资源鉴权', async () => {
+    seedTarget();
+    const auth = await import('./resource-auth');
+    fetchMock.mockResolvedValue(response({ has_library: true }));
+    await connections.restoreLanSession();
+    env.sends = [];
+    vi.mocked(auth.setResourceAuth).mockClear();
+    env.locked = true;
+    fetchMock.mockResolvedValueOnce(response({ protocol: 3, peer_id: 'peer', name: '新设备', library_name: '新库' }));
+    await expect(connections.lanConnectWithKey({ url: 'http://192.168.1.17', accessKey: 'new-key' })).rejects.toThrow('locked');
+    expect(connections.currentDescriptor()?.credential).toBe('hk_saved');
+    expect(env.profiles[0]?.peer_key).toBe('hk_saved');
+    expect(auth.setResourceAuth).not.toHaveBeenCalled();
+    expect(env.sends).toEqual([]);
+  });
+
+  it('手动连接取消后不再向旧目标提交密钥', async () => {
+    fetchMock.mockResolvedValueOnce(response({ protocol: 3, peer_id: 'old' })).mockResolvedValue(response({ has_library: true }));
+    const pending = connections.lanConnectWithKey({ url: 'http://192.168.1.90', accessKey: 'demo' });
+    await connections.disconnectCurrent();
+    await expect(pending).rejects.toThrow('已取消');
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('取消配对后不再轮询确认结果', async () => {
+    vi.useFakeTimers();
+    fetchMock.mockResolvedValueOnce(response({ request_id: 'request', expires_in_seconds: 5 })).mockResolvedValue(response({ protocol: 3, status: 'denied' }));
+    const pending = connections
+      .lanPair({
+        peer: { id: 'peer', name: '设备', library_name: '素材库', url: 'http://192.168.1.10:27375', requires_pairing: true, target_library_id: 'lib' },
+      })
+      .catch((e: Error) => e);
+    await vi.advanceTimersByTimeAsync(0);
+    await connections.disconnectCurrent();
+    await vi.advanceTimersByTimeAsync(700);
+    expect(await pending).toMatchObject({ message: '局域网连接已取消' });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('切库后不在新 daemon 上撤销上一库的配对密钥', async () => {
+    const peer = { id: 'peer', name: '设备', library_name: '素材库', url: 'http://192.168.1.10:27375', requires_pairing: true, target_library_id: 'lib' };
+    env.startedConn = { address: 'http://127.0.0.1:27371', admin_token: 'old' };
+    fetchMock
+      .mockResolvedValueOnce(response({ peer_enabled: true }))
+      .mockResolvedValueOnce(response({ id: 'key', access_key: 'device-key' }))
+      .mockResolvedValueOnce(response({ peer_id: 'local', name: '本机', library_name: '库', peer_active_port: 27375 }))
+      .mockImplementationOnce(async () => {
+        connections.forgetLanConnection();
+        env.startedConn = { address: 'http://127.0.0.1:27371', admin_token: 'new' };
+        throw new Error('offline');
+      })
+      .mockResolvedValue(response({}));
+    await expect(connections.lanPair({ peer })).rejects.toThrow();
+    expect(fetchMock.mock.calls.some(([, opts]) => opts.headers.Authorization === 'Bearer new')).toBe(false);
   });
 
   it('验证保存地址后恢复目标并记录成功时间', async () => {
