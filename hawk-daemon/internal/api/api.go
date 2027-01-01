@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -82,6 +83,18 @@ type Server struct {
 
 func NewServer(lib *library.Library, svc *auth.Service, mode ListenerMode, webDist string) *Server {
 	return &Server{Lib: lib, Auth: svc, Mode: mode, WebDist: webDist}
+}
+
+// HTTPServer 为每个监听器单独管理请求上下文。Shutdown 本身不会取消活跃的 SSE 请求。
+func (s *Server) HTTPServer() *http.Server {
+	ctx, cancel := context.WithCancel(context.Background())
+	server := &http.Server{
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
+	server.RegisterOnShutdown(cancel)
+	return server
 }
 
 type contextKey int

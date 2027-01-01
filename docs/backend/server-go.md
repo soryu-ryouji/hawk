@@ -61,7 +61,9 @@ hawk-daemon openapi              # 打印 openapi.json
 ```
 
 `--port` 严格绑定（被占用即以退出码 4 + `PORT_IN_USE <port>` 退出，不自动换端口）；`--port 0`
-由系统分配空闲端口（仅供测试/脚本）。
+由系统分配空闲端口（仅供测试/脚本）。daemon 在打开素材库、初始化缓存和身份目录、启动扫描及局域网监听前绑定本机端口。端口冲突时不写入这些目录。
+
+每个 HTTP 监听器持有独立的请求上下文。收到退出信号后，本机监听器通知 SSE 结束并最多等待 5 秒，随后关闭未退出的连接。Web 和 Peer 监听器关闭时共享 3 秒等待期限。
 
 其他环境变量包括 `HAWK_ADMIN_TOKEN`、`HAWK_PORT`、`HAWK_WEB_DIST`、`HAWK_CACHE_PARENT`、`HAWK_IDENTITY_DIR` 和
 `HAWK_MAINTENANCE_INTERVAL`（秒，默认 60）。
