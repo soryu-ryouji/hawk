@@ -51,6 +51,36 @@ it('残缺的下载和清理时尚未完成的写入不入库', async () => {
   });
   expect(db.bytes).toBe(0);
 });
+it('无 Range 的分段响应不能被缓存或固定为完整原件', async () => {
+  vi.resetModules();
+  vi.doMock('./paths', () => ({ CONFIG_DIR: directory }));
+  const { mediaResponse, cacheAction, closeMediaCache } = await import('./remote-cache');
+  const target = { api_base: 'http://example.test', kind: 'lan' as const, remote: true, credential: 'test', peer_id: 'peer', label: 'test' };
+  const request = new Request('hawk-media://media/file?peer=peer&id=' + a + '&path=clip.mov');
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response('abcd', { headers: { 'content-length': '4', 'content-range': 'bytes 0-3/8' } })),
+  );
+  try {
+    const res = await mediaResponse(target, request);
+    await res.arrayBuffer();
+    expect(res.ok).toBe(false);
+    expect((await cacheAction(target, { action: 'status' })).bytes).toBe(0);
+    await expect(cacheAction(target, { action: 'pin', id: a, path: 'clip.mov' })).rejects.toThrow();
+    const partial = () => new Response('cdef', { status: 206, headers: { 'content-length': '4', 'content-range': 'bytes 2-5/8' } });
+    vi.mocked(fetch).mockResolvedValueOnce(partial()).mockResolvedValueOnce(partial());
+    expect((await mediaResponse(target, request)).status).toBe(502);
+    const playback = await mediaResponse(target, new Request(request.url, { headers: { range: 'bytes=2-5' } }));
+    expect(playback.status).toBe(206);
+    expect(await playback.text()).toBe('cdef');
+    expect((await cacheAction(target, { action: 'status' })).bytes).toBe(0);
+  } finally {
+    await closeMediaCache();
+    vi.unstubAllGlobals();
+    vi.doUnmock('./paths');
+  }
+});
+
 it('权限校验失败时禁止读取本地原件，视频范围请求只返回所需片段', async () => {
   vi.resetModules();
   vi.doMock('./paths', () => ({ CONFIG_DIR: directory }));
@@ -71,6 +101,14 @@ it('权限校验失败时禁止读取本地原件，视频范围请求只返回�
     expect(res.status).toBe(206);
     expect(await res.text()).toBe('3456');
     expect(auth.mock.calls.map((c) => c[1].method)).toEqual(['HEAD', 'HEAD']);
+    const { downloadRemoteItem } = await import('./file-download');
+    const destination = join(directory, 'export.mov');
+    await writeFile(destination, 'previous');
+    const request = { id: a, path: 'clip.mov', filename: 'clip.mov', size: 10 };
+    await expect(downloadRemoteItem(target, request, destination)).rejects.toThrow('缓存大小');
+    expect(await readFile(destination, 'utf8')).toBe('previous');
+    await downloadRemoteItem(target, { ...request, size: 8 }, destination);
+    expect(await readFile(destination, 'utf8')).toBe('12345678');
     await cacheAction(target, { action: 'clear' });
     auth.mockResolvedValueOnce(new Response('abcdefgh', { headers: { 'content-length': '8', 'content-type': 'video/quicktime' } }));
     expect(await (await mediaResponse(target, new Request(req().url))).text()).toBe('abcdefgh');

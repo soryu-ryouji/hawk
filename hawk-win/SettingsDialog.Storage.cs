@@ -139,7 +139,7 @@ public partial class SettingsDialog
 
     private async void PreviewDuplicate(string id, Image image)
     {
-        try { image.Source = await session.Images.Load(id, false, session.Token); }
+        try { image.Source = await session.Images.Load(ImageKey.Thumbnail(id), session.Token); }
         catch (Exception error) { image.ToolTip = error.Message; }
     }
 }

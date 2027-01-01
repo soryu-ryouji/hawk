@@ -142,12 +142,16 @@ function original(target: ConnectionDescriptor, id: string, path: string) {
 function remote(target: ConnectionDescriptor, url: URL, method: string, range?: string | null, signal?: AbortSignal) {
   return fetch(url, { method, signal, headers: { Authorization: 'Bearer ' + target.credential, ...(range ? { Range: range } : {}) }, redirect: 'error' });
 }
+// 完整读取（包括验证缓存所用的 HEAD）不能把部分响应或 204 当成原件。
+function fullResponse(response: Response) {
+  return response.status === 200 && !response.headers.has('content-range');
+}
 export async function cachedOriginal(target: ConnectionDescriptor, id: string, path: string) {
   if (!target.remote || !target.peer_id || !valid(id)) return null;
   const file = await (await cache()).hit(keyFor(target, id));
   if (!file) return null;
   const auth = await remote(target, original(target, id, path), 'HEAD', null, AbortSignal.timeout(5000));
-  return auth.ok && Number(auth.headers.get('content-length')) === (await lstat(file)).size ? file : null;
+  return fullResponse(auth) && Number(auth.headers.get('content-length')) === (await lstat(file)).size ? file : null;
 }
 export async function rememberOriginal(target: ConnectionDescriptor, id: string, path: string, source: string) {
   if (!target.remote || !target.peer_id || !valid(id)) return;
@@ -189,7 +193,10 @@ export async function cacheAction(
     if (await cachedOriginal(target, id, path)) db.pin(key, true);
     else {
       const response = await remote(target, original(target, id, path), 'GET');
-      if (response.status !== 200 || !response.body) throw new Error('无法获取原文件，请确认访问权限');
+      if (!fullResponse(response) || !response.body) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error('无法获取完整原文件，请确认访问权限');
+      }
       await db.store(
         key,
         path,
@@ -234,7 +241,7 @@ export async function mediaResponse(target: ConnectionDescriptor, request: Reque
     if (source.searchParams.get('proof') !== digest(target.credential + ':media:' + id)) return new Response(null, { status: 403 });
     if (db?.options.enabled && !(await db.hit(key))) {
       const auth = await remote(target, url, 'HEAD', null, request.signal);
-      if (auth.ok)
+      if (fullResponse(auth))
         await db.store(key, path, Number(auth.headers.get('content-length')), (file) =>
           pipeline(Readable.fromWeb(request.body!), createWriteStream(file, { flags: 'wx' })),
         );
@@ -256,7 +263,7 @@ export async function mediaResponse(target: ConnectionDescriptor, request: Reque
   };
   if (file) {
     const auth = await remote(target, url, 'HEAD', null, request.signal);
-    if (!auth.ok) return new Response(null, { status: auth.status, headers });
+    if (!fullResponse(auth)) return new Response(null, { status: auth.ok ? 502 : auth.status, headers });
     const stat = await lstat(file).catch(() => null);
     if (
       stat?.isFile() &&
@@ -282,9 +289,9 @@ export async function mediaResponse(target: ConnectionDescriptor, request: Reque
     }
   }
   const response = await remote(target, url, request.method, range, request.signal);
-  if (!response.ok) {
-    await response.body?.cancel();
-    return new Response(null, { status: response.status, headers });
+  if (!fullResponse(response) && !(range && response.status === 206 && response.headers.has('content-range'))) {
+    await response.body?.cancel().catch(() => {});
+    return new Response(null, { status: response.ok ? 502 : response.status, headers });
   }
   copyHeaders(response);
   const length = Number(headers.get('content-length'));

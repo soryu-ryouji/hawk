@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, useId } from 'vue';
 import type { PluginState } from '@/shared/types';
 import SelectBox from '@/shared/ui/SelectBox.vue';
 import { platform } from '@/shared/lib/platform';
@@ -7,6 +7,7 @@ import { usePluginStore } from '@/shared/lib/plugins';
 
 const props = defineProps<{ plugin: PluginState }>();
 const store = usePluginStore();
+const modelLabel = useId();
 const features = [
   ...(platform === 'win32' ? [{ key: 'gpu' as const, label: 'GPU 加速' }] : []),
   { key: 'semantic', label: '多语言语义检索' },
@@ -34,9 +35,10 @@ async function add() {
 <template>
   <div class="models">
     <div class="model-row">
-      <span>搜索模型</span>
+      <span :id="modelLabel">搜索模型</span>
       <div class="picker">
         <SelectBox
+          :label-id="modelLabel"
           :options="options"
           :disabled="store.busy"
           :model-value="plugin.model ?? ''"

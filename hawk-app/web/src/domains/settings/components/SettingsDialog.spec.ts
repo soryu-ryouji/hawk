@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createPinia } from 'pinia';
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { useLibraryStore } from '@/domains/library';
@@ -55,6 +55,37 @@ describe('设置分区', () => {
     await wrapper.get('#settings-hide-close').setValue(true);
     expect(preview.hidePreviewClose).toBe(true);
     expect(wrapper.find('.settings-dialog footer').exists()).toBe(false);
+  });
+
+  it('关闭窗口下拉框及弹出列表关联同一设置标签，键盘导航时能定位当前项', async () => {
+    mount(SettingsDialog, { global: { plugins: [createPinia()] } });
+    await flushPromises();
+    const body = new DOMWrapper(document.body);
+    const trigger = body.get('button[aria-haspopup="listbox"]');
+    expect(trigger.attributes('aria-labelledby')).toBe('settings-close-action');
+    expect(body.get('#settings-close-action').text()).toBe('关闭窗口时');
+    expect(trigger.attributes('role')).toBe('combobox');
+    // jsdom 没有布局，滚动由真实浏览器验证。
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { value: vi.fn(), configurable: true });
+    onTestFinished(() => {
+      if (original) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    });
+    await trigger.trigger('keydown', { key: 'ArrowDown' });
+    await flushPromises();
+    const list = body.get('[role="listbox"]');
+    expect(list.attributes('aria-labelledby')).toBe('settings-close-action');
+    expect(trigger.attributes('aria-controls')).toBe(list.attributes('id'));
+    expect(trigger.attributes('aria-activedescendant')).toBe(list.get('[aria-selected="true"]').attributes('id'));
+    await trigger.trigger('keydown', { key: 'ArrowDown' });
+    const active = list.get('.option.active');
+    expect(active.text()).toContain('关闭到托盘');
+    expect(trigger.attributes('aria-activedescendant')).toBe(active.attributes('id'));
+    await trigger.trigger('keydown', { key: 'Escape' });
+    expect(trigger.attributes('aria-expanded')).toBe('false');
+    expect(trigger.attributes('aria-activedescendant')).toBeUndefined();
+    expect(body.find('[role="listbox"]').exists()).toBe(false);
   });
 
   it('开机自启动可搜索，修改失败时恢复系统确认的状态', async () => {

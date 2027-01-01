@@ -95,7 +95,7 @@ function onCloseActionChange(action: CloseAction) {
       <div v-if="hasShell" class="pref-row">
         <span id="settings-close-action" class="pref-label">关闭窗口时</span>
         <SelectBox
-          aria-labelledby="settings-close-action"
+          label-id="settings-close-action"
           :model-value="closeAction"
           :options="closeOptions"
           @update:model-value="onCloseActionChange($event as CloseAction)"

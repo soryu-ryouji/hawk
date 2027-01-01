@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch, onMounted } from 'vue';
+import { computed, ref, watch, onMounted, useId } from 'vue';
 import type { PluginState } from '@/shared/types';
 import { usePluginStore } from '@/shared/lib/plugins';
 import SelectBox from '@/shared/ui/SelectBox.vue';
 
 const props = defineProps<{ settings: NonNullable<PluginState['vision']> }>();
 const store = usePluginStore();
+const modelLabel = useId();
 const endpoint = ref(props.settings.endpoint);
 const model = ref(props.settings.model);
 const key = ref('');
@@ -58,8 +59,8 @@ async function apply() {
       ><input type="checkbox" v-model="clear" />清除已保存的密钥</label
     >
     <div class="picker" v-if="available.length">
-      <span>模型 ID</span>
-      <SelectBox v-model="model" :options="available.map((value) => ({ value, label: value }))" :disabled="store.busy" />
+      <span :id="modelLabel">模型 ID</span>
+      <SelectBox :label-id="modelLabel" v-model="model" :options="available.map((value) => ({ value, label: value }))" :disabled="store.busy" />
       <button
         type="button"
         @click="

@@ -11,6 +11,11 @@ import { nextTick } from 'vue';
 vi.mock('@/shared/api/endpoints', () => ({ api: { thumbnailUrl: vi.fn((id: string, size: number) => `thumb-${id}-${size}`), fileUrl: vi.fn(() => 'file') } }));
 
 import ItemCard from './ItemCard.vue';
+import { useLibraryStore } from '../store';
+import { itemKey } from '../logic/viewLogic';
+import * as platform from '@/shared/lib/platform';
+import * as drag from '@/shared/lib/dnd';
+import { useConnectionLabel } from '@/shared/connection';
 import { api } from '@/shared/api/endpoints';
 import type { Item } from '@/shared/types';
 
@@ -94,6 +99,40 @@ async function pressAndHold(wrapper: ReturnType<typeof mountCard>, pointerType =
   vi.advanceTimersByTime(500);
   await wrapper.vm.$nextTick();
 }
+
+it('远程拖出按选中位置读取骨架大小，不需要等待详情', async () => {
+  setActivePinia(createPinia());
+  const store = useLibraryStore();
+  const first = { ...item, path: '目录/照片.png', size: 4 };
+  const second = { ...item, id: 'b2', path: '另一个/照片.png', size: 2 ** 32 + 3 };
+  store.skeleton = [first, second];
+  const keys = [first, second].map(({ id, path }) => itemKey(id, path));
+  store.selection = keys;
+  const connection = useConnectionLabel();
+  const previous = connection.kind.value;
+  connection.kind.value = 'lan';
+  try {
+    vi.spyOn(platform, 'hasShell', 'get').mockReturnValue(true);
+    const prepare = vi.spyOn(platform.shell, 'prepareDrag').mockResolvedValue('token');
+    const start = vi.spyOn(drag, 'startNativeItemsDrag').mockImplementation(() => {});
+    const canvas = document.createElement('canvas');
+    canvas.toDataURL = () => 'icon';
+    vi.spyOn(drag, 'dragPreview').mockReturnValue(canvas);
+    const wrapper = mountCard(first);
+    await wrapper.setProps({ selected: true });
+    await wrapper.trigger('dragstart');
+    await drainMicrotasks();
+    expect(prepare).toHaveBeenCalledExactlyOnceWith(
+      [first, second].map(({ id, path, size }) => ({ id, path, size })),
+      undefined,
+    );
+    expect(start).toHaveBeenCalledWith(keys, [first.path, second.path], 'token', 'icon');
+    expect(document.body.contains(canvas)).toBe(false);
+  } finally {
+    connection.kind.value = previous;
+    vi.restoreAllMocks();
+  }
+});
 
 describe('ItemCard 缩略图', () => {
   it('网格按最长边实际显示像素与 DPR 选择 512/1024 档', () => {

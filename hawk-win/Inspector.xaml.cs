@@ -259,9 +259,9 @@ public partial class Inspector : UserControl
             ShowChips(Categories, CategoryChips);
             Prompt.Visibility = Visibility.Collapsed;
             ContentPanel.Visibility = Visibility.Visible;
-            if (single)
+            if (single && asset.CanThumbnail)
             {
-                var image = await current.Images.Load(asset.Id, false, request.Token);
+                var image = await current.Images.Load(ImageKey.Thumbnail(asset.Id), request.Token);
                 if (!request.IsCancellationRequested) Photo.Source = image;
             }
         }

@@ -11,6 +11,7 @@ namespace Hawk.Win.Tests;
 
 public class ImageTests
 {
+    private static ImageKey Original(string id) => ImageKey.Original(new(id, id + ".png"));
     private static readonly byte[] SourceBytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "source.png"));
 
     [Fact]
@@ -107,7 +108,7 @@ public class ImageTests
             }
         }));
         var images = new Images(api);
-        var loads = Enumerable.Range(0, total).Select(i => images.Load($"image{i}", false, CancellationToken.None)).ToArray();
+        var loads = Enumerable.Range(0, total).Select(i => images.Load(ImageKey.Thumbnail($"image{i}"), CancellationToken.None)).ToArray();
 
         await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
         await Task.Delay(100);
@@ -140,11 +141,11 @@ public class ImageTests
         }));
         var images = new Images(api, concurrency: 1);
 
-        var blocking = images.Load("block", false, CancellationToken.None);
+        var blocking = images.Load(ImageKey.Thumbnail("block"), CancellationToken.None);
         await blocked.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        var oldThumbnail = images.Load("old", false, CancellationToken.None);
-        var original = images.Load("orig", true, CancellationToken.None);
-        var newThumbnail = images.Load("new", false, CancellationToken.None);
+        var oldThumbnail = images.Load(ImageKey.Thumbnail("old"), CancellationToken.None);
+        var original = images.Load(Original("orig"), CancellationToken.None);
+        var newThumbnail = images.Load(ImageKey.Thumbnail("new"), CancellationToken.None);
         release.SetResult();
         await Task.WhenAll(blocking, oldThumbnail, original, newThumbnail).WaitAsync(TimeSpan.FromSeconds(10));
 
@@ -173,9 +174,9 @@ public class ImageTests
         }));
         var images = new Images(api, concurrency: 1);
 
-        var retried = images.Load("retry", false, CancellationToken.None);
+        var retried = images.Load(ImageKey.Thumbnail("retry"), CancellationToken.None);
         await firstArrived.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        var other = images.Load("other", false, CancellationToken.None);
+        var other = images.Load(ImageKey.Thumbnail("other"), CancellationToken.None);
         releaseFirst.SetResult();
         await Task.WhenAll(retried, other).WaitAsync(TimeSpan.FromSeconds(10));
 
@@ -201,9 +202,9 @@ public class ImageTests
         var images = new Images(api, concurrency: 1);
         using var cancel = new CancellationTokenSource();
 
-        var canceled = images.Load("cancel", false, cancel.Token);
+        var canceled = images.Load(ImageKey.Thumbnail("cancel"), cancel.Token);
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        var next = images.Load("next", true, CancellationToken.None);
+        var next = images.Load(Original("next"), CancellationToken.None);
         cancel.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => canceled);
         release.SetResult();
@@ -224,17 +225,62 @@ public class ImageTests
         }));
         var images = new Images(api, concurrency: 2);
 
-        var thumbnail = await images.Load("a", false, CancellationToken.None);
-        var original = await images.Load("a", true, CancellationToken.None);
+        var thumbnail = await images.Load(ImageKey.Thumbnail("a"), CancellationToken.None);
+        var original = await images.Load(Original("a"), CancellationToken.None);
         Assert.NotSame(thumbnail, original);
-        await images.Load("a", false, CancellationToken.None);
-        await images.Load("a", true, CancellationToken.None);
+        await images.Load(ImageKey.Thumbnail("a"), CancellationToken.None);
+        await images.Load(Original("a"), CancellationToken.None);
         Assert.Equal(["t:a", "o:a"], requests.ToArray());
 
         images.Clear();
-        await images.Load("a", true, CancellationToken.None);
-        await images.Load("a", false, CancellationToken.None);
+        await images.Load(Original("a"), CancellationToken.None);
+        await images.Load(ImageKey.Thumbnail("a"), CancellationToken.None);
         Assert.Equal(["t:a", "o:a", "o:a", "t:a"], requests.ToArray());
+    }
+
+    [Fact]
+    public async Task BrokenThumbnailDoesNotRemainInRemoteCache()
+    {
+        var directory = Directory.CreateTempSubdirectory("hawk-win-damaged-thumb-");
+        try
+        {
+            var cache = new RemoteCache("damaged", directory.FullName);
+            var key = RemoteCache.ThumbKey("item");
+            Assert.True(await cache.Put(key, new byte[SourceBytes.Length], default));
+            var requests = new List<HttpMethod>();
+            using var api = new HawkApi(new Uri("http://localhost"), new StubHandler((request, _) =>
+            {
+                requests.Add(request.Method);
+                return Task.FromResult(ImageResponse());
+            })) { Cache = cache };
+            var images = new Images(api);
+            var image = await images.Load(ImageKey.Thumbnail("item"), default);
+            Assert.True(image.PixelWidth > 0);
+            Assert.Equal([HttpMethod.Head, HttpMethod.Get], requests);
+            Assert.Equal(SourceBytes, await cache.Read(key, default));
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData("image", null, true)]
+    [InlineData("video", "pending", true)]
+    [InlineData("video", "failed", false)]
+    [InlineData("document", null, false)]
+    [InlineData("audio", null, false)]
+    public void ThumbnailEligibilityMatchesMediaState(string kind, string? status, bool expected)
+    {
+        var item = new Asset("id", "item", 0, 0, 0, 0, kind, status == null ? null : new(status));
+        Assert.Equal(expected, item.CanThumbnail);
+    }
+
+    [Fact]
+    public async Task CanceledLoadDoesNotReturnCachedPixels()
+    {
+        using var api = new HawkApi(new Uri("http://localhost"), new StubHandler((_, _) => Task.FromResult(ImageResponse())));
+        var images = new Images(api);
+        await images.Load(Original("a"), CancellationToken.None);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => images.Load(Original("a"), new CancellationToken(true)));
     }
 
     [Fact]
@@ -248,18 +294,18 @@ public class ImageTests
         }));
         var images = new Images(api, concurrency: 2, cacheEntries: 2);
 
-        await images.Load("a", true, CancellationToken.None);
-        await images.Load("b", true, CancellationToken.None);
-        await images.Load("a", true, CancellationToken.None);
+        await images.Load(Original("a"), CancellationToken.None);
+        await images.Load(Original("b"), CancellationToken.None);
+        await images.Load(Original("a"), CancellationToken.None);
         Assert.Equal(["o:a", "o:b"], requests.ToArray());
 
-        await images.Load("c", true, CancellationToken.None);
-        await images.Load("b", true, CancellationToken.None);
+        await images.Load(Original("c"), CancellationToken.None);
+        await images.Load(Original("b"), CancellationToken.None);
         Assert.Equal(["o:a", "o:b", "o:c", "o:b"], requests.ToArray());
     }
 
     [Fact]
-    public async Task ImageBytesRetriesThumbnail404ButNotOriginal404()
+    public async Task LoadRetriesThumbnail404ButNotOriginal404()
     {
         var thumbnailAttempts = 0;
         var originalAttempts = 0;
@@ -273,9 +319,10 @@ public class ImageTests
             return Task.FromResult(Interlocked.Increment(ref thumbnailAttempts) < 2 ? NotFoundResponse() : ImageResponse());
         }));
 
-        Assert.Equal(SourceBytes, await api.ImageBytes("a", false, CancellationToken.None));
+        var images = new Images(api);
+        Assert.True((await images.Load(ImageKey.Thumbnail("a"), CancellationToken.None)).IsFrozen);
         Assert.Equal(2, thumbnailAttempts);
-        var error = await Assert.ThrowsAsync<HttpRequestException>(() => api.ImageBytes("a", true, CancellationToken.None));
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => images.Load(Original("a"), CancellationToken.None));
         Assert.Equal(HttpStatusCode.NotFound, error.StatusCode);
         Assert.Equal(1, originalAttempts);
     }
@@ -289,27 +336,27 @@ public class ImageTests
         var c = Bitmap(4, 4);
         var d = Bitmap(4, 4);
         Assert.Equal(64, ImageCache.DecodedBytes(a));
-        Assert.True(cache.Set("a", false, a, cache.Version));
-        Assert.True(cache.Set("b", false, b, cache.Version));
-        Assert.True(cache.TryGet("a", false, out var hit));
+        Assert.True(cache.Set(ImageKey.Thumbnail("a"), a, cache.Version));
+        Assert.True(cache.Set(ImageKey.Thumbnail("b"), b, cache.Version));
+        Assert.True(cache.TryGet(ImageKey.Thumbnail("a"), out var hit));
         Assert.Same(a, hit);
-        Assert.True(cache.Set("c", false, c, cache.Version));
+        Assert.True(cache.Set(ImageKey.Thumbnail("c"), c, cache.Version));
         Assert.Equal(3, cache.Count);
         Assert.Equal(192, cache.Bytes);
 
-        Assert.True(cache.Set("d", false, d, cache.Version));
+        Assert.True(cache.Set(ImageKey.Thumbnail("d"), d, cache.Version));
         Assert.Equal(192, cache.Bytes);
         Assert.Equal(3, cache.Count);
-        Assert.False(cache.TryGet("b", false, out _));
-        Assert.True(cache.TryGet("a", false, out _));
-        Assert.True(cache.TryGet("c", false, out _));
-        Assert.True(cache.TryGet("d", false, out _));
-        Assert.False(cache.TryGet("a", true, out _));
+        Assert.False(cache.TryGet(ImageKey.Thumbnail("b"), out _));
+        Assert.True(cache.TryGet(ImageKey.Thumbnail("a"), out _));
+        Assert.True(cache.TryGet(ImageKey.Thumbnail("c"), out _));
+        Assert.True(cache.TryGet(ImageKey.Thumbnail("d"), out _));
+        Assert.False(cache.TryGet(Original("a"), out _));
 
         var oversized = Bitmap(8, 8);
-        Assert.False(cache.Set("big", false, oversized, cache.Version));
+        Assert.False(cache.Set(ImageKey.Thumbnail("big"), oversized, cache.Version));
         Assert.Equal(192, cache.Bytes);
-        Assert.False(cache.TryGet("big", false, out _));
+        Assert.False(cache.TryGet(ImageKey.Thumbnail("big"), out _));
     }
 
     [Fact]
@@ -318,22 +365,22 @@ public class ImageTests
         var cache = new ImageCache(maxBytes: 1024, maxEntries: 2, maxEntryBytes: 128);
         var thumbnail = Bitmap(2, 2);
         var original = Bitmap(4, 4);
-        Assert.True(cache.Set("a", false, thumbnail, cache.Version));
-        Assert.True(cache.Set("a", true, original, cache.Version));
+        Assert.True(cache.Set(ImageKey.Thumbnail("a"), thumbnail, cache.Version));
+        Assert.True(cache.Set(Original("a"), original, cache.Version));
         Assert.Equal(2, cache.Count);
-        Assert.True(cache.TryGet("a", false, out var thumbHit));
+        Assert.True(cache.TryGet(ImageKey.Thumbnail("a"), out var thumbHit));
         Assert.Same(thumbnail, thumbHit);
-        Assert.True(cache.TryGet("a", true, out var originalHit));
+        Assert.True(cache.TryGet(Original("a"), out var originalHit));
         Assert.Same(original, originalHit);
 
         var version = cache.Version;
         cache.Clear();
         Assert.Equal(0, cache.Count);
         Assert.Equal(0, cache.Bytes);
-        Assert.False(cache.TryGet("a", false, out _));
-        Assert.False(cache.TryGet("a", true, out _));
-        Assert.False(cache.Set("a", false, thumbnail, version));
-        Assert.True(cache.Set("a", false, thumbnail, cache.Version));
+        Assert.False(cache.TryGet(ImageKey.Thumbnail("a"), out _));
+        Assert.False(cache.TryGet(Original("a"), out _));
+        Assert.False(cache.Set(ImageKey.Thumbnail("a"), thumbnail, version));
+        Assert.True(cache.Set(ImageKey.Thumbnail("a"), thumbnail, cache.Version));
         Assert.Equal(1, cache.Count);
     }
 

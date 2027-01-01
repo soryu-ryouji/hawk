@@ -1,3 +1,4 @@
+using System.Net;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using SkiaSharp;
@@ -15,32 +16,44 @@ internal sealed class Images(
     private readonly ImageCache cache = new(cacheBytes, cacheEntries, cacheEntryBytes);
 
     // 队列和缓存内部自行同步；网络请求和解码不占用 UI 线程。
-    public async Task<BitmapSource> Load(string id, bool original, CancellationToken token)
+    public async Task<BitmapSource> Load(ImageKey key, CancellationToken token)
     {
-        var cacheVersion = cache.Version;
-        if (cache.TryGet(id, original, out var cached)) return cached;
         token.ThrowIfCancellationRequested();
+        var cacheVersion = cache.Version;
+        if (cache.TryGet(key, out var cached)) return cached;
 
-        for (var attempt = 0; ; attempt++)
+        var retriedCache = false;
+        var missing = 0;
+        while (true)
         {
-            byte[]? bytes;
-            using (await queue.EnterAsync(original, token).ConfigureAwait(false))
+            (byte[] Data, bool Cached) response;
+            try
             {
-                if (cache.TryGet(id, original, out cached)) return cached;
+                using var lease = await queue.EnterAsync(key.IsOriginal, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
-                bytes = await api.TryImageBytes(id, original, token).ConfigureAwait(false);
+                if (cache.TryGet(key, out cached)) return cached;
+                response = await api.ImageBytes(key, token).ConfigureAwait(false);
             }
-            if (bytes != null)
+            catch (HttpRequestException e) when (!key.IsOriginal && e.StatusCode == HttpStatusCode.NotFound)
             {
-                var data = bytes;
-                var image = await Task.Run(() => Decode(data), token).ConfigureAwait(false);
-                token.ThrowIfCancellationRequested();
-                cache.Set(id, original, image, cacheVersion);
-                return image;
+                if (missing >= HawkApi.ThumbnailRetries) throw HawkApi.ThumbnailMissing();
+                // 等待 daemon 生成缩略图时不占用下载槽。
+                await Task.Delay(HawkApi.ThumbnailRetryDelay(missing++), token).ConfigureAwait(false);
+                continue;
             }
-            if (attempt >= HawkApi.ThumbnailRetries) throw HawkApi.ThumbnailMissing();
-            // 缩略图尚未生成时退避不占下载槽；重试时重新排队，原图和新缩略图可以先执行。
-            await Task.Delay(HawkApi.ThumbnailRetryDelay(attempt), token).ConfigureAwait(false);
+            BitmapSource image;
+            try { image = await Task.Run(() => Decode(response.Data), token).ConfigureAwait(false); }
+            catch (Exception e) when (!key.IsOriginal && e is not (OperationCanceledException or OutOfMemoryException))
+            {
+                // HEAD 长度相同不能证明 WebP 完整。仅磁盘命中解码失败时立即重取一次。
+                api.Cache?.RemoveThumbnail(key.Id);
+                if (!response.Cached || retriedCache) throw;
+                retriedCache = true;
+                continue;
+            }
+            token.ThrowIfCancellationRequested();
+            cache.Set(key, image, cacheVersion);
+            return image;
         }
     }
 

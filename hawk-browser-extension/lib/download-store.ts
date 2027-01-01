@@ -92,11 +92,8 @@ export async function itemCache(id: string, index: number): Promise<DownloadCach
       if (!this.checkpoint?.complete) throw new Error('文件尚未下载完成');
       // 数据库按字节偏移排序。合并 Blob 引用，避免把整个视频复制到 JS 内存。
       const blob = new Blob(await db.getAll('chunks', range), { type: this.checkpoint.type });
-      if (blob.size !== this.checkpoint.loaded) {
-        await this.reset();
-        throw new Error('下载缓存不完整，请重试');
-      }
-      return blob;
+      // 缺块不等于数据库读取失败。由下载方清掉断点并重新读取源文件。
+      return blob.size === this.checkpoint.loaded ? blob : null;
     },
   };
   return cache;

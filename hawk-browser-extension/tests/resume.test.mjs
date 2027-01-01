@@ -153,6 +153,14 @@ test('拒绝残缺、越界和错误格式，坏的完整缓存不能阻止重�
   assert.equal((await run(cache)).size, bytes.length);
 });
 
+test('不使用断点缓存时也拒绝带范围的 200，压缩传输不混用两种长度', async (t) => {
+  let headers = { 'Content-Range': 'bytes 0-21/88' };
+  t.mock.method(globalThis, 'fetch', async () => new Response(bytes, { headers }));
+  await assert.rejects(downloadMedia(clip));
+  headers = { 'Content-Encoding': 'gzip', 'Content-Length': '3' };
+  assert.equal((await downloadMedia(clip)).size, bytes.length);
+});
+
 test('只重试网络中断、超时、限流及暂时性的服务端错误', async (t) => {
   let status;
   t.mock.method(globalThis, 'fetch', async () => {

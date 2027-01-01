@@ -212,24 +212,56 @@ internal sealed class HawkApi : IDisposable
     public Task DeletePlayback(string ticket, CancellationToken token) =>
         ticket == "" ? Task.CompletedTask : Delete($"item/playback/{Uri.EscapeDataString(ticket)}", token);
 
-    public async Task Download(Location item, Stream target, CancellationToken token)
+    // 原件 GET/HEAD 不带 Range。不能把 206 或其他不含完整文件的 2xx 当作下载成功。
+    private static void EnsureFullFile(HttpResponseMessage response)
     {
-        if (await CachedOriginal(item, token).ConfigureAwait(false) is { } cached)
+        response.EnsureSuccessStatusCode();
+        if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentRange != null)
+            throw new InvalidDataException("服务未返回完整文件。");
+    }
+
+    public async Task Download(Asset item, Stream target, CancellationToken token)
+    {
+        if (await CachedOriginal(item.Key, token).ConfigureAwait(false) is { } cached)
         {
             await using var input = File.OpenRead(cached);
+            if (input.Length != item.Size) throw new InvalidDataException("素材大小已变化，请刷新后重试。");
             await input.CopyToAsync(target, token).ConfigureAwait(false);
             return;
         }
         var cache = ActiveCache;
-        var path = OriginalUrl(item);
-        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        using var request = new HttpRequestMessage(HttpMethod.Get, OriginalUrl(item.Key));
         using var response = await SendRequest(request, token, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
+        EnsureFullFile(response);
+        if (response.Content.Headers.ContentLength is long length && length != item.Size)
+            throw new InvalidDataException("素材大小已变化，请刷新后重试。");
         await response.Content.CopyToAsync(target, token).ConfigureAwait(false);
-        if (cache is { Settings.Videos: true } && target.CanRead && target.CanSeek)
+        if (target.CanSeek && target.Position != item.Size) throw new InvalidDataException("文件下载不完整。");
+        if (cache != null && cache == ActiveCache && target.CanRead && target.CanSeek &&
+            (item.IsImage && cache.Settings.Images || item.IsVideo && cache.Settings.Videos))
         {
             target.Position = 0;
             await cache.Put(RemoteCache.FileKey(item.Id), target, token).ConfigureAwait(false);
+        }
+    }
+
+    // 在目标目录写完并关闭临时文件后才替换用户选择的文件。
+    public async Task Export(Asset item, string destination, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var temporary = Path.Combine(Path.GetDirectoryName(destination)!, $".hawk-{Guid.NewGuid():N}.download");
+        var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, true);
+        try
+        {
+            await using (output)
+                await Download(item, output, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            File.Move(temporary, destination, true);
+        }
+        catch
+        {
+            try { File.Delete(temporary); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            throw;
         }
     }
 
@@ -276,7 +308,7 @@ internal sealed class HawkApi : IDisposable
     {
         using var request = new HttpRequestMessage(HttpMethod.Head, path);
         using var response = await SendRequest(request, token).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
+        EnsureFullFile(response);
         return response.Content.Headers.ContentLength is not long expected || expected == size;
     }
 
@@ -295,7 +327,7 @@ internal sealed class HawkApi : IDisposable
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, OriginalUrl(item));
             using var response = await SendRequest(request, token, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
+            EnsureFullFile(response);
             if (response.Content.Headers.ContentLength > cache.Limit) return false;
             await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
             if (!await cache.Put(RemoteCache.FileKey(item.Id), stream, token).ConfigureAwait(false)) return false;
@@ -309,43 +341,31 @@ internal sealed class HawkApi : IDisposable
     internal static HttpRequestException ThumbnailMissing() =>
         new("缩略图尚未生成。", null, HttpStatusCode.NotFound);
 
-    // 单次读取图片：仅缩略图的 404（daemon 尚未生成 WebP）返回 null，由调用方决定退避重试。
-    internal async Task<byte[]?> TryImageBytes(string id, bool original, CancellationToken token)
+    public async Task<byte[]> OriginalBytes(Location item, CancellationToken token) =>
+        (await ImageBytes(ImageKey.Original(item), token).ConfigureAwait(false)).Data;
+
+    internal async Task<(byte[] Data, bool Cached)> ImageBytes(ImageKey image, CancellationToken token)
     {
-        var escaped = Uri.EscapeDataString(id);
-        var path = original ? $"item/file?id={escaped}" : $"item/thumbnail?id={escaped}&size=512";
+        var path = image.OriginalPath is { } location ? OriginalUrl(new(image.Id, location))
+            : $"item/thumbnail?id={Uri.EscapeDataString(image.Id)}&size=512";
         var cache = ActiveCache;
-        var key = original ? RemoteCache.FileKey(id) : RemoteCache.ThumbKey(id);
+        var key = image.IsOriginal ? RemoteCache.FileKey(image.Id) : RemoteCache.ThumbKey(image.Id);
         if (cache?.Find(key) is { } file)
         {
             try
             {
-                if (await Validate(path, new FileInfo(file).Length, token).ConfigureAwait(false) &&
-                    await cache.Read(key, token).ConfigureAwait(false) is { } cached) return cached;
+                if (await Validate(path, new FileInfo(file).Length, token).ConfigureAwait(false) && cache == ActiveCache &&
+                    await cache.Read(key, token).ConfigureAwait(false) is { } cached) return (cached, true);
             }
-            catch (HttpRequestException e) when (!original && e.StatusCode == HttpStatusCode.NotFound) { return null; }
             catch (FileNotFoundException) { }
         }
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
         using var response = await SendRequest(request, token).ConfigureAwait(false);
-        if (!original && response.StatusCode == HttpStatusCode.NotFound) return null;
-        response.EnsureSuccessStatusCode();
+        EnsureFullFile(response);
         var data = await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false);
-        if (cache != null && (original ? cache.Settings.Images : cache.Settings.Thumbnails))
+        if (cache != null && cache == ActiveCache && (image.IsOriginal ? cache.Settings.Images : cache.Settings.Thumbnails))
             await cache.Put(key, data, token).ConfigureAwait(false);
-        return data;
-    }
-
-    public async Task<byte[]> ImageBytes(string id, bool original, CancellationToken token)
-    {
-        // 首次扫描时 daemon 排队生成 WebP，尚未就绪返回 404。主动取消由 token 抛出，不进入下一轮。
-        for (var attempt = 0; ; attempt++)
-        {
-            var bytes = await TryImageBytes(id, original, token).ConfigureAwait(false);
-            if (bytes != null) return bytes;
-            if (attempt >= ThumbnailRetries) throw ThumbnailMissing();
-            await Task.Delay(ThumbnailRetryDelay(attempt), token).ConfigureAwait(false);
-        }
+        return (data, false);
     }
 
     public async Task Events(Action connected, Action<string> changed, CancellationToken token)

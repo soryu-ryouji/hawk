@@ -256,6 +256,7 @@ function onMenu(item: CardItem, e: MouseEvent) {
   function saveItem() {
     saveItemToDisk(item)
       .then((r) => {
+        if (r === 'requested') store.showToast(`已请求下载${noun}`);
         if (r === 'saved') {
           store.showToast(`已保存${noun}`);
         }

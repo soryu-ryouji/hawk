@@ -13,7 +13,7 @@ export type DownloadCache = {
   checkpoint?: Checkpoint;
   reset(): Promise<void>;
   append(chunk: Blob, checkpoint: Checkpoint): Promise<void>;
-  file(): Promise<Blob>;
+  file(): Promise<Blob | null>;
 };
 
 export type DownloadOptions = { signal: AbortSignal; cache: DownloadCache };
@@ -170,7 +170,7 @@ async function readIntoCache(
 export async function downloadFile(url: string, label: string, options: FileOptions) {
   const { cache, onProgress, redirect = 'error', limit, idleMs } = options;
   const idle = idleMs ? new AbortController() : undefined;
-  const signal = idle && options.signal ? AbortSignal.any([idle.signal, options.signal]) : options.signal ?? idle?.signal;
+  const signal = idle && options.signal ? AbortSignal.any([idle.signal, options.signal]) : options.signal ?? idle?.signal ?? new AbortController().signal;
   // 只限制等待响应头或下一块数据的时间。缓存落盘以及整个视频传输均不设总时长。
   async function receive<T>(operation: Promise<T>) {
     const timer = idle && setTimeout(() => idle.abort(new DOMException('下载连接超时', 'TimeoutError')), idleMs);
@@ -185,7 +185,7 @@ export async function downloadFile(url: string, label: string, options: FileOpti
   if (cache && previous?.complete) {
     const file = await cache.file();
     signal?.throwIfAborted();
-    if (file.size === previous.loaded && file.size > 0 && (previous.total === undefined || previous.total === file.size)) {
+    if (file && file.size === previous.loaded && file.size > 0 && (previous.total === undefined || previous.total === file.size)) {
       onProgress?.({ stage: 'download', loaded: file.size, total: file.size });
       return file;
     }
@@ -215,8 +215,13 @@ export async function downloadFile(url: string, label: string, options: FileOpti
     await response.body?.cancel();
     throw new Error('Pixiv 动图帧包超过 64 MiB');
   }
-  if (!cache || !signal) return downloadBlob(response, onProgress);
-  if (!response.body || Number.isNaN(total) || (resumed === undefined && headers.has('Content-Range'))) {
+  if (resumed === undefined && headers.has('Content-Range')) {
+    await response.body?.cancel();
+    throw new Error(label + '：未请求分段，却收到了范围响应');
+  }
+  // 直读沿用浏览器对传输的校验，第三方站点的长度仅作进度提示；断点必须严格核对偏移和总长。
+  if (!cache) return downloadBlob(response, onProgress);
+  if (!response.body || Number.isNaN(total)) {
     await response.body?.cancel();
     throw new Error('下载响应内容或长度无效');
   }
@@ -232,7 +237,7 @@ export async function downloadFile(url: string, label: string, options: FileOpti
   signal.throwIfAborted();
   const file = await cache.file();
   signal.throwIfAborted();
-  if (file.size !== cache.checkpoint?.loaded) {
+  if (!file || file.size !== cache.checkpoint?.loaded) {
     await cache.reset();
     throw new RetryableError('本地下载缓存不完整');
   }

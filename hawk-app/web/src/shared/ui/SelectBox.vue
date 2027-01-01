@@ -5,6 +5,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue';
 
 const props = defineProps<{
+  labelId: string;
   modelValue: string;
   options: { value: string; label: string }[];
   placeholder?: string;
@@ -93,7 +94,7 @@ function onArrow(dir: 1 | -1): void {
   if (!n) {
     return;
   }
-  highlighted.value = (highlighted.value + dir + n) % n;
+  highlighted.value = highlighted.value < 0 ? (dir === 1 ? 0 : n - 1) : (highlighted.value + dir + n) % n;
   void nextTick(() => {
     listRef.value?.querySelectorAll('.option')[highlighted.value]?.scrollIntoView({ block: 'nearest' });
   });
@@ -121,6 +122,9 @@ onBeforeUnmount(() => {
 <template>
   <button
     ref="triggerRef"
+    role="combobox"
+    :aria-labelledby="labelId"
+    :aria-activedescendant="open && options[highlighted] ? listId + '-' + highlighted : undefined"
     aria-haspopup="listbox"
     :aria-expanded="open"
     :aria-controls="open ? listId : undefined"
@@ -152,10 +156,19 @@ onBeforeUnmount(() => {
     </svg>
   </button>
   <Teleport to="body">
-    <div v-if="open" ref="listRef" :id="listId" role="listbox" class="list" :style="{ left: pos.x + 'px', top: pos.y + 'px', width: pos.width + 'px' }">
+    <div
+      v-if="open"
+      ref="listRef"
+      :id="listId"
+      role="listbox"
+      :aria-labelledby="labelId"
+      class="list"
+      :style="{ left: pos.x + 'px', top: pos.y + 'px', width: pos.width + 'px' }"
+    >
       <button
         v-for="(opt, i) in options"
         :key="opt.value"
+        :id="listId + '-' + i"
         type="button"
         role="option"
         :aria-selected="opt.value === modelValue"

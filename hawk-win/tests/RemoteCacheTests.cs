@@ -28,7 +28,7 @@ public partial class DaemonTests
         var item = new Location(result.Item.Id, result.Item.Path);
         Assert.Equal(bytes, await cache.Read(RemoteCache.FileKey(item.Id), token));
         Assert.NotNull(await peer.Api.CachedOriginal(item, token));
-        Assert.Equal(bytes, await peer.Api.ImageBytes(item.Id, true, token));
+        Assert.Equal(bytes, await peer.Api.OriginalBytes(item, token));
         await peer.Api.Get<Hidden>("lock/list", token);
         await peer.Api.DetailAsync(item, token);
         Assert.NotEmpty(Directory.GetFiles(cache.Root, "m-*.cache"));

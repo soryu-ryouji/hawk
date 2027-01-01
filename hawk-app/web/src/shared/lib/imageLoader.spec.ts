@@ -362,6 +362,27 @@ describe('createImageLoader', () => {
     expect(await handle.promise).toEqual({ status: 'cancelled' });
   });
 
+  it('拒绝带 Content-Range 的 200 和零字节图片', async () => {
+    const { fetch, requests } = fakeFetch();
+    const { loader, createObjectURL } = loaderFrom(fetch);
+    for (const response of [new Response('abc', { headers: { 'Content-Range': 'bytes 0-2/6' } }), new Response('')]) {
+      const image = loader.acquire('invalid', THUMBNAIL_LOAD_OPTIONS);
+      requests.at(-1)!.resolve(response);
+      await expect(image.promise).rejects.toMatchObject({ status: 200 });
+    }
+    expect(createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('没有请求分段时，206 不得用于预览或生成共享 ObjectURL', async () => {
+    const { fetch, requests } = fakeFetch();
+    const { loader, createObjectURL } = loaderFrom(fetch);
+    const image = loader.acquire('partial', ORIGINAL_LOAD_OPTIONS);
+    requests[0].resolve(new Response('image', { status: 206 }));
+    await expect(image.promise).rejects.toMatchObject({ status: 206 });
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(requests).toHaveLength(1);
+  });
+
   it('不可重试错误直接失败：403 不重试，原图 404 也不重试', async () => {
     const { fetch, requests } = fakeFetch();
     const { loader } = loaderFrom(fetch);

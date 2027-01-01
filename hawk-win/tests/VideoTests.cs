@@ -97,6 +97,79 @@ public class VideoTests
         await Assert.ThrowsAsync<InvalidDataException>(() => api.StartPlayback(new("abc123", "demo.mp4"), CancellationToken.None));
     }
 
+    [Theory]
+    [InlineData("image", true, false, true)]
+    [InlineData("image", false, true, false)]
+    [InlineData("video", false, true, true)]
+    [InlineData("video", true, false, false)]
+    [InlineData("document", true, true, false)]
+    public async Task DownloadHonorsTheAssetCacheSetting(string kind, bool images, bool videos, bool expected)
+    {
+        var directory = Directory.CreateTempSubdirectory("hawk-win-download-");
+        try
+        {
+            var cache = new RemoteCache("download", directory.FullName);
+            cache.Configure(new(Images: images, Videos: videos));
+            var item = new Asset("id", "item", 0, 0, 0, 3, kind);
+            byte[] content = [1, 2, 3];
+            using var api = new HawkApi(new Uri("http://localhost"), new StubHandler((_, _) => Task.FromResult(
+                new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(content) }))) { Cache = cache };
+            using var target = new MemoryStream();
+            await api.Download(item, target, default);
+            Assert.Equal(content, target.ToArray());
+            Assert.Equal(expected, cache.Find(RemoteCache.FileKey(item.Id)) != null);
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
+    public async Task DownloadRejectsPartialContentForAFullFile()
+    {
+        using var api = new HawkApi(new Uri("http://localhost"), new StubHandler((_, _) => Task.FromResult(
+            new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = new ByteArrayContent([1, 2]) })));
+        using var target = new MemoryStream();
+        await Assert.ThrowsAsync<InvalidDataException>(() => api.Download(new("id", "photo.png", 0, 0, 0, 2), target, default));
+        Assert.Empty(target.ToArray());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InterruptedExportPreservesDestinationAndRemovesPartialFile(bool cancel)
+    {
+        var directory = Directory.CreateTempSubdirectory("hawk-win-export-");
+        try
+        {
+            var destination = Path.Combine(directory.FullName, "原文件.png");
+            byte[] previous = [9, 8, 7];
+            File.WriteAllBytes(destination, previous);
+            using var cts = new CancellationTokenSource();
+            var item = new Asset("hash", "图片.png", 0, 0, 0, 4);
+            using var api = new HawkApi(new Uri("http://localhost"), new StubHandler((_, _) => Task.FromResult(
+                new HttpResponseMessage(HttpStatusCode.OK) { Content = new InterruptedContent(cancel ? cts : null) })));
+            if (cancel)
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => api.Export(item, destination, cts.Token));
+            else
+                await Assert.ThrowsAsync<InvalidDataException>(() => api.Export(item, destination, cts.Token));
+            Assert.Equal(previous, File.ReadAllBytes(destination));
+            Assert.Equal(destination, Assert.Single(Directory.GetFiles(directory.FullName)));
+        }
+        finally { directory.Delete(true); }
+    }
+
+    // 未声明 Content-Length 的传输：只收到前半段，或在写完最后一段时取消。
+    private sealed class InterruptedContent(CancellationTokenSource? cancel) : HttpContent
+    {
+        protected override bool TryComputeLength(out long length) { length = 0; return false; }
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            await stream.WriteAsync(new byte[] { 1, 2 });
+            if (cancel == null) return;
+            await stream.WriteAsync(new byte[] { 3, 4 });
+            cancel.Cancel();
+        }
+    }
+
     [Fact]
     public async Task DownloadUsesItemLocationAndStreamsBytes()
     {
@@ -108,7 +181,7 @@ public class VideoTests
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(expected) };
         }));
         using var target = new MemoryStream();
-        await api.Download(new("hash value", "folder/video #1.mp4"), target, CancellationToken.None);
+        await api.Download(new("hash value", "folder/video #1.mp4", 0, 0, 0, expected.Length, "video"), target, CancellationToken.None);
         Assert.Equal(expected, target.ToArray());
         Assert.NotNull(captured);
         Assert.Equal(HttpMethod.Get, captured.Method);

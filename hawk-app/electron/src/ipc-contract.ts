@@ -194,9 +194,13 @@ export interface ServerConn {
   admin_token: string;
 }
 
-export interface SaveFileRequest {
+export interface RemoteFile {
   id: string;
   path: string;
+  size: number;
+}
+
+export interface SaveFileRequest extends RemoteFile {
   filename: string;
   /** 当前条目位置需要的临时解锁票据；长期 AccessKey 不经渲染进程传入。 */
   unlock?: string;
@@ -340,7 +344,7 @@ export interface HawkShell {
   /** 本机局域网 IPv4 地址列表（设置面板展示用） */
   lanAddresses(): Promise<string[]>;
   remoteCache(request: RemoteCacheRequest): Promise<{ bytes: number; enabled: boolean; limitGB: number; directory: string; pinned?: boolean }>;
-  prepareDrag(items: { id: string; path: string }[], unlock?: string): Promise<string | null>;
+  prepareDrag(items: RemoteFile[], unlock?: string): Promise<string | null>;
   dragFiles(paths: string[], remoteToken?: string, preview?: string): void;
   isOutgoingFile(file: File): boolean;
   /** 在系统文件管理器中显示库内文件（相对路径） */

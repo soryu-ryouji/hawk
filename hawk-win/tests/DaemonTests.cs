@@ -50,10 +50,10 @@ public partial class DaemonTests : IDisposable
         stop.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => stream);
         Assert.True((await api.Import(file, browser.Current, true, token)).Skipped);
-        var thumbnail = await session.Images.Load(item.Id, false, token);
+        var thumbnail = await session.Images.Load(ImageKey.Thumbnail(item.Id), token);
         Assert.True(thumbnail.IsFrozen);
         Assert.True(thumbnail.PixelWidth > 0);
-        Assert.Equal(File.ReadAllBytes(file), await api.ImageBytes(item.Id, true, token));
+        Assert.Equal(File.ReadAllBytes(file), await api.OriginalBytes(new(item.Id, item.Path), token));
         var asset = Assert.Single((await browser.Load(true))!.Items);
         var data = await api.DetailAsync(asset.Key, token);
         await api.Post<Folder>("folder/create", new { name = "作品", parent_path = "" }, token);
@@ -84,6 +84,32 @@ public partial class DaemonTests : IDisposable
         Assert.True(token.IsCancellationRequested);
         using var reopened = await Open();
         Assert.Equal(2, (await new LibraryBrowser(reopened).Load(true))!.Items.Length);
+    }
+
+    [Fact]
+    public async Task PublicDuplicateOpensWhenPrimaryFolderIsLocked()
+    {
+        using var session = await Open();
+        var api = session.Api;
+        var token = session.Token;
+        var file = Source();
+        var first = (await api.Post<ImportResult>("item/add", new { path = file, folder_path = "A" }, token)).Item;
+        var second = (await api.Post<ImportResult>("item/add", new { path = file, folder_path = "B" }, token)).Item;
+        Assert.Equal(first.Id, second.Id);
+        Assert.Equal("A/" + Path.GetFileName(file), first.Path);
+        await api.Post("lock/set", new { dimension = "folder", name = "A", password = "测试口令" }, token);
+        var visible = Assert.Single((await new LibraryBrowser(session).Load(true))!.Items);
+        Assert.Equal("B/" + Path.GetFileName(file), visible.Path);
+        Assert.Equal(File.ReadAllBytes(file), await api.OriginalBytes(visible.Key, token));
+        Assert.True((await session.Images.Load(ImageKey.Original(visible.Key), token)).PixelWidth > 0);
+        var exported = Path.Combine(temp.FullName, "导出.png");
+        File.WriteAllText(exported, "old");
+        await api.Export(visible, exported, token);
+        Assert.Equal(File.ReadAllBytes(file), File.ReadAllBytes(exported));
+        // 同一内容的公开原图虽已进内存缓存，另一位置仍须独立鉴权。
+        var locked = ImageKey.Original(new(first.Id, first.Path));
+        var denied = await Assert.ThrowsAsync<HttpRequestException>(() => session.Images.Load(locked, token));
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, denied.StatusCode);
     }
 
     [Fact]
@@ -181,7 +207,7 @@ public partial class DaemonTests : IDisposable
         var result = await peer.Api.Import(file, new(Scope.Tag, "测试", "测试"), false, peer.Token);
         Assert.Equal(Path.GetFileName(file), result.Item.Path);
         Assert.Contains("测试", result.Item.Tags);
-        Assert.Equal(File.ReadAllBytes(file), await peer.Api.ImageBytes(result.Item.Id, true, peer.Token));
+        Assert.Equal(File.ReadAllBytes(file), await peer.Api.OriginalBytes(new(result.Item.Id, result.Item.Path), peer.Token));
         var lan = await local.Api.Get<LanSettings>("app/lan", local.Token);
         Assert.True(lan.PeerActive);
         var stopped = await local.Api.SetPeerEnabled(lan, false, local.Token);

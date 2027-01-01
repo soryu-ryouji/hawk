@@ -99,8 +99,7 @@ async function onDragStart(e: DragEvent) {
   e.preventDefault();
   const preview = dragPreview((e.currentTarget as HTMLElement).querySelector('img'), keys.length);
   const icon = preview.toDataURL();
-  const items = keys.map(splitKey);
-  const paths = items.map((item) => item.path);
+  const paths = keys.map((key) => splitKey(key).path);
   if (!isLan.value) {
     startNativeItemsDrag(keys, paths, undefined, icon);
     return;
@@ -127,6 +126,11 @@ async function onDragStart(e: DragEvent) {
     if (!released && session === store.sessionId) store.showToast('正在准备原文件，请按住鼠标…');
   }, 250);
   try {
+    const items = keys.map((key) => {
+      const entry = store.skeleton[store.indexOfKey(key)];
+      if (!entry) throw new Error('所选素材已变化');
+      return { id: entry.id, path: entry.path, size: entry.size };
+    });
     const token = await shell.prepareDrag(items, unlockQueryValue() ?? undefined);
     if (session !== store.sessionId) return;
     if (!token) store.showToast('无法准备原文件，请检查连接和访问权限');

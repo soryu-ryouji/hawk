@@ -83,8 +83,8 @@ public partial class DaemonTests
         Assert.True(api.Unlocked(entry));
         Assert.True(api.Unlocked(tag));
         Assert.Single((await browser.Load(true))!.Items);
-        Assert.NotEmpty(await api.ImageBytes(item.Id, true, token));
-        await Assert.ThrowsAsync<HttpRequestException>(() => session.IntegrationApi.ImageBytes(item.Id, true, token));
+        Assert.NotEmpty(await api.OriginalBytes(new(item.Id, item.Path), token));
+        await Assert.ThrowsAsync<HttpRequestException>(() => session.IntegrationApi.OriginalBytes(new(item.Id, item.Path), token));
         api.Relock(tag);
         Assert.False(api.HasUnlockTicket);
         Assert.False(api.Unlocked(entry));
@@ -116,7 +116,7 @@ public partial class DaemonTests
         var updated = await api.Replace(new(item.Id, item.Path), rotated, token);
         Assert.NotEqual(item.Id, updated.Id);
         Assert.Equal(item.Path, updated.Path);
-        Assert.Equal(rotated, await api.ImageBytes(updated.Id, true, token));
+        Assert.Equal(rotated, await api.OriginalBytes(new(updated.Id, updated.Path), token));
         Assert.Equal(rotated, File.ReadAllBytes(Path.Combine(Root, item.Path)));
     }
 

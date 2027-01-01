@@ -12,6 +12,7 @@ public partial class Gallery : UserControl
     private List<Tile[]> rows = [];
     private Tile[] tiles = [];
     private readonly Selection selection = new();
+    private readonly HashSet<Image> failedPhotos = [];
     internal Func<bool>? BeforeSelection { get; set; }
     private double scrollOffset;
     private double targetHeight = 160;
@@ -35,7 +36,12 @@ public partial class Gallery : UserControl
 
     internal void Show(Asset[] items, bool preserve)
     {
-        if (preserve && Items.SequenceEqual(items)) return;
+        if (preserve && Items.SequenceEqual(items))
+        {
+            // 生成或修复 WebP 不一定改变列表字段。只重试仍在视口内的失败卡片。
+            foreach (var photo in failedPhotos.ToArray()) RequestPhoto(photo);
+            return;
+        }
         selection.Reset(items, preserve);
         Layout(preserve);
         SelectionChanged?.Invoke();
@@ -148,33 +154,37 @@ public partial class Gallery : UserControl
 
     private void ChangePhoto(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (((Image)sender).IsLoaded) LoadPhoto(sender, new RoutedEventArgs());
+        if (sender is Image { IsLoaded: true } photo) RequestPhoto(photo);
     }
 
-    private void UnloadPhoto(object sender, RoutedEventArgs e)
+    private void LoadPhoto(object sender, RoutedEventArgs e) => RequestPhoto((Image)sender);
+    private void UnloadPhoto(object sender, RoutedEventArgs e) => ClearPhoto((Image)sender);
+
+    private void ClearPhoto(Image photo)
     {
-        var photo = (Image)sender;
+        failedPhotos.Remove(photo);
         (photo.Tag as CancellationTokenSource)?.Cancel();
         photo.Tag = null;
         photo.Source = null;
         photo.ClearValue(ToolTipProperty);
     }
 
-    private async void LoadPhoto(object sender, RoutedEventArgs e)
+    private async void RequestPhoto(Image photo)
     {
-        UnloadPhoto(sender, e);
-        var photo = (Image)sender;
-        if (photo.DataContext is not Tile tile || Session.Token.IsCancellationRequested) return;
+        ClearPhoto(photo);
+        if (photo.DataContext is not Tile tile || !tile.Item.CanThumbnail || Session.Token.IsCancellationRequested) return;
         using var request = CancellationTokenSource.CreateLinkedTokenSource(Session.Token);
         photo.Tag = request;
         try
         {
-            var image = await Session.Images.Load(tile.Item.Id, false, request.Token);
+            var image = await Session.Images.Load(ImageKey.Thumbnail(tile.Item.Id), request.Token);
             if (!request.IsCancellationRequested) photo.Source = image;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (!request.IsCancellationRequested) photo.ToolTip = "缩略图暂不可用，双击查看原图";
+            if (request.IsCancellationRequested) return;
+            failedPhotos.Add(photo);
+            photo.ToolTip = tile.Item.IsVideo ? "海报暂不可用，双击播放视频" : "缩略图暂不可用，双击查看原图";
         }
         finally { if (photo.Tag == request) photo.Tag = null; }
     }

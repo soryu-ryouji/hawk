@@ -53,6 +53,13 @@ internal record FilterCounts(int[] Stars, Dictionary<string, int> Extensions)
     }
 }
 internal readonly record struct Location(string Id, string Path);
+// 缩略图按内容共享；读取原图的访问权限取决于所选位置。
+internal readonly record struct ImageKey(string Id, string? OriginalPath)
+{
+    public bool IsOriginal => OriginalPath != null;
+    public static ImageKey Thumbnail(string id) => new(id, null);
+    public static ImageKey Original(Location item) => new(item.Id, item.Path);
+}
 internal record MediaInfo(string Status, long? DurationMs = null, string? MimeType = null,
     string? VideoCodec = null, string? AudioCodec = null, bool? HasAudio = null);
 
@@ -63,6 +70,7 @@ internal record Asset(string Id, string Path, int Width, int Height, int Star, l
     public string FileName => System.IO.Path.GetFileName(Path);
     public bool IsImage => ResourceKind == "image";
     public bool IsVideo => ResourceKind == "video";
+    public bool CanThumbnail => IsImage || (IsVideo && Media?.Status != "failed");
     public string Dimensions => Width > 0 && Height > 0 ? $"{Width} × {Height}" : FormatSize(Size);
     public string Caption
     {

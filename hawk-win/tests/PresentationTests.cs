@@ -74,6 +74,7 @@ public class PresentationTests
                 var check = app.Dispatcher.InvokeAsync(async () =>
                 {
                     await VerifyScrollFade();
+                    await VerifyThumbnailRecovery();
                     await VerifyStartupConnection();
                     await VerifyBackgroundLocks();
                     await DragSmoke.Run();
@@ -454,6 +455,49 @@ public class PresentationTests
             Assert.Single(directory.GetFiles());
         }
         finally { directory.Delete(true); }
+    }
+
+    private static async Task VerifyThumbnailRecovery()
+    {
+        var directory = Directory.CreateTempSubdirectory("hawk-win-thumbnails-");
+        var window = new Window { ShowActivated = false, ShowInTaskbar = false, Opacity = 0, Width = 720, Height = 420 };
+        try
+        {
+            var root = directory.CreateSubdirectory("library");
+            using var session = LibrarySession.OpenLocal(root.FullName, directory.FullName);
+            await session.Ready(_ => { });
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var token = timeout.Token;
+            var item = (await session.Api.Import(Path.Combine(AppContext.BaseDirectory, "source.png"), new(Scope.All, "全部"), true, token)).Item;
+            await session.Images.Load(ImageKey.Thumbnail(item.Id), token);
+            session.Images.Clear();
+            var thumb = Assert.Single(directory.GetFiles(item.Id + ".webp", SearchOption.AllDirectories), f => f.Directory!.Name == "512");
+            var valid = File.ReadAllBytes(thumb.FullName);
+            File.WriteAllBytes(thumb.FullName, [1, 2, 3]);
+
+            var gallery = new Gallery { Session = session };
+            window.Content = gallery;
+            window.Show();
+            window.UpdateLayout();
+            var asset = new Asset(item.Id, item.Path, 512, 512, 0, item.Size);
+            gallery.Show([asset], false);
+            gallery.Select(0);
+            window.UpdateLayout();
+            var photo = Assert.Single(Descendants<Image>(gallery), i => i.Name == "Photo");
+            while (photo.ToolTip == null) await Task.Delay(20, token);
+            Assert.Null(photo.Source);
+
+            // 只恢复 WebP，素材列表中的 ID、路径、尺寸等字段全部不变。
+            File.WriteAllBytes(thumb.FullName, valid);
+            gallery.Show([asset with { }], true);
+            Assert.Null(photo.ToolTip);
+            while (photo.Source == null) await Task.Delay(20, token);
+            var loaded = photo.Source;
+            gallery.Show([asset with { }], true);
+            Assert.Same(loaded, photo.Source);
+            Assert.Same(asset, Assert.Single(gallery.Selection));
+        }
+        finally { window.Close(); directory.Delete(true); }
     }
 
     private static async Task VerifyStartupConnection()

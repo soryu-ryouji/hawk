@@ -54,6 +54,19 @@ export class ImageLoadError extends Error {
   }
 }
 
+/** 图片请求不使用 Range。写回原件或复制时还要核对所选位置的字节数。 */
+export async function readImageBlob(response: Response, expectedSize?: number): Promise<Blob> {
+  if (response.status !== 200 || response.headers?.has('Content-Range')) {
+    await response.body?.cancel().catch(() => {});
+    throw new ImageLoadError(`图片获取失败（HTTP ${response.status}）`, response.status);
+  }
+  const blob = await response.blob();
+  if (!blob.size || (expectedSize !== undefined && blob.size !== expectedSize)) {
+    throw new ImageLoadError('图片数据不完整，请刷新后重试', response.status);
+  }
+  return blob;
+}
+
 export const DEFAULT_MAX_CONCURRENT = 6;
 export const DEFAULT_RESERVED_CRITICAL_SLOTS = 1;
 export const MAX_RETRY_DELAY_MS = 5000;
@@ -241,10 +254,7 @@ export function createImageLoader(deps: ImageLoaderDeps = {}) {
       // 默认 cache 模式：复用 Chromium HTTP 缓存（immutable 成功响应 / no-store 错误响应）。
       const res = await fetchImpl(entry.url, { signal: controller.signal, cache: 'default' });
       if (controller.signal.aborted || entries.get(entry.url) !== entry) return;
-      if (!res.ok) {
-        throw new ImageLoadError(`HTTP ${res.status}`, res.status);
-      }
-      const blob = await res.blob();
+      const blob = await readImageBlob(res);
       if (controller.signal.aborted || entries.get(entry.url) !== entry) return;
       const objectUrl = createObjectURL(blob);
       entry.objectUrl = objectUrl;

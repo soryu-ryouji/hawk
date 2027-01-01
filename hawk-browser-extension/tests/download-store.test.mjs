@@ -48,6 +48,37 @@ test('分块按数值偏移读取，未提交的分块不能推进断点，清�
   assert.deepEqual(await counts(), [0, 0, 0]);
 });
 
+test('已完成断点缺少分块时自动重下，不能上传残片或重复入库', async (t) => {
+  const task = job('incomplete');
+  const url = task.items[0].url;
+  await storeJob(task);
+  const cache = await itemCache(task.id, 0);
+  await cache.append(new Blob(['old']), { url, type: 'image/png', loaded: 3, complete: true });
+  const db = await openDB('hawk-downloads');
+  await db.delete('chunks', [task.id, 0, 0]);
+  db.close();
+  const uploads = [];
+  let reads = 0;
+  t.mock.method(globalThis, 'fetch', async (address, options) => {
+    if (address.endsWith('/status')) return Response.json({ status: 'success', data: { target_id: task.targetId, token: 'test', label: '测试库' } });
+    if (address.endsWith('/items')) {
+      uploads.push(await options.body.get('file').text());
+      return Response.json({ status: 'success' });
+    }
+    assert.equal(address, url);
+    reads++;
+    return new Response('new', { headers: { 'Content-Type': 'image/png' } });
+  });
+  try {
+    await runDownload(task, new AbortController().signal, () => {}, async () => {});
+    assert.equal(reads, 1);
+    assert.deepEqual(uploads, ['new']);
+    assert.deepEqual(task.saved, [0]);
+  } finally {
+    await removeJob(task.id);
+  }
+});
+
 test('整组失败后跳过已成功项，入库失败不自动重发，手动重试复用完整缓存和新凭证', async (t) => {
   const task = job('group', 3);
   const downloads = [];

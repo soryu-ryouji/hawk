@@ -13,7 +13,7 @@ public partial class LibraryView
         if (!asset.IsImage) return;
         try
         {
-            var image = await session.Images.Load(asset.Id, true, session.Token);
+            var image = await session.Images.Load(ImageKey.Original(asset.Key), session.Token);
             session.Token.ThrowIfCancellationRequested();
             Clipboard.SetImage(image);
             ShowMessage("已复制图片");
@@ -25,29 +25,12 @@ public partial class LibraryView
     {
         var picker = new SaveFileDialog { FileName = asset.FileName, Title = asset.IsVideo ? "视频另存为" : asset.IsImage ? "图片另存为" : "素材另存为" };
         if (picker.ShowDialog(Window.GetWindow(this)) != true) return;
-        string? temporary = null;
         try
         {
-            if (!asset.IsImage)
-            {
-                temporary = Path.Combine(Path.GetDirectoryName(picker.FileName)!, $".hawk-{Guid.NewGuid():N}.download");
-                await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, true))
-                    await session.Api.Download(asset.Key, output, session.Token);
-                File.Move(temporary, picker.FileName, true);
-            }
-            else
-            {
-                var bytes = await session.Api.ImageBytes(asset.Id, true, session.Token);
-                await File.WriteAllBytesAsync(picker.FileName, bytes, session.Token);
-            }
+            await session.Api.Export(asset, picker.FileName, session.Token);
             ShowMessage(asset.IsVideo ? "已保存视频" : asset.IsImage ? "已保存图片" : "已保存素材");
         }
         catch (Exception error) { ShowMessage(error.Message, true); }
-        finally
-        {
-            if (temporary != null)
-                try { File.Delete(temporary); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-        }
     }
 
     private void RefreshThumbnail(Asset asset)
@@ -102,7 +85,7 @@ public partial class LibraryView
         dialog.Dismissed += Cancel;
         try
         {
-            bytes = await session.Api.ImageBytes(asset.Id, true, loading.Token);
+            bytes = await session.Api.OriginalBytes(asset.Key, loading.Token);
             image.Source = await Task.Run(() => Images.Decode(bytes), loading.Token);
             bar.IsEnabled = true;
         }

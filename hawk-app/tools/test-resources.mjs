@@ -1,6 +1,6 @@
 // extraResources 平台隔离回归验证：npm run test:resources
 // 直接调用 electron-builder 的配置解析（getFileMatchers，即打包时决定复制哪些文件的真实代码路径），
-// 断言 update.ps1 只进 Windows 产物、mac/linux 只带 hawk-daemon。
+// 三个平台都包含 daemon 和示例插件；仅 Windows 带 update.ps1。
 // 背景：平台级 extraResources 与顶层是追加合并非覆盖，靠「update.ps1 只写在 win.extraResources」隔离，
 // 若将来有人把它误挪到顶层，此脚本立即报警。
 import { readFileSync } from 'node:fs';
@@ -19,23 +19,25 @@ const assert = (cond, msg) => {
 };
 
 for (const platform of ['win', 'mac', 'linux']) {
+  const destination = path.join(root, 'dist', 'unused');
   const matchers =
-    getFileMatchers(config, 'extraResources', path.join(root, 'dist', 'unused'), {
+    getFileMatchers(config, 'extraResources', destination, {
       macroExpander: (it) => it,
       customBuildOptions: config[platform] ?? {},
       globalOutDir: path.join(root, 'dist'),
       defaultSrc: root,
     }) ?? [];
-  // {from, to} 形式的条目各生成一个 matcher（patterns 为空、from/to 有效），matcher.from 即资源源目录
-  const srcs = matchers.map((m) => path.basename(m.from)).sort();
-  if (platform === 'win') {
-    assert(srcs.includes('hawk-daemon'), `win: 携带 hawk-daemon`);
-    assert(srcs.includes('update.ps1'), `win: 携带 update.ps1`);
-  } else {
-    assert(
-      srcs.length === 1 && srcs[0] === 'hawk-daemon',
-      `${platform}: 只携带 hawk-daemon，不带 update.ps1（实际：${srcs.join(', ') || '无'}）`,
-    );
+  // 逐项检查源和目标，避免同名但来源错误、重复复制或脚本被放进公共资源。
+  const actual = matchers.map((m) => [path.relative(root, m.from), path.relative(destination, m.to)]);
+  const expected = [
+    ['examples', 'examples'],
+    [path.join('resources', 'hawk-daemon'), 'hawk-daemon'],
+  ];
+  if (platform === 'win') expected.push([path.join('resources', 'update.ps1'), 'update.ps1']);
+  assert(actual.length === expected.length, `${platform}: 资源数 ${actual.length}（预期 ${expected.length}）`);
+  for (const [source, target] of expected) {
+    const count = actual.filter(([from, to]) => from === source && to === target).length;
+    assert(count === 1, `${platform}: ${source} → ${target}（${count} 项）`);
   }
 }
 

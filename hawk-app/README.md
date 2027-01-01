@@ -50,7 +50,7 @@ npm run hooks:install  # 手动启用版本化 Git hooks（npm install / npm ci 
 ```bash
 npm run test:unit     # Vitest 单测：viewLogic（SSE 决策/排序继承/选择）/importBatch（导入状态机）/layout（齐行布局）/format（显示格式化）+ itemCard/sidebarRows 组件渲染
 npm run test:mobile   # 移动端网页冒烟：Playwright 触屏模拟，验证会话、预览、上传、删除和 SSE
-npm run test:resources  # extraResources 平台隔离回归：update.ps1 只进 Windows 产物，mac/linux 只带 hawk-daemon
+npm run test:resources  # extraResources 平台隔离回归：各平台包含 examples 和 hawk-daemon，update.ps1 只进 Windows 产物
 node tools/ui-check.mjs   # UI 端到端自检：真实启动 electron，CDP 断言 DOM/交互/SSE 并截图
 node tools/preview-test.mjs  # 先构建前端和 build:server，验证触屏视频手势、进度条和全屏切换
 node tools/grid-test.mjs  # 先 npm run build，验证框选、预览、栏宽调整、偏好恢复和搜索建议

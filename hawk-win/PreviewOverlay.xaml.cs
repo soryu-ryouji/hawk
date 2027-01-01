@@ -175,7 +175,7 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
             if (item.IsVideo) await ShowVideo(item, request.Token);
             else if (item.IsImage)
             {
-                var image = await session.Images.Load(item.Id, true, request.Token);
+                var image = await session.Images.Load(ImageKey.Original(item.Key), request.Token);
                 request.Token.ThrowIfCancellationRequested();
                 Photo.Source = image;
                 Status.Text = "";
@@ -210,13 +210,15 @@ public partial class PreviewOverlay : System.Windows.Controls.UserControl
         PlayPause.Content = "暂停";
         Video.Source = started.Url;
         Video.Play();
-        VideoPoster.Source = await poster;
+        var image = await poster;
         token.ThrowIfCancellationRequested();
+        VideoPoster.Source = image;
     }
 
     private async Task<BitmapSource?> LoadPoster(Asset item, CancellationToken token)
     {
-        try { return await session.Images.Load(item.Id, false, token); }
+        if (!item.CanThumbnail) return null;
+        try { return await session.Images.Load(ImageKey.Thumbnail(item.Id), token); }
         catch (Exception) when (token.IsCancellationRequested) { return null; }
         catch (Exception e) when (e is not OutOfMemoryException) { return null; }
     }

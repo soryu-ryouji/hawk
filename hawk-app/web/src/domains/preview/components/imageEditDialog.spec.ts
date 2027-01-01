@@ -43,7 +43,7 @@ function installFetch() {
             request.settled = true;
             const blob = new Blob(['image'], { type: 'image/png' });
             blobUrls.set(blob, `blob:${url}`);
-            resolve({ ok: status >= 200 && status < 300, status, blob: async () => blob } as Response);
+            resolve({ ok: status >= 200 && status < 300, status, headers: new Headers(), blob: async () => blob } as Response);
           },
         };
         init?.signal?.addEventListener('abort', () => {
@@ -71,7 +71,7 @@ const item: Item = {
   palette: [],
   path: 'folder/edit.png',
   paths: ['folder/edit.png'],
-  size: 1024,
+  size: 5,
   star: 0,
   tags: [],
   url: null,
@@ -103,6 +103,21 @@ afterEach(() => {
 });
 
 describe('ImageEditDialog', () => {
+  it.each([
+    { status: 206, size: 5 },
+    { status: 200, size: 10 },
+  ])('拒绝用分段或截断的原图覆盖当前文件：%j', async ({ status, size }) => {
+    const preview = usePreviewStore();
+    const original = { ...item, size };
+    preview.openEditor(original);
+    const rotate = vi.spyOn(imageEdit, 'rotateImage').mockResolvedValue(new Blob(['rotated']));
+    const saving = preview.saveImageEdit(original, 90);
+    requests[0].resolve(status);
+    expect(await saving).toBe(false);
+    expect(rotate).not.toHaveBeenCalled();
+    expect(apiMocks.itemReplace).not.toHaveBeenCalled();
+  });
+
   it('读取原图时重新上锁，停止后续编码与写入', async () => {
     const preview = usePreviewStore();
     preview.openEditor(item);
@@ -153,7 +168,7 @@ describe('ImageEditDialog', () => {
   it('详情未到达也能旋转保存，只替换指定位置并保留同内容的其他文件', async () => {
     const library = useLibraryStore();
     const preview = usePreviewStore();
-    const card: CardItem = { id: item.id, path: item.path, name: item.name, ext: 'png', width: 800, height: 600, star: 0, size: 1024, resource_kind: 'image' };
+    const card: CardItem = { id: item.id, path: item.path, name: item.name, ext: 'png', width: 800, height: 600, star: 0, size: 5, resource_kind: 'image' };
     const copy = { ...item, path: 'another/edit.png', paths: ['another/edit.png', item.path] };
     const copyKey = itemKey(copy.id, copy.path);
     const oldKey = itemKey(card.id, card.path);

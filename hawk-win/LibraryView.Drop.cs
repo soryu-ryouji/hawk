@@ -52,7 +52,7 @@ public partial class LibraryView
                     var directory = export.CreateSubdirectory(paths.Count.ToString());
                     var copy = Path.Combine(directory.FullName, item.FileName);
                     await using (var stream = new FileStream(copy, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, true))
-                        await session.Api.Download(item.Key, stream, session.Token);
+                        await session.Api.Download(item, stream, session.Token);
                     paths.Add(copy);
                 }
                 if (System.Windows.Input.Mouse.LeftButton != System.Windows.Input.MouseButtonState.Pressed || session.Token.IsCancellationRequested) return;

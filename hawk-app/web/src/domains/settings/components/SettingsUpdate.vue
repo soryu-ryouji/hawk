@@ -47,7 +47,7 @@ onMounted(() => {
       <div class="pref-row">
         <span id="update-channel" class="pref-label">更新通道</span>
         <SelectBox
-          aria-labelledby="update-channel"
+          label-id="update-channel"
           :model-value="updater.channel.value"
           :options="channelOptions"
           @update:model-value="updater.setChannel($event as UpdateChannel)"

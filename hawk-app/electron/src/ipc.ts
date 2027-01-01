@@ -33,7 +33,7 @@ import {
   lanDeleteKey,
   lanDecidePairRequest,
 } from './connections';
-import type { LanPeer, LanKeyRequest, PutLanBody, SaveFileRequest } from './ipc-contract';
+import type { LanPeer, LanKeyRequest, PutLanBody, RemoteFile, SaveFileRequest } from './ipc-contract';
 import { changeCacheParent, currentCacheParent } from './cache';
 import { lanAddresses } from './lan';
 import { IPC } from './ipc-contract';
@@ -181,7 +181,7 @@ export function registerIpc(): void {
 
   let prepared: { token: string; target: ConnectionDescriptor; files: string[]; expires: number } | undefined;
   let generation = 0;
-  ipcMain.handle(IPC.prepareDrag, async (event, items: { id: string; path: string }[], unlock?: string) => {
+  ipcMain.handle(IPC.prepareDrag, async (event, items: RemoteFile[], unlock?: string) => {
     const target = currentDescriptor();
     if (
       !target?.remote ||
@@ -375,13 +375,16 @@ function parseSaveFileRequest(value: unknown): SaveFileRequest {
     !request.id ||
     typeof request.path !== 'string' ||
     !request.path ||
+    typeof request.size !== 'number' ||
+    !Number.isSafeInteger(request.size) ||
+    request.size < 0 ||
     typeof request.filename !== 'string' ||
     !request.filename.trim() ||
     (request.unlock !== undefined && typeof request.unlock !== 'string')
   ) {
     throw new Error('无效的原文件保存请求');
   }
-  return { id: request.id, path: request.path, filename: request.filename, unlock: request.unlock };
+  return { id: request.id, path: request.path, size: request.size, filename: request.filename, unlock: request.unlock };
 }
 
 function dragIcon(preview: unknown) {

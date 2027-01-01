@@ -10,8 +10,8 @@ internal sealed class ImageCache
     public const long DefaultMaxEntryBytes = 64L * 1024 * 1024;
 
     private readonly object sync = new();
-    private readonly Dictionary<Key, Entry> entries = [];
-    private readonly LinkedList<Key> lru = new();
+    private readonly Dictionary<ImageKey, Entry> entries = [];
+    private readonly LinkedList<ImageKey> lru = new();
     private readonly long maxBytes;
     private readonly int maxEntries;
     private readonly long maxEntryBytes;
@@ -37,9 +37,8 @@ internal sealed class ImageCache
 
     internal static long DecodedBytes(BitmapSource image) => (long)image.PixelWidth * image.PixelHeight * 4;
 
-    public bool TryGet(string id, bool original, out BitmapSource image)
+    public bool TryGet(ImageKey key, out BitmapSource image)
     {
-        var key = new Key(id, original);
         lock (sync)
         {
             if (!entries.TryGetValue(key, out var entry))
@@ -57,12 +56,11 @@ internal sealed class ImageCache
         }
     }
 
-    public bool Set(string id, bool original, BitmapSource image, long expectedVersion)
+    public bool Set(ImageKey key, BitmapSource image, long expectedVersion)
     {
         var size = DecodedBytes(image);
         if (size > maxEntryBytes) return false;
-        var key = new Key(id, original);
-        var node = new LinkedListNode<Key>(key);
+        var node = new LinkedListNode<ImageKey>(key);
         lock (sync)
         {
             if (expectedVersion != version) return false;
@@ -98,12 +96,10 @@ internal sealed class ImageCache
         }
     }
 
-    private sealed class Entry(BitmapSource image, long bytes, LinkedListNode<Key> node)
+    private sealed class Entry(BitmapSource image, long bytes, LinkedListNode<ImageKey> node)
     {
         public BitmapSource Image { get; } = image;
         public long Bytes { get; } = bytes;
-        public LinkedListNode<Key> Node { get; } = node;
+        public LinkedListNode<ImageKey> Node { get; } = node;
     }
-
-    private readonly record struct Key(string Id, bool Original);
 }
