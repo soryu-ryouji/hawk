@@ -892,7 +892,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 全量重建索引：重算全部哈希，异步执行，立即返回 */
+        /** 记录全量重建请求后异步重算哈希，中断后下次打开素材库时重试 */
         post: operations["reindex"];
         delete?: never;
         options?: never;
@@ -2546,6 +2546,11 @@ export interface components {
             code: string;
             message: string;
         };
+        ErrorResponse: {
+            /** @constant */
+            status: "error";
+            error: components["schemas"]["ApiError"];
+        };
         /** @description SSE 背压恢复信号。队列全为控制事件时可以不发送本事件而直接关闭流，重连恢复语义相同 */
         StreamResetPayload: {
             /**
@@ -4149,6 +4154,24 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SuccessOnly"];
+                };
+            };
+            /** @description 无法记录重建请求（INTERNAL） */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 素材库未就绪或正在关闭（NOT_READY） */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };

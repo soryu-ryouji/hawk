@@ -2,6 +2,7 @@ package library
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -449,10 +450,10 @@ func TestMediaIODoesNotHoldWriteMu(t *testing.T) {
 		checkLock()
 		return os.Stat(path)
 	}
-	hashMediaFile = func(path string) (string, error) {
+	hashMediaFile = func(ctx context.Context, path string) (string, error) {
 		hashCalls.Add(1)
 		checkLock()
-		return HashFile(path)
+		return hashFileContext(ctx, path)
 	}
 	removeThumbnailFile = func(path string) error {
 		removeCalls.Add(1)
@@ -545,8 +546,8 @@ func TestFullScanReconcilesConcurrentUnrelatedWrite(t *testing.T) {
 	original := hashMediaFile
 	defer func() { hashMediaFile = original }()
 	var once sync.Once
-	hashMediaFile = func(p string) (string, error) {
-		h, e := original(p)
+	hashMediaFile = func(ctx context.Context, p string) (string, error) {
+		h, e := original(ctx, p)
 		if p == a {
 			once.Do(func() {
 				if !lib.QueueOverflowed() {
@@ -583,8 +584,8 @@ func TestRepeatedScanConflictDefersFullScanWithoutClearingOverflow(t *testing.T)
 	lib.setQueueOverflow()
 	original := hashMediaFile
 	defer func() { hashMediaFile = original }()
-	hashMediaFile = func(p string) (string, error) {
-		h, err := original(p)
+	hashMediaFile = func(ctx context.Context, p string) (string, error) {
+		h, err := original(ctx, p)
 		lib.locationGeneration.Add(1)
 		return h, err
 	}

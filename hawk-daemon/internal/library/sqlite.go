@@ -1,6 +1,7 @@
 package library
 
 import (
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -56,6 +57,27 @@ func OpenMetadataDB(file string) (*MetadataDB, error) {
 }
 
 func (m *MetadataDB) Close() error { return m.db.Close() }
+
+// 用已有 meta 表记录待办。按请求标识删除，避免较早完成的扫描清掉后来的重建请求。
+func (m *MetadataDB) recordReindex() error {
+	_, err := m.db.Exec("INSERT INTO meta(key, value) VALUES ('pending_reindex', ?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", rand.Text())
+	return err
+}
+
+// 这些单行读写与索引事务一样在进入前检查取消，开始后读完或提交再关闭数据库。
+func (m *MetadataDB) pendingReindex() (string, error) {
+	var ticket string
+	err := m.db.QueryRow("SELECT value FROM meta WHERE key='pending_reindex'").Scan(&ticket)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return ticket, err
+}
+
+func (m *MetadataDB) finishReindex(ticket string) error {
+	_, err := m.db.Exec("DELETE FROM meta WHERE key='pending_reindex' AND value=?1", ticket)
+	return err
+}
 
 func (m *MetadataDB) initSchema() error {
 	statements := []string{

@@ -1,9 +1,12 @@
 package library
 
-import "os"
+import (
+	"context"
+	"os"
+)
 
 var libraryStat = os.Stat
-var hashMediaFile = HashFile
+var hashMediaFile = hashFileContext
 
 // sqliteWriteBatchSize 由 SQLiteSave/DeleteBatchSize 基准选择；扫描仍按 100 ms 刷新小批。
 const sqliteWriteBatchSize = 256
@@ -169,9 +172,12 @@ func (l *Library) commitFiles(operation string, results []scanResult, publish fu
 
 // commitScanFiles 在同一个写锁内校验位置代际并提交整个扫描批次。
 // 旧批次不得修改 SQLite、内存索引或发布事件。
-func (l *Library) commitScanFiles(generation uint64, results []scanResult, publish func(fileCommitSummary)) (summary fileCommitSummary, err error) {
+func (l *Library) commitScanFiles(ctx context.Context, generation uint64, results []scanResult, publish func(fileCommitSummary)) (summary fileCommitSummary, err error) {
 	l.lockWrite("scan.apply")
 	defer l.unlockWrite()
+	if err := ctx.Err(); err != nil {
+		return summary, err
+	}
 	if generation != l.locationGeneration.Load() {
 		summary.Stale = true
 		return summary, nil

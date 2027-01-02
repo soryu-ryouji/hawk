@@ -207,6 +207,30 @@ describe('daemon lifecycle connection authority', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  it('closes the private pipe and waits for the real exit before switching libraries', async () => {
+    const lifecycle = await import('./daemon-lifecycle');
+    const session = await import('./library-session');
+    const active = child();
+    const exit = active.kill.bind(active);
+    active.kill = vi.fn(() => false);
+    const pipe = Object.assign(new EventEmitter(), { destroy: vi.fn() });
+    Object.defineProperty(active, 'stdin', { value: pipe });
+    vi.mocked(spawn).mockImplementationOnce(() => active);
+    await lifecycle.openServer('/first', 'http://127.0.0.1:0', 'initial');
+    const pending = session.openLibraryAt('/next');
+    await vi.advanceTimersByTimeAsync(0);
+    const earlyStart = vi.mocked(spawn).mock.calls.length;
+    exit();
+    await pending;
+    expect(earlyStart).toBe(1);
+    const [, args, options] = vi.mocked(spawn).mock.calls[0];
+    expect(args).toContain('--exit-on-stdin-close');
+    expect(options?.stdio).toEqual(['pipe', 'pipe', 'pipe']);
+    expect(pipe.destroy).toHaveBeenCalledOnce();
+    expect(active.kill).not.toHaveBeenCalled();
+    expect(spawn).toHaveBeenCalledTimes(2);
+  });
+
   it('preserves a live handle on stop timeout and does not start a replacement', async () => {
     const lifecycle = await import('./daemon-lifecycle');
     const session = await import('./library-session');

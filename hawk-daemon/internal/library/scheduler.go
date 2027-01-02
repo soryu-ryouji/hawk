@@ -153,7 +153,10 @@ func (q *workQueue) run() {
 		if w == nil {
 			return
 		}
-		err := w.task.Run(w.ctx)
+		err := w.ctx.Err()
+		if err == nil {
+			err = w.task.Run(w.ctx)
+		}
 		q.mu.Lock()
 		q.active--
 		delete(q.activeItems, w.task.ID)
@@ -251,6 +254,7 @@ func (q *workQueue) snapshot() QueueMetrics {
 
 // Scheduler dispatches bounded queues with independent worker limits.
 type Scheduler struct {
+	ctx           context.Context
 	queues        map[QueueKind]*workQueue
 	mu            sync.RWMutex
 	closed        bool
@@ -266,8 +270,8 @@ type queueSettings struct {
 	workers  int
 }
 
-func newScheduler(settings map[QueueKind]queueSettings) *Scheduler {
-	s := &Scheduler{queues: map[QueueKind]*workQueue{}, closeDone: make(chan struct{}), writeOps: map[string]WriteLockMetrics{}}
+func newScheduler(ctx context.Context, settings map[QueueKind]queueSettings) *Scheduler {
+	s := &Scheduler{ctx: ctx, queues: map[QueueKind]*workQueue{}, closeDone: make(chan struct{}), writeOps: map[string]WriteLockMetrics{}}
 	for kind, setting := range settings {
 		s.queues[kind] = newWorkQueue(setting.capacity, setting.workers)
 	}
@@ -278,7 +282,7 @@ func newScheduler(settings map[QueueKind]queueSettings) *Scheduler {
 }
 
 func NewScheduler(capacity, workers int) *Scheduler {
-	return newScheduler(map[QueueKind]queueSettings{
+	return newScheduler(context.Background(), map[QueueKind]queueSettings{
 		QueueInteractive: {capacity: capacity, workers: workers},
 		QueueIndex:       {capacity: capacity, workers: workers},
 		QueueDerive:      {capacity: capacity, workers: workers},
@@ -287,8 +291,8 @@ func NewScheduler(capacity, workers int) *Scheduler {
 	})
 }
 
-func newLibraryScheduler(imageWorkers, videoWorkers int) *Scheduler {
-	return newScheduler(map[QueueKind]queueSettings{
+func newLibraryScheduler(ctx context.Context, imageWorkers, videoWorkers int) *Scheduler {
+	return newScheduler(ctx, map[QueueKind]queueSettings{
 		QueueInteractive: {capacity: 256, workers: 1},
 		QueueIndex:       {capacity: 256, workers: 1},
 		QueueDerive:      {capacity: deriveQueueCapacity, workers: imageWorkers},
@@ -297,9 +301,19 @@ func newLibraryScheduler(imageWorkers, videoWorkers int) *Scheduler {
 	})
 }
 func (s *Scheduler) Submit(t Task) (context.CancelFunc, error) {
+	w, err := s.submit(t)
+	if err != nil {
+		return nil, err
+	}
+	q := s.queues[t.Queue]
+	return func() { q.cancel(w.task.ID, w) }, nil
+}
+
+// 合并请求的调用方需要识别已被取消、不会再被 worker 取出的任务。
+func (s *Scheduler) submit(t Task) (*workItem, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.closed {
+	if s.closed || s.ctx.Err() != nil {
 		return nil, context.Canceled
 	}
 	if t.Run == nil {
@@ -309,13 +323,13 @@ func (s *Scheduler) Submit(t Task) (context.CancelFunc, error) {
 	if !ok {
 		return nil, errors.New("unknown task queue")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(s.ctx)
 	w := &workItem{task: t, ctx: ctx, cancel: cancel}
 	if err := q.enqueue(w); err != nil {
 		cancel()
 		return nil, err
 	}
-	return func() { q.cancel(w.task.ID, w) }, nil
+	return w, nil
 }
 func (s *Scheduler) Promote(queue QueueKind, id string) bool {
 	s.mu.RLock()

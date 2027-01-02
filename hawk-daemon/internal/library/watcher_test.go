@@ -59,7 +59,7 @@ func TestStartServesCachedItemsBeforeWalkingDirectories(t *testing.T) {
 		if !lib.Startup.IsReady() || lib.Index.Count(LockGuard{}) != 1 || !lib.Index.Contains(saved.Hash) {
 			t.Fatal("未能直接浏览 SQLite 中的已有素材")
 		}
-		if lib.watcher == nil || !lib.watcher.isDirectory(lib.Paths.Root) || lib.watcher.isDirectory(dir) {
+		if w := lib.watcher.Load(); w == nil || !w.isDirectory(lib.Paths.Root) || w.isDirectory(dir) {
 			t.Fatal("启动同步阶段不应递归注册整棵目录树")
 		}
 	}()
@@ -67,7 +67,7 @@ func TestStartServesCachedItemsBeforeWalkingDirectories(t *testing.T) {
 	if stats := lib.LastScanStats(); stats.Files != 2 || stats.Applied != 0 {
 		t.Fatalf("已有素材不应重复入库，扫描统计 %+v", stats)
 	}
-	if !lib.watcher.isDirectory(dir) {
+	if !lib.watcher.Load().isDirectory(dir) {
 		t.Fatal("首轮遍历未注册已有子目录监听")
 	}
 	if _, ok := lib.Index.HashByLocation(TrashPrefix + "deleted.txt"); !ok {
@@ -252,10 +252,7 @@ func TestMoveDirUnwatchesSubtreeBeforeRename(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(newDir, "sub", "a.png")); err != nil {
 		t.Fatalf("目录移动后文件缺失: %v", err)
 	}
-	lib.watcher.dirMu.Lock()
-	_, watched := lib.watcher.directories[filepath.Clean(filepath.Join(newDir, "sub"))]
-	lib.watcher.dirMu.Unlock()
-	if !watched {
+	if !lib.watcher.Load().isDirectory(filepath.Join(newDir, "sub")) {
 		t.Fatal("移动后新子树未重建监听")
 	}
 }

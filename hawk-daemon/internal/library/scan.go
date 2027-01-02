@@ -33,25 +33,30 @@ type scanResult struct {
 }
 
 var errScanSuperseded = errors.New("扫描期间索引位置变化，需要重新扫描")
+var errReindexIncomplete = errors.New("全量重建未完成，部分目录或文件无法读取")
 
 // RunScan 执行一轮文件系统扫描。Full=true 时重算全部哈希；Scope 非空时只处理该子树。
 func (l *Library) RunScan(opts scanOptions) error {
+	return l.runScan(l.workCtx, opts)
+}
+
+func (l *Library) runScan(ctx context.Context, opts scanOptions) error {
 	l.scanMu.Lock()
 	defer l.scanMu.Unlock()
 	// 代际变化后必须重新走目录和哈希，不能用新代际提交旧哈希。同步只重试一次。
-	err := l.scanOnce(opts)
+	err := l.scanOnce(ctx, opts)
 	if errors.Is(err, errScanSuperseded) {
-		select {
-		case <-l.stopCh:
-			return context.Canceled
-		default:
-		}
-		err = l.scanOnce(opts)
+		err = l.scanOnce(ctx, opts)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	if errors.Is(err, errScanSuperseded) {
 		// 忙碌时保留原始范围/强制哈希意图，用已有周期循环合并补扫，避免连续写入时热循环。
 		l.scanRequestMu.Lock()
-		l.scanRetry = mergeScanOptions(l.scanRetry, opts)
+		if ctx.Err() == nil {
+			l.scanRetry = mergeScanOptions(l.scanRetry, opts)
+		}
 		l.scanRequestMu.Unlock()
 	}
 	return err
@@ -67,7 +72,10 @@ func (l *Library) retryInterruptedScan() {
 	}
 }
 
-func (l *Library) scanOnce(opts scanOptions) error {
+func (l *Library) scanOnce(ctx context.Context, opts scanOptions) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if opts.Scope != "" {
 		if !IsValidLibraryPath(opts.Scope) {
 			return fmt.Errorf("非法扫描路径: %s", opts.Scope)
@@ -85,6 +93,15 @@ func (l *Library) scanOnce(opts scanOptions) error {
 		}
 	}
 
+	// 在遍历之前读取标识，只有覆盖了该请求的扫描才可以清除它。
+	var ticket string
+	if opts.Full && opts.Scope == "" {
+		var err error
+		ticket, err = l.DB.pendingReindex()
+		if err != nil {
+			return err
+		}
+	}
 	started := time.Now()
 	startedMS := UnixMillis(started)
 	l.statsMu.Lock()
@@ -96,22 +113,31 @@ func (l *Library) scanOnce(opts scanOptions) error {
 
 	generation := l.locationGeneration.Load()
 	missing := l.Index.locationInfoInScope(opts.Scope)
-	todo, fileCount, walkIncomplete := l.collectFiles(opts, missing)
+	todo, fileCount, walkIncomplete := l.collectFiles(ctx, opts, missing)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	pending := make([]scanResult, 0, sqliteWriteBatchSize)
 	appliedCount := 0
 	lastFlush := time.Now()
 
 	flush := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if len(pending) == 0 {
 			return nil
 		}
 		for _, result := range pending {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			// 文件校验在锁外执行；旧哈希不得覆盖 watcher 已应用的新状态。
 			if !validScanResult(result) {
 				return errScanSuperseded
 			}
 		}
-		summary, err := l.commitScanFiles(generation, pending, l.publishScanCommit)
+		summary, err := l.commitScanFiles(ctx, generation, pending, l.publishScanCommit)
 		if err != nil {
 			return fmt.Errorf("元数据批量写入失败: %w", err)
 		}
@@ -136,7 +162,7 @@ func (l *Library) scanOnce(opts scanOptions) error {
 	if len(todo) > 0 {
 		l.PublishTaskProgress("index", "hash", 0, len(todo))
 	}
-	scanErr := l.hashFiles(todo, func(result scanResult) error {
+	scanErr := l.hashFiles(ctx, todo, func(result scanResult) error {
 		processed++
 		l.Startup.SetProgress("hash", processed, len(todo))
 		l.PublishTaskProgress("index", "hash", processed, len(todo))
@@ -161,6 +187,9 @@ func (l *Library) scanOnce(opts scanOptions) error {
 	if !walkIncomplete && len(missing) > 0 {
 		stale := false
 		summary, err := l.commitLocationRemovals("scan.missing", func() []string {
+			if ctx.Err() != nil {
+				return nil
+			}
 			if generation != l.locationGeneration.Load() {
 				stale = true
 				return nil
@@ -188,6 +217,12 @@ func (l *Library) scanOnce(opts scanOptions) error {
 		removedMissing = summary.Removed
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if opts.Full && (walkIncomplete || hashFailed || processed != len(todo)) {
+		return errReindexIncomplete
+	}
 	if opts.ForceWalk || opts.Full || appliedCount > 0 || removedMissing > 0 {
 		l.PublishFolderChanged()
 	}
@@ -198,9 +233,24 @@ func (l *Library) scanOnce(opts scanOptions) error {
 		Files:         fileCount,
 		Applied:       appliedCount,
 	}
+	if ticket != "" {
+		l.lockWrite("scan.finish")
+		err := ctx.Err()
+		if err == nil {
+			err = l.DB.finishReindex(ticket)
+		}
+		l.unlockWrite()
+		if err != nil {
+			return err
+		}
+	}
 	l.statsMu.Lock()
+	if err := ctx.Err(); err != nil {
+		l.statsMu.Unlock()
+		return err
+	}
 	l.lastScan = &stats
-	if opts.Full && opts.Scope == "" && !walkIncomplete && !hashFailed && processed == len(todo) && overflowEpoch == l.overflowEpoch {
+	if opts.Full && opts.Scope == "" && overflowEpoch == l.overflowEpoch {
 		l.overflow = false
 	}
 	l.statsMu.Unlock()
@@ -235,17 +285,15 @@ func (l *Library) includesDirectory(rel string) bool {
 	return !IsHidden(rel) && !l.Config.IsIgnored(rel)
 }
 
-func (l *Library) collectFiles(opts scanOptions, missing map[string]LocationInfo) (todo []scanFile, fileCount int, incomplete bool) {
+func (l *Library) collectFiles(ctx context.Context, opts scanOptions, missing map[string]LocationInfo) (todo []scanFile, fileCount int, incomplete bool) {
 	start := l.Paths.Root
 	if opts.Scope != "" {
 		start, _ = l.Paths.ToAbsolute(opts.Scope)
 	}
 	err := filepath.WalkDir(start, func(abs string, d os.DirEntry, err error) error {
-		select {
-		case <-l.stopCh:
+		if ctx.Err() != nil {
 			incomplete = true
 			return filepath.SkipAll
-		default:
 		}
 		if err != nil {
 			incomplete = true
@@ -265,8 +313,8 @@ func (l *Library) collectFiles(opts scanOptions, missing map[string]LocationInfo
 			if !l.includesDirectory(rel) {
 				return filepath.SkipDir
 			}
-			if l.watcher != nil && !l.watcher.isDirectory(abs) {
-				l.watcher.addDirectory(abs)
+			if w := l.watcher.Load(); w != nil && !w.isDirectory(abs) {
+				w.addDirectory(abs)
 			}
 			return nil
 		}
@@ -309,14 +357,14 @@ func (l *Library) collectFiles(opts scanOptions, missing map[string]LocationInfo
 	return todo, fileCount, incomplete
 }
 
-func (l *Library) hashFiles(files []scanFile, consume func(scanResult) error) error {
+func (l *Library) hashFiles(parent context.Context, files []scanFile, consume func(scanResult) error) error {
 	if len(files) == 0 {
 		return nil
 	}
 	workers := l.scanWorkers()
 	jobs := make(chan scanFile)
 	results := make(chan scanResult)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
@@ -324,7 +372,7 @@ func (l *Library) hashFiles(files []scanFile, consume func(scanResult) error) er
 		go func() {
 			defer wg.Done()
 			for file := range jobs {
-				hash, err := hashMediaFile(file.Abs)
+				hash, err := hashMediaFile(ctx, file.Abs)
 				select {
 				case results <- scanResult{File: file, Hash: hash, Err: err}:
 				case <-ctx.Done():
@@ -338,8 +386,6 @@ func (l *Library) hashFiles(files []scanFile, consume func(scanResult) error) er
 		for _, file := range files {
 			select {
 			case jobs <- file:
-			case <-l.stopCh:
-				return
 			case <-ctx.Done():
 				return
 			}
@@ -351,7 +397,7 @@ func (l *Library) hashFiles(files []scanFile, consume func(scanResult) error) er
 	}()
 	var consumeErr error
 	for result := range results {
-		if consumeErr != nil {
+		if ctx.Err() != nil {
 			continue
 		}
 		if err := consume(result); err != nil {
@@ -359,7 +405,10 @@ func (l *Library) hashFiles(files []scanFile, consume func(scanResult) error) er
 			cancel()
 		}
 	}
-	return consumeErr
+	if consumeErr != nil {
+		return consumeErr
+	}
+	return parent.Err()
 }
 
 func (l *Library) locationChanged(item *Item, rel string, size, mtime int64) bool {
@@ -376,8 +425,24 @@ func pathInScope(rel, scope string) bool {
 }
 
 // RequestScan 异步触发扫描。运行期间到达的请求合并为最多一轮后续扫描。
-func (l *Library) RequestScan(full bool) {
+func (l *Library) RequestScan(full bool) error {
+	if err := l.workCtx.Err(); err != nil {
+		return err
+	}
+	if full {
+		// 先记录再受理，连排队期间退出也能恢复。这里只写一个标识，不等待扫描执行。
+		l.lockWrite("scan.request")
+		err := l.workCtx.Err()
+		if err == nil {
+			err = l.DB.recordReindex()
+		}
+		l.unlockWrite()
+		if err != nil {
+			return err
+		}
+	}
 	l.requestScan(scanOptions{Full: full})
+	return nil
 }
 
 func (l *Library) RequestRescan(scope string) {
@@ -387,31 +452,29 @@ func (l *Library) RequestRescan(scope string) {
 func (l *Library) requestScan(opts scanOptions) {
 	l.scanRequestMu.Lock()
 	defer l.scanRequestMu.Unlock()
-	if l.scanStopped {
+	if l.workCtx.Err() != nil {
 		return
 	}
-	if l.scanRunning {
+	// 排队时取消的任务不会进入 Run。新请求不能再合并到这个已失效的任务。
+	if l.scanCtx != nil && l.scanCtx.Err() == nil {
 		l.scanPending = mergeScanOptions(l.scanPending, opts)
 		return
 	}
-	l.scanRunning = true
-	if l.scheduler == nil {
-		l.stopWG.Go(func() { l.runRequestedScans(opts) })
-		return
-	}
-	// Scheduler.Close 等待执行中的扫描，但可能直接丢弃排队扫描。不能给后者增加 stopWG。
-	// 上一轮刚清除 scanRunning 时，worker 可能还未注销其任务 ID。
+	l.scanPending = nil
 	l.scanRequestID++
 	id := fmt.Sprintf("requested-scans:%d", l.scanRequestID)
-	if _, err := l.scheduler.Submit(Task{ID: id, Queue: QueueIndex, Run: func(ctx context.Context) error {
-		if err := l.runRequestedScans(opts); err != nil {
-			return err
+	item, err := l.scheduler.submit(Task{ID: id, Queue: QueueIndex, Run: func(ctx context.Context) error {
+		return l.runRequestedScans(ctx, opts)
+	}})
+	if err != nil {
+		l.scanCtx = nil
+		if !errors.Is(err, context.Canceled) {
+			l.scanRetry = mergeScanOptions(l.scanRetry, opts)
+			fmt.Fprintf(os.Stderr, "后台扫描调度失败: %v\n", err)
 		}
-		return ctx.Err()
-	}}); err != nil {
-		l.scanRunning = false
-		fmt.Fprintf(os.Stderr, "后台扫描调度失败: %v\n", err)
+		return
 	}
+	l.scanCtx = item.ctx
 }
 
 func mergeScanOptions(pending *scanOptions, next scanOptions) *scanOptions {
@@ -434,18 +497,24 @@ func mergeScanOptions(pending *scanOptions, next scanOptions) *scanOptions {
 	return &merged
 }
 
-func (l *Library) runRequestedScans(opts scanOptions) error {
+func (l *Library) runRequestedScans(ctx context.Context, opts scanOptions) error {
 	var result error
 	for {
-		if err := l.RunScan(opts); err != nil {
+		if err := l.runScan(ctx, opts); errors.Is(err, context.Canceled) {
+			return err
+		} else if err != nil {
 			// 启动首轮由 initialScan 负责置错；后台竞态/IO 错误不能将可用库切成错误态。
 			result = err
 			fmt.Fprintf(os.Stderr, "后台扫描失败: %v\n", err)
 		}
 		l.scanRequestMu.Lock()
-		if l.scanStopped || l.scanPending == nil {
-			l.scanPending = nil
-			l.scanRunning = false
+		// 旧任务取消后，另一请求可能已持有新的 scanCtx 和待扫描范围。
+		if ctx.Err() != nil {
+			l.scanRequestMu.Unlock()
+			return ctx.Err()
+		}
+		if l.scanPending == nil {
+			l.scanCtx = nil
 			l.scanRequestMu.Unlock()
 			return result
 		}

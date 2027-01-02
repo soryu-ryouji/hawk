@@ -1,6 +1,7 @@
 package library
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -37,7 +38,7 @@ func (l *Library) upsertFile(abs, knownHash string, forceHash bool, operation st
 	}
 	hash := knownHash
 	if hash == "" || forceHash {
-		hash, err = HashFile(abs)
+		hash, err = hashFileContext(l.workCtx, abs)
 		if err != nil {
 			return nil, fmt.Errorf("计算哈希失败: %w", err)
 		}
@@ -219,7 +220,7 @@ func (l *Library) UpsertPath(abs string) {
 	if l.deferRecentWrite(abs, info.ModTime()) {
 		return
 	}
-	if _, err := l.UpsertFile(abs, "", false); err != nil {
+	if _, err := l.UpsertFile(abs, "", false); err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintf(os.Stderr, "入库失败 %s: %v\n", abs, err)
 	}
 }
@@ -228,10 +229,11 @@ func (l *Library) UpsertPath(abs string) {
 // 后续 Write 可以取消本次重试，避免同一大文件被并行哈希多次。
 func (l *Library) deferRecentWrite(abs string, modified time.Time) bool {
 	age := time.Since(modified)
-	if l.watcher == nil || age < 0 || age >= time.Second {
+	w := l.watcher.Load()
+	if w == nil || age < 0 || age >= time.Second {
 		return false
 	}
-	l.watcher.scheduleUpsert(abs, time.Second-age)
+	w.scheduleUpsert(abs, time.Second-age)
 	return true
 }
 

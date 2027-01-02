@@ -293,7 +293,7 @@ func (l *Library) deleteThumbnails(hash string) {
 
 func (l *Library) runDerivedMaintenance() {
 	for _, hash := range l.Index.pendingDerivations() {
-		if l.deriveCtx.Err() != nil {
+		if l.workCtx.Err() != nil {
 			return
 		}
 		l.enqueueDerive(hash, false, deriveBackground)
