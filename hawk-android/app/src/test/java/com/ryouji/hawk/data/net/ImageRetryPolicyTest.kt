@@ -3,6 +3,7 @@ package com.ryouji.hawk.data.net
 import coil3.network.HttpException
 import coil3.network.NetworkResponse
 import java.io.IOException
+import java.net.ProtocolException
 import java.net.SocketTimeoutException
 import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertFalse
@@ -39,6 +40,7 @@ class ImageRetryPolicyTest {
             assertFalse("HTTP $code should be permanent", ImageRetryPolicy.isTransient(http(code), true))
             assertFalse(ImageRetryPolicy.shouldRetry(http(code), 0, retryNotFound = true))
         }
+        assertFalse(ImageRetryPolicy.shouldRetry(ProtocolException("partial image"), 0, true))
         assertFalse(ImageRetryPolicy.isTransient(CancellationException("cancelled"), true))
         assertFalse(ImageRetryPolicy.shouldRetry(CancellationException("cancelled"), 0, true))
         assertFalse(ImageRetryPolicy.isTransient(IllegalStateException("decode failed"), true))

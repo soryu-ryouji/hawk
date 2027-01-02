@@ -128,6 +128,9 @@ class ImageCacheKeyTest {
     fun `unsupported resource kinds do not request thumbnails`() {
         assertTrue(skeleton().supportsThumbnail())
         assertTrue(skeleton().copy(resourceKind = ResourceKind.Video).supportsThumbnail())
+        val video = skeleton().copy(resourceKind = ResourceKind.Video)
+        assertTrue(video.copy(media = MediaInfo(MediaStatus.Pending)).supportsThumbnail())
+        assertFalse(video.copy(media = MediaInfo(MediaStatus.Failed)).supportsThumbnail())
         assertFalse(skeleton().copy(resourceKind = ResourceKind.Audio).supportsThumbnail())
         assertFalse(skeleton().copy(resourceKind = ResourceKind.Document).supportsThumbnail())
     }

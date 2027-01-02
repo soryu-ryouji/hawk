@@ -85,6 +85,53 @@ nonisolated final class PairingPayloadTests: XCTestCase {
 }
 
 nonisolated final class APIContractTests: XCTestCase {
+    func testOnlyCompleteDownloadsSurviveValidation() throws {
+        let manager = FileManager.default
+        let file = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: file) }
+        let url = try XCTUnwrap(URL(string: "https://example.org/file"))
+        func response(_ status: Int, headers: [String: String] = [:]) throws -> HTTPURLResponse {
+            try XCTUnwrap(
+                HTTPURLResponse(
+                    url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers))
+        }
+        let complete = try response(200)
+        let ranged = try response(200, headers: ["Content-Range": "bytes 0-1/4"])
+        let partial = try response(206)
+        for (reply, size) in [(partial, 2), (ranged, 2), (complete, 4), (complete, 1)] {
+            try Data([1, 2]).write(to: file)
+            XCTAssertThrowsError(
+                try APIClient.checkedDownload(file, response: reply, expectedSize: Int64(size)))
+            XCTAssertFalse(manager.fileExists(atPath: file.path))
+        }
+        try Data([1, 2]).write(to: file)
+        XCTAssertEqual(
+            try APIClient.checkedDownload(file, response: complete, expectedSize: 2), file)
+        XCTAssertEqual(try Data(contentsOf: file), Data([1, 2]))
+    }
+
+    func testUnsupportedItemsAndFailedVideoSkipThumbnailRequests() throws {
+        let api = APIClient(
+            baseURL: try XCTUnwrap(URL(string: "https://example.org")),
+            credentials: SessionCredentials(token: "test"))
+        func item(_ kind: ResourceKind, _ status: MediaStatus? = nil) -> SkeletonItem {
+            let media = status.map {
+                MediaInfo(
+                    status: $0, durationMs: nil, mimeType: nil, videoCodec: nil,
+                    audioCodec: nil, hasAudio: nil)
+            }
+            return SkeletonItem(
+                id: "id", path: "test", resourceKind: kind, width: 0, height: 0, star: 0,
+                size: 4, media: media)
+        }
+        XCTAssertNil(api.thumbnailURL(for: item(.document)))
+        XCTAssertNil(api.thumbnailURL(for: item(.audio)))
+        XCTAssertNil(api.thumbnailURL(for: item(.video, .failed)))
+        XCTAssertNotNil(api.thumbnailURL(for: item(.video, .pending)))
+        XCTAssertNotNil(api.thumbnailURL(for: item(.video, .ready)))
+        XCTAssertNotNil(api.thumbnailURL(for: item(.image)))
+    }
+
     func testMediaAndEventRequestsUseBearerWithoutCredentialInURL() throws {
         let api = APIClient(
             baseURL: try XCTUnwrap(URL(string: "http://127.0.0.1:32123")),

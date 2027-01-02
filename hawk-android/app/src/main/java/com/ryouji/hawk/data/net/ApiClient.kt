@@ -14,6 +14,7 @@ import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.serializer
@@ -104,7 +105,7 @@ class ApiClient(
     }
 
     /** 将原始文件流式写入目标，不在内存中聚合完整文件。 */
-    suspend fun streamFile(id: String, path: String, output: OutputStream) {
+    suspend fun streamFile(id: String, path: String, expectedSize: Long, output: OutputStream) {
         val request = Request.Builder()
             .url(fileUrl(id, path))
             .header("Accept", "*/*")
@@ -112,8 +113,7 @@ class ApiClient(
             .build()
         withContext<Unit>(Dispatchers.IO) {
             try {
-                val call = httpClient.newCall(request)
-                call.execute().use { response ->
+                httpClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         val payload = parseError(response.body.string())
                         throw ApiException(
@@ -122,14 +122,36 @@ class ApiClient(
                             response.code,
                         )
                     }
-                    response.body.byteStream().use { input -> input.copyTo(output) }
+                    val length = response.body.contentLength()
+                    if (response.code != 200 || response.header("Content-Range") != null ||
+                        expectedSize < 0 || (length >= 0 && length != expectedSize)
+                    ) {
+                        throw ApiException("INCOMPLETE_FILE", "原文件响应不完整", response.code)
+                    }
+                    // 分块传输可能没有 Content-Length，仍需按条目字节数校验后才能发布相册项。
+                    val input = response.body.byteStream()
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    var remaining = expectedSize
+                    while (true) {
+                        ensureActive()
+                        val count = input.read(buffer)
+                        if (count == -1) break
+                        ensureActive()
+                        if (count > remaining) {
+                            throw ApiException("INCOMPLETE_FILE", "原文件超过预期大小", response.code)
+                        }
+                        output.write(buffer, 0, count)
+                        remaining -= count
+                    }
+                    if (remaining != 0L) {
+                        throw ApiException("INCOMPLETE_FILE", "原文件下载不完整", response.code)
+                    }
                 }
             } catch (error: ApiException) {
                 throw error
             } catch (error: IOException) {
                 throw ApiException("NETWORK", networkMessage(error), 0)
             }
-            Unit
         }
     }
 

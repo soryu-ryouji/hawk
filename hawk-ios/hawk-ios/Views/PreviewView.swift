@@ -303,7 +303,7 @@ struct PreviewView: View {
                         .frame(width: fitted.width, height: fitted.height)
                     // 相邻页只用 1024 缩略图；当前页再叠一层原图，原图未到或失败时仍有缩略图兜底。
                     NetworkImage(
-                        url: context.api.thumbnailURL(id: item.id, size: .large),
+                        url: context.api.thumbnailURL(for: item),
                         sessionToken: context.api.sessionToken,
                         mediaRevision: context.mediaRevision(for: item),
                         contentMode: .fit, showsStatus: false, background: .clear
@@ -338,16 +338,12 @@ struct PreviewView: View {
                         isActive: scenePhase == .active && !isClosing, controller: videoPlayback)
                 } else {
                     VideoPosterPreview(
-                        thumbnailURL: context.api.thumbnailURL(id: item.id, size: .large),
+                        thumbnailURL: context.api.thumbnailURL(for: item),
                         sessionToken: context.api.sessionToken,
                         mediaRevision: context.mediaRevision(for: item))
                 }
             default:
                 ZStack {
-                    NetworkImage(
-                        url: context.api.thumbnailURL(id: item.id, size: .large),
-                        sessionToken: context.api.sessionToken,
-                        mediaRevision: context.mediaRevision(for: item), contentMode: .fit)
                     VStack(spacing: 8) {
                         Image(systemName: "doc")
                             .font(.largeTitle)

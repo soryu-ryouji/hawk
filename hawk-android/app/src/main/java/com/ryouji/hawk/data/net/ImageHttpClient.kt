@@ -1,5 +1,6 @@
 package com.ryouji.hawk.data.net
 
+import java.net.ProtocolException
 import java.util.concurrent.TimeUnit
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -20,6 +21,18 @@ object ImageHttpClient {
                     maxRequestsPerHost = MAX_REQUESTS_PER_HOST
                 }
             )
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val response = chain.proceed(request)
+                // Coil 请求整张图片，不能把部分响应交给解码器或写入图片缓存。
+                if (request.header("Range") == null && response.isSuccessful &&
+                    (response.code != 200 || response.header("Content-Range") != null)
+                ) {
+                    response.close()
+                    throw ProtocolException("图片响应不完整")
+                }
+                response
+            }
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)

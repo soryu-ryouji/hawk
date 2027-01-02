@@ -57,8 +57,8 @@ fun SidebarContent(
     store: LibraryStore,
     session: LibrarySession,
     onNavigate: () -> Unit,
-    onOpenSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     val state by store.state.collectAsStateWithLifecycle()
     var foldersCollapsed by remember { mutableStateOf(false) }

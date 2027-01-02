@@ -2,6 +2,7 @@ package com.ryouji.hawk.data.net
 
 import coil3.network.HttpException
 import java.io.IOException
+import java.net.ProtocolException
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -14,7 +15,7 @@ object ImageRetryPolicy {
     const val RETRY_DELAY_MS = 1_500L
 
     fun isTransient(error: Throwable, retryNotFound: Boolean): Boolean {
-        if (error is CancellationException) return false
+        if (error is CancellationException || error is ProtocolException) return false
         val status = (error as? HttpException)?.response?.code
         if (status != null) {
             if (status == 404) return retryNotFound

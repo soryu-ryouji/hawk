@@ -4,13 +4,18 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
+import java.net.ProtocolException
 import java.util.Collections
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Request
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ApiClientTest {
@@ -92,7 +97,7 @@ class ApiClientTest {
         },
     ) { api, requests ->
         val output = ByteArrayOutputStream()
-        runBlocking { api.streamFile("hash-1", "clips/a b.mp4", output) }
+        runBlocking { api.streamFile("hash-1", "clips/a b.mp4", 32 * 1024L + 17, output) }
 
         val expected = ByteArray(32 * 1024 + 17) { index -> (index % 251).toByte() }
         assertArrayEquals(expected, output.toByteArray())
@@ -100,6 +105,93 @@ class ApiClientTest {
         assertEquals("hash-1", requests.single().query["id"])
         assertEquals("clips/a b.mp4", requests.single().query["path"])
         assertEquals("Bearer secret", requests.single().authorization)
+    }
+
+    @Test
+    fun `partial responses never reach the album stream`() = withApi(
+        handler = { exchange ->
+            exchange.responseHeaders.add("Content-Range", "bytes 0-1/4")
+            exchange.sendResponseHeaders(206, 2)
+            exchange.responseBody.use { it.write(byteArrayOf(1, 2)) }
+        },
+    ) { api, _ ->
+        val output = ByteArrayOutputStream()
+        val error = assertThrows(ApiException::class.java) {
+            runBlocking { api.streamFile("id", "file.png", 2, output) }
+        }
+        assertEquals(206, error.status)
+        assertEquals(0, output.size())
+    }
+
+    @Test
+    fun `content range in a 200 response is not a complete file`() = withApi(
+        handler = { exchange ->
+            exchange.responseHeaders.add("Content-Range", "bytes 0-1/4")
+            exchange.sendResponseHeaders(200, 2)
+            exchange.responseBody.use { it.write(byteArrayOf(1, 2)) }
+        },
+    ) { api, _ ->
+        val output = ByteArrayOutputStream()
+        assertThrows(ApiException::class.java) {
+            runBlocking { api.streamFile("id", "file.png", 2, output) }
+        }
+        assertEquals(0, output.size())
+    }
+
+    @Test
+    fun `chunked export requires the exact item size`() = withApi(
+        handler = { exchange ->
+            exchange.sendResponseHeaders(200, 0)
+            exchange.responseBody.use { it.write(byteArrayOf(1, 2, 3)) }
+        },
+    ) { api, _ ->
+        for (size in listOf(2L, 4L)) {
+            val error = assertThrows(ApiException::class.java) {
+                runBlocking { api.streamFile("id", "file.png", size, ByteArrayOutputStream()) }
+            }
+            assertEquals("INCOMPLETE_FILE", error.code)
+        }
+        val output = ByteArrayOutputStream()
+        runBlocking { api.streamFile("id", "file.png", 3, output) }
+        assertArrayEquals(byteArrayOf(1, 2, 3), output.toByteArray())
+    }
+
+    @Test
+    fun `cancellation stops the next write during album export`() = withApi(
+        handler = { exchange ->
+            val data = ByteArray(DEFAULT_BUFFER_SIZE * 4)
+            exchange.sendResponseHeaders(200, data.size.toLong())
+            exchange.responseBody.use { it.write(data) }
+        },
+    ) { api, _ ->
+        var writes = 0
+        assertThrows(CancellationException::class.java) {
+            runBlocking {
+                val output = object : ByteArrayOutputStream() {
+                    override fun write(bytes: ByteArray, offset: Int, count: Int) {
+                        writes++
+                        cancel()
+                    }
+                }
+                api.streamFile("id", "file.png", DEFAULT_BUFFER_SIZE * 4L, output)
+            }
+        }
+        assertEquals(1, writes)
+    }
+
+    @Test
+    fun `coil never accepts a partial response for a whole image`() = withApi(
+        handler = { exchange ->
+            exchange.responseHeaders.add("Content-Range", "bytes 0-1/4")
+            exchange.sendResponseHeaders(206, 2)
+            exchange.responseBody.use { it.write(byteArrayOf(1, 2)) }
+        },
+    ) { api, _ ->
+        val request = Request.Builder().url(api.thumbnailUrl("id")).build()
+        val client = ImageHttpClient.create()
+        assertThrows(ProtocolException::class.java) { client.newCall(request).execute().close() }
+        val range = request.newBuilder().header("Range", "bytes=0-1").build()
+        client.newCall(range).execute().use { response -> assertTrue(response.isSuccessful) }
     }
 
     @Test

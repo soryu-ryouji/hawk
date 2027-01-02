@@ -90,10 +90,10 @@ Android 手机 / 平板原生客户端。约束来源：[architecture.md](../arc
 
 ## Android 特有实现
 
-- 保存到相册：图片使用 `MediaStore.Images` / `Pictures/hawk`，视频使用 `MediaStore.Video` / `Movies/hawk`；API 29+ 无需权限，API 26–28 申请 `WRITE_EXTERNAL_STORAGE`。OkHttp 响应体直接写 MediaStore output stream，不整读 ByteArray，未知视频 MIME 不伪装成 MP4。
+- 保存到相册：图片使用 `MediaStore.Images` / `Pictures/hawk`，视频使用 `MediaStore.Video` / `Movies/hawk`；API 29+ 无需权限，API 26–28 申请 `WRITE_EXTERNAL_STORAGE`。OkHttp 将完整 HTTP 200 响应分块写入相册。下载必须与所选位置的文件大小一致，即使没有 `Content-Length` 也逐块计数。下载失败或取消时删除未完成的条目。未知视频 MIME 不伪装成 MP4。
 - 视频画面和进度条上的拖动都不会翻页。点按画面可唤出播放器和顶部的「上一项 / 序号 / 下一项」，首尾按钮按可用方向启用。播放时控件自动收起，显隐均不改变视频的显示尺寸。仅 `HorizontalPager` 停稳的当前页会创建 Media3 播放器，邻页只显示 Coil 海报。切页、关闭、退后台暂停或释放播放器。播放 URL 严格校验同源、路径与 playback 票据。
 - 图片缓存：Coil 官方 `CacheControlCacheStrategy` 遵循成功响应私有长期缓存和失败响应 `no-store`，不再用 `retry=N` 绕开缓存。内存缓存为应用堆的 25%，磁盘 LRU 上限 512MB；磁盘键以 SHA-256 隔离连接、凭证、URL、缩略图档位和稳定的 `resourceKind/size`，缩略图按实际视图约束降采样，内存键额外包含视图像素与缩放方式，AccessKey 只走 Authorization 头，不进入 URL 或明文缓存键。相同磁盘键的在途请求合并，图片 OkHttp 单主机并发上限为 4。
-- 图片重试：新入库素材的缩略图可能 404，暂时性失败间隔 1.5s 重试最多 3 次，等待期间不持有请求；原图 404、401/403、解码错误与主动取消不自动重试，取消也不显示失败图标。
+- 图片重试：Coil 的整图请求拒绝分段响应。网格和视频预览不请求派生失败的视频海报，视频播放仍可独立请求分段。新入库素材的缩略图可能 404，暂时性失败间隔 1.5s 重试最多 3 次，等待期间不持有请求；原图 404、401/403、解码错误与主动取消不自动重试，取消也不显示失败图标。
 - 调试预置连接：Debug 构建读取 `/sdcard/Android/data/com.ryouji.hawk/files/hawk_profile.json`（`BuildConfig.DEBUG` 限定，Release 不含），用于模拟器/自动化冒烟
 
 ## 实现进度

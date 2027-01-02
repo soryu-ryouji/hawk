@@ -100,6 +100,7 @@ import com.ryouji.hawk.util.MediaSaver
 import com.ryouji.hawk.util.ThumbnailSize
 import kotlin.math.abs
 import kotlin.math.max
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 internal fun canSwipePreview(kind: ResourceKind?, scale: Float, showInfo: Boolean): Boolean =
@@ -155,6 +156,8 @@ fun PreviewScreen(store: LibraryStore, startIndex: Int, onClose: () -> Unit) {
                         preferredMimeType = currentDetail?.media?.mimeType ?: item.media?.mimeType,
                     )
                     Toast.makeText(context, "已保存到相册", Toast.LENGTH_SHORT).show()
+                } catch (error: CancellationException) {
+                    throw error
                 } catch (error: Exception) {
                     Toast.makeText(context, error.message ?: "保存失败", Toast.LENGTH_LONG).show()
                 } finally {

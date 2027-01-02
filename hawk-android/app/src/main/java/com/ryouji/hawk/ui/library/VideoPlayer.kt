@@ -44,6 +44,7 @@ import androidx.media3.ui.PlayerView
 import com.ryouji.hawk.data.model.SkeletonItem
 import com.ryouji.hawk.data.net.ApiClient
 import com.ryouji.hawk.data.net.PlaybackSession
+import com.ryouji.hawk.data.net.supportsThumbnail
 import com.ryouji.hawk.data.net.thumbnailSpec
 import com.ryouji.hawk.ui.theme.HawkColors
 import com.ryouji.hawk.util.ThumbnailSize
@@ -224,6 +225,7 @@ private fun SessionVideoPlayer(
 
 @Composable
 private fun VideoPoster(item: SkeletonItem, api: ApiClient) {
+    if (!item.supportsThumbnail()) return
     val thumbnail = remember(api, item) { api.thumbnailSpec(item, ThumbnailSize.LARGE) }
     RemoteImage(
         api = api,

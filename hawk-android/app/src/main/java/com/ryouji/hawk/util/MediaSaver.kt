@@ -14,6 +14,8 @@ import com.ryouji.hawk.data.model.ResourceKind
 import com.ryouji.hawk.data.model.SkeletonItem
 import com.ryouji.hawk.data.net.ApiClient
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 class SaveMediaException(message: String) : Exception(message)
 
@@ -59,7 +61,8 @@ object MediaSaver {
             ?: throw SaveMediaException("无法创建相册条目")
         try {
             val output = resolver.openOutputStream(uri) ?: throw SaveMediaException("无法写入相册")
-            output.use { api.streamFile(item.id, item.path, it) }
+            output.use { api.streamFile(item.id, item.path, item.size, it) }
+            currentCoroutineContext().ensureActive()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 values.clear()
                 values.put(MediaStore.MediaColumns.IS_PENDING, 0)

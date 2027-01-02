@@ -31,11 +31,14 @@ final class MediaExporter {
         busyItemID = item.id
         defer { busyItemID = nil }
         do {
-            let fileURL = try await api.downloadFile(id: item.id, path: item.path)
+            let fileURL = try await api.downloadFile(item)
             defer { try? FileManager.default.removeItem(at: fileURL) }
+            try Task.checkCancellation()
             try await PhotoSaver.save(fileURL, resourceKind: item.resourceKind)
             Haptics.success()
             toast = "已保存到相册"
+        } catch is CancellationError {
+            return
         } catch {
             Haptics.warning()
             self.error = message(for: error)
@@ -48,14 +51,17 @@ final class MediaExporter {
         defer { busyItemID = nil }
         do {
             clearShare()
-            let downloaded = try await api.downloadFile(id: item.id, path: item.path)
+            let downloaded = try await api.downloadFile(item)
             do {
+                try Task.checkCancellation()
                 let url = try Self.stageForShare(downloaded, name: name)
                 shareFile = ShareFile(url: url)
             } catch {
                 try? FileManager.default.removeItem(at: downloaded)
                 throw error
             }
+        } catch is CancellationError {
+            return
         } catch {
             Haptics.warning()
             self.error = message(for: error)

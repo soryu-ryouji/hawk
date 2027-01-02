@@ -139,6 +139,15 @@ nonisolated final class APIClient: @unchecked Sendable {
             extraQuery: [URLQueryItem(name: "size", value: String(size.rawValue))])
     }
 
+    /// 缺少视频派生信息时仍可等待生成，已标记失败时不请求海报。
+    func thumbnailURL(for item: SkeletonItem, size: ThumbnailSize = .large) -> URL? {
+        guard
+            item.resourceKind == .image
+                || (item.resourceKind == .video && item.media?.status != .failed)
+        else { return nil }
+        return thumbnailURL(id: item.id, size: size)
+    }
+
     func fileURL(id: String, path: String) -> URL? {
         mediaURL(path: "/api/v1/item/file", id: id, itemPath: path)
     }
@@ -177,8 +186,8 @@ nonisolated final class APIClient: @unchecked Sendable {
     }
 
     /// 原文件导出统一走 download，响应体由 URLSession 直接写入临时文件。
-    func downloadFile(id: String, path: String) async throws -> URL {
-        guard let url = fileURL(id: id, path: path) else {
+    func downloadFile(_ item: SkeletonItem) async throws -> URL {
+        guard let url = fileURL(id: item.id, path: item.path) else {
             throw APIError(code: "INVALID_URL", message: "原文件地址无效", status: 0)
         }
         var request = URLRequest(url: url)
@@ -189,17 +198,9 @@ nonisolated final class APIClient: @unchecked Sendable {
         }
         do {
             let (location, response) = try await session.download(for: request)
-            guard let http = response as? HTTPURLResponse else {
-                try? FileManager.default.removeItem(at: location)
-                throw APIError(code: "NETWORK", message: "网络响应无效", status: 0)
-            }
-            guard (200..<300).contains(http.statusCode) else {
-                try? FileManager.default.removeItem(at: location)
-                throw APIError(
-                    code: "HTTP_\(http.statusCode)",
-                    message: "下载原文件失败（HTTP \(http.statusCode)）", status: http.statusCode)
-            }
-            return location
+            return try Self.checkedDownload(location, response: response, expectedSize: item.size)
+        } catch is CancellationError {
+            throw CancellationError()
         } catch let error as APIError {
             throw error
         } catch let error as URLError where error.code == .cancelled {
@@ -208,6 +209,34 @@ nonisolated final class APIClient: @unchecked Sendable {
             throw APIError(code: "NETWORK", message: Self.networkMessage(for: error), status: 0)
         } catch {
             throw APIError(code: "NETWORK", message: "下载原文件失败，请稍后重试", status: 0)
+        }
+    }
+
+    /// 只将完整文件交给相册或分享面板。下载失败和取消时由此处清理临时文件。
+    static func checkedDownload(
+        _ file: URL, response: URLResponse, expectedSize: Int64
+    ) throws -> URL {
+        do {
+            try Task.checkCancellation()
+            guard let http = response as? HTTPURLResponse else {
+                throw APIError(code: "NETWORK", message: "网络响应无效", status: 0)
+            }
+            guard http.statusCode == 200 else {
+                throw APIError(
+                    code: "HTTP_\(http.statusCode)",
+                    message: "下载原文件失败（HTTP \(http.statusCode)）", status: http.statusCode)
+            }
+            let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+            guard
+                http.value(forHTTPHeaderField: "Content-Range") == nil,
+                let size = attributes[.size] as? NSNumber, size.int64Value == expectedSize
+            else {
+                throw APIError(code: "INCOMPLETE_FILE", message: "原文件下载不完整", status: 200)
+            }
+            return file
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            throw error
         }
     }
 

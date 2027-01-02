@@ -32,7 +32,9 @@ struct NetworkImage: View {
                     ?? (contentMode == .fill ? Color(.secondarySystemBackground) : .clear)
             )
             .overlay {
-                if let image {
+                if url == nil {
+                    Image(systemName: "doc").foregroundStyle(.secondary)
+                } else if let image {
                     Image(uiImage: image)
                         .resizable()
                         .aspectRatio(contentMode: contentMode)
@@ -67,10 +69,7 @@ struct NetworkImage: View {
             ) {
                 image = nil
                 failure = nil
-                guard let url else {
-                    failure = "图片地址无效"
-                    return
-                }
+                guard let url else { return }
                 do {
                     let loaded = try await ImageStore.shared.loadWithRetry(
                         for: url, maxPixelSize: maxPixelSize, sessionToken: sessionToken,
@@ -283,7 +282,7 @@ struct ItemGridView: View {
             cardWidth: cell.width, cardHeight: cell.height, scale: displayScale)
         return ItemCard(
             cell: cell, title: title,
-            thumbnailURL: context.api.thumbnailURL(id: cell.item.id, size: thumbnailSize),
+            thumbnailURL: context.api.thumbnailURL(for: cell.item, size: thumbnailSize),
             thumbnailPixelSize: thumbnailSize.rawValue,
             sessionToken: context.api.sessionToken,
             mediaRevision: context.mediaRevision(for: cell.item),

@@ -1,5 +1,6 @@
 package com.ryouji.hawk.data.net
 
+import com.ryouji.hawk.data.model.MediaStatus
 import com.ryouji.hawk.data.model.ResourceKind
 import com.ryouji.hawk.data.model.SkeletonItem
 import com.ryouji.hawk.util.ThumbnailSize
@@ -96,9 +97,9 @@ fun ApiClient.originalSpec(item: SkeletonItem): ImageSpec {
     )
 }
 
-/** 只有图片和视频有缩略图；其余类型不发注定 404 的请求。 */
+/** 视频派生失败时不再请求海报；等待处理中仍允许重试。 */
 fun SkeletonItem.supportsThumbnail(): Boolean =
-    resourceKind == ResourceKind.Image || resourceKind == ResourceKind.Video
+    resourceKind == ResourceKind.Image || (resourceKind == ResourceKind.Video && media?.status != MediaStatus.Failed)
 
 /** 预览原图解码上限（与既有实现一致）。 */
 const val ORIGINAL_MAX_PIXEL_SIZE = 4096

@@ -185,7 +185,9 @@ final class ImageStore {
                 guard let http = response as? HTTPURLResponse else {
                     throw APIError(code: "NETWORK", message: "图片服务响应无效", status: 0)
                 }
-                guard (200..<300).contains(http.statusCode) else {
+                guard
+                    http.statusCode == 200, http.value(forHTTPHeaderField: "Content-Range") == nil
+                else {
                     let envelope = try? JSONDecoder().decode(MediaErrorEnvelope.self, from: data)
                     let payload = envelope?.error
                     throw APIError(
