@@ -16,6 +16,7 @@ const renamePairTimeout = 300 * time.Millisecond
 type pendingRename struct {
 	stamp time.Time
 	dir   bool
+	timer *time.Timer
 }
 
 type watcherJobKind uint8
@@ -68,7 +69,6 @@ func (l *Library) startWatcher() {
 		debounce:       map[string]*time.Timer{},
 		directories:    map[string]struct{}{},
 	}
-	l.watcher = w
 	w.wg.Add(2)
 	go func() {
 		defer w.wg.Done()
@@ -83,6 +83,8 @@ func (l *Library) startWatcher() {
 	w.addDirectory(l.Paths.Root)
 	w.addDirectory(l.Paths.HawkDir)
 	w.addDirectory(l.Paths.TrashDir)
+	// 与 Start 并发的扫描只能看到已初始化的监听器。
+	l.watcher.Store(w)
 }
 
 func (w *watcher) Close() {
@@ -104,6 +106,18 @@ func (w *watcher) Close() {
 		}
 	}()
 	w.wg.Wait()
+	w.mu.Lock()
+	for _, timer := range w.debounce {
+		timer.Stop()
+	}
+	for _, pending := range w.pendingRenames {
+		if pending.timer != nil {
+			pending.timer.Stop()
+		}
+	}
+	clear(w.debounce)
+	clear(w.pendingRenames)
+	w.mu.Unlock()
 	_ = w.fw.Close()
 }
 
@@ -116,12 +130,14 @@ func (w *watcher) loop() {
 			if !ok {
 				return
 			}
-			w.handle(event)
+			if w.lib.workCtx.Err() == nil {
+				w.handle(event)
+			}
 		case err, ok := <-w.fw.Errors:
 			if !ok {
 				return
 			}
-			if err != nil {
+			if err != nil && w.lib.workCtx.Err() == nil {
 				// 事件丢失：在已排队事件之后强制重算哈希，覆盖同 stat 的内容写入。
 				w.lib.setQueueOverflow()
 				w.enqueue(watcherJob{kind: watcherJobReindex})
@@ -137,6 +153,9 @@ func (w *watcher) workLoop() {
 		case <-w.done:
 			return
 		case job := <-w.jobs:
+			if w.lib.workCtx.Err() != nil {
+				return
+			}
 			switch job.kind {
 			case watcherJobUpsert:
 				// API 导入在创建文件后才登记抑制，可能已有一次 Create 排入计时器。
@@ -157,7 +176,11 @@ func (w *watcher) workLoop() {
 			case watcherJobRescan:
 				w.lib.RequestRescan(job.abs)
 			case watcherJobReindex:
-				w.lib.RequestScan(true)
+				if err := w.lib.RequestScan(true); err != nil && w.lib.workCtx.Err() == nil {
+					// 即使暂时无法写入恢复标记，也不能丢弃内存中的溢出补扫。
+					fmt.Fprintf(os.Stderr, "保存溢出补扫请求失败: %v\n", err)
+					w.lib.requestScan(scanOptions{Full: true})
+				}
 			}
 		}
 	}
@@ -274,6 +297,12 @@ func (w *watcher) handleCreate(abs string) {
 
 func (w *watcher) scheduleUpsert(abs string, delay time.Duration) {
 	w.mu.Lock()
+	defer w.mu.Unlock()
+	select {
+	case <-w.done:
+		return
+	default:
+	}
 	if timer, ok := w.debounce[abs]; ok {
 		timer.Stop()
 	}
@@ -294,18 +323,25 @@ func (w *watcher) scheduleUpsert(abs string, delay time.Duration) {
 		w.enqueue(watcherJob{kind: watcherJobUpsert, abs: abs})
 	})
 	w.debounce[abs] = timer
-	w.mu.Unlock()
 }
 
 func (w *watcher) rememberRename(abs string, isDir bool) {
 	stamp := time.Now()
 	w.mu.Lock()
-	w.pendingRenames[abs] = pendingRename{stamp: stamp, dir: isDir}
-	w.mu.Unlock()
-	time.AfterFunc(renamePairTimeout, func() {
+	defer w.mu.Unlock()
+	select {
+	case <-w.done:
+		return
+	default:
+	}
+	if old := w.pendingRenames[abs]; old.timer != nil {
+		old.timer.Stop()
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(renamePairTimeout, func() {
 		w.mu.Lock()
 		current, ok := w.pendingRenames[abs]
-		if ok && current.stamp.Equal(stamp) {
+		if ok && current.timer == timer {
 			delete(w.pendingRenames, abs)
 		} else {
 			ok = false
@@ -325,6 +361,7 @@ func (w *watcher) rememberRename(abs string, isDir bool) {
 		}
 		w.enqueue(watcherJob{kind: watcherJobDelete, abs: abs})
 	})
+	w.pendingRenames[abs] = pendingRename{stamp: stamp, dir: isDir, timer: timer}
 }
 
 func (w *watcher) pairRename(isDir bool) (string, bool) {
@@ -343,6 +380,9 @@ func (w *watcher) pairRename(isDir bool) (string, bool) {
 		}
 		if _, err := os.Stat(old); err == nil {
 			// 原路径已被其他文件占用，不再是可配对的旧端。
+			if pending.timer != nil {
+				pending.timer.Stop()
+			}
 			delete(w.pendingRenames, old)
 			continue
 		}
@@ -352,6 +392,9 @@ func (w *watcher) pairRename(isDir bool) (string, bool) {
 		}
 	}
 	if chosen != "" {
+		if timer := w.pendingRenames[chosen].timer; timer != nil {
+			timer.Stop()
+		}
 		delete(w.pendingRenames, chosen)
 		return chosen, true
 	}
@@ -368,6 +411,9 @@ func (w *watcher) addDirectory(abs string) {
 
 func (w *watcher) addRecursive(root string) {
 	_ = filepath.WalkDir(root, func(abs string, d os.DirEntry, err error) error {
+		if w.lib.workCtx.Err() != nil {
+			return filepath.SkipAll
+		}
 		if err != nil || !d.IsDir() {
 			return nil
 		}
@@ -410,15 +456,15 @@ func (w *watcher) renameDirectories(oldAbs, newAbs string) {
 // UnwatchTree 摘除 abs 及其子孙目录的监听。Windows 上子目录的打开句柄会阻止父目录 rename/删除
 // （即便句柄带 FILE_SHARE_DELETE），所以目录移动、移入回收站、恢复和清空回收站前必须先摘除监听。
 func (l *Library) UnwatchTree(abs string) {
-	if l.watcher != nil {
-		l.watcher.forgetDirectories(abs)
+	if w := l.watcher.Load(); w != nil {
+		w.forgetDirectories(abs)
 	}
 }
 
 // WatchTree 为 abs 及其子孙目录重建监听（跳过规则与启动时一致：隐藏目录、.hawk 内部）。
 func (l *Library) WatchTree(abs string) {
-	if l.watcher != nil {
-		l.watcher.addRecursive(abs)
+	if w := l.watcher.Load(); w != nil {
+		w.addRecursive(abs)
 	}
 }
 

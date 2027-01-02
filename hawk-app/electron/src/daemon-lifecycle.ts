@@ -176,6 +176,7 @@ async function startServer(generation: number, libPath: string, address: string,
     ...(cacheParent ? ['--cache-parent', cacheParent] : []),
     '--identity-dir',
     DAEMON_IDENTITY_DIR,
+    '--exit-on-stdin-close',
   ];
   // 闭包级标志：有意停止（换库/应用设置重启）时抑制 exit 广播——旧子进程终止可能晚于
   // 新 server 的拉起，全局标志会被新一轮复位，造成误报异常退出
@@ -200,7 +201,8 @@ async function startServer(generation: number, libPath: string, address: string,
         HAWK_UPDATE_SCRIPT: isDev ? path.join(APP_DIR, 'resources', 'update.ps1') : path.join(process.resourcesPath, 'update.ps1'),
         ...bridge?.env,
       },
-      stdio: ['ignore', 'pipe', 'pipe'], // stdout 落日志文件（tracing info 级是远程排障主力），stderr 报错
+      // stdin 为独占的生命周期管道。Windows 上直接 kill 不会执行 Go 的退出清理。
+      stdio: ['pipe', 'pipe', 'pipe'],
       // GUI 进程拉起控制台子进程：不隐藏会在 Windows 上弹出黑窗口
       windowsHide: true,
     });
@@ -208,6 +210,8 @@ async function startServer(generation: number, libPath: string, address: string,
     bridge?.stop();
     throw error;
   }
+  // 子进程启动失败或先退出时，管道可能已经断开。最终状态以子进程事件为准。
+  child.stdin?.on('error', () => {});
   // daemon 日志落盘（每次拉起截断重写，只看当次会话）；日志失败不阻断启动
   let logStream: fs.WriteStream | null = null;
   try {
@@ -366,10 +370,10 @@ function beginServerStop(): ServerHandle | null {
   return server;
 }
 
+/** 退出超时时的强制回收。正常切库、重启与退出都等待 daemon 自行清理。 */
 export function stopServer(): void {
   const current = beginServerStop();
-  server = null;
-  if (current && current.child.exitCode === null && current.child.signalCode === null) current.child.kill();
+  if (current && current.child.exitCode === null && current.child.signalCode === null) current.child.kill('SIGKILL');
 }
 
 let stopping: Promise<void> | null = null;
@@ -414,7 +418,9 @@ async function waitForExit(current: ServerHandle, timeoutMs: number): Promise<vo
     child.once('exit', finish);
     child.once('close', finish);
     try {
-      child.kill();
+      // 不写入任何内容。关掉本端让 daemon 读到 EOF；必须等到 exit/close 才能启动下一个进程。
+      if (child.stdin) child.stdin.destroy();
+      else child.kill();
     } catch (error) {
       clear();
       reject(error);

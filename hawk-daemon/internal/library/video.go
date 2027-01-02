@@ -47,9 +47,9 @@ func (l *Library) runVideoDerive(job deriveJob) {
 	}
 	// 仅缺小图时直接使用本地预览，无需启动解码器。
 	if img == nil {
-		result, frame, err := l.Media.Extract(l.deriveCtx, abs)
+		result, frame, err := l.Media.Extract(l.workCtx, abs)
 		if err != nil {
-			if errors.Is(err, media.ErrToolUnavailable) || l.deriveCtx.Err() != nil {
+			if errors.Is(err, media.ErrToolUnavailable) || l.workCtx.Err() != nil {
 				return
 			}
 			l.applyVideoDerived(job.Hash, MediaFailed, result, nil)

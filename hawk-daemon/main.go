@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -35,7 +37,7 @@ func main() {
 		return
 	}
 	if len(args) == 0 || args[0] != "local" {
-		fmt.Fprintln(os.Stderr, "用法: hawk-daemon local <素材库路径> [--port 27371] [--web-dist <dir>] [--cache-parent <dir>] [--identity-dir <dir>]")
+		fmt.Fprintln(os.Stderr, "用法: hawk-daemon local <素材库路径> [--port 27371] [--web-dist <dir>] [--cache-parent <dir>] [--identity-dir <dir>] [--exit-on-stdin-close]")
 		os.Exit(2)
 	}
 
@@ -44,6 +46,7 @@ func main() {
 	webDist := fs.String("web-dist", os.Getenv("HAWK_WEB_DIST"), "局域网 Web 前端产物目录")
 	cacheParent := fs.String("cache-parent", os.Getenv("HAWK_CACHE_PARENT"), "缩略图缓存父目录")
 	identityDir := fs.String("identity-dir", os.Getenv("HAWK_IDENTITY_DIR"), "访问密钥/身份目录")
+	exitOnStdinClose := fs.Bool("exit-on-stdin-close", false, "父进程关闭专用标准输入管道时退出")
 	// Go flag 在第一个非 flag 参数处停止；路径固定是第一个位置参数，
 	// 先把它摘出来，再解析其余 flag（兼容 `local <path> --port ...` 的既有调用）。
 	rest := args[1:]
@@ -70,6 +73,21 @@ func main() {
 		os.Exit(4)
 	}
 
+	defer listener.Close()
+	// 只有桌面壳显式提供管道时才跟随父进程。服务和独立命令行不依赖 stdin。
+	parent, parentGone := context.WithCancel(context.Background())
+	defer parentGone()
+	if *exitOnStdinClose {
+		// 父进程崩溃时 stdout/stderr 也会断开，退出日志不能中断清理。
+		signal.Ignore(syscall.SIGPIPE)
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			parentGone()
+		}()
+	}
+	shutdown, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	identity := *identityDir
 	if identity == "" {
 		identity = defaultIdentityDir()
@@ -86,6 +104,9 @@ func main() {
 		log.Fatalf("打开素材库失败: %v", err)
 	}
 	defer lib.Close()
+	if shutdown.Err() != nil {
+		return
+	}
 
 	identityInfo := auth.BuildIdentity(hostname(), lib.Paths.Root, lib.LibraryKey(), lib.LibraryName())
 	svc, err := auth.NewService(adminToken, identity, identityInfo)
@@ -96,10 +117,12 @@ func main() {
 	server := api.NewServer(lib, svc, api.ModeLocal, *webDist)
 	server.AI = api.NewAIProvider(envInt("HAWK_AI_PORT", 0), os.Getenv("HAWK_AI_TOKEN"))
 	lan := api.NewLANSupervisor(server)
+	if shutdown.Err() != nil {
+		return
+	}
 	lib.OnWebChanged = lan.Rebind
 	lib.Start()
 	lan.Start()
-	defer lan.Close()
 
 	actualPort := listener.Addr().(*net.TCPAddr).Port
 	httpServer := server.HTTPServer()
@@ -111,15 +134,18 @@ func main() {
 		}
 	}()
 
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	<-stop
+	<-shutdown.Done()
+	lib.StopBackground()
 	log.Printf("正在退出")
+	// 本机和 LAN 同时停止接入，避免本机慢连接占用 LAN 的退出时间。
+	var draining sync.WaitGroup
+	draining.Go(lan.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := httpServer.Shutdown(ctx); err != nil {
 		_ = httpServer.Close()
 	}
+	draining.Wait()
 }
 
 func defaultIdentityDir() string {

@@ -88,12 +88,15 @@ main.go（CLI / 启动 / 信号）
 ### 启动
 
 ```text
-main: 打开 Library（建 .hawk、读 config、SQLite load_all、内存索引注水）
-  → start worker / watcher / 周期维护（Startup 立即 ready）
-  → 启动本地 HTTP 127.0.0.1:<port>
-  → LAN supervisor 首轮收敛（Web 监听按配置，Peer 监听常驻）
-  → 后台初始扫描：遍历 → 并行哈希 → 应用 → 消失对账
+main: 先绑定 127.0.0.1:<port>，冲突则退出
+  → 打开 Library（建 .hawk、读 config、从 SQLite 恢复内存索引）
+  → 启动文件监听和周期维护，标记 ready，将首轮扫描交给 index 队列
+  → 按配置启动 Web、Peer，再由本机 HTTP 服务处理已绑定端口上的请求
 ```
+
+### 关闭
+
+收到退出信号或桌面端专用管道关闭后，`Library.StopBackground` 取消后台任务。daemon 同时关闭本机和 LAN 监听器。`Library.Close` 等待调度器、周期循环和同步扫描收尾，再停止文件监听与定时器，最后关闭 SQLite。重复调用 `Start` 不会替换正在工作的监听器，已关闭的库不能重新启动。
 
 ### 外部文件变更
 

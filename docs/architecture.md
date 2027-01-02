@@ -86,14 +86,14 @@ Electron 启动
   → 按本机设置启动插件集成服务，可直接连接远程素材库
   → 打开本地库时按配置选择 daemon 端口并生成随机 token
   → spawn hawk-daemon 子进程
-      - `local <素材库路径> --port <端口> --web-dist <dist> --identity-dir <dir>`
+      - `local <素材库路径> --port <端口> --web-dist <dist> --identity-dir <dir> --exit-on-stdin-close`
       - token 经环境变量 HAWK_ADMIN_TOKEN 传入
       - 先监听端口，初始索引后台构建
   → 轮询 GET /api/v1/app/startup（200ms 间隔）：
       starting → 进度帧驱动启动进度页；ready → 加载主界面；error → 弹错误框
-  → 初始索引完成前 /api/* 返回 503 NOT_READY（app/startup 除外）
-Electron 退出
-  → 回收 hawk-daemon 子进程
+  → SQLite 恢复后即可浏览已有索引，目录遍历和哈希在后台继续
+Electron 换库、重启或退出
+  → 关闭子进程专用的 stdin 管道，等待 daemon 停止后台任务、关闭监听器和数据库后退出
 ```
 
 ### API 与权限

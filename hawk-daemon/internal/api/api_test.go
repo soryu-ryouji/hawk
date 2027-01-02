@@ -741,3 +741,31 @@ func TestHealthInstanceOnlyOnLocalReadyListener(t *testing.T) {
 		t.Fatal("failed startup reported an instance")
 	}
 }
+
+func TestReindexRejectsUnrecordedRequest(t *testing.T) {
+	server, lib, token := setupAPI(t)
+	httpServer := httptest.NewServer(server.Handler())
+	defer httpServer.Close()
+	check := func(status int, code string) {
+		t.Helper()
+		got, body := request(t, httpServer.URL, http.MethodPost, "/api/v1/library/reindex", token, nil)
+		problem, _ := body["error"].(map[string]any)
+		if got != status || body["status"] != "error" || problem["code"] != code {
+			t.Fatalf("重建请求: %d %+v，期望 %d %s", got, body, status, code)
+		}
+	}
+	// 排除首轮扫描已经在写库的情况。
+	deadline := time.Now().Add(3 * time.Second)
+	for lib.LastScanStats() == nil && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if lib.LastScanStats() == nil {
+		t.Fatal("首轮扫描未结束")
+	}
+	if err := lib.DB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	check(http.StatusInternalServerError, CodeInternal)
+	lib.StopBackground()
+	check(http.StatusServiceUnavailable, CodeNotReady)
+}

@@ -105,15 +105,12 @@ type Library struct {
 
 	scanRequestMu sync.Mutex
 	scanRequestID uint64
-	scanRunning   bool
-	scanStopped   bool
+	scanCtx       context.Context
 	scanPending   *scanOptions
 	scanRetry     *scanOptions
 
-	imageQueue   *deriveQueue
-	videoQueue   *deriveQueue
-	deriveCtx    context.Context
-	deriveCancel context.CancelFunc
+	imageQueue *deriveQueue
+	videoQueue *deriveQueue
 
 	taskMu       sync.Mutex
 	taskProgress map[string]*taskProgressState
@@ -123,10 +120,13 @@ type Library struct {
 	folderNotifyTimer   *time.Timer
 	folderNotifyPending bool
 
-	watcher   *watcher
-	stopCh    chan struct{}
-	stopWG    sync.WaitGroup
-	closeOnce sync.Once
+	watcher     atomic.Pointer[watcher]
+	lifecycleMu sync.Mutex
+	started     bool
+	workCtx     context.Context
+	cancelWork  context.CancelFunc
+	stopWG      sync.WaitGroup
+	closeOnce   sync.Once
 
 	suppressMu       sync.Mutex
 	suppressedPaths  map[string]time.Time
@@ -196,7 +196,7 @@ func OpenLibrary(root, cacheParent string) (*Library, error) {
 		valid = append(valid, item)
 	}
 	index.Hydrate(valid)
-	deriveCtx, deriveCancel := context.WithCancel(context.Background())
+	workCtx, cancelWork := context.WithCancel(context.Background())
 
 	lib := &Library{
 		Paths:            paths,
@@ -213,64 +213,80 @@ func OpenLibrary(root, cacheParent string) (*Library, error) {
 		Startup:          NewStartupState(),
 		imageQueue:       newDeriveQueue(deriveQueueCapacity),
 		videoQueue:       newDeriveQueue(deriveQueueCapacity),
-		deriveCtx:        deriveCtx,
-		deriveCancel:     deriveCancel,
-		stopCh:           make(chan struct{}),
+		workCtx:          workCtx,
+		cancelWork:       cancelWork,
 		suppressedPaths:  map[string]time.Time{},
 		suppressedPrefix: map[string]time.Time{},
 	}
-	lib.scheduler = newLibraryScheduler(min(lib.scanWorkers(), 8), min(lib.scanWorkers(), 4))
+	lib.scheduler = newLibraryScheduler(workCtx, min(lib.scanWorkers(), 8), min(lib.scanWorkers(), 4))
 	return lib, nil
+}
+
+// StopBackground 在 HTTP 连接排空前取消后台工作。已开始的事务仍由 Close 等待完成。
+func (l *Library) StopBackground() {
+	l.lifecycleMu.Lock()
+	defer l.lifecycleMu.Unlock()
+	l.cancelWork()
+	l.scanRequestMu.Lock()
+	l.scanCtx, l.scanPending, l.scanRetry = nil, nil, nil
+	l.scanRequestMu.Unlock()
 }
 
 // Close 停止 watcher 与 worker，可重复调用。
 func (l *Library) Close() {
 	l.closeOnce.Do(func() {
-		close(l.stopCh)
-		l.stopFolderChanged()
+		l.StopBackground()
 		l.stopTaskProgress()
-		l.scanRequestMu.Lock()
-		l.scanStopped = true
-		l.scanRequestMu.Unlock()
-		l.deriveCancel()
 		l.imageQueue.close()
 		l.videoQueue.close()
-		if l.scheduler != nil {
-			l.scheduler.Close()
-		}
+		l.scheduler.Close()
 		l.stopWG.Wait()
-		if l.watcher != nil {
-			l.watcher.Close()
+		// 同步调用的 RunScan 也可能仍在访问 watcher 或 SQLite。
+		l.scanMu.Lock()
+		defer l.scanMu.Unlock()
+		if w := l.watcher.Load(); w != nil {
+			w.Close()
 		}
 		l.stopFolderChanged()
+		// 队列溢出后的补扫可能还未被 watcher 消费。
+		if l.QueueOverflowed() {
+			l.lockWrite("scan.shutdown")
+			err := l.DB.recordReindex()
+			l.unlockWrite()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "保存溢出补扫请求失败: %v\n", err)
+			}
+		}
 		_ = l.DB.Close()
 	})
 }
 
 // Start 启动 worker、文件监听与后台扫描；就绪在注水完成后立即置位。
 func (l *Library) Start() {
+	l.lifecycleMu.Lock()
+	defer l.lifecycleMu.Unlock()
+	if l.started || l.workCtx.Err() != nil {
+		return
+	}
+	l.started = true
 	l.startDeriveWorkers()
 	l.startWatcher()
 	l.Startup.MarkReady()
-	if _, err := l.scheduler.Submit(Task{ID: "initial-scan", Queue: QueueIndex, Run: func(ctx context.Context) error {
-		if err := l.initialScan(); err != nil {
-			return err
-		}
-		return ctx.Err()
-	}}); err != nil {
+	if _, err := l.scheduler.Submit(Task{ID: "initial-scan", Queue: QueueIndex, Run: l.initialScan}); err != nil {
 		l.Startup.Fail(err.Error())
 		return
 	}
-	l.stopWG.Add(1)
-	go func() {
-		defer l.stopWG.Done()
-		l.periodicLoop()
-	}()
+	l.stopWG.Go(l.periodicLoop)
 }
 
-func (l *Library) initialScan() error {
-	if err := l.RunScan(scanOptions{}); err != nil {
-		if !errors.Is(err, errScanSuperseded) && !errors.Is(err, context.Canceled) {
+func (l *Library) initialScan(ctx context.Context) error {
+	ticket, err := l.DB.pendingReindex()
+	if err == nil {
+		err = l.runScan(ctx, scanOptions{Full: ticket != ""})
+	}
+	if err != nil {
+		// 恢复重建遇到不可读文件时保留标记，已有索引仍可浏览。
+		if !errors.Is(err, errScanSuperseded) && !errors.Is(err, errReindexIncomplete) && !errors.Is(err, context.Canceled) {
 			l.Startup.Fail(err.Error())
 		}
 		return err
@@ -295,7 +311,7 @@ func (l *Library) periodicLoop() {
 	var lastFullScan int64
 	for {
 		select {
-		case <-l.stopCh:
+		case <-l.workCtx.Done():
 			return
 		case <-maintenanceC:
 			l.scheduleDerivedMaintenance()

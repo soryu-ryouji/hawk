@@ -193,3 +193,26 @@ func TestOpenAPIHealthAndUpdateOperation(t *testing.T) {
 		t.Fatal("update response contract does not match the asynchronous operation")
 	}
 }
+
+func TestOpenAPIReindexAcceptance(t *testing.T) {
+	var doc struct {
+		Paths map[string]map[string]struct {
+			Responses map[string]struct {
+				Content map[string]struct {
+					Schema struct {
+						Ref string `json:"$ref"`
+					}
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(openapiJSON, &doc); err != nil {
+		t.Fatal(err)
+	}
+	responses := doc.Paths["/api/v1/library/reindex"]["post"].Responses
+	for code, ref := range map[string]string{"200": "SuccessOnly", "500": "ErrorResponse", "503": "ErrorResponse"} {
+		if got := responses[code].Content["application/json"].Schema.Ref; got != "#/components/schemas/"+ref {
+			t.Errorf("重建索引响应 %s 的 schema 为 %q，期望 %s", code, got, ref)
+		}
+	}
+}

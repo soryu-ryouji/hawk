@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"os"
 	"strings"
@@ -91,7 +93,14 @@ func (s *Server) handleLibraryScan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLibraryReindex(w http.ResponseWriter, r *http.Request) {
-	s.Lib.RequestScan(true)
+	if err := s.Lib.RequestScan(true); err != nil {
+		if errors.Is(err, context.Canceled) {
+			writeError(w, http.StatusServiceUnavailable, CodeNotReady, "素材库正在关闭")
+		} else {
+			writeError(w, http.StatusInternalServerError, CodeInternal, "无法保存重建索引请求")
+		}
+		return
+	}
 	writeSuccess(w)
 }
 

@@ -7,7 +7,7 @@ import { mediaResponse } from './remote-cache';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createTray, createWindow, loadMainPage, setQuitting, showMainWindow } from './window';
-import { openLibraryAt, stopServer } from './server';
+import { openLibraryAt, stopServer, stopServerAndWait } from './server';
 import { readConfig } from './app-config';
 import { registerPlugins } from './plugins';
 import { registerIpc } from './ipc';
@@ -18,6 +18,8 @@ import { integrationTarget, restoreLanSession } from './connections';
 // 不依赖运行时应用名的默认解析：打包版 productName=hawk 在 Linux 会把默认 userData 解析为
 // ~/.config/hawk，与应用自有配置目录（paths.ts 的 CONFIG_DIR）相撞，Chromium 数据会混进去
 app.setPath('userData', path.join(app.getPath('appData'), 'hawk-app'));
+
+let quitting = false;
 
 // 单实例：托盘驻留期间再次启动（双击图标/快捷方式）应唤起已有窗口，而不是拉起第二个实例
 // （第二个实例会拉起第二套 hawk-daemon 进程争用同一素材库，引发索引与文件监听竞争）
@@ -42,6 +44,7 @@ app.whenReady().then(async () => {
   createTray();
 
   await registerPlugins();
+  if (quitting) return;
 
   const config = readConfig();
   const libPath = config.libraryPath;
@@ -56,8 +59,9 @@ app.whenReady().then(async () => {
   // 窗口内容单页生命周期，无 loading→主界面二次导航，杜绝切换白屏
   try {
     const server = await openLibraryAt(libPath);
-    loadMainPage({ address: server.address, admin_token: server.admin_token });
+    if (!quitting) loadMainPage({ address: server.address, admin_token: server.admin_token });
   } catch (error) {
+    if (quitting) return;
     dialog.showErrorBox('hawk-daemon 启动失败', String(error));
     app.quit();
   }
@@ -72,4 +76,18 @@ app.on('window-all-closed', () => {
 app.on('before-quit', setQuitting);
 // macOS：关窗（隐藏到托盘）后点击 Dock 图标重新打开
 app.on('activate', showMainWindow);
-app.on('will-quit', stopServer);
+// will-quit 不等待异步监听器。退出时保留单实例锁，等旧 daemon 释放资源再放行。
+app.on('will-quit', function waitForDaemon(event) {
+  event.preventDefault();
+  if (quitting) return;
+  quitting = true;
+  void stopServerAndWait()
+    .catch((error) => {
+      console.error('退出时未能正常停止 hawk-daemon', error);
+      stopServer();
+    })
+    .finally(() => {
+      app.off('will-quit', waitForDaemon);
+      app.quit();
+    });
+});

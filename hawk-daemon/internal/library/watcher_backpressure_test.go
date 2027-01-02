@@ -147,7 +147,7 @@ func TestUpsertGenerationAdvancesInsideWriteLockAndRejectsStaleScan(t *testing.T
 	if got := lib.locationGeneration.Load(); got != before+1 {
 		t.Fatalf("generation advanced more than once: %d -> %d", before, got)
 	}
-	stale, err := lib.commitScanFiles(before, []scanResult{{File: scanFile{Rel: "current.txt"}, Hash: "stale"}}, lib.publishScanCommit)
+	stale, err := lib.commitScanFiles(t.Context(), before, []scanResult{{File: scanFile{Rel: "current.txt"}, Hash: "stale"}}, lib.publishScanCommit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestCommitScanFilesRejectsStaleLocationVersionWithSameStat(t *testing.T) {
 	if current.Hash == oldHash {
 		t.Fatal("测试内容未产生不同哈希")
 	}
-	summary, err := lib.commitScanFiles(generation, []scanResult{{File: file, Hash: oldHash}}, lib.publishScanCommit)
+	summary, err := lib.commitScanFiles(t.Context(), generation, []scanResult{{File: file, Hash: oldHash}}, lib.publishScanCommit)
 	if err != nil {
 		t.Fatal(err)
 	}

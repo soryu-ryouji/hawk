@@ -4329,6 +4329,22 @@
           }
         }
       },
+      "ErrorResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "error"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "error"
+          },
+          "error": {
+            "$ref": "#/components/schemas/ApiError"
+          }
+        }
+      },
       "StreamResetPayload": {
         "description": "SSE 背压恢复信号。队列全为控制事件时可以不发送本事件而直接关闭流，重连恢复语义相同",
         "additionalProperties": false,
@@ -6296,9 +6312,29 @@
               }
             },
             "description": "OK"
+          },
+          "500": {
+            "description": "无法记录重建请求（INTERNAL）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "素材库未就绪或正在关闭（NOT_READY）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
-        "summary": "全量重建索引：重算全部哈希，异步执行，立即返回",
+        "summary": "记录全量重建请求后异步重算哈希，中断后下次打开素材库时重试",
         "tags": [
           "library"
         ],
